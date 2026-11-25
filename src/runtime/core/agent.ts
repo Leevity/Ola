@@ -25,20 +25,28 @@ export function createAgentExecutor(
     const maxTurns = run.maxTurns ?? defaultMaxTurns
     const maxToolCalls = run.maxToolCalls ?? 256
     const messages: AgentMessage[] = [
-      ...(run.history ?? []).map((message) =>
-        message.role === 'assistant'
-          ? {
-              role: 'assistant' as const,
-              text: message.text,
-              toolCalls: [],
-              ...(message.images ? { images: message.images } : {})
-            }
-          : {
-              role: message.role,
-              text: message.text,
-              ...(message.images ? { images: message.images } : {})
-            }
-      ),
+      ...(run.history ?? []).map((message): AgentMessage => {
+        if (message.role === 'tool') {
+          return {
+            role: 'tool',
+            results: message.results
+          }
+        }
+        if (message.role === 'assistant') {
+          return {
+            role: 'assistant',
+            text: message.text,
+            toolCalls: message.toolCalls ?? [],
+            ...(message.reasoning ? { reasoning: message.reasoning } : {}),
+            ...(message.images ? { images: message.images } : {})
+          }
+        }
+        return {
+          role: message.role,
+          text: message.text,
+          ...(message.images ? { images: message.images } : {})
+        }
+      }),
       { role: 'user', text: run.prompt, ...(run.promptImages ? { images: run.promptImages } : {}) }
     ]
     for (let turn = 0; turn < maxTurns; turn++) {

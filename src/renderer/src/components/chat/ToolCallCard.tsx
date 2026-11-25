@@ -45,6 +45,7 @@ import { writeSvgStringToClipboard } from '@renderer/lib/utils/image-clipboard'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useAgentStore } from '@renderer/stores/agent-store'
+import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { Button } from '@renderer/components/ui/button'
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter'
@@ -185,6 +186,24 @@ function getStringInput(input: Record<string, unknown>, keys: string[]): string 
 }
 
 function compactPath(value: string, depth = 2): string {
+  const activeWorkingFolder = (() => {
+    const state = useChatStore.getState()
+    const active = state.activeSessionId
+      ? state.sessions.find((session) => session.id === state.activeSessionId)
+      : null
+    return active?.workingFolder?.trim() || ''
+  })()
+  if (activeWorkingFolder) {
+    const normalizedRoot = activeWorkingFolder.replaceAll('\\', '/').replace(/\/+$/, '')
+    const normalizedValue = value.replaceAll('\\', '/')
+    if (
+      normalizedRoot &&
+      normalizedValue.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)
+    ) {
+      const relative = normalizedValue.slice(normalizedRoot.length + 1)
+      if (relative) return relative
+    }
+  }
   const parts = value.split(/[\\/]/).filter(Boolean)
   if (parts.length === 0) return value
   return parts.slice(-depth).join('/')

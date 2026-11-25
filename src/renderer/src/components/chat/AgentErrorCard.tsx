@@ -24,6 +24,7 @@ interface AgentErrorCardProps {
   errorType?: string
   details?: string
   stackTrace?: string
+  onRetry?: () => void
 }
 
 type Category =
@@ -149,7 +150,8 @@ export function AgentErrorCard({
   message,
   errorType,
   details,
-  stackTrace
+  stackTrace,
+  onRetry
 }: AgentErrorCardProps): React.JSX.Element {
   const { t } = useTranslation('chat')
   const openSettingsPage = useUIStore((state) => state.openSettingsPage)
@@ -224,29 +226,49 @@ export function AgentErrorCard({
               {displayMessage}
             </p>
           ) : null}
-          {explanation.action ? (
-            <div className="mt-3">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  if (explanation.action === 'refreshStatus') {
-                    window.location.reload()
-                    return
-                  }
-                  openSettingsPage(
-                    explanation.action === 'openProvider'
-                      ? 'provider'
-                      : explanation.action === 'openModel'
-                        ? 'model'
-                        : 'system'
-                  )
-                }}
-              >
-                {t(`assistantMessage.agentError.action.${explanation.action}`)}
-              </Button>
-            </div>
-          ) : null}
+          {(() => {
+            const resolvedAction =
+              explanation.action ??
+              (category === 'auth' || category === 'quota' ? 'openProvider' : undefined)
+            const canRetry =
+              Boolean(onRetry) &&
+              (category === 'network' ||
+                category === 'timeout' ||
+                category === 'rateLimit' ||
+                category === 'server' ||
+                category === 'temporaryPause')
+            if (!resolvedAction && !canRetry) return null
+            return (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {canRetry && (
+                  <Button size="sm" variant="default" onClick={onRetry}>
+                    {t('assistantMessage.agentError.action.retry', { defaultValue: 'Retry' })}
+                  </Button>
+                )}
+                {resolvedAction && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (resolvedAction === 'refreshStatus') {
+                        window.location.reload()
+                        return
+                      }
+                      openSettingsPage(
+                        resolvedAction === 'openProvider'
+                          ? 'provider'
+                          : resolvedAction === 'openModel'
+                            ? 'model'
+                            : 'system'
+                      )
+                    }}
+                  >
+                    {t(`assistantMessage.agentError.action.${resolvedAction}`)}
+                  </Button>
+                )}
+              </div>
+            )
+          })()}
           {hasDetails ? (
             <details className="mt-2 group">
               <summary className="cursor-pointer select-none text-xs text-muted-foreground/80 hover:text-foreground">

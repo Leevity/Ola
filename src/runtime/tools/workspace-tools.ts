@@ -22,13 +22,19 @@ type LegacyRecord = Record<string, unknown>
 
 function record(value: unknown): LegacyRecord {
   if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new RuntimeError('INVALID_TOOL_INPUT')
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'input must be a JSON object')
   return value as LegacyRecord
 }
 
 function only(value: LegacyRecord, keys: readonly string[]): void {
-  if (Object.keys(value).some((key) => !keys.includes(key)))
-    throw new RuntimeError('INVALID_TOOL_INPUT')
+  const unexpected = Object.keys(value).filter((key) => !keys.includes(key))
+  if (unexpected.length > 0) {
+    const safeUnexpected = unexpected.filter((key) => /^[A-Za-z0-9_.-]{1,32}$/.test(key)).slice(0, 6)
+    const hint = safeUnexpected.length
+      ? `unexpected keys [${safeUnexpected.join(', ')}]; allowed keys: [${keys.join(', ')}]`
+      : `allowed keys: [${keys.join(', ')}]`
+    throw new RuntimeError('INVALID_TOOL_INPUT', hint)
+  }
 }
 
 function legacyPath(value: LegacyRecord): string {
@@ -38,7 +44,7 @@ function legacyPath(value: LegacyRecord): string {
     !path.trim() ||
     (value.file_path !== undefined && value.path !== undefined && value.file_path !== value.path)
   )
-    throw new RuntimeError('INVALID_TOOL_INPUT')
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'missing non-empty file_path')
   return path
 }
 
@@ -100,15 +106,32 @@ export function createLegacyReadTool(root: string | WorkspaceRootResolver): Tool
     execute: async (input, context) => {
       const value = input as LegacyReadInput
       const [path] = await confined.resources({ path: value.path }, context)
+      const metadata = await lstat(path)
+      if (metadata.isDirectory()) {
+        const dirError = Object.assign(new Error('Target is a directory'), { code: 'EISDIR' })
+        throw dirError
+      }
+      if (!metadata.isFile()) throw new RuntimeError('TOOL_READ_FAILED')
       const result = await readLocalFile({
         path,
         offset: value.offset,
         limit: value.limit,
         raw: false,
-        maxFileReadBytes: 32 * 1024,
+        maxFileReadBytes: 2 * 1024 * 1024,
         maxImageReadBytes: 32 * 1024
       })
-      if (typeof result !== 'string') throw new RuntimeError('TOOL_READ_FAILED')
+      if (typeof result !== 'string') {
+        if ('error' in result && /File too large/i.test(result.error)) {
+          throw new RuntimeError('TOOL_OUTPUT_TOO_LARGE')
+        }
+        throw new RuntimeError('TOOL_READ_FAILED')
+      }
+      if (Buffer.byteLength(result, 'utf8') > 32 * 1024) {
+        const truncated = Buffer.from(result, 'utf8').subarray(0, 30 * 1024).toString('utf8')
+        const lastNewline = truncated.lastIndexOf('\n')
+        const safePrefix = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated
+        return `${safePrefix}\n... [Read output truncated at 30 KB; pass offset and smaller limit to read remaining lines]`
+      }
       return result
     }
   }
@@ -186,7 +209,8 @@ type LegacyWriteInput = { path: string; content: string }
 function legacyWriteInput(input: unknown): LegacyWriteInput {
   const value = record(input)
   only(value, ['file_path', 'path', 'content'])
-  if (typeof value.content !== 'string') throw new RuntimeError('INVALID_TOOL_INPUT')
+  if (typeof value.content !== 'string')
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'content must be a string')
   return { path: legacyPath(value), content: value.content }
 }
 
@@ -227,14 +251,14 @@ type LegacyEditInput = { path: string; oldString: string; newString: string; rep
 function legacyEditInput(input: unknown): LegacyEditInput {
   const value = record(input)
   only(value, ['file_path', 'path', 'old_string', 'new_string', 'replace_all'])
-  if (
-    typeof value.old_string !== 'string' ||
-    !value.old_string ||
-    typeof value.new_string !== 'string' ||
-    value.old_string === value.new_string ||
-    (value.replace_all !== undefined && typeof value.replace_all !== 'boolean')
-  )
-    throw new RuntimeError('INVALID_TOOL_INPUT')
+  if (typeof value.old_string !== 'string' || !value.old_string)
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'old_string must be a non-empty string')
+  if (typeof value.new_string !== 'string')
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'new_string must be a string')
+  if (value.old_string === value.new_string)
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'old_string and new_string must differ')
+  if (value.replace_all !== undefined && typeof value.replace_all !== 'boolean')
+    throw new RuntimeError('INVALID_TOOL_INPUT', 'replace_all must be a boolean')
   return {
     path: legacyPath(value),
     oldString: value.old_string,
@@ -255,7 +279,10 @@ export function createLegacyEditTool(root: string | WorkspaceRootResolver): Tool
       read.resources({ path: (input as LegacyEditInput).path }, context),
     execute: async (input, context) => {
       const value = input as LegacyEditInput
-      const source = (await read.execute({ path: value.path }, context)) as string
+      const [targetPath] = await read.resources({ path: value.path }, context)
+      const data = await readFile(targetPath)
+      if (data.byteLength > 2 * 1024 * 1024) throw new RuntimeError('TOOL_OUTPUT_TOO_LARGE')
+      const source = data.toString('utf8')
       const occurrences = source.split(value.oldString).length - 1
       if (!occurrences) throw new RuntimeError('EDIT_STRING_NOT_FOUND')
       if (occurrences > 1 && !value.replaceAll) throw new RuntimeError('EDIT_STRING_AMBIGUOUS')

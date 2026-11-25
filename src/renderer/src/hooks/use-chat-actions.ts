@@ -232,11 +232,22 @@ export function useChatActions(): {
         const names = Array.from(new Set(missingToolUses.map((toolUse) => toolUse.name)))
           .slice(0, 3)
           .join(', ')
-        toast.error('Cannot continue safely', {
-          description: `Missing saved results for ${missingToolUses.length} previous tool call${
-            missingToolUses.length === 1 ? '' : 's'
-          }${names ? ` (${names})` : ''}. Retry the turn instead of replaying tools.`
-        })
+        toast.error(
+          i18n.t('error.cannotContinueSafely', {
+            ns: 'chat',
+            defaultValue: 'Cannot continue safely'
+          }),
+          {
+            description: i18n.t('error.cannotContinueSafelyDesc', {
+              ns: 'chat',
+              count: missingToolUses.length,
+              tools: names ? ` (${names})` : '',
+              defaultValue: `Missing saved results for ${missingToolUses.length} previous tool call${
+                missingToolUses.length === 1 ? '' : 's'
+              }${names ? ` (${names})` : ''}. Retry the turn instead of replaying tools.`
+            })
+          }
+        )
         return
       }
 
@@ -282,7 +293,13 @@ export function useChatActions(): {
           : normalizedMessage
       console.error('[Continue Tool Execution]', err)
       if (!shouldSuppressTransientRuntimeError(apiErrorDetail)) {
-        toast.error('Continue execution failed', { description: apiErrorDetail })
+        toast.error(
+          i18n.t('error.continueExecutionFailed', {
+            ns: 'chat',
+            defaultValue: 'Continue execution failed'
+          }),
+          { description: apiErrorDetail }
+        )
         appendRuntimeTextDelta(
           sessionId,
           resumedAssistantMessageId,

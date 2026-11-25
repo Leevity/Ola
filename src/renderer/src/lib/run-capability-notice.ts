@@ -29,7 +29,6 @@ export function resolveDroppedCapabilities(input: DroppedCapabilitySources): str
   const names = new Set<string>()
   if (input.advancedDrawEnabled) names.add('CanvasOperation')
   if (input.videoGenerationEnabled) names.add('GenerateVideo')
-  if (input.codeGraphEnabled) names.add('codegraph_explore')
   if (input.desktopControlEnabled) {
     for (const name of DESKTOP_TOOL_NAMES) names.add(name)
   }

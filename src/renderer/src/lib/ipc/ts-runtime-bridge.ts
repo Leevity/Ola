@@ -216,12 +216,11 @@ export async function* streamTsRuntimeTextTurn(
   const promptImages = await stageRuntimeImages(input.workspaceId, input.promptImages)
   const history = input.history
     ? await Promise.all(
-        input.history.map(async (message) => ({
-          ...message,
-          ...(message.images
-            ? { images: await stageRuntimeImages(input.workspaceId, message.images) }
-            : {})
-        }))
+        input.history.map(async (message): Promise<RuntimeTextMessage> => {
+          if (message.role === 'tool' || !message.images) return message
+          const staged = await stageRuntimeImages(input.workspaceId, message.images)
+          return staged ? { ...message, images: staged } : message
+        })
       )
     : undefined
   const runInput = {

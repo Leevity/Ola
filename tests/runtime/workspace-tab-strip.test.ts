@@ -47,7 +47,7 @@ describe('workspace tab strip rendering', () => {
     expect(html).toContain(
       'role="tab" data-workspace-id="local-personal" aria-selected="true" tabindex="0"'
     )
-    expect(html).toContain('Personal')
+    expect(html).toContain('Local workspace')
     expect(html).toContain('Engineering')
     expect(html).toContain('aria-selected="false" tabindex="-1"')
   })

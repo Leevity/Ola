@@ -6,7 +6,6 @@
 export const RUN_CAPABILITY_LABEL_KEYS: Record<string, string> = {
   CanvasOperation: 'runCapability.canvas',
   GenerateVideo: 'runCapability.video',
-  codegraph_explore: 'runCapability.codegraph',
   DesktopScreenshot: 'runCapability.desktop',
   DesktopClick: 'runCapability.desktop',
   DesktopType: 'runCapability.desktop',

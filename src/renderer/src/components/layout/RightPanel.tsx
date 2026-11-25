@@ -21,6 +21,7 @@ import { PreviewPanel } from './PreviewPanel'
 import { SubAgentsPanel } from './SubAgentsPanel'
 import { SubAgentExecutionDetail } from './SubAgentExecutionDetail'
 import { ExecutionRecordsPanel } from './ExecutionRecordsPanel'
+import { AgentFilesPanel } from './AgentFilesPanel'
 import { SessionChangeReviewPanel } from '@renderer/components/layout/SessionChangeReviewPanel'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
@@ -160,6 +161,9 @@ export function RightPanel({ compact = false, sessionId }: RightPanelProps): Rea
     const visibleTabs = rightPanelTabs
     if (!rightPanelOpen) return visibleTabs
     return visibleTabs.map((tab) => {
+      if (tab.kind === 'files') {
+        return { ...tab, title: t('rightPanel.files', { defaultValue: 'Files' }) }
+      }
       if (tab.kind === 'review') {
         return { ...tab, title: t('rightPanel.review', { defaultValue: 'Review' }) }
       }
@@ -256,6 +260,9 @@ export function RightPanel({ compact = false, sessionId }: RightPanelProps): Rea
 
   const renderActivePanel = (tab: RightPanelTabInstance | undefined): React.ReactNode => {
     if (!tab) return null
+    if (tab.kind === 'files') {
+      return <AgentFilesPanel sessionId={panelSessionId} surface="sheet" />
+    }
     if (tab.kind === 'review') {
       return <SessionChangeReviewPanel />
     }

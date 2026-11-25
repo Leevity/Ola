@@ -29,7 +29,6 @@ import { SessionConversationPane } from './SessionConversationPane'
 import { SessionTabStrip } from './SessionTabStrip'
 import { WorkspaceTabStrip } from './WorkspaceTabStrip'
 import { ExtensionWorkbenchViewDialog } from './ExtensionWorkbenchViewDialog'
-import { WorkingFolderSheet } from './WorkingFolderSheet'
 import { ErrorBoundary } from '@renderer/components/error-boundary'
 import { useUIStore, type AppMode } from '@renderer/stores/ui-store'
 import { useChatStore, type SessionMode } from '@renderer/stores/chat-store'
@@ -141,8 +140,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const setLeftSidebarOpen = useUIStore((s) => s.setLeftSidebarOpen)
   const rightPanelOpen = useUIStore((s) => s.rightPanelOpen)
   const rightPanelWidth = useUIStore((s) => s.rightPanelWidth)
-  const workingFolderSheetOpen = useUIStore((s) => s.workingFolderSheetOpen)
-  const workingFolderPanelWidth = useUIStore((s) => s.workingFolderPanelWidth)
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
   const splitSessionKey = workspaceLayoutStorageKey(activeWorkspaceId)
   const splitSessionId = useUIStore((s) => s.splitSessionByWorkspace[splitSessionKey] ?? null)
@@ -295,11 +292,19 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         shortcut: 'Ctrl+Shift+A',
         run: async () => {
           const current = useSettingsStore.getState().autoApprove
-          if (!current) {
+          const nextAutoApprove = !current
+          if (nextAutoApprove) {
             const confirmed = await confirm({ title: t('layout.autoApproveConfirm') })
             if (!confirmed) return
           }
-          useSettingsStore.getState().updateSettings({ autoApprove: !current })
+          const { permissionPolicy } = useSettingsStore.getState()
+          useSettingsStore.getState().updateSettings({
+            autoApprove: nextAutoApprove,
+            permissionPolicy: {
+              ...permissionPolicy,
+              enabled: nextAutoApprove
+            }
+          })
           toast.success(current ? t('layout.autoApproveOff') : t('layout.autoApproveOn'))
         }
       }),
@@ -360,38 +365,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         shortcut: 'Ctrl+N',
         run: handleCreateChatSession
       }),
-      ...(
-        [
-          {
-            id: 'mode.switch-chat',
-            value: 'chat' as const,
-            shortcut: 'Ctrl+1',
-            title: 'switchToChat'
-          },
-          {
-            id: 'mode.switch-clarify',
-            value: 'clarify' as const,
-            shortcut: 'Ctrl+2',
-            title: 'switchToClarify'
-          },
-          {
-            id: 'mode.switch-execute',
-            value: 'execute' as const,
-            shortcut: 'Ctrl+3',
-            title: 'switchToExecute'
-          }
-        ] as const
-      ).map((item) =>
-        registerWorkbenchAction({
-          id: item.id,
-          title: t(`commandPalette.${item.title}`),
-          keywords: ['mode', item.value],
-          group: t('commandPalette.switchMode'),
-          shortcut: item.shortcut,
-          enabledWhen: () => useUIStore.getState().mode !== item.value,
-          run: () => handleModeChange(item.value)
-        })
-      ),
       registerWorkbenchAction({
         id: 'workspace.open-settings',
         title: t('commandPalette.openSettings'),
@@ -471,10 +444,8 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   }, [])
 
   useEffect(() => {
-    const openRightSidePanelCount = Number(rightPanelOpen) + Number(workingFolderSheetOpen)
-    const rightSideWidth =
-      (rightPanelOpen ? rightPanelWidth : 0) +
-      (workingFolderSheetOpen ? workingFolderPanelWidth : 0)
+    const openRightSidePanelCount = Number(rightPanelOpen)
+    const rightSideWidth = rightPanelOpen ? rightPanelWidth : 0
     const widthLeftForMainWorkspace =
       viewportWidth - rightSideWidth - (leftSidebarOpen ? leftSidebarWidth : 0)
     const rightSidePanelsNeedSpace =
@@ -509,9 +480,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     rightPanelWidth,
     setLeftSidebarOpen,
     tasksPageOpen,
-    viewportWidth,
-    workingFolderPanelWidth,
-    workingFolderSheetOpen
+    viewportWidth
   ])
 
   // Update window title (show pending approvals + streaming state + SubAgent)
@@ -942,6 +911,18 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent): Promise<void> => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      const target = e.target
+      if (target instanceof HTMLElement) {
+        const tagName = target.tagName.toLowerCase()
+        if (tagName === 'input' || tagName === 'textarea' || target.isContentEditable) {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault()
+            runWorkbenchAction('workspace.open-command-palette')
+          }
+          return
+        }
+      }
       // Ctrl+Shift+N: New independent chat session
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'N' || e.key === 'n')) {
         e.preventDefault()
@@ -952,16 +933,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         e.preventDefault()
         runWorkbenchAction('workspace.open-command-palette')
         return
-      }
-      // Ctrl+1/2/3: Switch mode
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && ['1', '2', '3'].includes(e.key)) {
-        e.preventDefault()
-        const modeActionId = {
-          '1': 'mode.switch-chat',
-          '2': 'mode.switch-clarify',
-          '3': 'mode.switch-execute'
-        } as const
-        runWorkbenchAction(modeActionId[e.key as keyof typeof modeActionId])
       }
       // Ctrl+N: New independent chat session
       if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
@@ -1338,7 +1309,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                         </>
                       ) : null}
                     </div>
-                    <WorkingFolderSheet />
                     <RightPanel />
                   </div>
                 </ErrorBoundary>

@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "mode": "packaged",
+  "platform": "win32-x64",
+  "utilityProcessPids": [
+    56308,
+    34660
+  ],
+  "runId": "b38b1a00-ecd1-4f77-a2e4-58a487dff246",
+  "resyncStreamCount": 1,
+  "runtimeReconnected": true,
+  "recoveredStatus": {
+    "status": "interrupted",
+    "finalStatus": {
+      "status": "interrupted",
+      "reason": "RUNTIME_RESTARTED_REVIEW_SIDE_EFFECTS"
+    }
+  },
+  "mainWindowSurvived": true,
+  "fixture": "127.0.0.1 OpenAI-compatible endpoint",
+  "isolatedDataRoot": true
+}

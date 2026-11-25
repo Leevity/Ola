@@ -162,7 +162,9 @@
       "dataUsage": "数据与使用",
       "about": "关于"
     },
-    "back": "返回"
+    "back": "返回",
+    "hideAdvancedNav": "收起高级与扩展",
+    "showAdvancedNav": "更多与高级设置"
   },
   "profile": {
     "title": "个人资料",
@@ -426,7 +428,8 @@
       "clearConfirm": "确定删除全部 {{count}} 个会话？该操作不可撤销。",
       "cleared": "已删除 {{count}} 个会话",
       "noSessions": "没有可用的会话"
-    }
+    },
+    "advancedToggle": "高级设置（上下文压缩、并发上限、实验开关）"
   },
   "sync": {
     "title": "同步",
@@ -1620,7 +1623,23 @@
     "channelUserRefreshFailed": "刷新用户信息失败",
     "channelDisconnect": "断开",
     "channelDisconnected": "已断开渠道登录",
-    "channelRequired": "请先完成渠道商验证"
+    "channelRequired": "请先完成渠道商验证",
+    "setAsMainModelDone": "已将 {{model}} 设为默认主模型",
+    "currentMainModel": "当前主模型",
+    "setAsMainModel": "设为主模型",
+    "setAsFastModelDone": "已将 {{model}} 设为快速模型",
+    "currentFastModel": "当前快速",
+    "setAsFastModel": "设为快速",
+    "catalogSyncFailed": "同步 models.dev 目录失败：{{error}}",
+    "catalogSyncSuccess": "已同步 models.dev（共 {{total}} 条目录，自动补齐 {{updated}} 个模型参数）",
+    "activeMainSummary": "主模型：",
+    "activeFastSummary": "快速模型：",
+    "notConfigured": "未配置",
+    "syncModelsDev": "同步 models.dev",
+    "openModelRouting": "路由与辅助模型",
+    "advancedSettings": "高级设置（计费、图标、能力开关）",
+    "advancedConnectionSettings": "高级设置（Base URL、User-Agent、协议）",
+    "advancedBodyParams": "高级请求 JSON 参数"
   },
   "channel": {
     "title": "频道",

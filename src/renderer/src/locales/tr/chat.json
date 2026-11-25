@@ -390,7 +390,8 @@
       "TaskList": "Liste Görevleri",
       "Delete": "Delete",
       "Skill": "Beceri becerisi"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "Çıktı Çıktı Çıktı",
@@ -911,7 +912,10 @@
       "stackTrace": "Stack izler",
       "copy": "Kopya kopya",
       "copied": "Copied",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

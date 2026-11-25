@@ -557,6 +557,7 @@ export const IPC = {
   PET_TTS_STREAM: 'pet:tts-stream',
   PET_TTS_STREAM_EVENT: 'pet:tts-stream-event',
   PET_UPDATE: 'pet:update',
+  PROVIDER_CATALOG_SYNC: 'provider:catalog:sync',
   PROVIDER_FALLBACK_RESOLVE: 'provider:fallback:resolve',
   PROVIDER_HEALTH: 'provider:health',
   PROVIDER_HEALTH_RESET: 'provider:health:reset',

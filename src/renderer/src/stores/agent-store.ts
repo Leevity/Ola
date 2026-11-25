@@ -2552,19 +2552,10 @@ export const useAgentStore = create<AgentStore>()(
     {
       name: AGENT_STORE_STORAGE_KEY,
       storage: createJSONStorage(() => ipcStorage),
-      merge: (persisted, current) => {
-        const record =
-          persisted && typeof persisted === 'object' ? (persisted as Partial<AgentStore>) : {}
-        return {
-          ...current,
-          approvedToolNames: Array.isArray(record.approvedToolNames)
-            ? record.approvedToolNames.filter((name): name is string => typeof name === 'string')
-            : current.approvedToolNames
-        }
-      },
-      partialize: (state) => ({
-        approvedToolNames: state.approvedToolNames
+      merge: (_persisted, current) => ({
+        ...current
       }),
+      partialize: () => ({}),
       onRehydrateStorage: () => () => {}
     }
   )

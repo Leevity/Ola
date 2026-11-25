@@ -308,6 +308,59 @@ export interface AgentToolExecutor {
   ): Promise<ToolResult[]>
 }
 
+const MODEL_SAFE_RUNTIME_ERROR_HINTS: Readonly<Record<string, string>> = {
+  EDIT_STRING_NOT_FOUND:
+    'EDIT_STRING_NOT_FOUND: old_string did not match the file content. Call Read on the target lines first to verify exact whitespace and surrounding context.',
+  EDIT_STRING_AMBIGUOUS:
+    'EDIT_STRING_AMBIGUOUS: old_string matched multiple locations in the file. Include more surrounding lines in old_string or set replace_all: true.',
+  TOOL_PATH_FORBIDDEN:
+    'TOOL_PATH_FORBIDDEN: target path is outside the approved workspace root. Use a path inside the working folder.',
+  TOOL_OUTPUT_TOO_LARGE:
+    'TOOL_OUTPUT_TOO_LARGE: file exceeds single-read size limit. Call Read with offset and limit to inspect a smaller line range, or use Grep.',
+  TOOL_READ_FAILED:
+    'TOOL_READ_FAILED: target file could not be read as UTF-8 text. Check the file path and type.',
+  INVALID_NOTEBOOK: 'INVALID_NOTEBOOK: target file is not a valid Jupyter .ipynb JSON document.',
+  NOTEBOOK_CELL_NOT_FOUND:
+    'NOTEBOOK_CELL_NOT_FOUND: specified cell_id or cell_index is out of bounds. Read the notebook first to inspect cells.',
+  INVALID_REGEX:
+    'INVALID_REGEX: invalid regular expression pattern. Escape special regex characters or pass literal: true.'
+}
+
+const MODEL_SAFE_FS_ERRNO_HINTS: Readonly<Record<string, string>> = {
+  ENOENT:
+    'FILE_NOT_FOUND: target path does not exist in the workspace. Use Glob or LS to verify the path.',
+  EISDIR:
+    'NOT_A_FILE: target path is a directory, not a regular file. Use LS to list directory entries.',
+  ENOTDIR:
+    'NOT_A_DIRECTORY: target path is a file, not a directory. Use Read to inspect file content.',
+  EEXIST:
+    'FILE_ALREADY_EXISTS: target file already exists. Use Write or Edit to modify existing files.'
+}
+
+function sanitizeModelInputHint(hint: string | undefined): string | null {
+  if (!hint) return null
+  const trimmed = hint.trim()
+  if (!trimmed || trimmed.length > 240) return null
+  if (!/^[A-Za-z0-9_.,:;[\]()'"` >=<-]+$/.test(trimmed)) return null
+  return trimmed
+}
+
+function modelVisibleToolFailure(error: unknown): string {
+  if (error instanceof RuntimeError) {
+    const known = MODEL_SAFE_RUNTIME_ERROR_HINTS[error.code]
+    if (known) return known
+    if (error.code === 'INVALID_TOOL_INPUT') {
+      const safeHint = sanitizeModelInputHint(error.modelHint)
+      return safeHint ? `INVALID_TOOL_INPUT: ${safeHint}` : 'INVALID_TOOL_INPUT'
+    }
+  }
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
+    const fsHint = MODEL_SAFE_FS_ERRNO_HINTS[error.code]
+    if (fsHint) return fsHint
+  }
+  return 'TOOL_FAILED'
+}
+
 export class ToolExecutor implements AgentToolExecutor {
   private definitions: Map<string, ToolDefinition>
   constructor(
@@ -370,8 +423,17 @@ export class ToolExecutor implements AgentToolExecutor {
     let input: unknown
     try {
       input = tool.validate(call.input)
-    } catch {
-      return { id: call.id, name: call.name, output: 'INVALID_TOOL_INPUT', isError: true }
+    } catch (error) {
+      const safeHint =
+        error instanceof RuntimeError && error.code === 'INVALID_TOOL_INPUT'
+          ? sanitizeModelInputHint(error.modelHint)
+          : null
+      return {
+        id: call.id,
+        name: call.name,
+        output: safeHint ? `INVALID_TOOL_INPUT: ${safeHint}` : 'INVALID_TOOL_INPUT',
+        isError: true
+      }
     }
     // A host policy hook may rewrite the model input before authorization, so
     // approval and resource locks are computed from the input that will run.
@@ -396,7 +458,20 @@ export class ToolExecutor implements AgentToolExecutor {
     context.signal.throwIfAborted()
     if (!authorized)
       return { id: call.id, name: call.name, output: 'PERMISSION_DENIED', isError: true }
-    const resources = await tool.resources(input, context)
+    let resources: string[]
+    try {
+      resources = await tool.resources(input, context)
+    } catch (error) {
+      context.signal.throwIfAborted()
+      const output = modelVisibleToolFailure(error)
+      if (output !== 'TOOL_FAILED') {
+        const cause = failureCause(error)
+        const result: ToolResult = { id: call.id, name: call.name, output, isError: true }
+        await record('tool.result', cause ? { ...result, error: cause } : result)
+        return result
+      }
+      throw error
+    }
     context.signal.throwIfAborted()
     if (tool.effect === 'write' && !resources.length)
       throw new RuntimeError('MISSING_RESOURCE_LOCK')
@@ -425,7 +500,12 @@ export class ToolExecutor implements AgentToolExecutor {
         // A cancelled effect is intentionally left without a result: recovery must not retry it.
         context.signal.throwIfAborted()
         cause = failureCause(error)
-        result = { id: call.id, name: call.name, output: 'TOOL_FAILED', isError: true }
+        result = {
+          id: call.id,
+          name: call.name,
+          output: modelVisibleToolFailure(error),
+          isError: true
+        }
       }
       context.signal.throwIfAborted()
       // The cause is journal-only; the model keeps receiving the fixed failure token, because an

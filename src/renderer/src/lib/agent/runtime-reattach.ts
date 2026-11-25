@@ -20,6 +20,7 @@ import {
 } from '../ipc/ts-runtime-bridge'
 import { normalizeRuntimeApprovalRequest } from '../ipc/runtime-approval-protocol'
 import { resolveTsRuntimeBrowserInteraction } from '../ipc/browser-runtime-interaction'
+import { isToolCallRememberedApproved } from '../../hooks/use-runtime-approval'
 import { useSettingsStore } from '../../stores/settings-store'
 import { ensureWindowWorkspaceRegistered } from '../window-workspace-registration'
 import {
@@ -44,7 +45,8 @@ function applyTsReattachEvent(
   runId: string,
   sessionId: string,
   messageId: string,
-  event: TsRuntimeProjectedEvent
+  event: TsRuntimeProjectedEvent,
+  reattachedResults: Map<string, { toolUseId: string; content: string; isError?: boolean }>
 ): void {
   if (event.type === 'thinking_delta' && typeof event.thinking === 'string') {
     useRuntimeProjectionStore.getState().setPhase(sessionId, 'thinking')
@@ -74,6 +76,11 @@ function applyTsReattachEvent(
         { ...event.toolCall, sessionId } as ToolCallState,
         sessionId
       )
+    reattachedResults.set(event.toolCall.id, {
+      toolUseId: event.toolCall.id,
+      content: event.toolCall.output ?? event.toolCall.error ?? '',
+      ...(event.toolCall.status === 'error' ? { isError: true } : {})
+    })
   } else if (event.type === 'message_end' && event.usage) {
     mergeRuntimeMessageUsage(sessionId, messageId, event.usage)
   } else if (event.type === 'error') {
@@ -131,10 +138,9 @@ async function resolveTsReattachInteraction(
   const agentStore = useAgentStore.getState()
   const autoApprove =
     useSettingsStore.getState().autoApprove ||
-    agentStore.approvedToolNames.includes(request.toolCall.name)
+    isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames)
   if (!autoApprove) agentStore.addToolCall(request.toolCall, sessionId)
   const approved = autoApprove ? true : await agentStore.requestApproval(request.toolCall.id)
-  if (approved) agentStore.addApprovedTool(request.toolCall.name)
   await respondTsRuntimeInteraction({
     workspaceId: interaction.workspaceId,
     runId: interaction.runId,
@@ -179,6 +185,10 @@ async function attachTsRuntimeRun(run: {
   useChatStore.getState().setStreamingMessageId(run.sessionId, run.assistantMessageId)
   useAgentStore.getState().setSessionStatus(run.sessionId, 'running')
   const projection = createTsRuntimeProjectionState()
+  const reattachedResults = new Map<
+    string,
+    { toolUseId: string; content: string; isError?: boolean }
+  >()
   let afterSeq = 0
   const resolvedInteractions = new Set<string>()
   for (;;) {
@@ -191,7 +201,13 @@ async function attachTsRuntimeRun(run: {
     for (const item of snapshot.events) {
       afterSeq = Math.max(afterSeq, item.seq)
       for (const event of projectTsRuntimeEvents([item], projection))
-        applyTsReattachEvent(run.runId, run.sessionId, run.assistantMessageId, event)
+        applyTsReattachEvent(
+          run.runId,
+          run.sessionId,
+          run.assistantMessageId,
+          event,
+          reattachedResults
+        )
     }
     for (const interaction of snapshot.pendingInteractions) {
       const key = `${interaction.runId}:${interaction.interactionId}`
@@ -200,6 +216,34 @@ async function attachTsRuntimeRun(run: {
       await resolveTsReattachInteraction(interaction, run.sessionId)
     }
     if (isTerminalTsRuntimeStatus(snapshot.run.status)) {
+      if (reattachedResults.size > 0) {
+        const existingMessages = useChatStore.getState().getSessionMessages(run.sessionId)
+        const alreadyPersisted = new Set<string>()
+        for (const msg of existingMessages) {
+          if (!Array.isArray(msg.content)) continue
+          for (const block of msg.content) {
+            if (block.type === 'tool_result' && typeof block.toolUseId === 'string') {
+              alreadyPersisted.add(block.toolUseId)
+            }
+          }
+        }
+        const missing = [...reattachedResults.values()].filter(
+          (entry) => !alreadyPersisted.has(entry.toolUseId)
+        )
+        if (missing.length > 0) {
+          addRuntimeMessage(run.sessionId, {
+            id: crypto.randomUUID(),
+            role: 'user',
+            content: missing.map((tr) => ({
+              type: 'tool_result' as const,
+              toolUseId: tr.toolUseId,
+              content: tr.content,
+              ...(tr.isError ? { isError: true } : {})
+            })),
+            createdAt: Date.now()
+          })
+        }
+      }
       if (snapshot.run.status !== 'completed')
         finishRun(run.runId, run.sessionId, terminalTsOutcome(snapshot.run.status))
       break

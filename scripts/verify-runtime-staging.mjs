@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { isLegacyRuntimeArtifactPath } from './legacy-runtime-artifact-patterns.mjs'
+import { collectRuntimeDependencySpecifiers } from './runtime-main-dependencies.mjs'
 import { packagedCodegraphGrammarNames } from './stage-codegraph-grammars.mjs'
 
 const asar = createRequire(import.meta.url)('@electron/asar')
@@ -73,11 +74,38 @@ for (const name of Object.keys(agentDesktopEntry.binaries)) {
 }
 await access(join(agentDesktopRoot, 'NOTICE.md'))
 
+const asarPath = join(resourceRoot, 'app.asar')
 const archiveEntries = asar
-  .listPackage(join(resourceRoot, 'app.asar'))
+  .listPackage(asarPath)
   // @electron/asar emits slash-separated entries on Unix and backslash-separated
   // entries on Windows; staging rules are platform-neutral.
   .map((entry) => entry.replaceAll('\\', '/').replace(/^\/+/, ''))
+const archiveEntrySet = new Set(archiveEntries)
+const runtimeBundleEntries = archiveEntries.filter((path) =>
+  /^out\/(?:main|runtime|storage)\/.*\.(?:cjs|js|mjs)$/.test(path)
+)
+const requiredPackages = new Set()
+for (const entry of runtimeBundleEntries) {
+  const source = asar.extractFile(asarPath, join(...entry.split('/'))).toString('utf8')
+  for (const name of collectRuntimeDependencySpecifiers(source)) {
+    requiredPackages.add(name)
+  }
+}
+const missingPackages = []
+for (const name of [...requiredPackages].sort()) {
+  const packageEntry = `node_modules/${name}/package.json`
+  if (archiveEntrySet.has(packageEntry)) continue
+  try {
+    await access(join(appUnpacked, 'node_modules', ...name.split('/'), 'package.json'))
+  } catch {
+    missingPackages.push(name)
+  }
+}
+if (missingPackages.length > 0) {
+  throw new Error(
+    `Production staging is missing runtime dependencies in app.asar: ${missingPackages.join(', ')}`
+  )
+}
 const developmentEntries = archiveEntries.filter((path) =>
   /^(?:tools|tests|scripts|docs)\//.test(path)
 )

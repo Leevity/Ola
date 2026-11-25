@@ -390,7 +390,8 @@
       "TaskList": "작업 목록",
       "Delete": "이름 *",
       "Skill": "한국어"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "출력 전압",
@@ -911,7 +912,10 @@
       "stackTrace": "스택 추적",
       "copy": "관련 기사",
       "copied": "뚱 베어",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

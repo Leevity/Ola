@@ -390,7 +390,8 @@
       "TaskList": "リストタスク",
       "Delete": "削除",
       "Skill": "スキル"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "出力",
@@ -911,7 +912,10 @@
       "stackTrace": "スタックトレース",
       "copy": "コピー",
       "copied": "コピッド",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

@@ -329,7 +329,8 @@
       "rightPanel": {
         "title": "这是右侧执行面板",
         "description": "这里用来盯执行过程和上下文：Steps 看当前步骤，Files 看文件树，Artifacts 看改动产物，Context 看目录、模型、token 和后台命令。"
-      }
+      },
+      "rightPanelDescCurrent": "在右侧面板查看变更审查、执行详情、文件预览、子代理、终端与浏览器视图。"
     },
     "sections": {
       "leftSidebar": {
@@ -529,11 +530,11 @@
     "whitelistAddedRule": "已添加规则：{{pattern}}",
     "mode": {
       "label": "权限模式",
-      "default": "逐次确认",
+      "default": "执行命令前询问",
       "whitelist": "白名单",
       "fullAccess": "完全访问",
       "fullAccessConfirmTitle": "启用完全访问？",
-      "fullAccessConfirmDescription": "工具调用将不再逐次确认；Worker 仍会执行命令拒绝规则。",
+      "fullAccessConfirmDescription": "工具调用将不再逐次确认；运行时仍会执行命令拒绝规则。",
       "fullAccessConfirmAction": "启用完全访问",
       "manageWhitelist": "管理白名单规则"
     },
@@ -551,7 +552,10 @@
       "TaskList": "任务列表",
       "Delete": "删除",
       "Skill": "技能"
-    }
+    },
+    "envLocal": "本机",
+    "allowOnce": "仅本次允许",
+    "allowForSession": "本会话允许"
   },
   "toolCall": {
     "output": "输出",
@@ -1142,7 +1146,8 @@
         "openProvider": "打开供应商设置",
         "openModel": "打开模型设置",
         "openSystem": "打开终端与网络设置",
-        "refreshStatus": "刷新任务状态"
+        "refreshStatus": "刷新任务状态",
+        "retry": "重试"
       },
       "messageBalance": "供应商账户的余额或额度不足。请检查账户与计费信息后再尝试。",
       "messageRateLimit": "供应商暂时限制了请求频率。请稍等后再尝试。",
@@ -1316,7 +1321,26 @@
     }
   },
   "error": {
-    "label": "错误"
+    "label": "错误",
+    "commandUnavailable": "命令不可用",
+    "messageQueueFull": "待发送队列已满",
+    "messageQueueFullDesc": "当前会话最多可暂存 {{count}} 条待发送消息。",
+    "apiKeyRequired": "需要配置 API Key",
+    "apiKeyRequiredDesc": "请先在设置中配置可用的 AI 供应商",
+    "openSettings": "打开设置",
+    "authRequired": "需要认证授权",
+    "authHintOAuth": "请在设置中完成 OAuth 登录授权",
+    "authHintChannel": "请在设置中完成渠道登录",
+    "authHintApiKey": "请在设置中配置 API Key",
+    "imageEditUnavailable": "图像编辑不可用",
+    "imageEditResponsesOnly": "Responses 图像编辑仅支持 OpenAI Responses 会话。",
+    "imageEditSourceRequired": "图像编辑需要提供至少一张源图片。",
+    "agentError": "运行出错",
+    "agentFailed": "执行失败",
+    "chatError": "对话请求出错",
+    "cannotContinueSafely": "无法安全继续执行",
+    "cannotContinueSafelyDesc": "缺少此前 {{count}} 次工具调用的结果{{tools}}。请重新发送该轮对话，避免重复执行工具。",
+    "continueExecutionFailed": "继续执行失败"
   },
   "extensionResult": {
     "title": "插件结果",
@@ -1419,5 +1443,9 @@
     "video": "视频生成",
     "codegraph": "代码图谱检索",
     "desktop": "桌面控制"
+  },
+  "home": {
+    "showTemplatesAndRecent": "模板与最近会话",
+    "hideTemplatesAndRecent": "收起模板与最近会话"
   }
 }

@@ -47,7 +47,9 @@
     "saved": "Saved",
     "back": "Back",
     "failed": "Save failed",
-    "retrySave": "Retry saving settings"
+    "retrySave": "Retry saving settings",
+    "hideAdvancedNav": "Hide advanced & extensions",
+    "showAdvancedNav": "More & advanced settings"
   },
   "profile": {
     "title": "Perfil",
@@ -1412,7 +1414,20 @@
     "credentialVaultUnavailable": {
       "title": "Provider credentials are unavailable",
       "description": "Encrypted storage could not be read. Editing is paused to protect saved accounts. Quit and reopen Ola; if this continues, keep your local data and check the logs."
-    }
+    },
+    "setAsMainModelDone": "Set {{model}} as default main model",
+    "currentMainModel": "Main",
+    "setAsMainModel": "Set Main",
+    "setAsFastModelDone": "Set {{model}} as fast model",
+    "currentFastModel": "Fast",
+    "setAsFastModel": "Set Fast",
+    "catalogSyncFailed": "Failed to sync models.dev catalog: {{error}}",
+    "catalogSyncSuccess": "Synced models.dev ({{total}} catalog entries, updated {{updated}} models)",
+    "activeMainSummary": "Main:",
+    "activeFastSummary": "Fast:",
+    "notConfigured": "Not set",
+    "syncModelsDev": "Sync models.dev",
+    "openModelRouting": "Routing & Auxiliary"
   },
   "channel": {
     "title": "Canales",

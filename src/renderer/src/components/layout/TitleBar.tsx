@@ -59,11 +59,12 @@ export function TitleBar({
   const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
   const toggleLeftSidebar = useUIStore((s) => s.toggleLeftSidebar)
   const rightPanelOpen = useUIStore((s) => s.rightPanelOpen)
+  const rightPanelActiveTabId = useUIStore((s) => s.rightPanelActiveTabId)
+  const setRightPanelOpen = useUIStore((s) => s.setRightPanelOpen)
   const toggleRightPanel = useUIStore((s) => s.toggleRightPanel)
+  const ensureFilesTab = useUIStore((s) => s.ensureFilesTab)
   const runtimeStatusPanelOpen = useUIStore((s) => s.runtimeStatusPanelOpen)
   const toggleRuntimeStatusPanel = useUIStore((s) => s.toggleRuntimeStatusPanel)
-  const workingFolderSheetOpen = useUIStore((s) => s.workingFolderSheetOpen)
-  const toggleWorkingFolderSheet = useUIStore((s) => s.toggleWorkingFolderSheet)
   const setBottomTerminalDockOpen = useUIStore((s) => s.setBottomTerminalDockOpen)
   const chatView = useUIStore((s) => s.chatView)
   const mode = useUIStore((s) => s.mode)
@@ -136,7 +137,9 @@ export function TitleBar({
   const showInspectorToggle = chatSurfaceActive && chatView === 'session'
   const showRuntimeStatusToggle = chatSurfaceActive && chatView === 'session'
   const showFileManagerToggle =
-    chatSurfaceActive && chatView === 'session' && Boolean(sessionContext.sessionProjectId)
+    chatSurfaceActive &&
+    chatView === 'session' &&
+    Boolean(sessionContext.sessionProjectId || sessionContext.sessionWorkingFolder)
   const canOpenFileManager = Boolean(sessionContext.sessionWorkingFolder)
   const showProjectTerminalToggle =
     chatSurfaceActive &&
@@ -161,12 +164,20 @@ export function TitleBar({
   }
 
   const handleToggleAutoApprove = async (): Promise<void> => {
-    if (!autoApprove) {
+    const nextAutoApprove = !autoApprove
+    if (nextAutoApprove) {
       const ok = await confirm({ title: t('layout.autoApproveConfirm') })
       if (!ok) return
     }
 
-    useSettingsStore.getState().updateSettings({ autoApprove: !autoApprove })
+    const { permissionPolicy } = useSettingsStore.getState()
+    useSettingsStore.getState().updateSettings({
+      autoApprove: nextAutoApprove,
+      permissionPolicy: {
+        ...permissionPolicy,
+        enabled: nextAutoApprove
+      }
+    })
     toast.success(t(autoApprove ? 'autoApproveOff' : 'autoApproveOn'))
   }
 
@@ -369,8 +380,10 @@ export function TitleBar({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-pressed={workingFolderSheetOpen}
-                    data-active={workingFolderSheetOpen ? 'true' : 'false'}
+                    aria-pressed={rightPanelOpen && rightPanelActiveTabId === 'files'}
+                    data-active={
+                      rightPanelOpen && rightPanelActiveTabId === 'files' ? 'true' : 'false'
+                    }
                     aria-disabled={!canOpenFileManager}
                     className={cn(
                       projectToolButtonClass,
@@ -378,7 +391,11 @@ export function TitleBar({
                     )}
                     onClick={() => {
                       if (!canOpenFileManager) return
-                      toggleWorkingFolderSheet()
+                      if (rightPanelOpen && rightPanelActiveTabId === 'files') {
+                        setRightPanelOpen(false)
+                      } else {
+                        ensureFilesTab()
+                      }
                     }}
                   >
                     <FolderOpen className="size-[14px]" />
@@ -386,7 +403,7 @@ export function TitleBar({
                 </TooltipTrigger>
                 <TooltipContent>
                   {canOpenFileManager
-                    ? workingFolderSheetOpen
+                    ? rightPanelOpen && rightPanelActiveTabId === 'files'
                       ? t('topbar.closeFileManager')
                       : t('topbar.openFileManager')
                     : t('topbar.fileManagerUnavailable')}

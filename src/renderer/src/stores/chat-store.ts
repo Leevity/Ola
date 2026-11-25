@@ -1761,7 +1761,9 @@ function rowToSession(row: SessionRow, messages: UnifiedMessage[] = []): Session
     profileConfigSnapshot: profileConfigFor(
       normalizeTaskProfile(
         row.task_profile ?? inferTaskProfile(row.mode, row.project_id, row.working_folder)
-      )
+      ),
+      useSettingsStore.getState().workProfileConfig,
+      useSettingsStore.getState().codeProfileConfig
     ),
     messages,
     messageCount,
@@ -3845,7 +3847,14 @@ export const useChatStore = create<ChatStore>()(
           targetProjectId,
           targetProject?.workingFolder ?? options?.workingFolder
         )
-      const profileConfig = options?.profileConfigSnapshot ?? profileConfigFor(taskProfile)
+      const settingsState = useSettingsStore.getState()
+      const profileConfig =
+        options?.profileConfigSnapshot ??
+        profileConfigFor(
+          taskProfile,
+          settingsState.workProfileConfig,
+          settingsState.codeProfileConfig
+        )
 
       if (targetProject) {
         targetProjectId = targetProject.id
@@ -3863,13 +3872,13 @@ export const useChatStore = create<ChatStore>()(
           newSessionDefaultModel.modelId
       )
       const localSelection = useProviderStore.getState()
-      const workspaceSelection =
-        useWorkspaceStore.getState().getModelSelection(activeWorkspaceId) ??
-        (useSettingsStore.getState().mainModelSelectionMode !== 'auto' &&
-        localSelection.activeProviderId &&
-        localSelection.activeModelId
-          ? { providerId: localSelection.activeProviderId, modelId: localSelection.activeModelId }
-          : undefined)
+      const isGlobalAutoMode = useSettingsStore.getState().mainModelSelectionMode === 'auto'
+      const workspaceSelection = !isGlobalAutoMode
+        ? (useWorkspaceStore.getState().getModelSelection(activeWorkspaceId) ??
+          (localSelection.activeProviderId && localSelection.activeModelId
+            ? { providerId: localSelection.activeProviderId, modelId: localSelection.activeModelId }
+            : undefined))
+        : undefined
       const sessionProviderId = projectHasLegacyModelBinding
         ? targetProject?.providerId
         : hasFixedDefaultModel
@@ -4136,14 +4145,19 @@ export const useChatStore = create<ChatStore>()(
 
     updateSessionTaskProfile: (id, taskProfile) => {
       const session = get().sessions.find((item) => item.id === id)
-      if (!session || session.taskProfileLocked || session.messages.length > 0) return false
+      if (!session) return false
       const normalized = normalizeTaskProfile(taskProfile)
       const now = Date.now()
+      const settingsState = useSettingsStore.getState()
       set((state) => {
         const target = state.sessions.find((item) => item.id === id)
         if (!target) return
         target.taskProfile = normalized
-        target.profileConfigSnapshot = profileConfigFor(normalized)
+        target.profileConfigSnapshot = profileConfigFor(
+          normalized,
+          settingsState.workProfileConfig,
+          settingsState.codeProfileConfig
+        )
         target.updatedAt = now
       })
       dbUpdateSession(id, {
@@ -4154,23 +4168,13 @@ export const useChatStore = create<ChatStore>()(
       return true
     },
 
-    lockSessionTaskProfile: (id) => {
-      const session = get().sessions.find((item) => item.id === id)
-      if (!session || session.taskProfileLocked) return
-      set((state) => {
-        const target = state.sessions.find((item) => item.id === id)
-        if (target) target.taskProfileLocked = true
-      })
-      dbUpdateSession(id, { taskProfileLocked: true, updatedAt: Date.now() })
+    lockSessionTaskProfile: (_id) => {
+      // Task profile remains switchable across the session lifecycle.
     },
 
     setWorkingFolder: (sessionId, folder) => {
       const session = get().sessions.find((item) => item.id === sessionId)
-      if (!session) return
-      if (session.projectId) {
-        void get().updateProjectDirectory(session.projectId, { workingFolder: folder })
-        return
-      }
+      if (!session || session.projectId) return
 
       set((state) => {
         const target = state.sessions.find((item) => item.id === sessionId)

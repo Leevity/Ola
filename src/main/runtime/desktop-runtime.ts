@@ -51,6 +51,7 @@ import { createSkillRuntimeTool } from './skill-runtime-tool'
 import { createCronRuntimeTools } from './cron-runtime-tools'
 import { createMemoryRuntimeTools } from './memory-runtime-tools'
 import { createBrowserRuntimeTools } from './browser-runtime-tools'
+import { createCodeGraphExploreRuntimeTool } from './codegraph-runtime-tool'
 import { createDesktopAxRuntimeTools } from './desktop-ax-runtime-tools'
 import { resolveDesktopAxAllowedApps } from '../agent-desktop/allowed-apps'
 import { createVideoRuntimeTool } from './video-runtime-tool'
@@ -68,7 +69,10 @@ import {
   createChannelReadRuntimeTools,
   createChannelWriteRuntimeTools
 } from './channel-runtime-tools'
-import { isAuthorizedDesktopRuntimeTool } from './runtime-tool-authorization'
+import {
+  isAuthorizedDesktopRuntimeTool,
+  isDeniedDesktopRuntimeTool
+} from './runtime-tool-authorization'
 import { readPermissionPolicySnapshot } from '../ipc/settings-handlers'
 import { startStandaloneRuntime } from '../../runtime/host/standalone'
 import { RuntimeClient } from '../../runtime/host/runtime-client'
@@ -361,6 +365,7 @@ export class DesktopRuntime {
                       createLegacyWriteTool(root),
                       createLegacyEditTool(root),
                       createLegacyNotebookEditTool(root),
+                      createCodeGraphExploreRuntimeTool(root),
                       ...(process.platform === 'win32' ? [createLegacyPowerShellTool(root)] : [])
                     ])
                   })()
@@ -417,12 +422,22 @@ export class DesktopRuntime {
             }
           ),
           async (tool, input, context, call) => {
+            const permissionPolicy = readPermissionPolicySnapshot()
+            if (
+              isDeniedDesktopRuntimeTool({
+                run,
+                tool,
+                input,
+                permissionPolicy
+              })
+            )
+              return false
             if (
               isAuthorizedDesktopRuntimeTool({
                 run,
                 tool,
                 input,
-                permissionPolicy: readPermissionPolicySnapshot()
+                permissionPolicy
               })
             )
               return true

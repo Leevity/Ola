@@ -32,6 +32,7 @@ const externalDependencies = [
   'nanoid',
   'node-cron',
   'node-pty',
+  'omggif',
   'ssh2',
   'web-tree-sitter',
   'ws'

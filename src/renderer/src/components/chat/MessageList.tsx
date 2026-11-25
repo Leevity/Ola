@@ -67,6 +67,11 @@ const modeHints = {
     titleKey: 'messageList.startCowork',
     descKey: 'messageList.startCoworkDesc'
   },
+  execute: {
+    icon: <Briefcase className="size-12 text-muted-foreground/20" />,
+    titleKey: 'messageList.startCowork',
+    descKey: 'messageList.startCoworkDesc'
+  },
   code: {
     icon: <Code2 className="size-12 text-muted-foreground/20" />,
     titleKey: 'messageList.startCoding',

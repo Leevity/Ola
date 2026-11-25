@@ -3057,13 +3057,20 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     expect(sendDynamicSkillRequest.result?.value).toBe(true)
     for (
       let attempt = 0;
-      attempt < 80 && modelRequestBodies.length === requestsBeforeDynamicSkill;
+      attempt < 80 &&
+      !modelRequestBodies
+        .slice(requestsBeforeDynamicSkill)
+        .some((raw) => raw.includes('newly installed skill') && raw.includes('"tools"'));
       attempt += 1
     ) {
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
-    expect(modelRequestBodies.length).toBeGreaterThan(requestsBeforeDynamicSkill)
-    const dynamicModelRequest = JSON.parse(modelRequestBodies.at(-1)!) as {
+    const dynamicModelRaw = modelRequestBodies
+      .slice(requestsBeforeDynamicSkill)
+      .filter((raw) => raw.includes('newly installed skill') && raw.includes('"tools"'))
+      .at(-1)
+    expect(dynamicModelRaw).toBeDefined()
+    const dynamicModelRequest = JSON.parse(dynamicModelRaw!) as {
       tools?: Array<{
         function?: {
           name?: string
@@ -3118,13 +3125,20 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     expect(sendAfterSkillRemoval.result?.value).toBe(true)
     for (
       let attempt = 0;
-      attempt < 80 && modelRequestBodies.length === requestsBeforeSkillRemoval;
+      attempt < 80 &&
+      !modelRequestBodies
+        .slice(requestsBeforeSkillRemoval)
+        .some((raw) => raw.includes('removing the temporary skill') && raw.includes('"tools"'));
       attempt += 1
     ) {
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
-    expect(modelRequestBodies.length).toBeGreaterThan(requestsBeforeSkillRemoval)
-    const requestAfterSkillRemoval = JSON.parse(modelRequestBodies.at(-1)!) as {
+    const afterRemovalRaw = modelRequestBodies
+      .slice(requestsBeforeSkillRemoval)
+      .filter((raw) => raw.includes('removing the temporary skill') && raw.includes('"tools"'))
+      .at(-1)
+    expect(afterRemovalRaw).toBeDefined()
+    const requestAfterSkillRemoval = JSON.parse(afterRemovalRaw!) as {
       tools?: Array<{
         function?: {
           name?: string

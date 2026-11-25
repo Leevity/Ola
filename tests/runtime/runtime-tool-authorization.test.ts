@@ -269,4 +269,55 @@ describe('desktop runtime tool authorization', () => {
       })
     ).toBe(true)
   })
+
+  it('auto-authorizes interactive workspace-confined edits and read-only git diagnostics while gating destructive commands', () => {
+    const root = mkdtempSync(join(tmpdir(), 'ola-smart-auth-'))
+    const interactive = {
+      ...run('interactive-task', false),
+      workingDirectory: root,
+      toolNames: ['Write', 'Edit', 'NotebookEdit', 'Bash', 'PowerShell']
+    }
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'Edit', effect: 'write' },
+        input: { path: join(root, 'src', 'app.ts') }
+      })
+    ).toBe(true)
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'Write', effect: 'write' },
+        input: { path: '../escape.ts' }
+      })
+    ).toBe(false)
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'Bash', effect: 'write' },
+        input: { command: 'git status --short' }
+      })
+    ).toBe(true)
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'Bash', effect: 'write' },
+        input: { command: 'git diff --stat' }
+      })
+    ).toBe(true)
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'Bash', effect: 'write' },
+        input: { command: 'git push --force origin main' }
+      })
+    ).toBe(false)
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'Bash', effect: 'write' },
+        input: { command: 'rm -rf dist' }
+      })
+    ).toBe(false)
+  })
 })

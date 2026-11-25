@@ -226,8 +226,9 @@ describe('MCP result sizing', () => {
       const output = (await tool.execute({}, context)) as { content: [{ text: string }] }
       const inline = JSON.stringify(output)
       expect(inline.length).toBeLessThan(1000)
-      expect(inline).toContain(join('.ola-results', 'mcp'))
-      const spilled = inline.match(/written to (\S+) —/)
+      const messageText = output.content[0].text
+      expect(messageText).toContain(join('.ola-results', 'mcp'))
+      const spilled = messageText.match(/written to (\S+) —/)
       expect(spilled).not.toBeNull()
       expect(await readFile(spilled![1], 'utf8')).toBe(text)
     } finally {

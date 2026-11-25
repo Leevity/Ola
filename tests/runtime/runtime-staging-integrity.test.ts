@@ -32,6 +32,11 @@ type AgentDesktopFixture = {
   nonExecutable?: boolean
 }
 
+type MainBundleFixture = {
+  code: string
+  packagedDependencies?: string[]
+}
+
 function agentDesktopTripleKey(platform: 'darwin' | 'linux' | 'win32'): string {
   return `${platform}-${process.arch}`
 }
@@ -40,7 +45,8 @@ async function fixture(
   withSourceMap: boolean,
   legacyArtifactPath?: string,
   missingCodegraphWasm?: 'runtime' | 'grammar',
-  agentDesktop?: AgentDesktopFixture
+  agentDesktop?: AgentDesktopFixture,
+  mainBundle?: MainBundleFixture
 ): Promise<string> {
   const platform = agentDesktop?.platform ?? 'win32'
   const root = mkdtempSync(join(tmpdir(), 'ola-staging-'))
@@ -101,6 +107,16 @@ async function fixture(
     const target = join(packageRoot, legacyArtifactPath)
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, '')
+  }
+  if (mainBundle) {
+    const mainDir = join(packageRoot, 'out', 'main')
+    mkdirSync(mainDir, { recursive: true })
+    writeFileSync(join(mainDir, 'index.js'), mainBundle.code)
+    for (const dependency of mainBundle.packagedDependencies ?? []) {
+      const depDir = join(packageRoot, 'node_modules', ...dependency.split('/'))
+      mkdirSync(depDir, { recursive: true })
+      writeFileSync(join(depDir, 'package.json'), JSON.stringify({ name: dependency }))
+    }
   }
   await createPackage(packageRoot, join(resourceRoot, 'app.asar'))
   return appRoot
@@ -189,4 +205,24 @@ describe('runtime staging integrity', () => {
       ).toThrow(/not executable/)
     }
   )
+
+  it('rejects a packaged main bundle missing a minified createRequire dependency', async () => {
+    const root = await fixture(false, undefined, undefined, undefined, {
+      code: "const a=1,h5=bE.createRequire(require('url').pathToFileURL(__filename).href);h5('omggif')",
+      packagedDependencies: []
+    })
+    expect(() =>
+      execFileSync(process.execPath, [script, root, '--platform=win32'], { stdio: 'pipe' })
+    ).toThrow(/missing runtime dependencies in app\.asar: omggif/)
+  })
+
+  it('accepts a packaged main bundle when its minified createRequire dependency is present', async () => {
+    const root = await fixture(false, undefined, undefined, undefined, {
+      code: "const a=1,h5=bE.createRequire(require('url').pathToFileURL(__filename).href);h5('omggif')",
+      packagedDependencies: ['omggif']
+    })
+    expect(() =>
+      execFileSync(process.execPath, [script, root, '--platform=win32'], { stdio: 'pipe' })
+    ).not.toThrow()
+  })
 })

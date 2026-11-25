@@ -245,7 +245,7 @@ describe('bundled binary signing rules', () => {
         platform: 'darwin',
         requireSignature: true,
         codesign: async (args) =>
-          String(args[1]).endsWith('MacOS/Ola')
+          String(args[1]).replaceAll('\\', '/').endsWith('MacOS/Ola')
             ? 'Authority=Developer ID Application: Ola (TEAM123)\nTeamIdentifier=TEAM123\n'
             : 'CodeDirectory v=20400 size=98\nSignature=adhoc\nTeamIdentifier=not set\n'
       })
@@ -261,7 +261,7 @@ describe('bundled binary signing rules', () => {
         platform: 'darwin',
         requireSignature: true,
         codesign: async (args) =>
-          String(args[1]).endsWith('MacOS/Ola')
+          String(args[1]).replaceAll('\\', '/').endsWith('MacOS/Ola')
             ? 'Authority=Developer ID Application: Ola (TEAM123)\nTeamIdentifier=TEAM123\n'
             : 'Authority=Developer ID Application: Someone Else (OTHERTEAM)\nTeamIdentifier=OTHERTEAM\n'
       })

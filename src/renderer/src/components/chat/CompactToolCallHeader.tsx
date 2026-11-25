@@ -116,15 +116,24 @@ export function CompactToolCallHeader({
   const detailText = [primaryDetail, model.secondary].filter(Boolean).join(' · ')
   const shouldPulseToolName = status === 'running' || status === 'streaming'
 
+  const firstErrorLine =
+    hasError && errorTitle && !open
+      ? errorTitle
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find(Boolean) ?? ''
+      : ''
+
   return (
-    <div
-      className={cn(
-        'flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] transition-colors duration-200 hover:bg-muted/35 hover:text-foreground dark:hover:bg-white/[0.035]',
-        compactHeaderStateClassName(status, open),
-        'group-hover:text-foreground'
-      )}
-      title={model.title}
-    >
+    <div className="min-w-0">
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] transition-colors duration-200 hover:bg-muted/35 hover:text-foreground dark:hover:bg-white/[0.035]',
+          compactHeaderStateClassName(status, open),
+          'group-hover:text-foreground'
+        )}
+        title={model.title}
+      >
       <span
         className={cn(
           'relative flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
@@ -200,6 +209,15 @@ export function CompactToolCallHeader({
       ) : (
         <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
       )}
+      </div>
+      {firstErrorLine ? (
+        <div
+          className="truncate pl-8 pr-2 pb-0.5 font-mono text-[11px] leading-4 text-destructive/85"
+          title={errorTitle ?? undefined}
+        >
+          {firstErrorLine}
+        </div>
+      ) : null}
     </div>
   )
 }

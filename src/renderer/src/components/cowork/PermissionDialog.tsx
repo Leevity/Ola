@@ -1,20 +1,11 @@
 import { useEffect, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from '@renderer/components/ui/alert-dialog'
 import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useSshStore } from '@renderer/stores/ssh-store'
 import {
   createPermissionRuleId,
   isCommandRuleTool,
@@ -37,7 +28,9 @@ import {
   Bell,
   Table
 } from 'lucide-react'
+import { useAgentStore } from '@renderer/stores/agent-store'
 import { useChatStore } from '@renderer/stores/chat-store'
+import { approvalRememberKey } from '@renderer/hooks/use-runtime-approval'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 
 const toolMeta: Record<
@@ -232,6 +225,12 @@ export function PermissionDialog({
     ? validatePermissionRulePattern({ pattern: rulePattern, mode: ruleMode })
     : null
 
+  const handleAllowForSession = (): void => {
+    if (!toolCall) return
+    useAgentStore.getState().addApprovedTool(approvalRememberKey(toolCall))
+    onAllow()
+  }
+
   const handleAllowAndWhitelist = (): void => {
     if (!toolCall) return
     if (isShellTool) {
@@ -293,6 +292,11 @@ export function PermissionDialog({
         }
         return
       }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+        e.preventDefault()
+        onAllow()
+        return
+      }
       if (e.key === 'y' || e.key === 'Y') {
         e.preventDefault()
         onAllow()
@@ -318,147 +322,166 @@ export function PermissionDialog({
       : meta?.risk === 'medium'
         ? 'text-amber-500'
         : 'text-muted-foreground'
-  const workingFolder = useChatStore((s) => {
-    const id = s.activeSessionId
-    return id ? s.sessions.find((sess) => sess.id === id)?.workingFolder : undefined
+  const activeSession = useChatStore((s) => {
+    const id = toolCall?.sessionId ?? s.activeSessionId
+    return id ? s.sessions.find((sess) => sess.id === id) : undefined
   })
+  const workingFolder = activeSession?.workingFolder
+  const sshConnection = useSshStore((s) =>
+    activeSession?.sshConnectionId
+      ? s.connections.find((conn) => conn.id === activeSession.sshConnectionId)
+      : undefined
+  )
+  const environmentLabel = activeSession?.sshConnectionId
+    ? `SSH · ${sshConnection?.name || sshConnection?.host || activeSession.sshConnectionId}`
+    : t('permission.envLocal', { defaultValue: 'Local' })
+
+  if (!toolCall) return <></>
 
   return (
-    <AlertDialog open={!!toolCall}>
-      <AlertDialogContent className="max-w-md">
-        <AlertDialogHeader>
-          <AlertDialogTitle className="flex items-center gap-2">
-            <ShieldAlert className={`size-5 ${riskColor}`} />
-            {t('permission.title')}
-          </AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                {meta?.icon ?? <ShieldAlert className="size-4 text-muted-foreground" />}
-                <span className="text-sm">{meta?.label ?? toolCall?.name}</span>
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {toolCall?.name}
-                </Badge>
-                {meta && (
-                  <Badge
-                    variant={meta.risk === 'high' ? 'destructive' : 'secondary'}
-                    className="text-[9px] px-1.5"
-                  >
-                    {meta.risk === 'high'
-                      ? t('permission.dangerous')
-                      : meta.risk === 'medium'
-                        ? t('permission.caution')
-                        : t('permission.safe')}
-                  </Badge>
-                )}
-              </div>
-              {summary && (
-                <pre className="max-h-48 overflow-y-auto overflow-x-hidden rounded-md bg-muted px-3 py-2 text-xs font-mono whitespace-pre-wrap break-words">
-                  {summary}
-                </pre>
-              )}
-              {ruleEditorOpen && isShellTool && (
-                <div className="space-y-2 rounded-md border p-3">
-                  <p className="text-xs font-medium">{t('permission.whitelistEditorTitle')}</p>
-                  <Input
-                    value={rulePattern}
-                    autoFocus
-                    className={`font-mono text-xs ${
-                      ruleError ? 'border-red-500 focus-visible:ring-red-500' : ''
-                    }`}
-                    onChange={(event) => setRulePattern(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') handleSaveRuleAndAllow()
-                    }}
-                  />
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant={ruleMode === 'wildcard' ? 'secondary' : 'ghost'}
-                      size="sm"
-                      className="h-6 px-2 text-xs"
-                      onClick={() => setRuleMode('wildcard')}
-                    >
-                      {t('permission.whitelistModeWildcard')}
-                    </Button>
-                    <Button
-                      variant={ruleMode === 'regex' ? 'secondary' : 'ghost'}
-                      size="sm"
-                      className="h-6 px-2 text-xs"
-                      onClick={() => setRuleMode('regex')}
-                    >
-                      {t('permission.whitelistModeRegex')}
-                    </Button>
-                  </div>
-                  {ruleError && (
-                    <p className="text-xs text-red-600 dark:text-red-400">
-                      {t('permission.whitelistInvalidPattern', { error: ruleError })}
-                    </p>
-                  )}
-                  <div className="flex justify-end gap-2">
-                    <Button variant="ghost" size="sm" onClick={() => setRuleEditorOpen(false)}>
-                      {t('action.cancel', { ns: 'common' })}
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={!rulePattern.trim() || !!ruleError}
-                      onClick={handleSaveRuleAndAllow}
-                    >
-                      {t('permission.whitelistSave')}
-                    </Button>
-                  </div>
-                </div>
-              )}
-              {workingFolder &&
-                [
-                  'Bash',
-                  'Shell',
-                  'PowerShell',
-                  'Write',
-                  'Edit',
-                  'Delete',
-                  'LS',
-                  'Glob',
-                  'Grep'
-                ].includes(toolCall?.name ?? '') && (
-                  <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground/60">
-                    <FolderOpen className="size-3 shrink-0" />
-                    <span className="truncate">{workingFolder}</span>
-                  </div>
-                )}
-              {toolCall && (
-                <details className="group">
-                  <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground transition-colors">
-                    {t('permission.showFullInput')}
-                  </summary>
-                  <pre className="mt-1 max-h-40 max-w-full overflow-x-auto overflow-y-auto rounded-md bg-muted p-3 text-[11px] leading-relaxed whitespace-pre-wrap break-words">
-                    {JSON.stringify(toolCall.input, null, 2)}
-                  </pre>
-                </details>
-              )}
+    <div
+      role="dialog"
+      aria-modal="false"
+      aria-label={t('permission.title')}
+      className="fixed bottom-24 left-1/2 z-50 w-[min(480px,calc(100vw-2rem))] -translate-x-1/2 rounded-xl border border-border bg-background/95 p-4 shadow-2xl ring-1 ring-black/5 backdrop-blur-md dark:ring-white/10"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
+          <ShieldAlert className={`size-4 shrink-0 ${riskColor}`} />
+          <span className="truncate">{t('permission.title')}</span>
+        </div>
+        <Badge
+          variant={activeSession?.sshConnectionId ? 'destructive' : 'secondary'}
+          className="shrink-0 font-mono text-[10px]"
+        >
+          {environmentLabel}
+        </Badge>
+      </div>
+
+      <div className="mt-3 space-y-2.5 text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          {meta?.icon ?? <ShieldAlert className="size-4 text-muted-foreground" />}
+          <span className="text-sm text-foreground">{meta?.label ?? toolCall.name}</span>
+          <Badge variant="outline" className="font-mono text-[10px]">
+            {toolCall.name}
+          </Badge>
+          {meta && (
+            <Badge
+              variant={meta.risk === 'high' ? 'destructive' : 'secondary'}
+              className="px-1.5 text-[9px]"
+            >
+              {meta.risk === 'high'
+                ? t('permission.dangerous')
+                : meta.risk === 'medium'
+                  ? t('permission.caution')
+                  : t('permission.safe')}
+            </Badge>
+          )}
+        </div>
+        {summary && (
+          <pre className="max-h-40 overflow-y-auto overflow-x-hidden rounded-md bg-muted px-3 py-2 font-mono text-xs text-foreground whitespace-pre-wrap break-words">
+            {summary}
+          </pre>
+        )}
+        {ruleEditorOpen && isShellTool && (
+          <div className="space-y-2 rounded-md border p-3">
+            <p className="text-xs font-medium text-foreground">
+              {t('permission.whitelistEditorTitle')}
+            </p>
+            <Input
+              value={rulePattern}
+              autoFocus
+              className={`font-mono text-xs ${
+                ruleError ? 'border-red-500 focus-visible:ring-red-500' : ''
+              }`}
+              onChange={(event) => setRulePattern(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') handleSaveRuleAndAllow()
+              }}
+            />
+            <div className="flex items-center gap-1">
+              <Button
+                variant={ruleMode === 'wildcard' ? 'secondary' : 'ghost'}
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => setRuleMode('wildcard')}
+              >
+                {t('permission.whitelistModeWildcard')}
+              </Button>
+              <Button
+                variant={ruleMode === 'regex' ? 'secondary' : 'ghost'}
+                size="sm"
+                className="h-6 px-2 text-xs"
+                onClick={() => setRuleMode('regex')}
+              >
+                {t('permission.whitelistModeRegex')}
+              </Button>
             </div>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <p className="w-full text-[10px] text-muted-foreground/40 text-center mb-1">
-            {t('permission.rememberTool')} ·{' '}
-            <kbd className="rounded border bg-muted px-0.5 text-[9px]">Ctrl+Shift+A</kbd>{' '}
-            {t('permission.autoApproveAll')}
-          </p>
-          <AlertDialogCancel onClick={onDeny}>
+            {ruleError && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {t('permission.whitelistInvalidPattern', { error: ruleError })}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setRuleEditorOpen(false)}>
+                {t('action.cancel', { ns: 'common' })}
+              </Button>
+              <Button
+                size="sm"
+                disabled={!rulePattern.trim() || !!ruleError}
+                onClick={handleSaveRuleAndAllow}
+              >
+                {t('permission.whitelistSave')}
+              </Button>
+            </div>
+          </div>
+        )}
+        {workingFolder &&
+          ['Bash', 'Shell', 'PowerShell', 'Write', 'Edit', 'Delete', 'LS', 'Glob', 'Grep'].includes(
+            toolCall.name
+          ) && (
+            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground/70">
+              <FolderOpen className="size-3 shrink-0" />
+              <span className="truncate">{workingFolder}</span>
+            </div>
+          )}
+        <details className="group">
+          <summary className="cursor-pointer text-xs text-muted-foreground transition-colors hover:text-foreground">
+            {t('permission.showFullInput')}
+          </summary>
+          <pre className="mt-1 max-h-36 max-w-full overflow-x-auto overflow-y-auto rounded-md bg-muted p-2.5 text-[11px] leading-relaxed whitespace-pre-wrap break-words">
+            {JSON.stringify(toolCall.input, null, 2)}
+          </pre>
+        </details>
+      </div>
+
+      <div className="mt-3.5 border-t border-border/60 pt-3">
+        <p className="mb-2 text-center text-[10px] text-muted-foreground/60">
+          {t('permission.rememberTool')} ·{' '}
+          <kbd className="rounded border bg-muted px-1 text-[9px]">Ctrl+Shift+A</kbd>{' '}
+          {t('permission.autoApproveAll')}
+        </p>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="outline" size="sm" onClick={onDeny}>
             {t('action.deny', { ns: 'common' })}{' '}
-            <kbd className="ml-1.5 rounded border bg-muted px-1 text-[10px]">N</kbd>
-          </AlertDialogCancel>
+            <kbd className="ml-1.5 rounded border bg-muted px-1 text-[10px]">Esc</kbd>
+          </Button>
           {permissionPolicy.enabled && !ruleEditorOpen && (
-            <Button variant="outline" onClick={handleAllowAndWhitelist}>
+            <Button variant="outline" size="sm" onClick={handleAllowAndWhitelist}>
               {t('permission.allowWhitelist')}
             </Button>
           )}
-          <AlertDialogAction onClick={onAllow}>
-            {t('action.allow', { ns: 'common' })}{' '}
-            <kbd className="ml-1.5 rounded border bg-primary-foreground/20 px-1 text-[10px]">Y</kbd>
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+          <Button variant="secondary" size="sm" onClick={handleAllowForSession}>
+            {t('permission.allowForSession', { defaultValue: 'Allow for session' })}
+          </Button>
+          <Button size="sm" onClick={onAllow}>
+            {t('permission.allowOnce', { defaultValue: 'Allow once' })}{' '}
+            <kbd className="ml-1.5 rounded border bg-primary-foreground/20 px-1 text-[10px]">
+              Ctrl+↵
+            </kbd>
+          </Button>
+        </div>
+      </div>
+    </div>
   )
 }

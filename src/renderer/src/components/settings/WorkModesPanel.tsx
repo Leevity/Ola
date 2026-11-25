@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { BriefcaseBusiness, Code2, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Switch } from '@renderer/components/ui/switch'
 import {
   Select,
   SelectContent,
@@ -23,30 +22,6 @@ import {
 } from '@renderer/lib/task-profile'
 
 type ProfileTab = TaskProfile | 'shared'
-
-function SettingToggle({
-  label,
-  description,
-  checked,
-  onCheckedChange,
-  disabled
-}: {
-  label: string
-  description: string
-  checked: boolean
-  onCheckedChange: (checked: boolean) => void
-  disabled?: boolean
-}): React.JSX.Element {
-  return (
-    <div className="flex items-start justify-between gap-4 border-b border-border/50 py-4 last:border-b-0">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-foreground">{label}</p>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>
-      </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
-    </div>
-  )
-}
 
 export function WorkModesPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -201,104 +176,6 @@ export function WorkModesPanel(): React.JSX.Element {
               </Select>
             </div>
           </div>
-          <SettingToggle
-            label={t('workModes.autoSummarize')}
-            description={t('workModes.autoSummarizeDesc')}
-            checked={profile.autoSummarize}
-            onCheckedChange={(checked) => updateProfile(activeTab, { autoSummarize: checked })}
-          />
-          <SettingToggle
-            label={t('workModes.preferBrowser')}
-            description={t('workModes.preferBrowserDesc')}
-            checked={profile.preferBrowser}
-            onCheckedChange={(checked) => updateProfile(activeTab, { preferBrowser: checked })}
-            disabled={activeTab === 'code'}
-          />
-          <SettingToggle
-            label={t('workModes.preferWebSearch')}
-            description={t('workModes.preferWebSearchDesc')}
-            checked={profile.preferWebSearch}
-            onCheckedChange={(checked) => updateProfile(activeTab, { preferWebSearch: checked })}
-            disabled={activeTab === 'code'}
-          />
-          <SettingToggle
-            label={t('workModes.autoIndex')}
-            description={t('workModes.autoIndexDesc')}
-            checked={profile.autoIndex}
-            onCheckedChange={(checked) => updateProfile(activeTab, { autoIndex: checked })}
-            disabled={activeTab === 'work'}
-          />
-          <SettingToggle
-            label={t('workModes.allowShell')}
-            description={t('workModes.allowShellDesc')}
-            checked={profile.allowShell}
-            onCheckedChange={(checked) => updateProfile(activeTab, { allowShell: checked })}
-            disabled={activeTab === 'work'}
-          />
-          {activeTab === 'code' && (
-            <div className="grid gap-4 border-t border-border/50 py-4 sm:grid-cols-2">
-              <ProfileSelect
-                id="code-shell-type"
-                label={t('workModes.shellType')}
-                value={profile.shellType ?? 'default'}
-                onValueChange={(value) => updateProfile(activeTab, { shellType: value })}
-                options={[
-                  ['default', t('workModes.shellDefault')],
-                  ['powershell', 'PowerShell'],
-                  ['bash', 'Bash']
-                ]}
-              />
-              <ProfileSelect
-                id="code-git-policy"
-                label={t('workModes.gitPolicy')}
-                value={profile.gitPolicy ?? 'ask-before-write'}
-                onValueChange={(value) => updateProfile(activeTab, { gitPolicy: value })}
-                options={[
-                  ['inspect-only', t('workModes.gitInspect')],
-                  ['ask-before-write', t('workModes.gitAsk')],
-                  ['allow-with-approval', t('workModes.gitApproval')]
-                ]}
-              />
-              <ProfileSelect
-                id="code-verification-policy"
-                label={t('workModes.verificationPolicy')}
-                value={profile.verificationPolicy ?? 'tests-and-build'}
-                onValueChange={(value) => updateProfile(activeTab, { verificationPolicy: value })}
-                options={[
-                  ['none', t('workModes.verifyNone')],
-                  ['lint-and-typecheck', t('workModes.verifyStatic')],
-                  ['tests-and-build', t('workModes.verifyFull')]
-                ]}
-              />
-              <ProfileSelect
-                id="code-diff-style"
-                label={t('workModes.diffStyle')}
-                value={profile.diffStyle ?? 'side-panel'}
-                onValueChange={(value) => updateProfile(activeTab, { diffStyle: value })}
-                options={[
-                  ['inline', t('workModes.diffInline')],
-                  ['side-panel', t('workModes.diffSidePanel')]
-                ]}
-              />
-              <ProfileSelect
-                id="code-file-approval"
-                label={t('workModes.fileApproval')}
-                value={profile.fileApprovalPolicy ?? 'ask-on-risk'}
-                onValueChange={(value) => updateProfile(activeTab, { fileApprovalPolicy: value })}
-                options={[
-                  ['always-ask', t('workModes.approvalAlways')],
-                  ['ask-on-risk', t('workModes.approvalRisk')],
-                  ['use-global', t('workModes.approvalGlobal')]
-                ]}
-              />
-              <SettingToggle
-                label={t('workModes.useTeams')}
-                description={t('workModes.useTeamsDesc')}
-                checked={profile.useTeams ?? false}
-                onCheckedChange={(checked) => updateProfile(activeTab, { useTeams: checked })}
-              />
-            </div>
-          )}
           <div className="border-t border-border/50 py-4 text-xs text-muted-foreground">
             {t('workModes.defaultsDescription', {
               mode: t(
@@ -311,39 +188,5 @@ export function WorkModesPanel(): React.JSX.Element {
         </div>
       )}
     </section>
-  )
-}
-
-function ProfileSelect({
-  id,
-  label,
-  value,
-  onValueChange,
-  options
-}: {
-  id: string
-  label: string
-  value: string
-  onValueChange: (value: string) => void
-  options: Array<[string, string]>
-}): React.JSX.Element {
-  return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium" htmlFor={id}>
-        {label}
-      </label>
-      <Select value={value} onValueChange={onValueChange}>
-        <SelectTrigger id={id}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {options.map(([optionValue, optionLabel]) => (
-            <SelectItem key={optionValue} value={optionValue}>
-              {optionLabel}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </div>
   )
 }

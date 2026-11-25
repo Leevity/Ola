@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { tmpdir } from 'node:os'
 import { collectRuntimeMainDependencies } from './runtime-main-dependencies.mjs'
 import { stageCodegraphGrammars } from './stage-codegraph-grammars.mjs'
 import { stageAgentDesktop } from './stage-agent-desktop.mjs'
@@ -26,6 +27,7 @@ const externalDependencies = [
   'nanoid',
   'node-cron',
   'node-pty',
+  'omggif',
   'ssh2',
   'web-tree-sitter',
   'ws'
@@ -46,7 +48,7 @@ const dependencies = await collectRuntimeMainDependencies(root, packageJson, ext
 const stagingDevDependencies = packageJson.devDependencies?.electron
   ? { electron: packageJson.devDependencies.electron }
   : {}
-const staging = await mkdtemp('/tmp/ola-runtime-package-')
+const staging = await mkdtemp(join(tmpdir(), 'ola-runtime-package-'))
 await mkdir(staging, { recursive: true })
 
 try {

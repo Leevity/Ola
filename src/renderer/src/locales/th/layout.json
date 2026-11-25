@@ -108,7 +108,9 @@
     "localWorkspace": "Local workspace",
     "workspaceBusy": "Wait for running tasks to finish or stop them before switching workspace.",
     "localModelSource": "Local",
-    "editProjectModel": "Edit project default model"
+    "editProjectModel": "Edit project default model",
+    "waitingApproval": "Pending approval",
+    "pendingInbox": "Pending approvals"
   },
   "sidebar_toast": {
     "sessionDeleted": "ลบกลุ่มงาน",

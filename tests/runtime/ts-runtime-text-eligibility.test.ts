@@ -318,7 +318,7 @@ describe('TS runtime text eligibility', () => {
     ).toMatchObject({ eligible: true, history: [] })
   })
 
-  it('keeps the text of a completed tool round and drops the traffic the contract cannot carry', () => {
+  it('replays completed tool rounds as paired structured toolCalls and tool results', () => {
     const toolRoundMessages: UnifiedMessage[] = [
       {
         ...messages[0],
@@ -350,8 +350,81 @@ describe('TS runtime text eligibility', () => {
     ).toMatchObject({
       eligible: true,
       history: [
-        { role: 'assistant', text: 'Let me read it first' },
+        {
+          role: 'assistant',
+          text: 'Let me read it first',
+          toolCalls: [{ id: 'call-1', name: 'Read', input: { path: 'a.ts' } }]
+        },
+        {
+          role: 'tool',
+          results: [{ id: 'call-1', name: 'Read', output: 'file body' }]
+        },
         { role: 'assistant', text: 'It exports one function' }
+      ]
+    })
+  })
+
+  it('splits a single multi-step assistant message with trailing tool_result message into paired turns', () => {
+    const multiStepTurn: UnifiedMessage[] = [
+      { id: 'u1', role: 'user', content: 'Fix bug in app.ts', createdAt: 1 },
+      {
+        id: 'a1',
+        role: 'assistant',
+        createdAt: 2,
+        content: [
+          { type: 'text', text: 'Reading app.ts' },
+          { type: 'tool_use', id: 'c1', name: 'Read', input: { file_path: 'app.ts' } },
+          { type: 'text', text: 'Applying edit' },
+          {
+            type: 'tool_use',
+            id: 'c2',
+            name: 'Edit',
+            input: { file_path: 'app.ts', old_string: 'old', new_string: 'new' }
+          },
+          { type: 'text', text: 'Updated app.ts.' }
+        ]
+      },
+      {
+        id: 'tr1',
+        role: 'user',
+        createdAt: 3,
+        content: [
+          { type: 'tool_result', toolUseId: 'c1', content: '1\told' },
+          { type: 'tool_result', toolUseId: 'c2', content: '{"replaced":true}' }
+        ]
+      },
+      { id: 'u2', role: 'user', content: 'Run tests next', createdAt: 4 }
+    ]
+    expect(
+      assessTsRuntimeTextEligibility({
+        messages: multiStepTurn,
+        provider,
+        modelSource: { kind: 'local', providerId: 'provider', modelId: 'model' }
+      })
+    ).toMatchObject({
+      eligible: true,
+      prompt: 'Run tests next',
+      history: [
+        { role: 'user', text: 'Fix bug in app.ts' },
+        {
+          role: 'assistant',
+          text: 'Reading app.ts',
+          toolCalls: [{ id: 'c1', name: 'Read', input: { file_path: 'app.ts' } }]
+        },
+        { role: 'tool', results: [{ id: 'c1', name: 'Read', output: '1\told' }] },
+        {
+          role: 'assistant',
+          text: 'Applying edit',
+          toolCalls: [
+            {
+              id: 'c2',
+              name: 'Edit',
+              input: { file_path: 'app.ts', old_string: 'old', new_string: 'new' }
+            }
+          ]
+        },
+        { role: 'tool', results: [{ id: 'c2', name: 'Edit', output: '{"replaced":true}' }] },
+        { role: 'assistant', text: 'Updated app.ts.' }
       ]
     })
   })

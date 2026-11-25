@@ -390,7 +390,8 @@
       "TaskList": "รายการงาน",
       "Delete": "ลบ",
       "Skill": "ทักษะ"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "ส่งออก",
@@ -911,7 +912,10 @@
       "stackTrace": "พาธของสแต็ก",
       "copy": "คัดลอก",
       "copied": "คัดลอก",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

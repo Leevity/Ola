@@ -100,7 +100,6 @@ import { useAppPluginStore } from '@renderer/stores/app-plugin-store'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
 import { useExtensionStore } from '@renderer/stores/extension-store'
 import { withRequestExtensionToolDefinitions } from '@renderer/lib/extensions/extension-tools'
-import { confirm } from '@renderer/components/ui/confirm-dialog'
 import {
   registerPluginTools,
   unregisterPluginTools,
@@ -243,6 +242,8 @@ import {
   type StreamDeltaBuffer
 } from '@renderer/hooks/use-run-stream'
 
+let lastMcpServersRefreshAt = 0
+
 /**
  * Runs one user turn: preflight, provider resolution, the agent loop and the
  * bookkeeping that follows it. Kept out of useChatActions so the hook stays a
@@ -362,9 +363,12 @@ export async function sendChatMessage(
 
   const resolvedCommand = await resolveUserCommand(text, commandOverride)
   if ('error' in resolvedCommand) {
-    toast.error('Command unavailable', {
-      description: resolvedCommand.error
-    })
+    toast.error(
+      i18n.t('error.commandUnavailable', { ns: 'chat', defaultValue: 'Command unavailable' }),
+      {
+        description: resolvedCommand.error
+      }
+    )
     return
   }
 
@@ -385,9 +389,16 @@ export async function sendChatMessage(
       options
     })
     if (queued === null) {
-      toast.error('Message queue is full', {
-        description: `This conversation can hold up to ${MAX_PENDING_SESSION_MESSAGES} pending messages.`
-      })
+      toast.error(
+        i18n.t('error.messageQueueFull', { ns: 'chat', defaultValue: 'Message queue is full' }),
+        {
+          description: i18n.t('error.messageQueueFullDesc', {
+            ns: 'chat',
+            count: MAX_PENDING_SESSION_MESSAGES,
+            defaultValue: `This conversation can hold up to ${MAX_PENDING_SESSION_MESSAGES} pending messages.`
+          })
+        }
+      )
       return
     }
     await flushPendingSessionQueue(sessionId)
@@ -414,9 +425,16 @@ export async function sendChatMessage(
       options
     })
     if (queued === null) {
-      toast.error('Message queue is full', {
-        description: `This conversation can hold up to ${MAX_PENDING_SESSION_MESSAGES} pending messages.`
-      })
+      toast.error(
+        i18n.t('error.messageQueueFull', { ns: 'chat', defaultValue: 'Message queue is full' }),
+        {
+          description: i18n.t('error.messageQueueFullDesc', {
+            ns: 'chat',
+            count: MAX_PENDING_SESSION_MESSAGES,
+            defaultValue: `This conversation can hold up to ${MAX_PENDING_SESSION_MESSAGES} pending messages.`
+          })
+        }
+      )
     }
     if (queued !== null) await flushPendingSessionQueue(sessionId)
     return
@@ -496,29 +514,11 @@ export async function sendChatMessage(
         : Boolean(images?.length)
     if (
       resolvedSessionMode === 'chat' &&
+      !resolvedSession?.scenarioPolicy &&
       source !== 'continue' &&
       source !== 'team' &&
       requestLikelyRequiresExecute(latestUserInput)
     ) {
-      const switchApproved = await confirm({
-        title: i18n.t('executeSwitch.title', {
-          ns: 'chat',
-          defaultValue: 'Switch to Execute mode?'
-        }),
-        description: i18n.t('executeSwitch.description', {
-          ns: 'chat',
-          defaultValue:
-            'This request appears to modify files, run commands, or perform another side effect. Execute mode makes those actions explicit and auditable.'
-        }),
-        confirmLabel: i18n.t('executeSwitch.confirm', {
-          ns: 'chat',
-          defaultValue: 'Switch and continue'
-        })
-      })
-      if (!switchApproved) {
-        clearPreflightIndicator()
-        return
-      }
       resolvedSessionMode = 'execute'
       useChatStore.getState().updateSessionMode(sessionId, 'execute')
       if (useChatStore.getState().activeSessionId === sessionId) {
@@ -598,10 +598,19 @@ export async function sendChatMessage(
         useUIStore.getState().setAutoModelRoutingState(sessionId, 'idle')
       }
       clearPreflightIndicator()
-      toast.error('API key required', {
-        description: 'Please configure an AI provider in Settings',
-        action: { label: 'Open Settings', onClick: () => uiStore.openSettingsPage('provider') }
-      })
+      toast.error(
+        i18n.t('error.apiKeyRequired', { ns: 'chat', defaultValue: 'API key required' }),
+        {
+          description: i18n.t('error.apiKeyRequiredDesc', {
+            ns: 'chat',
+            defaultValue: 'Please configure an AI provider in Settings'
+          }),
+          action: {
+            label: i18n.t('error.openSettings', { ns: 'chat', defaultValue: 'Open Settings' }),
+            onClick: () => uiStore.openSettingsPage('provider')
+          }
+        }
+      )
       return
     }
 
@@ -617,17 +626,29 @@ export async function sendChatMessage(
         )
         const authHint =
           provider?.authMode === 'oauth'
-            ? 'Please connect via OAuth in Settings'
+            ? i18n.t('error.authHintOAuth', {
+                ns: 'chat',
+                defaultValue: 'Please connect via OAuth in Settings'
+              })
             : provider?.authMode === 'channel'
-              ? 'Please complete channel login in Settings'
-              : 'Please configure API key in Settings'
-        toast.error('Authentication required', {
-          description: authHint,
-          action: {
-            label: 'Open Settings',
-            onClick: () => uiStore.openSettingsPage('provider')
+              ? i18n.t('error.authHintChannel', {
+                  ns: 'chat',
+                  defaultValue: 'Please complete channel login in Settings'
+                })
+              : i18n.t('error.authHintApiKey', {
+                  ns: 'chat',
+                  defaultValue: 'Please configure API key in Settings'
+                })
+        toast.error(
+          i18n.t('error.authRequired', { ns: 'chat', defaultValue: 'Authentication required' }),
+          {
+            description: authHint,
+            action: {
+              label: i18n.t('error.openSettings', { ns: 'chat', defaultValue: 'Open Settings' }),
+              onClick: () => uiStore.openSettingsPage('provider')
+            }
           }
-        })
+        )
         return
       }
     }
@@ -635,17 +656,36 @@ export async function sendChatMessage(
     if (options?.imageEdit) {
       if (baseProviderConfig.type !== 'openai-responses') {
         clearPreflightIndicator()
-        toast.error('Image editing unavailable', {
-          description: 'Responses image editing is only available for OpenAI Responses sessions.'
-        })
+        toast.error(
+          i18n.t('error.imageEditUnavailable', {
+            ns: 'chat',
+            defaultValue: 'Image editing unavailable'
+          }),
+          {
+            description: i18n.t('error.imageEditResponsesOnly', {
+              ns: 'chat',
+              defaultValue:
+                'Responses image editing is only available for OpenAI Responses sessions.'
+            })
+          }
+        )
         return
       }
 
       if (!images || images.length === 0) {
         clearPreflightIndicator()
-        toast.error('Image editing unavailable', {
-          description: 'A source image is required for image editing.'
-        })
+        toast.error(
+          i18n.t('error.imageEditUnavailable', {
+            ns: 'chat',
+            defaultValue: 'Image editing unavailable'
+          }),
+          {
+            description: i18n.t('error.imageEditSourceRequired', {
+              ns: 'chat',
+              defaultValue: 'A source image is required for image editing.'
+            })
+          }
+        )
         return
       }
 
@@ -767,19 +807,21 @@ export async function sendChatMessage(
     const session = useChatStore.getState().sessions.find((s) => s.id === sessionId)
     if (shouldAppendUserMessage && session && canAutoGenerateSessionTitle(session.title)) {
       const capturedSessionId = sessionId
-      generateSessionTitle(effectiveResolvedCommand.titleInput, { sessionId: capturedSessionId })
-        .then((result) => {
-          if (result) {
-            const store = useChatStore.getState()
-            const latestSession = store.sessions.find((item) => item.id === capturedSessionId)
-            if (!latestSession || !canAutoGenerateSessionTitle(latestSession.title)) return
-            store.updateSessionTitle(capturedSessionId, result.title)
-            store.updateSessionIcon(capturedSessionId, result.icon)
-          }
-        })
-        .catch(() => {
-          /* keep default title on failure */
-        })
+      setTimeout(() => {
+        generateSessionTitle(effectiveResolvedCommand.titleInput, { sessionId: capturedSessionId })
+          .then((result) => {
+            if (result) {
+              const store = useChatStore.getState()
+              const latestSession = store.sessions.find((item) => item.id === capturedSessionId)
+              if (!latestSession || !canAutoGenerateSessionTitle(latestSession.title)) return
+              store.updateSessionTitle(capturedSessionId, result.title)
+              store.updateSessionIcon(capturedSessionId, result.icon)
+            }
+          })
+          .catch(() => {
+            /* keep default title on failure */
+          })
+      }, 500)
     }
 
     // Create assistant placeholder message unless we're continuing on the same assistant bubble
@@ -873,7 +915,11 @@ export async function sendChatMessage(
         await mcpStore.loadServers()
         mcpStore = useMcpStore.getState()
       }
-      if (mcpStore.servers.some((server) => server.enabled)) {
+      if (
+        mcpStore.servers.some((server) => server.enabled) &&
+        Date.now() - lastMcpServersRefreshAt > 30_000
+      ) {
+        lastMcpServersRefreshAt = Date.now()
         // Keep the renderer cache in sync with main-process auto-connects before resolving MCP tools.
         await mcpStore.refreshAllServers()
       }
@@ -1289,6 +1335,7 @@ export async function sendChatMessage(
       const canReusePromptSnapshot =
         !!cachedPromptSnapshot &&
         cachedPromptSnapshot.mode === mode &&
+        (cachedPromptSnapshot.planMode ?? false) === isPlanMode &&
         (cachedPromptSnapshot.projectId ?? null) === (session?.projectId ?? null) &&
         (cachedPromptSnapshot.workingFolder ?? null) === (sessionWorkingFolder ?? null) &&
         (cachedPromptSnapshot.sshConnectionId ?? null) === (session?.sshConnectionId ?? null) &&
@@ -1324,6 +1371,7 @@ export async function sendChatMessage(
             ? buildChatModeSystemPrompt({
                 taskProfile: session?.taskProfile,
                 language: settings.language,
+                planMode: isPlanMode,
                 userRules: userPrompt || undefined,
                 workingFolder: sessionWorkingFolder,
                 environmentContext,
@@ -1344,7 +1392,7 @@ export async function sendChatMessage(
                 userRules: userPrompt || undefined,
                 toolDefs: promptToolDefs,
                 language: settings.language,
-                planMode: false,
+                planMode: isPlanMode,
                 hasActiveTeam: !!activeTeam,
                 activeTeam,
                 memorySnapshot,
@@ -1359,7 +1407,7 @@ export async function sendChatMessage(
         })
         useChatStore.getState().setSessionPromptSnapshot(sessionId, {
           mode,
-          planMode: false,
+          planMode: isPlanMode,
           systemPrompt: agentSystemPrompt,
           toolDefs: promptToolDefs,
           projectId: session?.projectId,
@@ -1699,6 +1747,27 @@ export async function sendChatMessage(
 
         let thinkingDone = false
         let hasThinkingDelta = false
+        const persistedTsToolResults = new Map<
+          string,
+          { toolUseId: string; content: string; isError?: boolean }
+        >()
+        const flushPersistedTsToolResults = (): void => {
+          if (!useTsAgent || persistedTsToolResults.size === 0) return
+          const entries = [...persistedTsToolResults.values()]
+          persistedTsToolResults.clear()
+          reconcileIterationToolResults(sessionId!, entries)
+          addRuntimeMessage(sessionId!, {
+            id: nanoid(),
+            role: 'user',
+            content: entries.map((tr) => ({
+              type: 'tool_result' as const,
+              toolUseId: tr.toolUseId,
+              content: tr.content,
+              ...(tr.isError ? { isError: true } : {})
+            })),
+            createdAt: Date.now()
+          })
+        }
         streamDeltaBuffer = createStreamDeltaBuffer(
           sessionId!,
           assistantMsgId,
@@ -2127,6 +2196,21 @@ export async function sendChatMessage(
               }
               if (event.toolCall.status === 'completed' || event.toolCall.status === 'error') {
                 liveToolNames.delete(event.toolCall.id)
+                if (useTsAgent) {
+                  thinkingDone = false
+                  hasThinkingDelta = false
+                  const serializedOutput =
+                    typeof event.toolCall.output === 'string'
+                      ? event.toolCall.output
+                      : event.toolCall.output !== undefined
+                        ? JSON.stringify(event.toolCall.output)
+                        : (event.toolCall.error ?? '')
+                  persistedTsToolResults.set(event.toolCall.id, {
+                    toolUseId: event.toolCall.id,
+                    content: serializedOutput,
+                    ...(event.toolCall.status === 'error' ? { isError: true } : {})
+                  })
+                }
               }
               break
             }
@@ -2463,7 +2547,10 @@ export async function sendChatMessage(
                 break
               }
               if (isSessionForeground(sessionId!)) {
-                toast.error('Agent Error', { description: errorMessage })
+                toast.error(
+                  i18n.t('error.agentError', { ns: 'chat', defaultValue: 'Agent Error' }),
+                  { description: errorMessage }
+                )
               } else {
                 const sessionTitle =
                   useChatStore.getState().sessions.find((item) => item.id === sessionId)?.title ??
@@ -2487,6 +2574,9 @@ export async function sendChatMessage(
             }
           }
         }
+
+        streamDeltaBuffer.flushNow()
+        flushPersistedTsToolResults()
 
         if (runUsedTools) {
           const resolvedLoopEndReason: LoopEndReason =
@@ -2561,7 +2651,10 @@ export async function sendChatMessage(
           console.error('[Agent Loop Exception]', err)
           if (!shouldSuppressTransientRuntimeError(errMsg)) {
             if (isSessionForeground(sessionId!)) {
-              toast.error('Agent failed', { description: errMsg })
+              toast.error(
+                i18n.t('error.agentFailed', { ns: 'chat', defaultValue: 'Agent failed' }),
+                { description: errMsg }
+              )
             } else {
               const sessionTitle =
                 useChatStore.getState().sessions.find((item) => item.id === sessionId)?.title ??
@@ -3282,7 +3375,9 @@ async function runSimpleChat(
           if (shouldSuppressTransientRuntimeError(errorMessage)) {
             break
           }
-          toast.error('Chat Error', { description: errorMessage })
+          toast.error(i18n.t('error.chatError', { ns: 'chat', defaultValue: 'Chat Error' }), {
+            description: errorMessage
+          })
           if (!isSessionForeground(sessionId)) {
             const sessionTitle =
               useChatStore.getState().sessions.find((item) => item.id === sessionId)?.title ??

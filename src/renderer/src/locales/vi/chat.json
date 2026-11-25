@@ -390,7 +390,8 @@
       "TaskList": "Danh sách tác vụ",
       "Delete": "Xoá",
       "Skill": "Kĩ năng"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "Xuất",
@@ -911,7 +912,10 @@
       "stackTrace": "Vết chồng",
       "copy": "Chép",
       "copied": "Sao chép",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

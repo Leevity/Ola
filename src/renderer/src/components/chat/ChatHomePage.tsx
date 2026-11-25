@@ -1,5 +1,8 @@
 ﻿import * as React from 'react'
+import { ChevronDown, GitBranch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
+import { toMessagePackChannel } from '../../../../shared/messagepack/binary-ipc'
 import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { InputArea } from '@renderer/components/chat/InputArea'
@@ -73,6 +76,7 @@ function applySuggestedPrompt(prompt: string): void {
 
 export function ChatHomePage(): React.JSX.Element {
   const { t } = useTranslation('chat')
+  const [showExploreExtras, setShowExploreExtras] = React.useState(false)
   const defaultTaskProfile = useSettingsStore((s) => s.defaultTaskProfile)
   const workProfileConfig = useSettingsStore((s) => s.workProfileConfig)
   const codeProfileConfig = useSettingsStore((s) => s.codeProfileConfig)
@@ -127,9 +131,9 @@ export function ChatHomePage(): React.JSX.Element {
     selectableProjects.find((project) => project.id === selectedProjectId) ?? null
   const homeProject = selectedProject ?? activeProject
   const homeWorkingFolder =
-    selectedProject?.workingFolder ?? (taskProfile === 'work' ? undefined : workingFolder)
+    selectedProject?.workingFolder ?? activeProject?.workingFolder ?? workingFolder
   const homeSshConnectionId =
-    selectedProject?.sshConnectionId ?? (taskProfile === 'work' ? null : sshConnectionId)
+    selectedProject?.sshConnectionId ?? activeProject?.sshConnectionId ?? sshConnectionId
   const terminalProjectId = homeProject?.id ?? null
   const terminalDockOpen = useUIStore((s) =>
     terminalProjectId ? Boolean(s.bottomTerminalDockOpenByProjectId[terminalProjectId]) : false
@@ -137,7 +141,40 @@ export function ChatHomePage(): React.JSX.Element {
   const { sendMessage } = useChatActions()
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false)
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = React.useState(false)
+  const [homeGitSummary, setHomeGitSummary] = React.useState<{
+    branch: string
+    changedCount: number
+  } | null>(null)
   const [terminalLayoutWidth, setTerminalLayoutWidth] = React.useState(0)
+
+  React.useEffect(() => {
+    if (!homeWorkingFolder) {
+      setHomeGitSummary(null)
+      return
+    }
+    let cancelled = false
+    setHomeGitSummary(null)
+    void invokeMessagePackBinary<{
+      success?: boolean
+      status?: { branch?: string; files?: unknown[] }
+    }>(toMessagePackChannel('git:get-status-detailed'), {
+      cwd: homeWorkingFolder,
+      ...(homeSshConnectionId ? { sshConnectionId: homeSshConnectionId } : {})
+    })
+      .then((result) => {
+        if (cancelled || !result?.success || !result.status?.branch) return
+        const branch = result.status.branch.trim()
+        if (!branch || branch === 'HEAD') return
+        const changedCount = Array.isArray(result.status.files) ? result.status.files.length : 0
+        setHomeGitSummary({ branch, changedCount })
+      })
+      .catch(() => {
+        if (!cancelled) setHomeGitSummary(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [homeWorkingFolder, homeSshConnectionId])
   const homeRootRef = React.useRef<HTMLDivElement | null>(null)
   const preferredTerminalDockArea = useUIStore((s) =>
     terminalProjectId ? (s.terminalDockAreaByProjectId[terminalProjectId] ?? 'bottom') : 'bottom'
@@ -169,13 +206,6 @@ export function ChatHomePage(): React.JSX.Element {
     if (selectableProjects.some((project) => project.id === selectedProjectId)) return
     setSelectedProjectId(null)
   }, [selectableProjects, selectedProjectId])
-
-  React.useEffect(() => {
-    if (taskProfile === 'work' || selectedProjectId || selectableProjects.length === 0) return
-    const nextProjectId = activeProjectId ?? selectableProjects[0].id
-    setSelectedProjectId(nextProjectId)
-    useChatStore.getState().setActiveProjectHome(nextProjectId)
-  }, [activeProjectId, selectableProjects, selectedProjectId, taskProfile])
 
   const handleSelectHomeProject = React.useCallback((projectId: string | null): void => {
     setSelectedProjectId(projectId)
@@ -234,18 +264,22 @@ export function ChatHomePage(): React.JSX.Element {
           : undefined
       const sessionId =
         taskProfile === 'work' && !projectIdForSession
-          ? chatStore.createSession('chat', null, {
+          ? chatStore.createSession('execute', null, {
               preserveProjectless: true,
               workingFolder: chatWorkingFolder,
               taskProfile,
               profileConfigSnapshot: profileConfig as TaskProfileConfig,
               scenarioPolicy: pendingScenarioPolicy ?? undefined
             })
-          : chatStore.createSession('chat', projectIdForSession ?? activeProject?.id ?? undefined, {
-              taskProfile,
-              profileConfigSnapshot: profileConfig as TaskProfileConfig,
-              scenarioPolicy: pendingScenarioPolicy ?? undefined
-            })
+          : chatStore.createSession(
+              'execute',
+              projectIdForSession ?? activeProject?.id ?? undefined,
+              {
+                taskProfile,
+                profileConfigSnapshot: profileConfig as TaskProfileConfig,
+                scenarioPolicy: pendingScenarioPolicy ?? undefined
+              }
+            )
       try {
         await awaitPendingSessionCreate(sessionId)
       } catch (error) {
@@ -356,8 +390,19 @@ export function ChatHomePage(): React.JSX.Element {
                     {homeProject.name}
                   </span>
                   {homeSshConnectionId ? (
-                    <span className="rounded-md border border-border/60 bg-background/70 px-2 py-1 text-[11px] text-muted-foreground">
+                    <span className="rounded-md border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground">
                       SSH
+                    </span>
+                  ) : null}
+                  {homeGitSummary ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      <GitBranch className="size-3 shrink-0" />
+                      <span className="max-w-[140px] truncate">{homeGitSummary.branch}</span>
+                      {homeGitSummary.changedCount > 0 ? (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          ±{homeGitSummary.changedCount}
+                        </span>
+                      ) : null}
                     </span>
                   ) : null}
                 </div>
@@ -377,7 +422,7 @@ export function ChatHomePage(): React.JSX.Element {
             <NewSessionProjectSelector
               projects={selectableProjects}
               selectedProjectId={selectedProjectId}
-              allowNoProject={taskProfile === 'work'}
+              allowNoProject
               onSelectProject={handleSelectHomeProject}
               onCreateProject={() => setCreateProjectDialogOpen(true)}
             />
@@ -398,31 +443,57 @@ export function ChatHomePage(): React.JSX.Element {
               ))}
             </div>
 
-            <FirstSuccessPanel
-              hasLocalProject={Boolean(homeWorkingFolder && !homeSshConnectionId)}
-              hasRemoteProject={Boolean(homeSshConnectionId && homeWorkingFolder)}
-              sshConnectionId={homeSshConnectionId}
-              workingFolder={homeWorkingFolder}
-              onUsePrompt={(prompt, scenarioId) => {
-                setPendingScenarioPolicy(
-                  scenarioId === 'project-review'
-                    ? 'project-read-only'
-                    : scenarioId === 'ssh-review'
-                      ? 'ssh-read-only'
-                      : 'materials-no-tools'
-                )
-                applySuggestedPrompt(prompt)
-              }}
-              onOpenTasks={openTasksPage}
-              onOpenModelSettings={() => useUIStore.getState().openSettingsPage('model')}
-              onChooseProject={() => setCreateProjectDialogOpen(true)}
-              onOpenSshConnections={() => {
-                useUIStore.getState().setRemoteWorkspaceSection('ssh')
-                useUIStore.getState().setActiveNavItem('remote')
-              }}
-            />
+            <div className="flex flex-col items-center gap-4 pt-2">
+              <button
+                type="button"
+                aria-expanded={showExploreExtras}
+                onClick={() => setShowExploreExtras((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              >
+                <span>
+                  {showExploreExtras
+                    ? t('home.hideTemplatesAndRecent', {
+                        defaultValue: 'Hide templates & recent activity'
+                      })
+                    : t('home.showTemplatesAndRecent', {
+                        defaultValue: 'Templates & recent activity'
+                      })}
+                </span>
+                <ChevronDown
+                  className={`size-3.5 transition-transform duration-150 ${showExploreExtras ? 'rotate-180' : ''}`}
+                />
+              </button>
 
-            <ChatHomeInsights />
+              {showExploreExtras ? (
+                <div className="flex w-full flex-col gap-4">
+                  <FirstSuccessPanel
+                    hasLocalProject={Boolean(homeWorkingFolder && !homeSshConnectionId)}
+                    hasRemoteProject={Boolean(homeSshConnectionId && homeWorkingFolder)}
+                    sshConnectionId={homeSshConnectionId}
+                    workingFolder={homeWorkingFolder}
+                    onUsePrompt={(prompt, scenarioId) => {
+                      setPendingScenarioPolicy(
+                        scenarioId === 'project-review'
+                          ? 'project-read-only'
+                          : scenarioId === 'ssh-review'
+                            ? 'ssh-read-only'
+                            : 'materials-no-tools'
+                      )
+                      applySuggestedPrompt(prompt)
+                    }}
+                    onOpenTasks={openTasksPage}
+                    onOpenModelSettings={() => useUIStore.getState().openSettingsPage('model')}
+                    onChooseProject={() => setCreateProjectDialogOpen(true)}
+                    onOpenSshConnections={() => {
+                      useUIStore.getState().setRemoteWorkspaceSection('ssh')
+                      useUIStore.getState().setActiveNavItem('remote')
+                    }}
+                  />
+
+                  <ChatHomeInsights />
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>

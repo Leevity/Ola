@@ -390,7 +390,8 @@
       "TaskList": "Tugas Daftar",
       "Delete": "Hapus",
       "Skill": "Skill"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "Keluaran",
@@ -911,7 +912,10 @@
       "stackTrace": "Pelacakan stack",
       "copy": "Salin",
       "copied": "Disalin",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

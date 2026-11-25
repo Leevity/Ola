@@ -143,12 +143,7 @@ function visibilityFor(
   status: ToolExecutionStatus
 ): ToolExecutionVisibility {
   if (category === 'internal') return status === 'failed' ? 'force' : 'hidden'
-  if (
-    status === 'running' ||
-    status === 'failed' ||
-    status === 'canceled' ||
-    status === 'pending-approval'
-  ) {
+  if (status === 'failed' || status === 'canceled' || status === 'pending-approval') {
     return 'force'
   }
   if (category === 'interactive' || category === 'visual' || category === 'orchestration') {

@@ -93,13 +93,8 @@ assert(
   settingsPanel.includes('workModes.shared.securityTitle'),
   'shared security settings are missing'
 )
-assert(settingsPanel.includes('workModes.shellType'), 'Code shell strategy settings are missing')
-assert(settingsPanel.includes('workModes.gitPolicy'), 'Code Git strategy settings are missing')
-assert(
-  settingsPanel.includes('workModes.verificationPolicy'),
-  'Code verification settings are missing'
-)
-assert(settingsPanel.includes('workModes.fileApproval'), 'Code approval settings are missing')
+assert(settingsPanel.includes('workModes.diffStyle'), 'Code diff style setting is missing')
+assert(settingsPanel.includes('workModes.useTeams'), 'Code teams setting is missing')
 
 for (const legacyPath of [
   'src/renderer/src/components/settings/SettingsDialog.tsx',

@@ -42,7 +42,7 @@ export function WorkspaceTabStrip(): React.JSX.Element | null {
         const selected = workspace.id === activeWorkspaceId
         const label =
           workspace.kind === 'local-personal'
-            ? t('workspaceTabs.personal', { defaultValue: 'Personal' })
+            ? t('sidebar.localWorkspace', { defaultValue: 'Local workspace' })
             : workspace.name
         return (
           <button

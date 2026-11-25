@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 const require = createRequire(import.meta.url)
 const WebSocket = require('ws')
@@ -96,21 +96,24 @@ writeFileSync(
   })
 )
 
-const electronBinary = require('electron')
+const packagedExecutable = process.env.OLA_PACKAGED_EXE
+  ? resolve(process.env.OLA_PACKAGED_EXE)
+  : null
+const electronBinary = packagedExecutable ?? require('electron')
+const launchFlags = [
+  '--no-sandbox',
+  '--disable-gpu',
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling',
+  `--remote-debugging-port=${port}`,
+  `--user-data-dir=${join(dataRoot, 'electron-user-data')}`
+]
 const child = spawn(
   electronBinary,
-  [
-    join(root, 'out/main/index.js'),
-    '--no-sandbox',
-    '--disable-gpu',
-    '--disable-backgrounding-occluded-windows',
-    '--disable-renderer-backgrounding',
-    '--disable-background-timer-throttling',
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${join(dataRoot, 'electron-user-data')}`
-  ],
+  packagedExecutable ? launchFlags : [join(root, 'out/main/index.js'), ...launchFlags],
   {
-    cwd: root,
+    cwd: packagedExecutable ? dirname(packagedExecutable) : root,
     env: { ...process.env, OLA_E2E_DATA_ROOT: dataRoot },
     stdio: ['ignore', 'pipe', 'pipe']
   }
@@ -292,6 +295,8 @@ async function main() {
 
   const result = {
     passed: true,
+    mode: packagedExecutable ? 'packaged' : 'source',
+    platform: `${process.platform}-${process.arch}`,
     utilityProcessPids: readyPids.slice(0, 2),
     runId: db.id,
     resyncStreamCount: Number(resync[1]),
@@ -301,8 +306,10 @@ async function main() {
     fixture: '127.0.0.1 OpenAI-compatible endpoint',
     isolatedDataRoot: true
   }
-  const evidencePath = join(root, 'docs/qa/assets/utilityprocess-crash-2026-11-13.json')
-  mkdirSync(join(root, 'docs/qa/assets'), { recursive: true })
+  const evidencePath = process.env.OLA_CRASH_EVIDENCE_PATH
+    ? resolve(process.env.OLA_CRASH_EVIDENCE_PATH)
+    : join(root, 'docs/qa/assets/utilityprocess-crash-2026-11-13.json')
+  mkdirSync(dirname(evidencePath), { recursive: true })
   writeFileSync(evidencePath, `${JSON.stringify(result, null, 2)}\n`)
   console.log(JSON.stringify({ ...result, evidencePath }, null, 2))
   ws.close()

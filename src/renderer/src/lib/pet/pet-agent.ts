@@ -129,7 +129,9 @@ function runtimeImage(image: PetChatImage): RuntimeImage | null {
   return { mimeType, data: image.data }
 }
 
-function runtimeMessage(message: UnifiedMessage): RuntimeTextMessage | null {
+function runtimeMessage(
+  message: UnifiedMessage
+): Exclude<RuntimeTextMessage, { role: 'tool' }> | null {
   if (message.role !== 'system' && message.role !== 'user' && message.role !== 'assistant')
     return null
   if (typeof message.content === 'string') return { role: message.role, text: message.content }

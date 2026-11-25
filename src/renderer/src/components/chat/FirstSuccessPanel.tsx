@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Activity, FileText, Laptop, Server, Settings2 } from 'lucide-react'
+import { Activity, FileText, Server, Settings2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useProviderStore } from '@renderer/stores/provider-store'
 import { useProviderHealthStore } from '@renderer/stores/provider-health-store'
@@ -299,17 +299,10 @@ export function FirstSuccessPanel({
   return (
     <>
       <section
-        className="mt-5 rounded-xl border border-border/60 bg-muted/10 p-3"
+        className="mt-4 flex flex-wrap items-center justify-between gap-2"
         aria-label={t('firstSuccess.title')}
       >
-        <div className="mb-3 flex items-center gap-2">
-          <Laptop className="size-4 text-muted-foreground" />
-          <div>
-            <h2 className="text-sm font-medium">{t('firstSuccess.title')}</h2>
-            <p className="text-[13px] text-muted-foreground">{t('firstSuccess.subtitle')}</p>
-          </div>
-        </div>
-        <div className="grid gap-2 md:grid-cols-3">
+        <div className="flex flex-wrap items-center gap-1.5">
           {templates.map((template) => {
             const Icon = template.icon
             return (
@@ -318,28 +311,23 @@ export function FirstSuccessPanel({
                 type="button"
                 data-testid={`first-success-template-${template.id}`}
                 onClick={() => openScenario(template.id)}
-                className="rounded-lg border border-border/60 bg-background/45 p-3 text-left transition-colors hover:bg-muted/60"
+                title={template.description}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/50 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/25 hover:bg-muted/50 hover:text-foreground"
               >
-                <div className="flex items-center gap-2">
-                  <Icon className="size-4 text-muted-foreground" />
-                  <span className="text-sm font-medium">{template.title}</span>
-                </div>
-                <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">
-                  {template.description}
-                </p>
-                <span className="mt-2 inline-block text-xs font-medium text-primary">
-                  {t('firstSuccess.configureTemplate')}
-                </span>
+                <Icon className="size-3.5 text-muted-foreground/80" />
+                <span>{template.title}</span>
               </button>
             )
           })}
         </div>
-        <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/50 pt-3">
-          <p className="text-xs text-muted-foreground">{t('firstSuccess.taskCenterHint')}</p>
-          <Button variant="outline" size="sm" onClick={onOpenTasks}>
-            {t('firstSuccess.openTasks')}
-          </Button>
-        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+          onClick={onOpenTasks}
+        >
+          {t('firstSuccess.openTasks')}
+        </Button>
       </section>
 
       <Dialog open={activeScenario !== null} onOpenChange={closeScenario}>

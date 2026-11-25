@@ -1,6 +1,5 @@
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import { isSessionForeground } from '@renderer/lib/agent/session-runtime-router'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 import { respondTsRuntimeInteraction } from '@renderer/lib/ipc/ts-runtime-bridge'
 import type { TsRuntimeInteractionEvent } from '@renderer/lib/ipc/ts-runtime-projection'
@@ -8,6 +7,31 @@ import { normalizeRuntimeApprovalRequest } from '@renderer/lib/ipc/runtime-appro
 import { resolveTsRuntimeBrowserInteraction } from '@renderer/lib/ipc/browser-runtime-interaction'
 import { handleNativeAskUserRequest } from '@renderer/lib/tools/ask-user-tool'
 import { requestRemoteAutoApproval } from '@renderer/lib/remote/remote-auto-approval'
+import {
+  extractCommandInput,
+  isCommandRuleTool,
+  suggestBashRulePattern
+} from '../../../shared/permission-policy'
+
+export function approvalRememberKey(toolCall: ToolCallState): string {
+  if (isCommandRuleTool(toolCall.name)) {
+    const command = extractCommandInput(toolCall.input as Record<string, unknown> | undefined)
+    if (command?.trim()) {
+      const pattern = suggestBashRulePattern(command)
+      if (pattern) return `${toolCall.name}:${pattern}`
+    }
+  }
+  return toolCall.name
+}
+
+export function isToolCallRememberedApproved(
+  toolCall: ToolCallState,
+  approvedToolNames: readonly string[]
+): boolean {
+  if (approvedToolNames.includes(toolCall.name)) return true
+  const key = approvalRememberKey(toolCall)
+  return key !== toolCall.name && approvedToolNames.includes(key)
+}
 
 export interface RuntimeInteractionContext {
   sessionId: string
@@ -116,12 +140,13 @@ export async function resolveRuntimeInteraction(
   const agentStore = useAgentStore.getState()
   const autoApprove =
     useSettingsStore.getState().autoApprove ||
-    agentStore.approvedToolNames.includes(request.toolCall.name)
-  if (!autoApprove && isSessionForeground(sessionId)) {
+    isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames)
+  // Always enqueue the pending tool call into the session bucket (foreground or background)
+  // so background sessions never deadlock on an invisible approval request.
+  if (!autoApprove) {
     agentStore.addToolCall(request.toolCall, sessionId)
   }
   const approved = autoApprove ? true : await agentStore.requestApproval(request.toolCall.id)
-  if (approved) agentStore.addApprovedTool(request.toolCall.name)
 
   await respondTsRuntimeInteraction({
     workspaceId: event.interaction.workspaceId,

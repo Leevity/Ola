@@ -525,14 +525,14 @@ describe('desktop_ax runtime tools', () => {
     }
   )
 
-  it('gives each run session its own state directory', async () => {
+  againstFakeCli('gives each run session its own state directory', async () => {
     const tool = toolFor(DESKTOP_AX_LAUNCH_TOOL)
     await tool.execute({ app: 'fake-ok' }, contextFor({ sessionId: 'session-a' }))
     await tool.execute({ app: 'fake-ok' }, contextFor({ sessionId: 'session-b' }))
     expect(sessionDirs()).toHaveLength(2)
   })
 
-  it('drops abandoned session state and keeps the live one', async () => {
+  againstFakeCli('drops abandoned session state and keeps the live one', async () => {
     const stale = join(stateRoot, 'ola-stalesession')
     mkdirSync(stale, { recursive: true })
     writeFileSync(join(stale, 'snapshot.json'), '{}')

@@ -17,29 +17,52 @@ export const geminiCodec: ModelCodec = {
     ]
       .filter(Boolean)
       .join('\n\n')
+    const unsignedHistoricalCallIds = new Set<string>()
     for (const message of input.messages) {
       if (message.role === 'system') continue
       const role = message.role === 'assistant' ? 'model' : 'user'
       let parts: unknown[]
       if (message.role === 'tool')
-        parts = message.results.map((result) => ({
-          functionResponse: {
-            name: result.name,
-            response: { result: result.output, ...(result.isError ? { error: true } : {}) }
-          }
-        }))
-      else if (message.role === 'assistant')
-        parts =
-          message.replay?.protocol === target.protocol
-            ? message.replay.items
-            : [
-                ...(message.text ? [{ text: message.text }] : []),
-                ...message.toolCalls.map((call) => ({
-                  functionCall: { name: call.name, args: call.input },
-                  ...(call.signature ? { thoughtSignature: call.signature } : {})
-                }))
-              ]
-      else
+        parts = message.results.map((result) =>
+          unsignedHistoricalCallIds.has(result.id)
+            ? {
+                text: `[Tool result (${result.name}${result.isError ? ', error' : ''})]: ${
+                  typeof result.output === 'string'
+                    ? result.output
+                    : (JSON.stringify(result.output) ?? 'null')
+                }`
+              }
+            : {
+                functionResponse: {
+                  name: result.name,
+                  response: { result: result.output, ...(result.isError ? { error: true } : {}) }
+                }
+              }
+        )
+      else if (message.role === 'assistant') {
+        if (message.replay?.protocol === target.protocol) {
+          parts = message.replay.items
+        } else if (
+          message.toolCalls.length > 0 &&
+          message.toolCalls.some((call) => !call.signature)
+        ) {
+          for (const call of message.toolCalls) unsignedHistoricalCallIds.add(call.id)
+          parts = [
+            ...(message.text ? [{ text: message.text }] : []),
+            ...message.toolCalls.map((call) => ({
+              text: `[Tool call: ${call.name}(${JSON.stringify(call.input)})]`
+            }))
+          ]
+        } else {
+          parts = [
+            ...(message.text ? [{ text: message.text }] : []),
+            ...message.toolCalls.map((call) => ({
+              functionCall: { name: call.name, args: call.input },
+              ...(call.signature ? { thoughtSignature: call.signature } : {})
+            }))
+          ]
+        }
+      } else
         parts = [
           ...(message.text ? [{ text: message.text }] : []),
           ...(message.images ?? []).map((image) =>

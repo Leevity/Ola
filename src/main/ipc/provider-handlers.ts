@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { listProviderHealth, resetProviderHealth } from '../provider/provider-health-registry'
 import { resolveProviderFallback } from '../provider/provider-fallback-resolver'
+import { syncModelsDevCatalog } from '../lib/model-catalog-sync'
 import type { ProviderCandidate } from '../../shared/provider-health'
 import { isTrustedRendererIpcEvent } from '../renderer-security'
 
@@ -16,6 +17,19 @@ function isTrustedProviderIpcSender(event: IpcMainInvokeEvent): boolean {
 }
 
 export function registerProviderHandlers(): void {
+  ipcMain.handle('provider:catalog:sync', async (event, args?: { force?: boolean }) => {
+    if (!isTrustedProviderIpcSender(event)) {
+      return {
+        success: false,
+        source: 'unavailable',
+        updatedAt: 0,
+        modelCount: 0,
+        models: {},
+        error: 'Unauthorized provider IPC sender'
+      }
+    }
+    return await syncModelsDevCatalog({ force: args?.force === true })
+  })
   ipcMain.handle('provider:health', (event) => {
     if (!isTrustedProviderIpcSender(event)) return { providers: [], generatedAt: Date.now() }
     return listProviderHealth()

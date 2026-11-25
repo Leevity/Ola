@@ -2528,6 +2528,7 @@ export function AssistantMessage({
                       errorType={agentError.errorType}
                       details={agentError.details}
                       stackTrace={agentError.stackTrace}
+                      onRetry={onRetry && msgId ? () => onRetry(msgId) : undefined}
                     />
                   </ScaleIn>
                 )

@@ -390,7 +390,8 @@
       "TaskList": "Aufgabenliste",
       "Delete": "Löschung",
       "Skill": "Fertigkeit"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "Output",
@@ -911,7 +912,10 @@
       "stackTrace": "Stapelspur",
       "copy": "Kopie",
       "copied": "kopiert",
-      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically.",
+      "action": {
+        "retry": "Retry"
+      }
     }
   },
   "messageActions": {

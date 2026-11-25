@@ -78,35 +78,33 @@ export function ExecutionRunSummary({
           status: statusLabel,
           duration: duration ? ` · ${duration}` : ''
         })
-  const categoryTags = categorySummaries(run, t).slice(1)
-
   return (
-    <section className="my-1.5" data-run-id={run.id} aria-label={t('executionRun.title')}>
+    <section className="my-1" data-run-id={run.id} aria-label={t('executionRun.title')}>
       <button
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
         className={cn(
-          'group flex w-full items-center gap-2 rounded-md border border-border/45 bg-muted/20 px-2.5 py-2 text-left text-xs transition-colors hover:bg-muted/40',
-          run.status === 'failed' && 'border-destructive/30 bg-destructive/5',
-          run.status === 'pending-approval' && 'border-amber-500/30 bg-amber-500/5'
+          'group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground',
+          run.status === 'failed' && 'bg-destructive/5 text-destructive hover:bg-destructive/10',
+          run.status === 'pending-approval' &&
+            'bg-amber-500/5 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300'
         )}
       >
-        <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border/60">
+        <span className="flex size-4 shrink-0 items-center justify-center">
           {run.status === 'running' ? (
-            <Loader2 className="size-3 animate-spin text-sky-500" aria-hidden="true" />
+            <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
           ) : run.status === 'failed' ? (
-            <X className="size-3 text-destructive" aria-hidden="true" />
+            <X className="size-3.5 text-destructive" aria-hidden="true" />
           ) : run.status === 'pending-approval' ? (
-            <CircleAlert className="size-3 text-amber-500" aria-hidden="true" />
+            <CircleAlert className="size-3.5 text-amber-500" aria-hidden="true" />
           ) : run.status === 'canceled' ? (
-            <X className="size-3 text-muted-foreground" aria-hidden="true" />
+            <X className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
           ) : (
-            <Check className="size-3 text-emerald-500" aria-hidden="true" />
+            <Check className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
           )}
         </span>
-        <span className="shrink-0 font-medium text-foreground/85">{t('executionRun.title')}</span>
-        <span className="min-w-0 flex-1 truncate text-muted-foreground">{summary}</span>
+        <span className="min-w-0 flex-1 truncate">{summary}</span>
         {run.status === 'failed' || run.status === 'pending-approval' ? (
           <span
             className={cn(
@@ -119,25 +117,19 @@ export function ExecutionRunSummary({
             {statusLabel}
           </span>
         ) : null}
-        {categoryTags.length > 0 ? (
-          <span className="hidden shrink-0 items-center gap-1 lg:flex" aria-label={summary}>
-            {categoryTags.map((tag) => (
-              <span
-                key={tag}
-                className="max-w-36 truncate rounded-full bg-background/70 px-1.5 py-0.5 text-[10px] text-muted-foreground"
-              >
-                {tag}
-              </span>
-            ))}
-          </span>
-        ) : null}
         <span className="sr-only">
           {expanded ? t('executionRun.collapseDetails') : t('executionRun.expandDetails')}
         </span>
         {expanded ? (
-          <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+          <ChevronDown
+            className="size-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100"
+            aria-hidden="true"
+          />
         ) : (
-          <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
+          <ChevronRight
+            className="size-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100"
+            aria-hidden="true"
+          />
         )}
       </button>
       <CollapsibleHeightPanel

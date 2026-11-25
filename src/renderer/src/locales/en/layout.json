@@ -140,7 +140,9 @@
     "advancedRuntime": "Advanced runtime",
     "collapse": "Collapse sidebar",
     "deleteProject": "Delete project",
-    "renameProject": "Rename project"
+    "renameProject": "Rename project",
+    "waitingApproval": "Pending approval",
+    "pendingInbox": "Pending approvals"
   },
   "layout": {
     "newModeSession": "New {{mode}} session",

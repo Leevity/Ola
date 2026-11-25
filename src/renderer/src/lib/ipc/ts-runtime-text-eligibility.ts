@@ -1,7 +1,12 @@
 import type { ProviderConfig, UnifiedMessage } from '@renderer/lib/api/types'
 import { parseModelSource, type ModelSource } from '../../../../shared/runtime/model-source'
 import type { ModelOptions } from '../../../../shared/runtime/model'
-import type { RuntimeImage, RuntimeTextMessage } from '../../../../shared/runtime/contracts'
+import type {
+  RuntimeHistoryToolCall,
+  RuntimeHistoryToolResult,
+  RuntimeImage,
+  RuntimeTextMessage
+} from '../../../../shared/runtime/contracts'
 
 export type TsRuntimeTextEligibility =
   | {
@@ -18,10 +23,17 @@ const TS_RUNTIME_READ_ONLY_TOOL_NAMES = new Set([
   'LS',
   'Glob',
   'Grep',
+  'codegraph_explore',
   'WebSearch',
   'WebFetch'
 ])
-const TS_RUNTIME_LOCAL_READ_TOOL_NAMES = new Set(['Read', 'LS', 'Glob', 'Grep'])
+const TS_RUNTIME_LOCAL_READ_TOOL_NAMES = new Set([
+  'Read',
+  'LS',
+  'Glob',
+  'Grep',
+  'codegraph_explore'
+])
 export const TS_RUNTIME_CHANNEL_TOOL_NAMES = new Set([
   'PluginGetGroupMessages',
   'PluginGetCurrentChatMessages',
@@ -124,7 +136,6 @@ const TS_RUNTIME_LOCAL_AGENT_TOOL_NAMES = new Set([
 export const TS_RUNTIME_UNMIGRATED_CAPABILITY_TOOLS: ReadonlySet<string> = new Set([
   'CanvasOperation',
   'GenerateVideo',
-  'codegraph_explore',
   'DesktopScreenshot',
   'DesktopClick',
   'DesktopType',
@@ -251,25 +262,8 @@ export function assessTsRuntimeTextEligibility(input: {
   const currentContent = extractRuntimeContent(current.content)
   if (!currentContent || (!currentContent.text && currentContent.images.length === 0))
     return { eligible: false, reason: 'CURRENT_PROMPT_NOT_MIGRATED' }
-  const history: RuntimeTextMessage[] = []
   const historyMessages = [...input.messages.slice(0, currentUserIndex), ...trailingContext]
-  for (const message of historyMessages) {
-    // History is a lossy replay: the run contract only carries system/user/assistant text plus
-    // bounded images. A tool round (role 'tool'), a transcript block shape we cannot project,
-    // or a turn whose content did not survive projection leaves the history instead of failing
-    // the whole request. Rejecting here used to disable *every later turn* of a session after
-    // its first tool call — the current prompt is still validated strictly above.
-    if (message.role !== 'system' && message.role !== 'user' && message.role !== 'assistant')
-      continue
-    const content = extractRuntimeContent(message.content)
-    if (!content) continue
-    if (!content.text && content.images.length === 0) continue
-    history.push({
-      role: message.role,
-      text: content.text,
-      ...(content.images.length ? { images: content.images } : {})
-    })
-  }
+  const history = projectRuntimeHistoryMessages(historyMessages)
   return {
     eligible: true,
     prompt: currentContent.text || '[User attached images without additional text.]',
@@ -308,6 +302,292 @@ export function assessTsRuntimeTextEligibility(input: {
 
 const MAX_TS_RUNTIME_IMAGE_COUNT = 4
 const MAX_TS_RUNTIME_IMAGE_BYTES = 20 * 1024 * 1024
+const MAX_HISTORY_MESSAGES = 128
+const MAX_HISTORY_BYTES = 384 * 1024
+const MAX_HISTORY_TOOL_OUTPUT_CHARS = 3_600
+const MAX_HISTORY_TOOL_INPUT_STRING_CHARS = 900
+const MAX_HISTORY_REASONING_CHARS = 1_500
+const VALID_HISTORY_TOOL_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/
+
+function truncateHistoryToolOutput(raw: string): string {
+  if (raw.length <= MAX_HISTORY_TOOL_OUTPUT_CHARS) return raw
+  const head = raw.slice(0, 2_500)
+  const tail = raw.slice(-900)
+  return `${head}\n...[truncated ${raw.length - 3_400} chars]...\n${tail}`
+}
+
+function extractToolResultText(content: unknown): string {
+  if (typeof content === 'string') return truncateHistoryToolOutput(content)
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const item of content) {
+    if (!item || typeof item !== 'object') continue
+    const block = item as { type?: unknown; text?: unknown }
+    if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+      parts.push(block.text)
+    }
+  }
+  return truncateHistoryToolOutput(parts.join('\n'))
+}
+
+function sanitizeHistoryJsonValue(value: unknown, depth = 0, state = { nodes: 0 }): unknown {
+  if (++state.nodes > 128 || depth > 6) return '[truncated]'
+  if (value === null || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'string') {
+    return value.length <= MAX_HISTORY_TOOL_INPUT_STRING_CHARS
+      ? value
+      : `${value.slice(0, MAX_HISTORY_TOOL_INPUT_STRING_CHARS)}...[truncated ${value.length - MAX_HISTORY_TOOL_INPUT_STRING_CHARS} chars]`
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 32).map((item) => sanitizeHistoryJsonValue(item, depth + 1, state))
+  }
+  if (!value || typeof value !== 'object') return String(value)
+  if ((value as { __elided?: unknown }).__elided === true) {
+    const bytes = (value as { bytes?: unknown }).bytes
+    return `[elided ${typeof bytes === 'number' ? `${bytes} bytes` : 'content'}]`
+  }
+  const out: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value).slice(0, 32)) {
+    if (
+      !key ||
+      key.length > 128 ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype'
+    )
+      continue
+    out[key] = sanitizeHistoryJsonValue(item, depth + 1, state)
+  }
+  return out
+}
+
+function sanitizeHistoryToolInput(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {}
+  const sanitized = sanitizeHistoryJsonValue(input)
+  if (!sanitized || typeof sanitized !== 'object' || Array.isArray(sanitized)) return {}
+  const encoded = new TextEncoder().encode(JSON.stringify(sanitized)).byteLength
+  if (encoded > 8 * 1024) return { __summary: '[large tool input truncated]' }
+  return sanitized as Record<string, unknown>
+}
+
+function estimateHistoryUnitBytes(unit: readonly RuntimeTextMessage[]): number {
+  const encoder = new TextEncoder()
+  let total = 0
+  for (const item of unit) {
+    if (item.role === 'tool') {
+      for (const result of item.results) {
+        total += encoder.encode(result.output).byteLength + result.id.length + result.name.length
+      }
+      continue
+    }
+    total += encoder.encode(item.text).byteLength
+    if (item.role === 'assistant') {
+      if (item.reasoning) total += encoder.encode(item.reasoning).byteLength
+      if (item.toolCalls) {
+        for (const call of item.toolCalls) {
+          total += encoder.encode(JSON.stringify(call.input)).byteLength + call.id.length
+        }
+      }
+    }
+  }
+  return total
+}
+
+function extractSingleImageBlock(
+  block: { source?: { type?: unknown; mediaType?: unknown; data?: unknown; url?: unknown } },
+  state: { count: number; bytes: number }
+): RuntimeImage | null {
+  if (state.count >= MAX_TS_RUNTIME_IMAGE_COUNT) return null
+  const source = block.source
+  if (!source) return null
+  if (source.type === 'base64' && typeof source.data === 'string' && typeof source.mediaType === 'string') {
+    if (!isRuntimeImageType(source.mediaType)) return null
+    const added = new TextEncoder().encode(source.data).byteLength
+    if (state.bytes + added > MAX_TS_RUNTIME_IMAGE_COUNT * MAX_TS_RUNTIME_IMAGE_BYTES) return null
+    state.bytes += added
+    state.count += 1
+    return { mimeType: source.mediaType, data: source.data }
+  }
+  if (
+    source.type === 'url' &&
+    typeof source.mediaType === 'string' &&
+    typeof source.url === 'string' &&
+    /^https:\/\//i.test(source.url)
+  ) {
+    if (!isRuntimeImageType(source.mediaType)) return null
+    const added = new TextEncoder().encode(source.url).byteLength
+    if (state.bytes + added > MAX_TS_RUNTIME_COUNTED_URL_BYTES) return null
+    state.bytes += added
+    state.count += 1
+    return { mimeType: source.mediaType, url: source.url }
+  }
+  return null
+}
+
+function projectRuntimeHistoryMessages(
+  historyMessages: readonly UnifiedMessage[]
+): RuntimeTextMessage[] {
+  const toolResultsById = new Map<string, { output: string; isError?: boolean }>()
+  for (const message of historyMessages) {
+    if (!Array.isArray(message.content)) continue
+    for (const block of message.content) {
+      if (
+        block.type === 'tool_result' &&
+        typeof block.toolUseId === 'string' &&
+        block.toolUseId.trim() &&
+        block.toolUseId.length <= 128
+      ) {
+        toolResultsById.set(block.toolUseId, {
+          output: extractToolResultText(block.content),
+          ...(block.isError ? { isError: true } : {})
+        })
+      }
+    }
+  }
+
+  const units: RuntimeTextMessage[][] = []
+  const usedToolIds = new Set<string>()
+
+  for (const message of historyMessages) {
+    if (message.role !== 'system' && message.role !== 'user' && message.role !== 'assistant')
+      continue
+
+    if (message.role !== 'assistant' || !Array.isArray(message.content)) {
+      const content = extractRuntimeContent(message.content)
+      if (!content || (!content.text && content.images.length === 0)) continue
+      units.push([
+        {
+          role: message.role,
+          text: content.text,
+          ...(content.images.length ? { images: content.images } : {})
+        }
+      ])
+      continue
+    }
+
+    let textParts: string[] = []
+    let images: RuntimeImage[] = []
+    let reasoningParts: string[] = []
+    let calls: RuntimeHistoryToolCall[] = []
+    let results: RuntimeHistoryToolResult[] = []
+    let imageState = { count: 0, bytes: 0 }
+    let invalidImageEncountered = false
+
+    const flushSegment = (): void => {
+      const joinedText = textParts.join('\n').trim()
+      if (calls.length > 0) {
+        const joinedReasoning = reasoningParts.join('\n').trim().slice(0, MAX_HISTORY_REASONING_CHARS)
+        units.push([
+          {
+            role: 'assistant',
+            text: joinedText,
+            ...(images.length ? { images } : {}),
+            ...(joinedReasoning ? { reasoning: joinedReasoning } : {}),
+            toolCalls: calls
+          },
+          {
+            role: 'tool',
+            results
+          }
+        ])
+      } else if (joinedText || images.length > 0) {
+        units.push([
+          {
+            role: 'assistant',
+            text: joinedText,
+            ...(images.length ? { images } : {})
+          }
+        ])
+      }
+      textParts = []
+      images = []
+      reasoningParts = []
+      calls = []
+      results = []
+      imageState = { count: 0, bytes: 0 }
+    }
+
+    for (const block of message.content) {
+      if (block.type === 'text') {
+        if (calls.length > 0) flushSegment()
+        if (block.text.trim()) textParts.push(block.text)
+        continue
+      }
+      if (block.type === 'thinking') {
+        if (calls.length > 0) flushSegment()
+        if (typeof block.thinking === 'string' && block.thinking.trim()) {
+          reasoningParts.push(block.thinking)
+        }
+        continue
+      }
+      if (block.type === 'tool_use') {
+        const matched =
+          typeof block.id === 'string' &&
+          block.id.trim() &&
+          block.id.length <= 128 &&
+          !usedToolIds.has(block.id) &&
+          typeof block.name === 'string' &&
+          VALID_HISTORY_TOOL_NAME.test(block.name) &&
+          calls.length < 64
+            ? toolResultsById.get(block.id)
+            : undefined
+        if (!matched) continue
+        usedToolIds.add(block.id)
+        const signature = block.extraContent?.google?.thought_signature
+        calls.push({
+          id: block.id,
+          name: block.name,
+          input: sanitizeHistoryToolInput(block.input),
+          ...(typeof signature === 'string' && signature && signature.length <= 8192
+            ? { signature }
+            : {})
+        })
+        results.push({
+          id: block.id,
+          name: block.name,
+          output: matched.output,
+          ...(matched.isError ? { isError: true } : {})
+        })
+        continue
+      }
+      if (
+        block.type === 'tool_result' ||
+        block.type === 'agent_error' ||
+        block.type === 'image_error'
+      ) {
+        continue
+      }
+      if (block.type === 'image') {
+        if (calls.length > 0) flushSegment()
+        const extracted = extractSingleImageBlock(block, imageState)
+        if (!extracted) {
+          invalidImageEncountered = true
+          break
+        }
+        images.push(extracted)
+        continue
+      }
+      invalidImageEncountered = true
+      break
+    }
+
+    if (invalidImageEncountered) continue
+    flushSegment()
+  }
+
+  let totalMessages = units.reduce((sum, unit) => sum + unit.length, 0)
+  let totalBytes = units.reduce((sum, unit) => sum + estimateHistoryUnitBytes(unit), 0)
+  while (units.length > 0 && (totalMessages > MAX_HISTORY_MESSAGES || totalBytes > MAX_HISTORY_BYTES)) {
+    const dropIndex = units.findIndex((unit) => unit[0]?.role !== 'system')
+    const targetIndex = dropIndex >= 0 ? dropIndex : 0
+    const [removed] = units.splice(targetIndex, 1)
+    totalMessages -= removed.length
+    totalBytes -= estimateHistoryUnitBytes(removed)
+  }
+
+  return units.flat()
+}
 
 function extractRuntimeContent(
   content: UnifiedMessage['content']

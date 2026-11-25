@@ -10,7 +10,6 @@ import {
   BookOpen,
   BriefcaseBusiness,
   CalendarDays,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CloudSync,
@@ -95,6 +94,7 @@ import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
 import { switchWorkspace } from '@renderer/lib/switch-workspace'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useBackgroundSessionStore } from '@renderer/stores/background-session-store'
+import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
 import {
   abortSession,
   clearPendingSessionMessages,
@@ -123,10 +123,10 @@ const HOUR_MS = 60 * MINUTE_MS
 const DAY_MS = 24 * HOUR_MS
 const WEEK_MS = 7 * DAY_MS
 const PROJECT_SORT_STORAGE_KEY = 'ola.workspaceSidebar.projectSortMode'
-const SIDEBAR_TREE_ROW_CLASS = 'workspace-sidebar-row min-h-8 rounded-md border border-transparent'
-const SIDEBAR_TREE_ACTIVE_CLASS = 'workspace-sidebar-row--active text-foreground'
+const SIDEBAR_TREE_ROW_CLASS = 'workspace-sidebar-row min-h-8 rounded-lg border border-transparent'
+const SIDEBAR_TREE_ACTIVE_CLASS = 'workspace-sidebar-row--active text-sidebar-accent-foreground'
 const SIDEBAR_TREE_HOVER_CLASS =
-  'workspace-sidebar-row--hover text-foreground/90 hover:text-foreground'
+  'workspace-sidebar-row--hover text-sidebar-foreground/75 hover:text-sidebar-foreground'
 const SIDEBAR_TREE_ACTION_BUTTON_CLASS = 'workspace-sidebar-row-action size-6 rounded-md'
 const SIDEBAR_TREE_LABEL_CLASS = 'text-[13px] leading-5'
 const SIDEBAR_TREE_META_CLASS = 'text-[11px]'
@@ -509,6 +509,23 @@ export function WorkspaceSidebar(): React.JSX.Element {
     }
     return [...ids].sort().join('\u0000')
   })
+  const waitingProjectionIdsSig = useRuntimeProjectionStore((state) =>
+    Object.values(state.projections)
+      .filter((projection) => projection.status === 'waiting_user')
+      .map((projection) => projection.sessionId)
+      .sort()
+      .join('\u0000')
+  )
+  const pendingApprovalCacheIdsSig = useAgentStore((state) => {
+    const ids = new Set<string>()
+    if (state.liveSessionId && state.pendingToolCalls.length > 0) {
+      ids.add(state.liveSessionId)
+    }
+    for (const [sid, bucket] of Object.entries(state.sessionToolCallsCache)) {
+      if (bucket.pending.length > 0) ids.add(sid)
+    }
+    return [...ids].sort().join('\u0000')
+  })
   const language = useSettingsStore((state) => state.language)
   const defaultTaskProfile = useSettingsStore((state) => state.defaultTaskProfile)
   const relativeTimeLocale = useMemo(() => resolveIntlLocale(language), [language])
@@ -544,8 +561,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
   const [autoRenamingSessionId, setAutoRenamingSessionId] = useState<string | null>(null)
   const [folderPickerTarget, setFolderPickerTarget] = useState<FolderPickerTarget | null>(null)
   const [featureMenuOpen, setFeatureMenuOpen] = useState(false)
-  const [taskProfileMenuOpen, setTaskProfileMenuOpen] = useState(false)
-  const taskProfileMenuRef = useRef<HTMLDivElement>(null)
   const [projectsSectionCollapsed, setProjectsSectionCollapsed] = useState(false)
   const [projectSortMode, setProjectSortMode] = useState<ProjectSortMode>(readProjectSortMode)
   const [isFolderDragOver, setIsFolderDragOver] = useState(false)
@@ -566,6 +581,43 @@ export function WorkspaceSidebar(): React.JSX.Element {
     () => new Set(waitingReplySessionIdsSig ? waitingReplySessionIdsSig.split('\u0000') : []),
     [waitingReplySessionIdsSig]
   )
+  const waitingApprovalSessionIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const sig of [waitingProjectionIdsSig, pendingApprovalCacheIdsSig]) {
+      if (!sig) continue
+      for (const id of sig.split('\u0000')) {
+        if (id) ids.add(id)
+      }
+    }
+    return ids
+  }, [waitingProjectionIdsSig, pendingApprovalCacheIdsSig])
+  const pendingActionSessionIds = useMemo(() => {
+    const ids = new Set<string>([...waitingApprovalSessionIds, ...waitingReplySessionIds])
+    return [...ids]
+  }, [waitingApprovalSessionIds, waitingReplySessionIds])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 'j') return
+      if (pendingActionSessionIds.length === 0) return
+      const target = event.target
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName.toLowerCase()
+        if (tag === 'input' || tag === 'textarea' || target.isContentEditable) return
+      }
+      event.preventDefault()
+      const currentIdx = activeSessionId ? pendingActionSessionIds.indexOf(activeSessionId) : -1
+      const nextSessionId =
+        pendingActionSessionIds[(currentIdx + 1) % pendingActionSessionIds.length]
+      if (nextSessionId) {
+        useChatStore.getState().setActiveSession(nextSessionId)
+        useUIStore.getState().setActiveNavItem('chat')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pendingActionSessionIds, activeSessionId])
   const streamingSessionIds = useMemo(
     () => new Set(streamingSessionIdsSig ? streamingSessionIdsSig.split('\u0000') : []),
     [streamingSessionIdsSig]
@@ -705,7 +757,7 @@ export function WorkspaceSidebar(): React.JSX.Element {
   const openChatHome = useCallback(() => {
     const uiStore = useUIStore.getState()
     setActiveProjectHome(null)
-    uiStore.setMode('chat')
+    uiStore.setMode('execute')
     uiStore.navigateToHome()
   }, [setActiveProjectHome])
 
@@ -739,7 +791,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
 
   const handleTaskProfileChange = useCallback(
     (profile: TaskProfile) => {
-      setTaskProfileMenuOpen(false)
       updateSettings({ defaultTaskProfile: profile })
       const activeSession = activeSessionId
         ? useChatStore.getState().sessions.find((session) => session.id === activeSessionId)
@@ -747,9 +798,8 @@ export function WorkspaceSidebar(): React.JSX.Element {
       if (activeSession && activeSession.messageCount === 0 && !activeSession.taskProfileLocked) {
         updateSessionTaskProfile(activeSession.id, profile)
       }
-      openChatHome()
     },
-    [activeSessionId, openChatHome, updateSessionTaskProfile, updateSettings]
+    [activeSessionId, updateSessionTaskProfile, updateSettings]
   )
 
   const navigateProjectView = useCallback(
@@ -1166,7 +1216,7 @@ export function WorkspaceSidebar(): React.JSX.Element {
       type="button"
       onClick={item.onClick}
       className={cn(
-        'flex h-8 w-full items-center gap-2 px-2 text-[13px] font-medium transition-colors',
+        'flex h-8 w-full items-center gap-2.5 px-2.5 text-[13px] font-medium transition-colors',
         SIDEBAR_TREE_ROW_CLASS,
         item.active ? SIDEBAR_TREE_ACTIVE_CLASS : SIDEBAR_TREE_HOVER_CLASS
       )}
@@ -1191,6 +1241,7 @@ export function WorkspaceSidebar(): React.JSX.Element {
       streamingSessionIds.has(session.id) ||
       activeTeamSessionId === session.id
     const hasWaitingReply = waitingReplySessionIds.has(session.id)
+    const hasWaitingApproval = waitingApprovalSessionIds.has(session.id)
     const pendingCount = getPendingSessionMessageCountForSession(session.id)
     const canClearSession = session.messageCount > 0 || pendingCount > 0
 
@@ -1223,7 +1274,12 @@ export function WorkspaceSidebar(): React.JSX.Element {
               {localizeSessionTitle(session.title, (key: string) => t(key))}
             </span>
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              {hasWaitingReply && (
+              {hasWaitingApproval && (
+                <span className="whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400 animate-pulse">
+                  {t('sidebar.waitingApproval', { defaultValue: 'Pending approval' })}
+                </span>
+              )}
+              {!hasWaitingApproval && hasWaitingReply && (
                 <span className="whitespace-nowrap rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
                   {t('sidebar.waitingReply', { defaultValue: 'Waiting reply' })}
                 </span>
@@ -1445,97 +1501,61 @@ export function WorkspaceSidebar(): React.JSX.Element {
           </div>
         </div>
 
-        <div className="shrink-0 px-2 pb-1.5">
-          <label className="sr-only" htmlFor="ola-workspace-switcher">
-            {t('sidebar.workspaceSwitcher')}
-          </label>
-          <select
-            id="ola-workspace-switcher"
-            value={activeWorkspaceId}
-            onChange={(event) => handleWorkspaceChange(event.target.value)}
-            className="h-8 w-full rounded-lg border border-border/70 bg-muted/35 px-2 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-muted/60 focus:ring-2 focus:ring-primary/30"
-          >
-            {workspaces.map((workspace) => (
-              <option key={workspace.id} value={workspace.id}>
-                {workspace.kind === 'local-personal' ? t('sidebar.localWorkspace') : workspace.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="relative shrink-0 px-2 pb-1.5" ref={taskProfileMenuRef}>
-          <button
-            type="button"
-            aria-expanded={taskProfileMenuOpen}
-            aria-haspopup="menu"
-            aria-label={t('sidebar.taskProfileSwitcher', { defaultValue: 'Switch work mode' })}
-            onClick={() => setTaskProfileMenuOpen((open) => !open)}
-            className="flex w-full items-center gap-2 rounded-xl border border-border/70 bg-muted/35 px-3 py-2 text-left transition-colors hover:bg-muted/60"
-          >
-            {defaultTaskProfile === 'work' ? (
-              <BriefcaseBusiness className="size-4 shrink-0" />
-            ) : (
-              <Code2 className="size-4 shrink-0" />
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold">
-                {t(`sidebar.taskProfile.${defaultTaskProfile}.title`, {
-                  defaultValue: defaultTaskProfile === 'work' ? 'Work' : 'Code'
-                })}
-              </span>
-              <span className="block truncate text-[10px] text-muted-foreground">
-                {t(`sidebar.taskProfile.${defaultTaskProfile}.desc`, {
-                  defaultValue:
-                    defaultTaskProfile === 'work'
-                      ? 'Daily work, research and office tasks'
-                      : 'Projects, code, terminal and Git'
-                })}
-              </span>
-            </span>
-            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
-          </button>
-          {taskProfileMenuOpen && (
-            <div
-              role="menu"
-              aria-label={t('sidebar.taskProfileSwitcher', { defaultValue: 'Switch work mode' })}
-              className="absolute left-2 right-2 top-full z-50 mt-1 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
+        {workspaces.length < 2 && (
+          <div className="shrink-0 px-2 pb-1.5">
+            <label className="sr-only" htmlFor="ola-workspace-switcher">
+              {t('sidebar.workspaceSwitcher')}
+            </label>
+            <select
+              id="ola-workspace-switcher"
+              value={activeWorkspaceId}
+              onChange={(event) => handleWorkspaceChange(event.target.value)}
+              className="h-8 w-full rounded-lg border border-border/70 bg-muted/35 px-2 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-muted/60 focus:ring-2 focus:ring-primary/30"
             >
-              {(['work', 'code'] as const).map((profile) => (
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.kind === 'local-personal'
+                    ? t('sidebar.localWorkspace')
+                    : workspace.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="shrink-0 px-2 pb-1.5">
+          <div
+            role="radiogroup"
+            aria-label={t('sidebar.taskProfileSwitcher', { defaultValue: 'Switch work mode' })}
+            className="grid grid-cols-2 gap-1 rounded-lg bg-muted/45 p-0.5"
+          >
+            {(['work', 'code'] as const).map((profile) => {
+              const selected = defaultTaskProfile === profile
+              const Icon = profile === 'work' ? BriefcaseBusiness : Code2
+              return (
                 <button
                   key={profile}
                   type="button"
-                  role="menuitemradio"
-                  aria-checked={defaultTaskProfile === profile}
-                  className="flex w-full items-start gap-3 rounded-lg px-2 py-3 text-left transition-colors hover:bg-muted/70"
+                  role="radio"
+                  aria-checked={selected}
                   onClick={() => handleTaskProfileChange(profile)}
-                >
-                  {profile === 'work' ? (
-                    <BriefcaseBusiness className="mt-0.5 size-4 shrink-0" />
-                  ) : (
-                    <Code2 className="mt-0.5 size-4 shrink-0" />
+                  className={cn(
+                    'flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
+                    selected
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
                   )}
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2 text-sm font-medium">
-                      {t(`sidebar.taskProfile.${profile}.title`, {
-                        defaultValue: profile === 'work' ? 'Work' : 'Code'
-                      })}
-                      {defaultTaskProfile === profile && (
-                        <CheckCircle2 className="ml-auto size-4" />
-                      )}
-                    </span>
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {t(`sidebar.taskProfile.${profile}.desc`, {
-                        defaultValue:
-                          profile === 'work'
-                            ? 'Daily work, research and office tasks'
-                            : 'Projects, code, terminal and Git'
-                      })}
-                    </span>
+                >
+                  <Icon className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t(`sidebar.taskProfile.${profile}.title`, {
+                      defaultValue: profile === 'work' ? 'Work' : 'Code'
+                    })}
                   </span>
                 </button>
-              ))}
-            </div>
-          )}
+              )
+            })}
+          </div>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col">
@@ -1625,6 +1645,24 @@ export function WorkspaceSidebar(): React.JSX.Element {
             </DropdownMenu>
 
             {navItems.slice(3).map(renderNavItem)}
+
+            {pendingActionSessionIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => openSession(pendingActionSessionIds[0])}
+                className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+              >
+                <span className="flex min-w-0 items-center gap-1.5 truncate">
+                  <span className="size-1.5 shrink-0 rounded-full bg-amber-500 animate-pulse" />
+                  <span className="truncate">
+                    {t('sidebar.pendingInbox', { defaultValue: 'Pending approvals' })}
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold">
+                  {pendingActionSessionIds.length}
+                </span>
+              </button>
+            )}
           </div>
 
           <div

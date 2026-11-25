@@ -97,6 +97,7 @@ export type AgentFilesSurface = 'sheet'
 export type AgentFilesTab = 'files' | 'changes'
 export type AgentFilesChangeSource = 'all' | 'agent' | 'git'
 export type RightPanelTabKind =
+  | 'files'
   | 'context'
   | 'review'
   | 'execution'
@@ -276,6 +277,16 @@ function createReviewTab(): RightPanelTabInstance {
   }
 }
 
+function createFilesTab(): RightPanelTabInstance {
+  return {
+    id: 'files',
+    kind: 'files',
+    title: 'Files',
+    closable: true,
+    createdAt: 0
+  }
+}
+
 function createExecutionTab(): RightPanelTabInstance {
   return {
     id: 'execution',
@@ -316,7 +327,11 @@ function keepGlobalRightPanelTabs(
 ): RightPanelTabInstance[] {
   return ensureReviewTab(
     (tabs ?? []).filter(
-      (tab) => tab.kind === 'review' || tab.kind === 'browser' || tab.kind === 'execution'
+      (tab) =>
+        tab.kind === 'files' ||
+        tab.kind === 'review' ||
+        tab.kind === 'browser' ||
+        tab.kind === 'execution'
     )
   )
 }
@@ -411,6 +426,7 @@ interface UIStore {
   rightPanelActiveTabId: string
   setRightPanelActiveTab: (tabId: string) => void
   openReviewTab: (initialChangeId?: string | null) => void
+  ensureFilesTab: () => void
   ensureExecutionTab: () => void
   ensureBrowserTab: (url?: string, sessionId?: string | null, projectId?: string | null) => void
   ensureSubAgentTab: (
@@ -1283,15 +1299,37 @@ export const useUIStore = create<UIStore>()(
           }
         }),
       openReviewTab: (initialChangeId) =>
-        set((state) => ({
-          workingFolderSheetOpen: true,
-          agentFilesActiveTabBySurface: {
-            ...state.agentFilesActiveTabBySurface,
-            sheet: 'changes'
-          },
-          agentFilesSelectedChangeKey:
-            normalizeAgentChangeKey(initialChangeId) ?? state.agentFilesSelectedChangeKey
-        })),
+        set((state) => {
+          const existing = state.rightPanelTabs.find((tab) => tab.kind === 'files')
+          const tab = existing ?? createFilesTab()
+          const rightPanelTabs = existing
+            ? ensureRightPanelTabs(state.rightPanelTabs)
+            : ensureRightPanelTabs([tab, ...state.rightPanelTabs])
+          return {
+            rightPanelTabs,
+            rightPanelActiveTabId: tab.id,
+            rightPanelOpen: true,
+            agentFilesActiveTabBySurface: {
+              ...state.agentFilesActiveTabBySurface,
+              sheet: 'changes'
+            },
+            agentFilesSelectedChangeKey:
+              normalizeAgentChangeKey(initialChangeId) ?? state.agentFilesSelectedChangeKey
+          }
+        }),
+      ensureFilesTab: () =>
+        set((state) => {
+          const existing = state.rightPanelTabs.find((tab) => tab.kind === 'files')
+          const tab = existing ?? createFilesTab()
+          const rightPanelTabs = existing
+            ? ensureRightPanelTabs(state.rightPanelTabs)
+            : ensureRightPanelTabs([tab, ...state.rightPanelTabs])
+          return {
+            rightPanelTabs,
+            rightPanelActiveTabId: tab.id,
+            rightPanelOpen: true
+          }
+        }),
       ensureExecutionTab: () =>
         set((state) => {
           const existing = state.rightPanelTabs.find((tab) => tab.kind === 'execution')

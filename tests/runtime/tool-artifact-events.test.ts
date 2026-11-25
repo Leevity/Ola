@@ -363,6 +363,74 @@ describe('runtime artifact events', () => {
     expect(JSON.stringify(events)).not.toContain('/private/etc/ola/secret')
   })
 
+  it('surfaces curated path-free self-healing hints for recoverable workspace tool errors', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ola-tool-hints-'))
+    try {
+      await writeFile(join(root, 'demo.txt'), 'alpha\nbeta\nalpha\n')
+      const { createLegacyEditTool, createLegacyReadTool } = await import(
+        '../../src/runtime/tools/workspace-tools'
+      )
+      const executor = new ToolExecutor(
+        [createLegacyReadTool(root), createLegacyEditTool(root)],
+        async () => true
+      )
+      const results = await executor.executeAll(
+        [
+          {
+            id: 'not-found-str',
+            name: 'Edit',
+            input: { file_path: 'demo.txt', old_string: 'missing', new_string: 'gamma' }
+          },
+          {
+            id: 'ambiguous-str',
+            name: 'Edit',
+            input: { file_path: 'demo.txt', old_string: 'alpha', new_string: 'gamma' }
+          },
+          {
+            id: 'missing-file',
+            name: 'Read',
+            input: { file_path: 'nonexistent.txt' }
+          },
+          {
+            id: 'outside-workspace',
+            name: 'Read',
+            input: { file_path: '../outside.txt' }
+          },
+          {
+            id: 'bad-keys',
+            name: 'Read',
+            input: { file_path: 'demo.txt', bogus_param: 1 }
+          }
+        ],
+        { run, signal: new AbortController().signal },
+        async () => {}
+      )
+      expect(results[0]).toMatchObject({
+        isError: true,
+        output: expect.stringContaining('EDIT_STRING_NOT_FOUND:')
+      })
+      expect(results[1]).toMatchObject({
+        isError: true,
+        output: expect.stringContaining('EDIT_STRING_AMBIGUOUS:')
+      })
+      expect(results[2]).toMatchObject({
+        isError: true,
+        output: expect.stringContaining('FILE_NOT_FOUND:')
+      })
+      expect(results[3]).toMatchObject({
+        isError: true,
+        output: expect.stringContaining('TOOL_PATH_FORBIDDEN:')
+      })
+      expect(results[4]).toMatchObject({
+        isError: true,
+        output: expect.stringContaining('INVALID_TOOL_INPUT: unexpected keys [bogus_param]')
+      })
+      expect(JSON.stringify(results)).not.toContain(root)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps generated image artifacts inside their workspace directory', async () => {
     const root = await mkdtemp(join(tmpdir(), 'ola-image-event-'))
     const outside = await mkdtemp(join(tmpdir(), 'ola-image-outside-'))

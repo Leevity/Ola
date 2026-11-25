@@ -1,6 +1,22 @@
 import { capabilityForTool, evaluateToolCapability } from '../../shared/capabilities'
-import type { PermissionPolicy, PermissionPolicySnapshot } from '../../shared/permission-policy'
+import {
+  hasShellExpansion,
+  splitCommandSegments,
+  type PermissionPolicy,
+  type PermissionPolicySnapshot
+} from '../../shared/permission-policy'
 import type { RunSpec } from '../../shared/runtime/contracts'
+
+const SAFE_READ_ONLY_GIT_DIAGNOSTIC_RE =
+  /^git\s+(status|diff|log|branch|show|rev-parse)(\s+[A-Za-z0-9_.\-/\\:@^~=*+,]+)*$/i
+
+function isSafeDiagnosticCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (!trimmed || hasShellExpansion(trimmed)) return false
+  const segments = splitCommandSegments(trimmed)
+  if (segments.length === 0) return false
+  return segments.every((segment) => SAFE_READ_ONLY_GIT_DIAGNOSTIC_RE.test(segment.trim()))
+}
 
 export interface RuntimeToolAuthorizationInput {
   run: RunSpec
@@ -70,6 +86,22 @@ function interactiveMutationAuthorized(
   if (run.unattended) return false
   if (run.toolNames?.includes(tool.name) !== true) return false
   return !capabilityDenies(tool, safeInput, run, permissionPolicy)
+}
+
+export function isDeniedDesktopRuntimeTool({
+  run,
+  tool,
+  input,
+  permissionPolicy
+}: RuntimeToolAuthorizationInput): boolean {
+  if (tool.effect === 'read' || run.unattended || run.toolNames?.includes(tool.name) !== true) {
+    return false
+  }
+  const safeInput =
+    input && typeof input === 'object' && !Array.isArray(input)
+      ? (input as Record<string, unknown>)
+      : undefined
+  return capabilityDenies(tool, safeInput, run, permissionPolicy)
 }
 
 /**
@@ -164,6 +196,30 @@ export function isAuthorizedDesktopRuntimeTool({
   }
   if (tool.name === 'create_goal' || tool.name === 'update_goal') {
     return !run.unattended && run.toolNames?.includes(tool.name) === true
+  }
+  if (!run.unattended && run.toolNames?.includes(tool.name) === true) {
+    const decision = evaluateToolCapability(
+      {
+        kind: capabilityForTool(tool.name, tool.effect),
+        toolName: tool.name,
+        input: safeInput,
+        effect: tool.effect,
+        workspaceRoot: run.workingDirectory
+      },
+      policyFromSnapshot(permissionPolicy)
+    ).decision
+    if (decision === 'deny') return false
+    if (decision === 'allow') return true
+    if (run.workingDirectory && ['Write', 'Edit', 'NotebookEdit'].includes(tool.name)) {
+      return true
+    }
+    if (
+      run.workingDirectory &&
+      (tool.name === 'Bash' || tool.name === 'PowerShell' || tool.name === 'Shell')
+    ) {
+      const command = typeof safeInput?.command === 'string' ? safeInput.command : ''
+      if (isSafeDiagnosticCommand(command)) return true
+    }
   }
   const isCron = run.unattended && run.taskId.startsWith('cron:')
   const isBackgroundSubAgent = run.unattended && run.taskId.startsWith('subagent:')

@@ -135,7 +135,9 @@
       "signIn": "登录 Ola",
       "signOut": "退出登录"
     },
-    "editProjectModel": "修改项目默认模型"
+    "editProjectModel": "修改项目默认模型",
+    "waitingApproval": "待确认",
+    "pendingInbox": "待处理审批"
   },
   "layout": {
     "newModeSession": "新建 {{mode}} 会话",

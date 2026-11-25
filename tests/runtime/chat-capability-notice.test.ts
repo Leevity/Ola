@@ -22,7 +22,8 @@ describe('run capability notice', () => {
       desktopControlEnabled: true,
       snapshotToolNames: ['Read', 'GenerateVideo', 'DesktopClick', 'DesktopClick']
     })
-    expect(names).toContain('codegraph_explore')
+    // codegraph_explore is natively executable in Main TS Runtime and no longer quarantined.
+    expect(names).not.toContain('codegraph_explore')
     expect(names).toContain('GenerateVideo')
     expect(names.filter((name) => name === 'DesktopClick')).toHaveLength(1)
     expect(names.filter((name) => name.startsWith('Desktop'))).toHaveLength(5)
@@ -46,7 +47,6 @@ describe('run capability notice', () => {
     expect(runCapabilityLabels(names, (key) => key)).toEqual([
       'runCapability.canvas',
       'runCapability.video',
-      'runCapability.codegraph',
       'runCapability.desktop'
     ])
   })

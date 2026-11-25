@@ -162,7 +162,9 @@
       "dataUsage": "Data & Usage",
       "about": "About"
     },
-    "back": "Back"
+    "back": "Back",
+    "hideAdvancedNav": "Hide advanced & extensions",
+    "showAdvancedNav": "More & advanced settings"
   },
   "profile": {
     "title": "Profile",
@@ -1620,7 +1622,20 @@
     "channelUserRefreshFailed": "Failed to refresh user info",
     "channelDisconnect": "Disconnect",
     "channelDisconnected": "Channel disconnected",
-    "channelRequired": "Please complete channel verification first"
+    "channelRequired": "Please complete channel verification first",
+    "setAsMainModelDone": "Set {{model}} as default main model",
+    "currentMainModel": "Main",
+    "setAsMainModel": "Set Main",
+    "setAsFastModelDone": "Set {{model}} as fast model",
+    "currentFastModel": "Fast",
+    "setAsFastModel": "Set Fast",
+    "catalogSyncFailed": "Failed to sync models.dev catalog: {{error}}",
+    "catalogSyncSuccess": "Synced models.dev ({{total}} catalog entries, updated {{updated}} models)",
+    "activeMainSummary": "Main:",
+    "activeFastSummary": "Fast:",
+    "notConfigured": "Not set",
+    "syncModelsDev": "Sync models.dev",
+    "openModelRouting": "Routing & Auxiliary"
   },
   "channel": {
     "title": "Channels",

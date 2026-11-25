@@ -100,6 +100,7 @@ async function connect(port: number): Promise<void> {
           socket = new WebSocket(page.webSocketDebuggerUrl)
           await new Promise<void>((resolveOpen) => socket!.once('open', resolveOpen))
           await command('Runtime.enable')
+          await command('Page.bringToFront')
           return
         }
       }
@@ -146,7 +147,18 @@ async function screenshot(path: string): Promise<void> {
 
 async function clickText(selector: string, label: string): Promise<boolean> {
   const point = await evaluate<{ x: number; y: number } | null>(
-    `(() => { const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.textContent?.trim() === ${JSON.stringify(label)}); if (!node) return null; node.scrollIntoView({ block: 'center' }); const rect = node.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })()`
+    `new Promise((resolvePoint) => {
+      const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.textContent?.trim() === ${JSON.stringify(label)})
+      if (!node) {
+        resolvePoint(null)
+        return
+      }
+      node.scrollIntoView({ block: 'center' })
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const rect = node.getBoundingClientRect()
+        resolvePoint(rect.width > 0 && rect.height > 0 ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null)
+      }))
+    })`
   )
   if (!point) return false
   await command('Input.dispatchMouseEvent', {
@@ -177,17 +189,22 @@ async function requestCompressionPreviewAt(messageText: string): Promise<void> {
     `document.querySelector('[role="region"][aria-label="环境信息"]') === null`,
     'the environment overlay to close'
   )
-  const point = await evaluate<{ x: number; y: number } | null>(`(() => {
+  const point = await evaluate<{ x: number; y: number } | null>(`new Promise((resolvePoint) => {
     const row = [...document.querySelectorAll('div[class*="group/user"]')].find((item) => item.textContent?.includes(${JSON.stringify(messageText)}))
     const trigger = row?.querySelector('button[aria-label="显示更多"]')
-    if (!trigger) return null
+    if (!trigger) {
+      resolvePoint(null)
+      return
+    }
     const initialRect = trigger.getBoundingClientRect()
     if (initialRect.top < 80 || initialRect.bottom > innerHeight - 80) {
       trigger.scrollIntoView({ block: 'center' })
     }
-    const rect = trigger.getBoundingClientRect()
-    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-  })()`)
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const rect = trigger.getBoundingClientRect()
+      resolvePoint({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+    }))
+  })`)
   expect(point).not.toBeNull()
   await command('Input.dispatchMouseEvent', {
     type: 'mouseMoved',
@@ -209,10 +226,16 @@ async function requestCompressionPreviewAt(messageText: string): Promise<void> {
     clickCount: 1
   })
   await waitFor(
-    `[...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent?.trim() === '压缩到此处')`,
+    `[...document.querySelectorAll('[role="menuitem"]')].some((node) => node.textContent?.trim() === '压缩到此处')`,
     'the compression preview menu item'
   )
-  expect(await clickText('[role="menuitem"]', '压缩到此处')).toBe(true)
+  const clicked = await evaluate<boolean>(`(() => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) => node.textContent?.trim() === '压缩到此处')
+    if (!(item instanceof HTMLElement)) return false
+    item.click()
+    return true
+  })()`)
+  expect(clicked).toBe(true)
 }
 
 async function stopApp(): Promise<void> {
@@ -824,20 +847,24 @@ describe.skipIf(!enabled)('top-level pages in Electron', () => {
       const label = [...document.querySelectorAll('span')].find((item) => item.textContent?.trim() === 'Preview session E2E')
       label?.closest('button')?.click()
     })()`)
-    await waitFor(`location.hash.includes('preview-session-e2e')`, 'the restored preview session')
+    await waitFor(
+      `location.hash.includes('preview-session-e2e') && document.body.innerText.includes('Keep the second requirement too.')`,
+      'the restored preview session'
+    )
     await requestCompressionPreviewAt('Keep the second requirement too.')
     await waitFor(
-      `Boolean(document.querySelector('[role="dialog"]')?.textContent?.includes('E2E compact summary preserves the user request.'))`,
+      `[...document.querySelectorAll('[role="dialog"]')].some((dialog) => dialog.textContent?.includes('E2E compact summary preserves the user request.'))`,
       'the final context summary preview'
     )
     const previewConfirmed = await evaluate<boolean>(`(() => {
-      const button = [...(document.querySelector('[role="dialog"]')?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === '确认整理')
+      const dialog = [...document.querySelectorAll('[role="dialog"]')].find((node) => node.textContent?.includes('E2E compact summary preserves the user request.'))
+      const button = [...(dialog?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.trim() === '确认整理')
       button?.click()
       return Boolean(button)
     })()`)
     expect(previewConfirmed).toBe(true)
     await waitFor(
-      `document.querySelector('[role="dialog"]') === null`,
+      `![...document.querySelectorAll('[role="dialog"]')].some((dialog) => dialog.textContent?.includes('E2E compact summary preserves the user request.'))`,
       'the applied context summary'
     )
     const appliedPreviewDb = new DatabaseSync(join(root, 'data.db'))

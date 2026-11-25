@@ -540,11 +540,11 @@
     "whitelistAddedRule": "Rule added: {{pattern}}",
     "mode": {
       "label": "Permission mode",
-      "default": "Ask each time",
+      "default": "Ask on commands",
       "whitelist": "Whitelist",
       "fullAccess": "Full access",
       "fullAccessConfirmTitle": "Enable full access?",
-      "fullAccessConfirmDescription": "Tool calls will be approved without a prompt. Command deny rules remain enforced by the Worker.",
+      "fullAccessConfirmDescription": "Tool calls will be approved without a prompt. Command deny rules remain enforced by the runtime.",
       "fullAccessConfirmAction": "Enable full access",
       "manageWhitelist": "Manage whitelist rules"
     },
@@ -562,7 +562,8 @@
       "TaskList": "List Tasks",
       "Delete": "Delete",
       "Skill": "Skill"
-    }
+    },
+    "envLocal": "Local"
   },
   "toolCall": {
     "output": "Output",
@@ -1158,7 +1159,8 @@
         "openProvider": "Open provider settings",
         "openModel": "Open model settings",
         "openSystem": "Open terminal and network settings",
-        "refreshStatus": "Refresh task status"
+        "refreshStatus": "Refresh task status",
+        "retry": "Retry"
       },
       "messageBalance": "The provider account has no available balance or quota. Check the account and billing before trying again.",
       "messageRateLimit": "The provider is temporarily rate limiting requests. Wait briefly before trying again.",

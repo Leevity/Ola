@@ -33,7 +33,8 @@ import {
   Cloud,
   SlidersHorizontal,
   UserRound,
-  FlaskConical
+  FlaskConical,
+  ChevronDown
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -428,6 +429,7 @@ function GeneralPanel(): React.JSX.Element {
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null)
   const [downloadedVersion, setDownloadedVersion] = useState<string | null>(null)
   const [installingUpdate, setInstallingUpdate] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const sessions = useChatStore((s) => s.sessions)
   const clearAllSessions = useChatStore((s) => s.clearAllSessions)
   const effectiveProjectDirectory =
@@ -1264,7 +1266,25 @@ function GeneralPanel(): React.JSX.Element {
 
       <Separator />
 
-      <AdvancedSettingsPanel embedded />
+      <div className="space-y-4">
+        <button
+          type="button"
+          aria-expanded={showAdvanced}
+          onClick={() => setShowAdvanced((prev) => !prev)}
+          className="flex w-full items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+        >
+          <span>
+            {t('general.advancedToggle', {
+              defaultValue: 'Advanced settings (context compression, limits, feature flags)'
+            })}
+          </span>
+          <ChevronDown
+            className={`size-4 transition-transform duration-150 ${showAdvanced ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showAdvanced ? <AdvancedSettingsPanel embedded /> : null}
+      </div>
 
       <Separator />
 
@@ -3428,41 +3448,12 @@ function AboutPanel(): React.JSX.Element {
 }
 
 function AiModelsPanel(): React.JSX.Element {
-  const { t } = useTranslation('settings')
   const settingsTab = useUIStore((state) => state.settingsTab)
-  const setSettingsTab = useUIStore((state) => state.setSettingsTab)
   const activeTab =
     settingsTab === 'modelManagement' || settingsTab === 'model' ? settingsTab : 'provider'
-  const tabs: Array<{ id: 'provider' | 'modelManagement' | 'model'; label: string }> = [
-    { id: 'provider', label: t('provider.title') },
-    { id: 'modelManagement', label: t('provider.modelManagement') },
-    { id: 'model', label: t('model.title') }
-  ]
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5">
-      <div
-        className="flex w-full shrink-0 flex-wrap rounded-lg border border-border/70 bg-muted/20 p-1 sm:w-fit"
-        role="tablist"
-        aria-label={t('page.groups.aiAndModels')}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            onClick={() => setSettingsTab(tab.id)}
-            className={`min-h-8 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              activeTab === tab.id
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+    <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-1">
         {activeTab === 'provider' ? (
           <ProviderPanel />
@@ -3585,7 +3576,7 @@ export function SettingsPage(): React.JSX.Element {
           <nav className="flex-1 space-y-3 overflow-y-auto px-1 pb-2 pt-3 sm:space-y-5 sm:px-2.5 sm:pt-4">
             {visibleMenuGroups.map((group) => (
               <div key={group.id} className="space-y-0.5">
-                <p className="mb-1 hidden px-3 text-xs font-medium text-muted-foreground/80 sm:block">
+                <p className="mb-1 hidden px-2.5 text-[11px] font-medium text-muted-foreground/75 sm:block">
                   {t(group.labelKey)}
                 </p>
                 {group.items.map((item) => {
@@ -3598,17 +3589,17 @@ export function SettingsPage(): React.JSX.Element {
                       aria-label={t(item.titleKey)}
                       onClick={() => setSettingsTab(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`group flex min-h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-3 ${
+                      className={`group flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-2.5 ${
                         active
-                          ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-                          : 'text-muted-foreground hover:bg-sidebar-accent/55 hover:text-foreground'
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                          : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground'
                       }`}
                     >
                       <span
                         className={`flex shrink-0 items-center justify-center transition-colors ${
                           active
-                            ? 'text-foreground'
-                            : 'text-muted-foreground group-hover:text-foreground'
+                            ? 'text-sidebar-accent-foreground'
+                            : 'text-sidebar-foreground/75 group-hover:text-sidebar-foreground'
                         }`}
                       >
                         {(() => {

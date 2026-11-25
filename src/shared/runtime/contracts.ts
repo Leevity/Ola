@@ -91,15 +91,39 @@ export interface RunSpec {
   prompt: string
   /** Current-turn images that fit the bounded runtime frame contract. */
   promptImages?: RuntimeImage[]
-  /** Prior textual turns, oldest first. The current user prompt is stored separately. */
+  /** Prior conversation turns (including bounded paired tool rounds), oldest first. */
   history?: RuntimeTextMessage[]
   unattended: boolean
 }
-export interface RuntimeTextMessage {
-  role: 'system' | 'user' | 'assistant'
-  text: string
-  images?: RuntimeImage[]
+export interface RuntimeHistoryToolCall {
+  id: string
+  name: string
+  input: Record<string, unknown>
+  signature?: string
 }
+export interface RuntimeHistoryToolResult {
+  id: string
+  name: string
+  output: string
+  isError?: boolean
+}
+export type RuntimeTextMessage =
+  | {
+      role: 'system' | 'user'
+      text: string
+      images?: RuntimeImage[]
+    }
+  | {
+      role: 'assistant'
+      text: string
+      images?: RuntimeImage[]
+      reasoning?: string
+      toolCalls?: RuntimeHistoryToolCall[]
+    }
+  | {
+      role: 'tool'
+      results: RuntimeHistoryToolResult[]
+    }
 export interface RuntimeImage {
   mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
   data?: string
@@ -152,7 +176,10 @@ export type RuntimeNotification =
   | { event: 'run.resync'; subscriptionId: string; reason: string }
 
 export class RuntimeError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly modelHint?: string
+  ) {
     super(code)
     this.name = 'RuntimeError'
   }
@@ -215,6 +242,39 @@ function parsePublicJsonValue(value: unknown, depth = 0, state = { nodes: 0 }): 
     result[key] = parsePublicJsonValue(item, depth + 1, state)
   }
   return result
+}
+
+function parseHistoryJsonValue(value: unknown, depth = 0, state = { nodes: 0 }): unknown {
+  if (++state.nodes > 256 || depth > 8) throw new RuntimeError('INVALID_RUN')
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (Array.isArray(value)) return value.map((item) => parseHistoryJsonValue(item, depth + 1, state))
+  if (!value || typeof value !== 'object') throw new RuntimeError('INVALID_RUN')
+  const result: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (
+      typeof key !== 'string' ||
+      !key ||
+      key.length > 128 ||
+      key === '__proto__' ||
+      key === 'constructor' ||
+      key === 'prototype'
+    )
+      throw new RuntimeError('INVALID_RUN')
+    result[key] = parseHistoryJsonValue(item, depth + 1, state)
+  }
+  return result
+}
+
+function parseHistoryToolInput(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new RuntimeError('INVALID_RUN')
+  const parsed = parseHistoryJsonValue(value)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new RuntimeError('INVALID_RUN')
+  if (new TextEncoder().encode(JSON.stringify(parsed)).byteLength > 16 * 1024)
+    throw new RuntimeError('INVALID_RUN')
+  return parsed as Record<string, unknown>
 }
 
 function parsePublicBodyOverrides(value: unknown): Record<string, unknown> | undefined {
@@ -553,26 +613,134 @@ export function parseRunSpec(input: unknown): RunSpec {
     if (!Array.isArray(value.history) || value.history.length > 128)
       throw new RuntimeError('INVALID_RUN')
     let bytes = 0
-    history = value.history.map((message) => {
+    const pendingToolCalls = new Map<string, string>()
+    const seenToolIds = new Set<string>()
+    const encoder = new TextEncoder()
+    history = value.history.map((message): RuntimeTextMessage => {
       if (!message || typeof message !== 'object' || Array.isArray(message))
         throw new RuntimeError('INVALID_RUN')
       const item = message as Record<string, unknown>
+      if (item.role === 'tool') {
+        if (
+          Object.keys(item).some((key) => !['role', 'results'].includes(key)) ||
+          !Array.isArray(item.results) ||
+          item.results.length === 0 ||
+          item.results.length > 64
+        )
+          throw new RuntimeError('INVALID_RUN')
+        const results: RuntimeHistoryToolResult[] = item.results.map((entry) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+            throw new RuntimeError('INVALID_RUN')
+          const row = entry as Record<string, unknown>
+          if (
+            Object.keys(row).some((key) => !['id', 'name', 'output', 'isError'].includes(key)) ||
+            typeof row.id !== 'string' ||
+            !row.id.trim() ||
+            row.id.length > 128 ||
+            typeof row.name !== 'string' ||
+            !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(row.name) ||
+            typeof row.output !== 'string' ||
+            (row.isError !== undefined && typeof row.isError !== 'boolean') ||
+            pendingToolCalls.get(row.id) !== row.name
+          )
+            throw new RuntimeError('INVALID_RUN')
+          const outputBytes = encoder.encode(row.output).byteLength
+          if (outputBytes > 32 * 1024) throw new RuntimeError('INVALID_RUN')
+          bytes += outputBytes + row.id.length + row.name.length
+          if (bytes > 512 * 1024) throw new RuntimeError('INVALID_RUN')
+          pendingToolCalls.delete(row.id)
+          return {
+            id: row.id,
+            name: row.name,
+            output: row.output,
+            ...(row.isError === true ? { isError: true } : {})
+          }
+        })
+        return { role: 'tool', results }
+      }
+      if (pendingToolCalls.size > 0) throw new RuntimeError('INVALID_RUN')
       if (
-        (Object.keys(item).length !== 2 && Object.keys(item).length !== 3) ||
         !['system', 'user', 'assistant'].includes(item.role as string) ||
-        typeof item.text !== 'string' ||
-        (!item.text.trim() && item.images === undefined)
+        typeof item.text !== 'string'
       )
         throw new RuntimeError('INVALID_RUN')
-      bytes += new TextEncoder().encode(item.text).byteLength
+      const allowedKeys =
+        item.role === 'assistant'
+          ? ['role', 'text', 'images', 'reasoning', 'toolCalls']
+          : ['role', 'text', 'images']
+      if (Object.keys(item).some((key) => !allowedKeys.includes(key)))
+        throw new RuntimeError('INVALID_RUN')
+      let toolCalls: RuntimeHistoryToolCall[] | undefined
+      if (item.role === 'assistant' && item.toolCalls !== undefined) {
+        if (
+          !Array.isArray(item.toolCalls) ||
+          item.toolCalls.length === 0 ||
+          item.toolCalls.length > 64
+        )
+          throw new RuntimeError('INVALID_RUN')
+        toolCalls = item.toolCalls.map((entry) => {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+            throw new RuntimeError('INVALID_RUN')
+          const call = entry as Record<string, unknown>
+          if (
+            Object.keys(call).some(
+              (key) => !['id', 'name', 'input', 'signature'].includes(key)
+            ) ||
+            typeof call.id !== 'string' ||
+            !call.id.trim() ||
+            call.id.length > 128 ||
+            seenToolIds.has(call.id) ||
+            typeof call.name !== 'string' ||
+            !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(call.name) ||
+            (call.signature !== undefined &&
+              (typeof call.signature !== 'string' ||
+                !call.signature ||
+                call.signature.length > 8192))
+          )
+            throw new RuntimeError('INVALID_RUN')
+          const parsedInput = parseHistoryToolInput(call.input)
+          bytes += encoder.encode(JSON.stringify(parsedInput)).byteLength + call.id.length
+          if (bytes > 512 * 1024) throw new RuntimeError('INVALID_RUN')
+          seenToolIds.add(call.id)
+          pendingToolCalls.set(call.id, call.name)
+          return {
+            id: call.id,
+            name: call.name,
+            input: parsedInput,
+            ...(typeof call.signature === 'string' ? { signature: call.signature } : {})
+          }
+        })
+      }
+      let reasoning: string | undefined
+      if (item.role === 'assistant' && item.reasoning !== undefined) {
+        if (typeof item.reasoning !== 'string') throw new RuntimeError('INVALID_RUN')
+        const reasoningBytes = encoder.encode(item.reasoning).byteLength
+        if (reasoningBytes > 32 * 1024) throw new RuntimeError('INVALID_RUN')
+        bytes += reasoningBytes
+        if (bytes > 512 * 1024) throw new RuntimeError('INVALID_RUN')
+        if (item.reasoning) reasoning = item.reasoning
+      }
+      if (!item.text.trim() && item.images === undefined && !toolCalls?.length)
+        throw new RuntimeError('INVALID_RUN')
+      bytes += encoder.encode(item.text).byteLength
       if (bytes > 512 * 1024) throw new RuntimeError('INVALID_RUN')
       const images = parseRuntimeImages(item.images, imageBytes)
+      if (item.role === 'assistant') {
+        return {
+          role: 'assistant',
+          text: item.text,
+          ...(images ? { images } : {}),
+          ...(reasoning ? { reasoning } : {}),
+          ...(toolCalls ? { toolCalls } : {})
+        }
+      }
       return {
-        role: item.role as RuntimeTextMessage['role'],
+        role: item.role as 'system' | 'user',
         text: item.text,
         ...(images ? { images } : {})
       }
     })
+    if (pendingToolCalls.size > 0) throw new RuntimeError('INVALID_RUN')
   }
   const modelSource = parseModelSource(value.modelSource)
   const imageModelSource =
