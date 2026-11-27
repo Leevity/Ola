@@ -248,7 +248,8 @@ function parseHistoryJsonValue(value: unknown, depth = 0, state = { nodes: 0 }):
   if (++state.nodes > 256 || depth > 8) throw new RuntimeError('INVALID_RUN')
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (Array.isArray(value)) return value.map((item) => parseHistoryJsonValue(item, depth + 1, state))
+  if (Array.isArray(value))
+    return value.map((item) => parseHistoryJsonValue(item, depth + 1, state))
   if (!value || typeof value !== 'object') throw new RuntimeError('INVALID_RUN')
   const result: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value)) {
@@ -683,9 +684,7 @@ export function parseRunSpec(input: unknown): RunSpec {
             throw new RuntimeError('INVALID_RUN')
           const call = entry as Record<string, unknown>
           if (
-            Object.keys(call).some(
-              (key) => !['id', 'name', 'input', 'signature'].includes(key)
-            ) ||
+            Object.keys(call).some((key) => !['id', 'name', 'input', 'signature'].includes(key)) ||
             typeof call.id !== 'string' ||
             !call.id.trim() ||
             call.id.length > 128 ||

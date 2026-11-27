@@ -29,7 +29,9 @@ function record(value: unknown): LegacyRecord {
 function only(value: LegacyRecord, keys: readonly string[]): void {
   const unexpected = Object.keys(value).filter((key) => !keys.includes(key))
   if (unexpected.length > 0) {
-    const safeUnexpected = unexpected.filter((key) => /^[A-Za-z0-9_.-]{1,32}$/.test(key)).slice(0, 6)
+    const safeUnexpected = unexpected
+      .filter((key) => /^[A-Za-z0-9_.-]{1,32}$/.test(key))
+      .slice(0, 6)
     const hint = safeUnexpected.length
       ? `unexpected keys [${safeUnexpected.join(', ')}]; allowed keys: [${keys.join(', ')}]`
       : `allowed keys: [${keys.join(', ')}]`
@@ -127,7 +129,9 @@ export function createLegacyReadTool(root: string | WorkspaceRootResolver): Tool
         throw new RuntimeError('TOOL_READ_FAILED')
       }
       if (Buffer.byteLength(result, 'utf8') > 32 * 1024) {
-        const truncated = Buffer.from(result, 'utf8').subarray(0, 30 * 1024).toString('utf8')
+        const truncated = Buffer.from(result, 'utf8')
+          .subarray(0, 30 * 1024)
+          .toString('utf8')
         const lastNewline = truncated.lastIndexOf('\n')
         const safePrefix = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated
         return `${safePrefix}\n... [Read output truncated at 30 KB; pass offset and smaller limit to read remaining lines]`

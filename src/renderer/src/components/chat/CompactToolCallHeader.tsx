@@ -118,10 +118,10 @@ export function CompactToolCallHeader({
 
   const firstErrorLine =
     hasError && errorTitle && !open
-      ? errorTitle
+      ? (errorTitle
           .split(/\r?\n/)
           .map((line) => line.trim())
-          .find(Boolean) ?? ''
+          .find(Boolean) ?? '')
       : ''
 
   return (
@@ -134,81 +134,85 @@ export function CompactToolCallHeader({
         )}
         title={model.title}
       >
-      <span
-        className={cn(
-          'relative flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
-          compactIconShellClassName(status)
-        )}
-        aria-hidden="true"
-      >
-        {lifecycleGlyph ?? (
-          <span className="flex size-3 items-center justify-center">{model.icon}</span>
-        )}
-      </span>
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        {model.namespace ? (
-          <>
-            <span className="shrink-0 text-[12px] text-muted-foreground/55">{model.namespace}</span>
-            <span className="shrink-0 text-muted-foreground/40">&gt;</span>
-          </>
-        ) : null}
         <span
           className={cn(
-            'shrink-0 font-mono text-[12px] font-medium',
-            shouldPulseToolName
-              ? [
-                  'tool-name-live-pulse',
-                  status === 'running'
-                    ? 'tool-name-live-pulse--running'
-                    : 'tool-name-live-pulse--streaming'
-                ]
-              : 'text-foreground/82'
+            'relative flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
+            compactIconShellClassName(status)
           )}
+          aria-hidden="true"
         >
-          {toolLabel}
+          {lifecycleGlyph ?? (
+            <span className="flex size-3 items-center justify-center">{model.icon}</span>
+          )}
         </span>
-        {detailText ? (
-          <span className="min-w-0 truncate text-[12px] text-muted-foreground/55">
-            ({detailText})
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          {model.namespace ? (
+            <>
+              <span className="shrink-0 text-[12px] text-muted-foreground/55">
+                {model.namespace}
+              </span>
+              <span className="shrink-0 text-muted-foreground/40">&gt;</span>
+            </>
+          ) : null}
+          <span
+            className={cn(
+              'shrink-0 font-mono text-[12px] font-medium',
+              shouldPulseToolName
+                ? [
+                    'tool-name-live-pulse',
+                    status === 'running'
+                      ? 'tool-name-live-pulse--running'
+                      : 'tool-name-live-pulse--streaming'
+                  ]
+                : 'text-foreground/82'
+            )}
+          >
+            {toolLabel}
+          </span>
+          {detailText ? (
+            <span className="min-w-0 truncate text-[12px] text-muted-foreground/55">
+              ({detailText})
+            </span>
+          ) : null}
+        </span>
+        {statusLabel ? (
+          <span
+            className={cn(
+              'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium sm:inline-flex',
+              compactStatusBadgeClassName(status)
+            )}
+          >
+            {statusLabel}
           </span>
         ) : null}
-      </span>
-      {statusLabel ? (
-        <span
-          className={cn(
-            'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium sm:inline-flex',
-            compactStatusBadgeClassName(status)
-          )}
-        >
-          {statusLabel}
-        </span>
-      ) : null}
-      {model.statusBadge}
-      {model.badges.slice(0, 2).map((badge) => (
-        <span
-          key={badge.label}
-          className={cn(
-            'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium md:inline-flex',
-            compactBadgeClassName(badge.tone)
-          )}
-        >
-          {badge.label}
-        </span>
-      ))}
-      {hasError ? (
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-red-500 dark:bg-red-400"
-          title={errorTitle ?? undefined}
-        />
-      ) : null}
-      {elapsed ? (
-        <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground/60">{elapsed}</span>
-      ) : null}
-      {open ? (
-        <ChevronDown className="size-3 shrink-0 text-muted-foreground/60" />
-      ) : (
-        <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
-      )}
+        {model.statusBadge}
+        {model.badges.slice(0, 2).map((badge) => (
+          <span
+            key={badge.label}
+            className={cn(
+              'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium md:inline-flex',
+              compactBadgeClassName(badge.tone)
+            )}
+          >
+            {badge.label}
+          </span>
+        ))}
+        {hasError ? (
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-red-500 dark:bg-red-400"
+            title={errorTitle ?? undefined}
+          />
+        ) : null}
+        {elapsed ? (
+          <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground/60">
+            {elapsed}
+          </span>
+        ) : null}
+        {open ? (
+          <ChevronDown className="size-3 shrink-0 text-muted-foreground/60" />
+        ) : (
+          <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
+        )}
       </div>
       {firstErrorLine ? (
         <div

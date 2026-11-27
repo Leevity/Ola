@@ -401,7 +401,11 @@ function extractSingleImageBlock(
   if (state.count >= MAX_TS_RUNTIME_IMAGE_COUNT) return null
   const source = block.source
   if (!source) return null
-  if (source.type === 'base64' && typeof source.data === 'string' && typeof source.mediaType === 'string') {
+  if (
+    source.type === 'base64' &&
+    typeof source.data === 'string' &&
+    typeof source.mediaType === 'string'
+  ) {
     if (!isRuntimeImageType(source.mediaType)) return null
     const added = new TextEncoder().encode(source.data).byteLength
     if (state.bytes + added > MAX_TS_RUNTIME_IMAGE_COUNT * MAX_TS_RUNTIME_IMAGE_BYTES) return null
@@ -477,7 +481,10 @@ function projectRuntimeHistoryMessages(
     const flushSegment = (): void => {
       const joinedText = textParts.join('\n').trim()
       if (calls.length > 0) {
-        const joinedReasoning = reasoningParts.join('\n').trim().slice(0, MAX_HISTORY_REASONING_CHARS)
+        const joinedReasoning = reasoningParts
+          .join('\n')
+          .trim()
+          .slice(0, MAX_HISTORY_REASONING_CHARS)
         units.push([
           {
             role: 'assistant',
@@ -578,7 +585,10 @@ function projectRuntimeHistoryMessages(
 
   let totalMessages = units.reduce((sum, unit) => sum + unit.length, 0)
   let totalBytes = units.reduce((sum, unit) => sum + estimateHistoryUnitBytes(unit), 0)
-  while (units.length > 0 && (totalMessages > MAX_HISTORY_MESSAGES || totalBytes > MAX_HISTORY_BYTES)) {
+  while (
+    units.length > 0 &&
+    (totalMessages > MAX_HISTORY_MESSAGES || totalBytes > MAX_HISTORY_BYTES)
+  ) {
     const dropIndex = units.findIndex((unit) => unit[0]?.role !== 'system')
     const targetIndex = dropIndex >= 0 ? dropIndex : 0
     const [removed] = units.splice(targetIndex, 1)
