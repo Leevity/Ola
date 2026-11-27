@@ -176,6 +176,22 @@
       "action": "Enter Ola",
       "toast": "Ola is ready",
       "failed": "Failed to finish setup"
+    },
+    "provider": {
+      "enterKeyOrSkip": "Enter an API key, or skip this step for now.",
+      "title": "Connect an AI model provider",
+      "subtitle": "Choose a provider and add its API key to start chatting.",
+      "apiKeyLabel": "{{provider}} API key",
+      "ollamaLocalHint": "Ollama runs locally and needs no API key. Make sure its service is running on this computer.",
+      "skip": "Skip for now"
+    },
+    "welcome": {
+      "title": "Welcome to Ola"
+    },
+    "ready": {
+      "title": "You’re all set",
+      "subtitle": "Add a name if you like, then start using Ola.",
+      "tip": "You can add more models, MCP tools, or preferences in Settings at any time."
     }
   },
   "builtinSouls": {

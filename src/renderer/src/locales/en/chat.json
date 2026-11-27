@@ -340,7 +340,8 @@
       "rightPanel": {
         "title": "This is the execution panel",
         "description": "Use it to monitor progress and context: Steps shows what is running, Files shows the tree, Artifacts shows changed files, and Context shows folder, model, tokens, and background commands."
-      }
+      },
+      "rightPanelDescCurrent": "Review changes, execution details, file previews, sub-agents, terminals, and browser views in the right panel."
     },
     "sections": {
       "leftSidebar": {
@@ -563,7 +564,9 @@
       "Delete": "Delete",
       "Skill": "Skill"
     },
-    "envLocal": "Local"
+    "envLocal": "Local",
+    "allowForSession": "Allow for this session",
+    "allowOnce": "Allow once"
   },
   "toolCall": {
     "output": "Output",
@@ -1338,7 +1341,26 @@
     }
   },
   "error": {
-    "label": "Error"
+    "label": "Error",
+    "cannotContinueSafely": "Cannot continue safely",
+    "cannotContinueSafelyDesc": "Review the pending action and its context before continuing.",
+    "continueExecutionFailed": "Could not continue execution. Try again.",
+    "commandUnavailable": "This command is unavailable in the current environment.",
+    "messageQueueFull": "Message queue is full",
+    "messageQueueFullDesc": "Wait for a queued message to finish before adding another.",
+    "apiKeyRequired": "API key required",
+    "apiKeyRequiredDesc": "Add an API key for this provider in settings to continue.",
+    "openSettings": "Open settings",
+    "authHintOAuth": "Reconnect your account to refresh authorization.",
+    "authHintChannel": "Check the connected channel authorization.",
+    "authHintApiKey": "Check that the provider API key is valid.",
+    "authRequired": "Authorization required",
+    "imageEditUnavailable": "Image editing is unavailable for the selected model.",
+    "imageEditResponsesOnly": "Image editing requires a model that supports image responses.",
+    "imageEditSourceRequired": "Select an image to edit first.",
+    "agentError": "The agent encountered an error.",
+    "agentFailed": "The agent failed to complete the request.",
+    "chatError": "Something went wrong in this conversation."
   },
   "extensionResult": {
     "title": "Extension result",
@@ -1436,7 +1458,9 @@
   },
   "home": {
     "recentTitle": "Continue a conversation",
-    "recentDescription": "Jump back into your latest work."
+    "recentDescription": "Jump back into your latest work.",
+    "hideTemplatesAndRecent": "Hide templates and recent conversations",
+    "showTemplatesAndRecent": "Show templates and recent conversations"
   },
   "diffViewer": {
     "inline": "Inline",

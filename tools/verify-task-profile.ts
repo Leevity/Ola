@@ -88,13 +88,25 @@ assertOrder(
   ['sidebar.taskProfileSwitcher', /navItems\s*\.\s*slice\(0,\s*3\)\s*\.\s*map\(renderNavItem\)/],
   'sidebar profile switcher must appear before new conversation'
 )
-assert(onboarding.includes("'profile'"), 'onboarding profile step is missing')
+assert(
+  onboarding.includes("type OnboardingStep = 'welcome' | 'provider' | 'ready'") &&
+    onboarding.includes('onboarding.profile.subtitle') &&
+    onboarding.includes('onboarding.profile.${value}.title'),
+  'onboarding profile selection is missing from the welcome step'
+)
 assert(
   settingsPanel.includes('workModes.shared.securityTitle'),
   'shared security settings are missing'
 )
-assert(settingsPanel.includes('workModes.diffStyle'), 'Code diff style setting is missing')
-assert(settingsPanel.includes('workModes.useTeams'), 'Code teams setting is missing')
+assert(
+  settingsPanel.includes('workModes.mainModel') && settingsPanel.includes('workModes.fastModel'),
+  'profile model configuration is missing'
+)
+assert(
+  settingsPanel.includes('workModes.defaultsDescription') &&
+    settingsPanel.includes('workModes.defaultsExecution'),
+  'profile session defaults are missing'
+)
 
 for (const legacyPath of [
   'src/renderer/src/components/settings/SettingsDialog.tsx',

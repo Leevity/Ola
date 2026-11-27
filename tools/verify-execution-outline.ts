@@ -50,7 +50,7 @@ const runningUnknown = buildExecutionOutline([tool('unknown-2', 'future_tool')],
   isStreaming: true
 })[0]
 assert.equal(runningUnknown.status, 'running')
-assert.equal(runningUnknown.visibleItems[0].visibility, 'force')
+assert.equal(runningUnknown.visibleItems[0].visibility, 'ordinary')
 
 const completedUnknown = buildExecutionOutline([tool('unknown-3', 'future_tool')])[0]
 assert.equal(completedUnknown.status, 'completed')

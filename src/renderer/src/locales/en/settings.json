@@ -428,7 +428,8 @@
       "clearConfirm": "Delete all {{count}} sessions? This cannot be undone.",
       "cleared": "Deleted {{count}} sessions",
       "noSessions": "No sessions available"
-    }
+    },
+    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)"
   },
   "sync": {
     "title": "Sync",
@@ -1635,7 +1636,10 @@
     "activeFastSummary": "Fast:",
     "notConfigured": "Not set",
     "syncModelsDev": "Sync models.dev",
-    "openModelRouting": "Routing & Auxiliary"
+    "openModelRouting": "Routing & Auxiliary",
+    "advancedSettings": "Advanced settings (billing, icon, and capability options)",
+    "advancedConnectionSettings": "Advanced connection settings (Base URL, User-Agent, and protocol)",
+    "advancedBodyParams": "Advanced request JSON parameters"
   },
   "channel": {
     "title": "Channels",

@@ -14,7 +14,6 @@ const [
   uiStore,
   chatStore,
   layout,
-  navRail,
   workspaceHome,
   settingsPage,
   capabilityCenter,
@@ -52,7 +51,6 @@ const [
   read('src/renderer/src/stores/ui-store.ts'),
   read('src/renderer/src/stores/chat-store.ts'),
   read('src/renderer/src/components/layout/Layout.tsx'),
-  read('src/renderer/src/components/layout/NavRail.tsx'),
   read('src/renderer/src/components/chat/WorkspaceHome.tsx'),
   read('src/renderer/src/components/settings/SettingsPage.tsx'),
   read('src/renderer/src/components/settings/CapabilityCenterPanel.tsx'),
@@ -281,16 +279,19 @@ assert(
   'single ActiveSurface navigation state is missing'
 )
 
-for (const action of ['new-task', 'search', 'projects', 'tasks', 'capabilities']) {
-  assert(navRail.includes(`value: '${action}'`), `primary navigation is missing ${action}`)
+for (const action of ['new-chat', 'search', 'automation', 'remote']) {
+  assert(workspaceSidebar.includes(`key: '${action}'`), `sidebar navigation is missing ${action}`)
 }
 assert(
-  navRail.match(/aria-current=\{\s*item\.active/),
-  'primary navigation current state is missing'
+  workspaceSidebar.includes('item.active ? SIDEBAR_TREE_ACTIVE_CLASS') &&
+    workspaceSidebar.includes('tasksPageOpen'),
+  'sidebar navigation active state is missing'
 )
 assert(
-  navRail.includes("openSettingsPage('plugin')"),
-  'capability center is not directly reachable'
+  workspaceSidebar.includes('openResourcesPage()') &&
+    workspaceSidebar.includes('openSkillsPage()') &&
+    workspaceSidebar.includes('openSettingsPage('),
+  'sidebar feature and settings navigation is incomplete'
 )
 
 assert(
@@ -321,9 +322,11 @@ assert(
 )
 assert(
   settingsPage.includes('function AiModelsPanel()') &&
-    settingsPage.includes('role="tablist"') &&
+    settingsPage.includes('provider: AiModelsPanel') &&
+    settingsPage.includes('modelManagement: AiModelsPanel') &&
+    settingsPage.includes('model: AiModelsPanel') &&
     settingsResolver.includes('plugin: CapabilityCenterPanel'),
-  'AI model tabs or capability center integration is incomplete'
+  'AI model routes or capability center integration is incomplete'
 )
 assert(
   capabilityCenter.includes("id: 'custom'") &&

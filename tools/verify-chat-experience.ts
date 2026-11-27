@@ -270,7 +270,11 @@ assertMatch(
   /run\s*\.\s*status\s*===\s*'failed'\s*\|\|\s*run\s*\.\s*status\s*===\s*'pending-approval'/,
   'execution failure and approval indicators are missing'
 )
-assertMatch(executionRunSummary, /categoryTags\s*\.\s*map/, 'execution category tags are missing')
+assertMatch(
+  executionRunSummary,
+  /categorySummaries\(run,\s*t\)\[0\]/,
+  'completed execution category summary is missing'
+)
 assertMatch(subAgentCard, /\{\s*statusText\s*\}/, 'sub-agent persistent status is missing')
 assertMatch(
   subAgentCard,

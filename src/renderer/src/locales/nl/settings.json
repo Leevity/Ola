@@ -313,7 +313,8 @@
     "contextCompressionModelDesc": "Use a dedicated model for summaries, or keep using the current session model.",
     "contextCompressionModelCurrent": "Current session model",
     "providerRetryMaxAttempts": "Provider request attempts",
-    "providerRetryMaxAttemptsDesc": "Total attempts for HTTP 429 and 5xx responses. Cancellation stops retry waiting immediately."
+    "providerRetryMaxAttemptsDesc": "Total attempts for HTTP 429 and 5xx responses. Cancellation stops retry waiting immediately.",
+    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)"
   },
   "sync": {
     "title": "Synchroniseren",
@@ -1427,7 +1428,10 @@
     "activeFastSummary": "Fast:",
     "notConfigured": "Not set",
     "syncModelsDev": "Sync models.dev",
-    "openModelRouting": "Routing & Auxiliary"
+    "openModelRouting": "Routing & Auxiliary",
+    "advancedSettings": "Advanced settings (billing, icon, and capability options)",
+    "advancedConnectionSettings": "Advanced connection settings (Base URL, User-Agent, and protocol)",
+    "advancedBodyParams": "Advanced request JSON parameters"
   },
   "channel": {
     "title": "Kanaals",

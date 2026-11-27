@@ -27,11 +27,16 @@ assert(
 const deduped = sanitizeAiCodingConfigs([config, { ...config, name: 'Latest' }])
 assert(deduped.length === 1 && deduped[0].name === 'Latest', 'config IDs were not deduplicated')
 
-const panelSource = await readFile(
-  path.join(process.cwd(), 'src/renderer/src/components/settings/AiCodingConfigPanel.tsx'),
+const terminalSource = await readFile(
+  path.join(process.cwd(), 'src/renderer/src/components/terminal/ProjectTerminalDock.tsx'),
   'utf8'
 )
-assert(panelSource.includes("'••••••••'"), 'credential masking is missing')
-assert(!panelSource.includes('provider.apiKey}'), 'Provider key is rendered in settings')
+assert(
+  terminalSource.includes('IPC.AI_CODING_CONFIGS_LIST') &&
+    terminalSource.includes('result as { configs?: AiCodingConfig[] } | undefined') &&
+    terminalSource.includes('(data?.configs || []).filter((config) => config.enabled)'),
+  'terminal does not load only enabled sanitized AI Coding configs'
+)
+assert(!terminalSource.includes('provider.apiKey'), 'Provider key is read by the terminal UI')
 
 console.log('ai-coding-config verification passed')
