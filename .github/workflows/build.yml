@@ -826,12 +826,13 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '' }}
+          OLA_MAC_CODESIGN_IDENTITY: ${{ secrets.OLA_MAC_CODESIGN_IDENTITY || '' }}
         run: |
           if [ "$RELEASE_REQUIRED" != "true" ]; then
             exit 0
           fi
 
-          if [ "$MAC_SIGNING_ENABLED" != "true" ] || [ -z "$CSC_KEY_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
+          if [ "$MAC_SIGNING_ENABLED" != "true" ] || [ -z "$CSC_KEY_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$OLA_MAC_CODESIGN_IDENTITY" ]; then
             echo "::error::macOS signing and notarization credentials are required for public packages"
             exit 1
           fi
@@ -848,7 +849,7 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY=true
             echo "Using configured macOS code signing credentials"
           else
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID OLA_MAC_CODESIGN_IDENTITY
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             echo "Building macOS package without code signing"
           fi
@@ -869,6 +870,7 @@ jobs:
           MAC_SIGNING_APPLE_ID: ${{ secrets.APPLE_ID || '' }}
           MAC_SIGNING_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           MAC_SIGNING_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '' }}
+          OLA_MAC_CODESIGN_IDENTITY: ${{ secrets.OLA_MAC_CODESIGN_IDENTITY || '' }}
 
       - name: Prepare macOS artifacts
         shell: bash
