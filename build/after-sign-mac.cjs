@@ -18,6 +18,12 @@ exports.default = async function afterPack(context) {
     throw new Error(`Expected macOS app bundle not found: ${appPath}`)
   }
 
+  // electron-builder normally imports CSC_LINK lazily during its own signing phase, which runs
+  // after this hook. Initialize the same temporary keychain before signing the nested binaries.
+  if (signingIdentity !== '-' && process.env.CSC_LINK) {
+    await context.packager.codeSigningInfo.value
+  }
+
   const sign = await import(
     pathToFileURL(path.join(__dirname, '..', 'scripts', 'agent-desktop-mac-sign.mjs')).href
   )
