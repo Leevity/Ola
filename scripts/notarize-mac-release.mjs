@@ -6,13 +6,19 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
-// A single notary request can stall on Apple's side for hours. `notarytool --wait`
-// therefore gets an explicit --timeout, and a fresh submission is made on retry
-// only after checking whether the previous submission finished or was rejected.
-// Every attempt is bounded so a bad day at Apple fails with full diagnostics.
-const NOTARIZE_TIMEOUT = process.env.OLA_NOTARIZE_TIMEOUT || '20m'
-const MAX_ATTEMPTS = Number(process.env.OLA_NOTARIZE_ATTEMPTS || '3')
-const RETRY_DELAY_MS = Number(process.env.OLA_NOTARIZE_RETRY_DELAY_MS || '15000')
+// `notarytool submit --wait` uses a single long-lived polling loop that aborts on
+// transient `-1009` network blips and abandons submissions on timeout. Instead we
+// submit with `--no-wait` to get a submission ID immediately, then poll with
+// `notarytool info` every 30s so transient network errors never discard a queued
+// submission, and optionally send at most one backup submission after 30 minutes
+// while continuing to poll the original submission too.
+const POLL_INTERVAL_MS = Number(process.env.OLA_NOTARIZE_POLL_INTERVAL_MS || '30000')
+const TOTAL_TIMEOUT_MS = Number(process.env.OLA_NOTARIZE_TOTAL_TIMEOUT_MS || String(75 * 60 * 1000))
+const RESUBMIT_AFTER_MS = Number(
+  process.env.OLA_NOTARIZE_RESUBMIT_AFTER_MS || String(30 * 60 * 1000)
+)
+const UPLOAD_ATTEMPTS = Number(process.env.OLA_NOTARIZE_UPLOAD_ATTEMPTS || '3')
+const UPLOAD_RETRY_DELAY_MS = Number(process.env.OLA_NOTARIZE_UPLOAD_RETRY_DELAY_MS || '10000')
 
 const appPathArg = process.argv[2]
 if (!appPathArg) {
@@ -26,14 +32,17 @@ if (!(await stat(appPath)).isDirectory()) {
   throw new Error(`Notarization target is not a directory: ${appPath}`)
 }
 
-if (!Number.isInteger(MAX_ATTEMPTS) || MAX_ATTEMPTS < 1) {
-  throw new Error(`OLA_NOTARIZE_ATTEMPTS must be a positive integer: ${MAX_ATTEMPTS}`)
+if (!Number.isFinite(POLL_INTERVAL_MS) || POLL_INTERVAL_MS < 1000) {
+  throw new Error(`OLA_NOTARIZE_POLL_INTERVAL_MS must be >= 1000: ${POLL_INTERVAL_MS}`)
 }
-if (!Number.isFinite(RETRY_DELAY_MS) || RETRY_DELAY_MS < 0) {
-  throw new Error(`OLA_NOTARIZE_RETRY_DELAY_MS must be a non-negative number: ${RETRY_DELAY_MS}`)
+if (!Number.isFinite(TOTAL_TIMEOUT_MS) || TOTAL_TIMEOUT_MS < 1000) {
+  throw new Error(`OLA_NOTARIZE_TOTAL_TIMEOUT_MS must be >= 1000: ${TOTAL_TIMEOUT_MS}`)
 }
-if (!/^\d+[smh]$/.test(NOTARIZE_TIMEOUT)) {
-  throw new Error(`OLA_NOTARIZE_TIMEOUT must look like 20m or 900s: ${NOTARIZE_TIMEOUT}`)
+if (!Number.isFinite(RESUBMIT_AFTER_MS) || RESUBMIT_AFTER_MS < 0) {
+  throw new Error(`OLA_NOTARIZE_RESUBMIT_AFTER_MS must be >= 0: ${RESUBMIT_AFTER_MS}`)
+}
+if (!Number.isInteger(UPLOAD_ATTEMPTS) || UPLOAD_ATTEMPTS < 1) {
+  throw new Error(`OLA_NOTARIZE_UPLOAD_ATTEMPTS must be a positive integer: ${UPLOAD_ATTEMPTS}`)
 }
 
 const appleId = process.env.APPLE_ID || ''
@@ -109,8 +118,6 @@ function redact(text) {
   return result
 }
 
-class FatalNotarizationError extends Error {}
-
 async function runNotarytool(args, maxBuffer = 20 * 1024 * 1024) {
   try {
     const { stdout, stderr } = await execFileAsync('xcrun', ['notarytool', ...args], { maxBuffer })
@@ -150,6 +157,40 @@ async function inspectSubmission(submissionId, authArgs) {
   return { ...infoResult, ...parsed }
 }
 
+async function submitArchive(zipPath, authArgs, label) {
+  let lastDetail = 'unknown upload error'
+  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt += 1) {
+    const started = Date.now()
+    console.log(
+      `Uploading ${label} notarization archive ${basename(zipPath)} (upload ${attempt}/${UPLOAD_ATTEMPTS})`
+    )
+    const result = await runNotarytool([
+      'submit',
+      zipPath,
+      ...authArgs,
+      '--no-wait',
+      '--output-format',
+      'json'
+    ])
+    const parsed = parseNotaryResult(result.stdout, result.stderr)
+    const elapsedSec = Math.round((Date.now() - started) / 1000)
+    if (result.ok && parsed.id) {
+      console.log(`Submitted ${label} in ${elapsedSec}s (submission ${parsed.id})`)
+      return parsed.id
+    }
+    lastDetail = redact(parsed.combined || result.message || 'missing submission id')
+    console.warn(
+      `Notarization upload ${attempt}/${UPLOAD_ATTEMPTS} failed after ${elapsedSec}s: ${lastDetail}`
+    )
+    if (attempt < UPLOAD_ATTEMPTS && UPLOAD_RETRY_DELAY_MS > 0) {
+      await delay(UPLOAD_RETRY_DELAY_MS)
+    }
+  }
+  throw new Error(
+    `Failed to submit ${label} notarization archive after ${UPLOAD_ATTEMPTS} upload attempt(s): ${lastDetail}`
+  )
+}
+
 async function stapleAndValidate(targetAppPath) {
   await execFileAsync('xcrun', ['stapler', 'staple', targetAppPath], {
     maxBuffer: 10 * 1024 * 1024
@@ -173,85 +214,77 @@ try {
   const zipSizeMb = (zipStats.size / (1024 * 1024)).toFixed(1)
   console.log(`Prepared notarization archive ${basename(zipPath)} (${zipSizeMb} MiB)`)
 
-  const submissionIds = []
-  let lastErrorMessage
-  let accepted = false
+  const startTime = Date.now()
+  const primaryId = await submitArchive(zipPath, authArgs, 'primary')
+  const submissionIds = [primaryId]
+  const lastLoggedStatus = new Map()
+  let backupSubmitted = false
+  let acceptedId
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-    // Before uploading another archive, check whether a previous timed-out
-    // submission finished during the retry delay or was deterministically rejected.
-    for (const previousId of submissionIds) {
-      const info = await inspectSubmission(previousId, authArgs)
-      if (info.status === 'Accepted') {
-        console.log(`Previous submission ${previousId} is now Accepted`)
-        await stapleAndValidate(appPath)
-        accepted = true
-        break
-      }
-      if (info.status === 'Invalid' || info.status === 'Rejected') {
-        await printSubmissionLog(previousId, authArgs)
-        throw new FatalNotarizationError(
-          `macOS notarization rejected by Apple (submission ${previousId}, status ${info.status})`
+  while (Date.now() - startTime < TOTAL_TIMEOUT_MS) {
+    const elapsedMs = Date.now() - startTime
+    const elapsedSec = Math.round(elapsedMs / 1000)
+
+    if (!backupSubmitted && RESUBMIT_AFTER_MS > 0 && elapsedMs >= RESUBMIT_AFTER_MS) {
+      backupSubmitted = true
+      try {
+        const backupId = await submitArchive(zipPath, authArgs, 'backup')
+        if (!submissionIds.includes(backupId)) {
+          submissionIds.push(backupId)
+        }
+      } catch (error) {
+        console.warn(
+          `[+${elapsedSec}s] Backup submission skipped after upload error: ${redact(error instanceof Error ? error.message : String(error))}`
         )
       }
     }
-    if (accepted) break
 
-    const started = Date.now()
-    console.log(
-      `Notarization attempt ${attempt}/${MAX_ATTEMPTS} for ${basename(appPath)} ` +
-        `(wait timeout ${NOTARIZE_TIMEOUT})`
-    )
-
-    const submitResult = await runNotarytool([
-      'submit',
-      zipPath,
-      ...authArgs,
-      '--wait',
-      '--timeout',
-      NOTARIZE_TIMEOUT,
-      '--output-format',
-      'json'
-    ])
-    const elapsedSec = Math.round((Date.now() - started) / 1000)
-    const parsed = parseNotaryResult(submitResult.stdout, submitResult.stderr)
-    if (parsed.id && !submissionIds.includes(parsed.id)) {
-      submissionIds.push(parsed.id)
-    }
-
-    if (parsed.status === 'Accepted') {
-      console.log(
-        `Notarization accepted${parsed.id ? ` (submission ${parsed.id})` : ''} in ${elapsedSec}s`
-      )
-      await stapleAndValidate(appPath)
-      accepted = true
-      break
-    }
-
-    if (parsed.status === 'Invalid' || parsed.status === 'Rejected') {
-      if (parsed.combined) {
-        console.error(`notarytool output: ${redact(parsed.combined)}`)
+    for (const submissionId of submissionIds) {
+      const info = await inspectSubmission(submissionId, authArgs)
+      if (!info.ok && !info.status) {
+        console.warn(
+          `[+${elapsedSec}s] Transient error polling ${submissionId}; will retry: ${redact(info.combined || info.message || 'unknown error')}`
+        )
+        continue
       }
-      await printSubmissionLog(parsed.id, authArgs)
-      throw new FatalNotarizationError(
-        `macOS notarization rejected by Apple${parsed.id ? ` (submission ${parsed.id})` : ''}: status=${parsed.status}`
-      )
+
+      if (info.status === 'Accepted') {
+        console.log(`[+${elapsedSec}s] Submission ${submissionId}: Accepted`)
+        acceptedId = submissionId
+        break
+      }
+
+      if (info.status === 'Invalid' || info.status === 'Rejected') {
+        console.error(`[+${elapsedSec}s] Submission ${submissionId}: ${info.status}`)
+        await printSubmissionLog(submissionId, authArgs)
+        throw new Error(
+          `macOS notarization rejected by Apple (submission ${submissionId}, status ${info.status})`
+        )
+      }
+
+      const statusLabel = info.status || 'unknown'
+      const previous = lastLoggedStatus.get(submissionId)
+      if (previous !== statusLabel || elapsedSec % 120 < Math.ceil(POLL_INTERVAL_MS / 1000)) {
+        console.log(`[+${elapsedSec}s] Submission ${submissionId}: ${statusLabel}`)
+        lastLoggedStatus.set(submissionId, statusLabel)
+      }
     }
 
-    const detail = parsed.combined || submitResult.message || `status=${parsed.status || 'unknown'}`
-    lastErrorMessage = `Notarization attempt ${attempt}/${MAX_ATTEMPTS} did not complete in ${elapsedSec}s${parsed.id ? ` (submission ${parsed.id})` : ''}: ${redact(detail)}`
-    console.error(lastErrorMessage)
+    if (acceptedId) break
 
-    if (attempt < MAX_ATTEMPTS && RETRY_DELAY_MS > 0) {
-      await delay(RETRY_DELAY_MS)
-    }
+    const remainingMs = TOTAL_TIMEOUT_MS - (Date.now() - startTime)
+    if (remainingMs <= 0) break
+    await delay(Math.min(POLL_INTERVAL_MS, remainingMs))
   }
 
-  if (!accepted) {
+  if (!acceptedId) {
     throw new Error(
-      `macOS notarization failed after ${MAX_ATTEMPTS} bounded attempt(s): ${lastErrorMessage || 'unknown error'}`
+      `macOS notarization timed out after ${Math.round((Date.now() - startTime) / 1000)}s ` +
+        `(submissions: ${submissionIds.join(', ')})`
     )
   }
+
+  await stapleAndValidate(appPath)
 } finally {
   await rm(stagingDir, { recursive: true, force: true })
 }

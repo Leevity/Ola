@@ -140,6 +140,8 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   hardenedRuntime: true
+  signIgnore:
+    - '\.(?:pak|dat|bin|nib|icns|asar|png|ico|wasm|jpg|jpeg|gif|svg|webp|ttf|otf|woff|woff2|eot|mp3|wav|ogg|mp4|webm|pdf|zip|tar|gz|tgz|db|sqlite|DS_Store)$'
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
     - NSMicrophoneUsageDescription: Application requests access to the device's microphone.

@@ -846,10 +846,10 @@ jobs:
           fi
 
       # Signing + notarization talks to Apple servers. A stalled notary request must fail
-      # in bounded time instead of hanging until the 6h job limit (the last successful
-      # signed arm64 build took ~47 min, so leave generous headroom per attempt).
+      # in bounded time instead of hanging until the 6h job limit (notarize-mac-release.mjs
+      # polls up to 75m total, so allow 95m for staging, signing, dmg/zip, and verification).
       - name: Package ${{ matrix.platform }}-${{ matrix.artifact_arch }}
-        timeout-minutes: 75
+        timeout-minutes: 95
         shell: bash
         run: |
           if [ "${MAC_SIGNING_ENABLED}" = "true" ]; then

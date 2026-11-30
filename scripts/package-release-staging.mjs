@@ -112,6 +112,49 @@ async function pruneForeignPrebuilds(stagingRoot, targetPlatform, targetArch) {
     }
   }
 
+  // Remove intermediate compiler objects and debug WASM artifacts that are never used at runtime.
+  const redundantArtifacts = [
+    join(nodeModulesDir, 'node-pty', 'build', 'Release', 'obj.target'),
+    join(nodeModulesDir, 'better-sqlite3', 'build', 'Release', 'obj.target'),
+    join(nodeModulesDir, 'ssh2', 'lib', 'protocol', 'crypto', 'build', 'Release', 'obj.target'),
+    join(nodeModulesDir, 'web-tree-sitter', 'debug')
+  ]
+  if (targetPlatform === 'darwin') {
+    const rebuiltModules = [
+      {
+        rebuiltBinary: join(nodeModulesDir, 'node-pty', 'build', 'Release', 'pty.node'),
+        prebuilds: join(nodeModulesDir, 'node-pty', 'prebuilds')
+      },
+      {
+        rebuiltBinary: join(
+          nodeModulesDir,
+          'better-sqlite3',
+          'build',
+          'Release',
+          'better_sqlite3.node'
+        ),
+        prebuilds: join(nodeModulesDir, 'better-sqlite3', 'prebuilds')
+      }
+    ]
+    for (const mod of rebuiltModules) {
+      try {
+        await stat(mod.rebuiltBinary)
+        redundantArtifacts.push(mod.prebuilds)
+      } catch {
+        // Keep prebuilds if no rebuilt binary is present
+      }
+    }
+  }
+  for (const target of redundantArtifacts) {
+    try {
+      await stat(target)
+      await rm(target, { recursive: true, force: true })
+      removedCount += 1
+    } catch {
+      // Not present
+    }
+  }
+
   console.log(
     `Pruned ${removedCount} foreign-platform prebuild/helper entries for ${targetPlatform}-${targetArch}`
   )
