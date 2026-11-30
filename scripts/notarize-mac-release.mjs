@@ -191,6 +191,14 @@ async function submitArchive(zipPath, authArgs, label) {
   )
 }
 
+async function printNotaryHistory(authArgs) {
+  const historyResult = await runNotarytool(['history', ...authArgs])
+  const text = `${historyResult.stdout}\n${historyResult.stderr}`.trim()
+  if (!text) return
+  const lines = redact(text).split(/\r?\n/).slice(0, 30)
+  console.log(`Recent Apple notarization history:\n${lines.join('\n')}`)
+}
+
 async function stapleAndValidate(targetAppPath) {
   await execFileAsync('xcrun', ['stapler', 'staple', targetAppPath], {
     maxBuffer: 10 * 1024 * 1024
@@ -213,6 +221,8 @@ try {
   const zipStats = await stat(zipPath)
   const zipSizeMb = (zipStats.size / (1024 * 1024)).toFixed(1)
   console.log(`Prepared notarization archive ${basename(zipPath)} (${zipSizeMb} MiB)`)
+
+  await printNotaryHistory(authArgs)
 
   const startTime = Date.now()
   const primaryId = await submitArchive(zipPath, authArgs, 'primary')

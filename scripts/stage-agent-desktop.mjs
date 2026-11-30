@@ -95,29 +95,62 @@ async function fetchArchive(entry, archiveBaseUrl) {
   if (url.protocol !== 'https:' || url.hostname !== 'github.com') {
     throw new Error(`agent-desktop archive must come from github.com over https: ${url}`)
   }
-  const response = await fetch(url, { redirect: 'follow' })
-  if (!response.ok || !response.body) {
-    throw new Error(`agent-desktop archive download failed: ${response.status} ${url}`)
-  }
-  const hash = createHash('sha256')
-  const chunks = []
-  let received = 0
-  for await (const piece of response.body) {
-    const chunk = Buffer.from(piece)
-    received += chunk.length
-    if (received > entry.size || received > MAX_ARCHIVE_BYTES) {
-      throw new Error(`agent-desktop archive exceeds its pinned size: ${entry.archive}`)
+
+  const maxAttempts = 4
+  const retryDelaysMs = [2000, 4000, 8000]
+  let lastError
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const response = await fetch(url, { redirect: 'follow' })
+      if (!response.ok || !response.body) {
+        const httpError = new Error(
+          `agent-desktop archive download failed: ${response.status} ${url}`
+        )
+        if (response.status >= 500 || response.status === 429) {
+          throw httpError
+        }
+        return Promise.reject(httpError)
+      }
+      const hash = createHash('sha256')
+      const chunks = []
+      let received = 0
+      for await (const piece of response.body) {
+        const chunk = Buffer.from(piece)
+        received += chunk.length
+        if (received > entry.size || received > MAX_ARCHIVE_BYTES) {
+          const sizeError = new Error(
+            `agent-desktop archive exceeds its pinned size: ${entry.archive}`
+          )
+          sizeError.nonRetryable = true
+          throw sizeError
+        }
+        hash.update(chunk)
+        chunks.push(chunk)
+      }
+      const digest = hash.digest('hex')
+      if (received !== entry.size || digest !== entry.sha256) {
+        const integrityError = new Error(
+          `agent-desktop archive integrity check failed: ${entry.archive} sha256 ${digest} size ${received}`
+        )
+        integrityError.nonRetryable = true
+        throw integrityError
+      }
+      return Buffer.concat(chunks)
+    } catch (error) {
+      if (error?.nonRetryable || attempt === maxAttempts) {
+        throw error
+      }
+      lastError = error
+      const delayMs = retryDelaysMs[attempt - 1] ?? 8000
+      const detail = error instanceof Error ? error.message : String(error)
+      console.warn(
+        `agent-desktop download attempt ${attempt}/${maxAttempts} failed (${detail}); retrying in ${delayMs}ms`
+      )
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs))
     }
-    hash.update(chunk)
-    chunks.push(chunk)
   }
-  const digest = hash.digest('hex')
-  if (received !== entry.size || digest !== entry.sha256) {
-    throw new Error(
-      `agent-desktop archive integrity check failed: ${entry.archive} sha256 ${digest} size ${received}`
-    )
-  }
-  return Buffer.concat(chunks)
+  throw lastError
 }
 
 /**
