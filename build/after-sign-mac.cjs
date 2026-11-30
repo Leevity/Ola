@@ -20,7 +20,8 @@ exports.default = async function afterPack(context) {
 
   // electron-builder normally imports CSC_LINK lazily during its own signing phase, which runs
   // after this hook. Initialize the same temporary keychain before signing the nested binaries.
-  if (signingIdentity !== '-' && process.env.CSC_LINK) {
+  const hasReleaseSigning = signingIdentity !== '-' && Boolean(process.env.CSC_LINK)
+  if (hasReleaseSigning) {
     await context.packager.codeSigningInfo.value
   }
 
@@ -35,16 +36,21 @@ exports.default = async function afterPack(context) {
     identity: signingIdentity
   })
 
-  const { execFileSync } = require('node:child_process')
-  const runCodesign = (args) => execFileSync('codesign', args, { stdio: 'inherit' })
+  if (!hasReleaseSigning) {
+    const { execFileSync } = require('node:child_process')
+    const runCodesign = (args) => execFileSync('codesign', args, { stdio: 'inherit' })
 
-  // Normalize the whole bundle to one ad-hoc signature before packaging.
-  // If a real certificate is configured, electron-builder will sign again later.
-  runCodesign(['--force', '--deep', '--sign', signingIdentity, '--timestamp=none', appPath])
-  runCodesign(['--verify', '--deep', '--strict', '--verbose=2', appPath])
+    // Unsigned / local builds normalize the whole bundle to one ad-hoc signature before packaging.
+    // Signed release builds skip this pass because electron-builder signs the full bundle next.
+    runCodesign(['--force', '--deep', '--sign', signingIdentity, '--timestamp=none', appPath])
+    runCodesign(['--verify', '--deep', '--strict', '--verbose=2', appPath])
+  }
+
+  // Full Developer ID team-match verification runs in verify-release-artifacts.mjs after
+  // electron-builder signs Contents/MacOS/Ola. Here we still verify binary presence and arch.
   await sign.verifyAgentDesktopSignatures({
     appPath,
     executable: context.packager.appInfo.productFilename,
-    requireSignature: signingIdentity !== '-'
+    requireSignature: false
   })
 }

@@ -7,10 +7,9 @@ import { promisify } from 'node:util'
 const execFileAsync = promisify(execFile)
 
 // A single notary request can stall on Apple's side for hours. `notarytool --wait`
-// therefore gets an explicit --timeout, and a fresh submission is made on each
-// retry: Apple's own support guidance is that a parallel resubmission often clears
-// a request stuck in "In Progress". Every attempt is bounded, and the whole loop
-// is bounded too, so a bad day at Apple fails the release in minutes, not hours.
+// therefore gets an explicit --timeout, and a fresh submission is made on retry
+// only after checking whether the previous submission finished or was rejected.
+// Every attempt is bounded so a bad day at Apple fails with full diagnostics.
 const NOTARIZE_TIMEOUT = process.env.OLA_NOTARIZE_TIMEOUT || '20m'
 const MAX_ATTEMPTS = Number(process.env.OLA_NOTARIZE_ATTEMPTS || '3')
 const RETRY_DELAY_MS = Number(process.env.OLA_NOTARIZE_RETRY_DELAY_MS || '15000')
@@ -69,12 +68,30 @@ function authorizationArgs() {
   )
 }
 
-// notarytool prints the submission id on stdout even when a wait times out. Keeping
-// it in-ci makes a stuck request traceable in `notarytool history` / Apple forums.
 function submissionIdFrom(output) {
   const match =
     output.match(/\bid:\s*([0-9a-f-]{36})/i) ?? output.match(/"id"\s*:\s*"([0-9a-f-]{36})"/i)
   return match ? match[1] : undefined
+}
+
+function parseNotaryResult(stdout, stderr) {
+  const combined = `${stdout ?? ''}\n${stderr ?? ''}`.trim()
+  let parsed
+  const jsonStart = stdout?.indexOf('{') ?? -1
+  const jsonEnd = stdout?.lastIndexOf('}') ?? -1
+  if (jsonStart !== -1 && jsonEnd > jsonStart) {
+    try {
+      parsed = JSON.parse(stdout.slice(jsonStart, jsonEnd + 1))
+    } catch {
+      parsed = undefined
+    }
+  }
+  return {
+    id: typeof parsed?.id === 'string' ? parsed.id : submissionIdFrom(combined),
+    status: typeof parsed?.status === 'string' ? parsed.status : undefined,
+    message: typeof parsed?.message === 'string' ? parsed.message : undefined,
+    combined
+  }
 }
 
 function delay(ms) {
@@ -92,6 +109,57 @@ function redact(text) {
   return result
 }
 
+class FatalNotarizationError extends Error {}
+
+async function runNotarytool(args, maxBuffer = 20 * 1024 * 1024) {
+  try {
+    const { stdout, stderr } = await execFileAsync('xcrun', ['notarytool', ...args], { maxBuffer })
+    return { ok: true, stdout: stdout ?? '', stderr: stderr ?? '' }
+  } catch (error) {
+    return {
+      ok: false,
+      stdout: typeof error?.stdout === 'string' ? error.stdout : '',
+      stderr: typeof error?.stderr === 'string' ? error.stderr : '',
+      message: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+async function printSubmissionLog(submissionId, authArgs) {
+  if (!submissionId) return
+  const logResult = await runNotarytool(['log', submissionId, ...authArgs])
+  const logBody = `${logResult.stdout}\n${logResult.stderr}`.trim()
+  if (logBody) {
+    console.error(`Apple notarization log for ${submissionId}:\n${redact(logBody)}`)
+  } else if (!logResult.ok && logResult.message) {
+    console.error(
+      `Failed to fetch Apple notarization log for ${submissionId}: ${redact(logResult.message)}`
+    )
+  }
+}
+
+async function inspectSubmission(submissionId, authArgs) {
+  const infoResult = await runNotarytool([
+    'info',
+    submissionId,
+    ...authArgs,
+    '--output-format',
+    'json'
+  ])
+  const parsed = parseNotaryResult(infoResult.stdout, infoResult.stderr)
+  return { ...infoResult, ...parsed }
+}
+
+async function stapleAndValidate(targetAppPath) {
+  await execFileAsync('xcrun', ['stapler', 'staple', targetAppPath], {
+    maxBuffer: 10 * 1024 * 1024
+  })
+  await execFileAsync('xcrun', ['stapler', 'validate', targetAppPath], {
+    maxBuffer: 10 * 1024 * 1024
+  })
+  console.log('Notarization ticket stapled and validated')
+}
+
 const authArgs = authorizationArgs()
 const stagingDir = await mkdtemp(join(tmpdir(), 'ola-notarize-'))
 try {
@@ -101,61 +169,87 @@ try {
     ['-c', '-k', '--sequesterRsrc', '--keepParent', basename(appPath), zipPath],
     { cwd: dirname(appPath), maxBuffer: 10 * 1024 * 1024 }
   )
+  const zipStats = await stat(zipPath)
+  const zipSizeMb = (zipStats.size / (1024 * 1024)).toFixed(1)
+  console.log(`Prepared notarization archive ${basename(zipPath)} (${zipSizeMb} MiB)`)
 
-  let lastError
+  const submissionIds = []
+  let lastErrorMessage
+  let accepted = false
+
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    // Before uploading another archive, check whether a previous timed-out
+    // submission finished during the retry delay or was deterministically rejected.
+    for (const previousId of submissionIds) {
+      const info = await inspectSubmission(previousId, authArgs)
+      if (info.status === 'Accepted') {
+        console.log(`Previous submission ${previousId} is now Accepted`)
+        await stapleAndValidate(appPath)
+        accepted = true
+        break
+      }
+      if (info.status === 'Invalid' || info.status === 'Rejected') {
+        await printSubmissionLog(previousId, authArgs)
+        throw new FatalNotarizationError(
+          `macOS notarization rejected by Apple (submission ${previousId}, status ${info.status})`
+        )
+      }
+    }
+    if (accepted) break
+
     const started = Date.now()
     console.log(
       `Notarization attempt ${attempt}/${MAX_ATTEMPTS} for ${basename(appPath)} ` +
         `(wait timeout ${NOTARIZE_TIMEOUT})`
     )
-    try {
-      const { stdout, stderr } = await execFileAsync(
-        'xcrun',
-        [
-          'notarytool',
-          'submit',
-          zipPath,
-          ...authArgs,
-          '--wait',
-          '--timeout',
-          NOTARIZE_TIMEOUT,
-          '--output-format',
-          'json'
-        ],
-        { maxBuffer: 20 * 1024 * 1024 }
-      )
-      const submissionId = submissionIdFrom(`${stdout}\n${stderr}`)
+
+    const submitResult = await runNotarytool([
+      'submit',
+      zipPath,
+      ...authArgs,
+      '--wait',
+      '--timeout',
+      NOTARIZE_TIMEOUT,
+      '--output-format',
+      'json'
+    ])
+    const elapsedSec = Math.round((Date.now() - started) / 1000)
+    const parsed = parseNotaryResult(submitResult.stdout, submitResult.stderr)
+    if (parsed.id && !submissionIds.includes(parsed.id)) {
+      submissionIds.push(parsed.id)
+    }
+
+    if (parsed.status === 'Accepted') {
       console.log(
-        `Notarization accepted${submissionId ? ` (submission ${submissionId})` : ''} ` +
-          `in ${Math.round((Date.now() - started) / 1000)}s`
+        `Notarization accepted${parsed.id ? ` (submission ${parsed.id})` : ''} in ${elapsedSec}s`
       )
-      await execFileAsync('xcrun', ['stapler', 'staple', appPath], {
-        maxBuffer: 10 * 1024 * 1024
-      })
-      await execFileAsync('xcrun', ['stapler', 'validate', appPath], {
-        maxBuffer: 10 * 1024 * 1024
-      })
-      console.log('Notarization ticket stapled and validated')
-      lastError = undefined
+      await stapleAndValidate(appPath)
+      accepted = true
       break
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      const output = `${error?.stdout ?? ''}\n${error?.stderr ?? ''}`
-      const submissionId = submissionIdFrom(output)
-      lastError = error
-      console.error(
-        `Notarization attempt ${attempt}/${MAX_ATTEMPTS} failed` +
-          `${submissionId ? ` (submission ${submissionId})` : ''}: ${redact(detail).trim()}`
+    }
+
+    if (parsed.status === 'Invalid' || parsed.status === 'Rejected') {
+      if (parsed.combined) {
+        console.error(`notarytool output: ${redact(parsed.combined)}`)
+      }
+      await printSubmissionLog(parsed.id, authArgs)
+      throw new FatalNotarizationError(
+        `macOS notarization rejected by Apple${parsed.id ? ` (submission ${parsed.id})` : ''}: status=${parsed.status}`
       )
-      if (attempt < MAX_ATTEMPTS && RETRY_DELAY_MS > 0) await delay(RETRY_DELAY_MS)
+    }
+
+    const detail = parsed.combined || submitResult.message || `status=${parsed.status || 'unknown'}`
+    lastErrorMessage = `Notarization attempt ${attempt}/${MAX_ATTEMPTS} did not complete in ${elapsedSec}s${parsed.id ? ` (submission ${parsed.id})` : ''}: ${redact(detail)}`
+    console.error(lastErrorMessage)
+
+    if (attempt < MAX_ATTEMPTS && RETRY_DELAY_MS > 0) {
+      await delay(RETRY_DELAY_MS)
     }
   }
 
-  if (lastError) {
-    const detail = lastError instanceof Error ? lastError.message : String(lastError)
+  if (!accepted) {
     throw new Error(
-      `macOS notarization failed after ${MAX_ATTEMPTS} bounded attempt(s): ${redact(detail).trim()}`
+      `macOS notarization failed after ${MAX_ATTEMPTS} bounded attempt(s): ${lastErrorMessage || 'unknown error'}`
     )
   }
 } finally {
