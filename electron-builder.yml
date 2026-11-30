@@ -7,6 +7,9 @@ buildVersion: 1.0.8.0
 directories:
   buildResources: build
 afterPack: build/after-sign-mac.cjs
+# Built-in notarization is disabled on signed releases at packaging time and replaced
+# by build/notarize-mac.cjs, which bounds Apple's `--wait` with a timeout and retries.
+afterSign: build/notarize-mac.cjs
 files:
   # The TypeScript runtime is authoritative. Ignored build outputs can leave
   # old Native Worker binaries under resources/, so never package that tree.

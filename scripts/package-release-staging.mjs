@@ -137,8 +137,16 @@ try {
     '--config.directories.output=dist'
   ]
   if (arch) args.push('--' + arch)
-  if (platform === 'mac' && unsignedBuild) {
-    args.push('-c.mac.identity=null', '-c.mac.notarize=false')
+  if (platform === 'mac') {
+    if (unsignedBuild) {
+      args.push('-c.mac.identity=null', '-c.mac.notarize=false')
+    } else {
+      // Disable electron-builder's built-in notary submission: it calls
+      // `notarytool submit --wait` with no timeout, so a request stuck at Apple
+      // hangs the build for hours. build/notarize-mac.cjs (afterSign) performs a
+      // bounded, retrying submission instead, before dmg/zip are created.
+      args.push('-c.mac.notarize=false')
+    }
   }
 
   const { stdout, stderr } = await execFileAsync(process.execPath, [electronBuilderCli, ...args], {
