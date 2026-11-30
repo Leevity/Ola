@@ -551,6 +551,10 @@ jobs:
           echo "📦 Uploading Windows assets to Release: ${TAG_NAME}"
           for file in release-assets/*; do
             [ -f "$file" ] || continue
+            case "$file" in
+              *.exe) ;;
+              *) continue ;;
+            esac
             echo "  ⬆️  $(basename "$file")"
             gh release upload "${TAG_NAME}" "$file" --clobber
           done
@@ -650,6 +654,10 @@ jobs:
           echo "📦 Uploading Linux assets to Release: ${TAG_NAME}"
           for file in release-assets/*; do
             [ -f "$file" ] || continue
+            case "$file" in
+              *.AppImage|*.deb) ;;
+              *) continue ;;
+            esac
             echo "  ⬆️  $(basename "$file")"
             gh release upload "${TAG_NAME}" "$file" --clobber
           done
@@ -979,9 +987,10 @@ jobs:
           echo "📦 Uploading macOS assets to Release: ${TAG_NAME}"
           for file in release-assets/*; do
             [ -f "$file" ] || continue
-            if [[ "$file" == *.yml ]]; then
-              continue
-            fi
+            case "$file" in
+              *.dmg|*.zip) ;;
+              *) continue ;;
+            esac
             echo "  ⬆️  $(basename "$file")"
             gh release upload "${TAG_NAME}" "$file" --clobber
           done
