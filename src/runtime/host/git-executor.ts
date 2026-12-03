@@ -18,6 +18,7 @@ export async function executeGit(
     maxStdoutChars?: number
     maxStderrChars?: number
     allowTruncatedOutput?: boolean
+    env?: Record<string, string>
   } = {}
 ): Promise<GitExecutionResult> {
   const timeoutMs = Math.max(1, options.timeoutMs ?? 60_000)
@@ -28,7 +29,12 @@ export async function executeGit(
     let stderr = ''
     let timedOut = false
     let outputLimited = false
-    const child = spawn('git', args, { cwd, shell: false, windowsHide: true })
+    const child = spawn('git', args, {
+      cwd,
+      shell: false,
+      windowsHide: true,
+      env: options.env ? { ...process.env, ...options.env } : process.env
+    })
     const timer = setTimeout(() => {
       timedOut = true
       child.kill()

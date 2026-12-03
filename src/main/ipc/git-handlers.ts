@@ -15,6 +15,15 @@ import {
   requireSafeGitPaths,
   requireSafeGitReference
 } from '../../runtime/host/git-mutation'
+import { executeGit } from '../../runtime/host/git-executor'
+import {
+  auditWorktreeCleanup,
+  detectGitOperationState,
+  listGitWorktrees
+} from '../../runtime/host/worktree-audit'
+import { basename, dirname, join, resolve } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import type { WorktreeCleanupAudit } from '../../shared/git/worktree'
 import {
   queryLocalGit,
   type LocalGitQuery,
@@ -617,6 +626,16 @@ function registerGitMessagePackHandler<TArgs>(
 }
 
 export function registerGitHandlers(): void {
+  const localWorktreeTarget = (target: GitTarget): void => {
+    if (target.sshConnectionId)
+      throw new Error('Worktree lifecycle currently supports local repositories only')
+  }
+  const runWorktreeGit = async (cwd: string, args: string[]) => {
+    const result = await executeGit(cwd, args, { timeoutMs: 60_000 })
+    if (!result.success) throw new Error(result.stderr || `git ${args[0]} failed`)
+    return result.stdout.trim()
+  }
+
   registerGitMessagePackHandler<GitTarget>('git:get-head', async (args) => {
     return await queryGit(args, { operation: 'get-head' })
   })
@@ -937,5 +956,92 @@ export function registerGitHandlers(): void {
     const result = await execGit(['commit', '-m', message], args)
     if (!result.success) return fail(result, 'Failed to commit')
     return okMutation(args, result)
+  })
+
+  registerGitMessagePackHandler<GitTarget>('git:worktree:list', async (args) => {
+    localWorktreeTarget(args)
+    return { success: true, worktrees: await listGitWorktrees(args.cwd) }
+  })
+
+  registerGitMessagePackHandler<GitTarget & { branch: string; startPoint?: string }>(
+    'git:worktree:add',
+    async (args) => {
+      localWorktreeTarget(args)
+      const branch = requireSafeGitReference(args.branch, 'branch')
+      const startPoint = args.startPoint
+        ? requireSafeGitReference(args.startPoint, 'start point')
+        : 'HEAD'
+      const repoRoot = await runWorktreeGit(args.cwd, ['rev-parse', '--show-toplevel'])
+      const worktreeDirName = branch.replaceAll('/', '__')
+      const path = join(dirname(repoRoot), '.ola-worktrees', basename(repoRoot), worktreeDirName)
+      await mkdir(dirname(path), { recursive: true })
+      await runWorktreeGit(args.cwd, ['worktree', 'add', path, '-b', branch, startPoint])
+      return { success: true, path, branch }
+    }
+  )
+
+  registerGitMessagePackHandler<GitTarget & { worktreePath?: string }>(
+    'git:worktree:prune',
+    async (args) => {
+      localWorktreeTarget(args)
+      await runWorktreeGit(args.cwd, ['worktree', 'prune'])
+      return { success: true }
+    }
+  )
+
+  registerGitMessagePackHandler<
+    GitTarget & { worktreePath: string; expectedBranch: string; defaultRef: string }
+  >('git:worktree:audit-cleanup', async (args) => {
+    localWorktreeTarget(args)
+    const expectedBranch = requireSafeGitReference(args.expectedBranch, 'branch')
+    const defaultRef = requireSafeGitReference(args.defaultRef, 'default ref')
+    const audit = await auditWorktreeCleanup(
+      args.cwd,
+      resolve(args.worktreePath),
+      expectedBranch,
+      defaultRef
+    )
+    return { success: true, audit }
+  })
+
+  registerGitMessagePackHandler<
+    GitTarget & { worktreePath: string; expectedBranch: string; defaultRef: string }
+  >('git:worktree:remove', async (args) => {
+    localWorktreeTarget(args)
+    const expectedBranch = requireSafeGitReference(args.expectedBranch, 'branch')
+    const defaultRef = requireSafeGitReference(args.defaultRef, 'default ref')
+    const worktreePath = resolve(args.worktreePath)
+    const firstAudit: WorktreeCleanupAudit = await auditWorktreeCleanup(
+      args.cwd,
+      worktreePath,
+      expectedBranch,
+      defaultRef
+    )
+    if (!firstAudit.safeToRemove) return { success: false, audit: firstAudit }
+    const secondAudit = await auditWorktreeCleanup(
+      args.cwd,
+      worktreePath,
+      expectedBranch,
+      defaultRef
+    )
+    if (!secondAudit.safeToRemove) return { success: false, audit: secondAudit }
+    const operation = await detectGitOperationState(worktreePath)
+    if (operation !== 'none') {
+      return {
+        success: false,
+        audit: {
+          ...secondAudit,
+          safeToRemove: false,
+          blockReasons: [...secondAudit.blockReasons, 'operation_in_progress']
+        }
+      }
+    }
+    await runWorktreeGit(args.cwd, ['worktree', 'remove', '--', worktreePath])
+    return { success: true, removedPath: worktreePath, audit: secondAudit }
+  })
+
+  registerGitMessagePackHandler<GitTarget>('git:operation-state', async (args) => {
+    localWorktreeTarget(args)
+    return { success: true, operation: await detectGitOperationState(args.cwd) }
   })
 }

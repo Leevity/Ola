@@ -70,6 +70,7 @@ import { useGitPanelSplit } from '@renderer/hooks/use-git-panel-split'
 import { generateCommitMessageFromStagedDiff } from '@renderer/lib/git/generate-commit-message'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { normalizeLanguageCode } from '@renderer/lib/i18n-language'
+import { GitWorktreePanel } from './GitWorktreePanel'
 
 type ScmFileSection = 'staged' | 'unstaged' | 'untracked' | 'conflicted'
 
@@ -1214,6 +1215,12 @@ export function GitPage(): React.JSX.Element {
                     {t('commitButton')}
                   </Button>
                 </div>
+                {!selectedRepo.sshConnectionId ? (
+                  <GitWorktreePanel
+                    repoPath={selectedRepo.fullPath}
+                    defaultRef={details?.currentBranch || selectedRepo.branch || 'HEAD'}
+                  />
+                ) : null}
               </>
             )}
           </div>
