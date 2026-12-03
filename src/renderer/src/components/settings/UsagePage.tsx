@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { AnalyticsPanel } from './SettingsPage'
+import { BillingExportBar } from './BillingExportBar'
 import { SETTINGS_PANEL_CLASS } from './settings-primitives'
 
 export function UsagePage(): React.JSX.Element {
@@ -16,6 +17,7 @@ export function UsagePage(): React.JSX.Element {
         </Button>
       </header>
       <main className={`${SETTINGS_PANEL_CLASS} min-h-0 flex-1 overflow-y-auto px-6 py-6`}>
+        <BillingExportBar />
         <AnalyticsPanel />
       </main>
     </div>
