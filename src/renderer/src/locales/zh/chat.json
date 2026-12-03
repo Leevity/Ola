@@ -200,7 +200,7 @@
     "optimizationResults": "优化结果",
     "optimizationResultsDesc": "选择下方的一个优化版本来使用。",
     "useThisOption": "使用此版本",
-    "noWorkingFolder": "使用 {{mode}} 模式前请先选择工作目录，点击此处选择。",
+    "noWorkingFolder": "使用代码模式前请先选择工作目录，点击此处选择。",
     "planModeMenu": "计划模式",
     "pursueGoalMenu": "追求目标",
     "planModeUnavailable": "计划模式需要项目工作目录。",
@@ -263,7 +263,14 @@
     "imageDownloaded": "图片已下载",
     "imageDownloadFailed": "图片下载失败。请检查图片来源后重试。",
     "imageCopied": "图片已复制到剪贴板",
-    "imageCopyFailed": "图片复制失败。请改为下载图片。"
+    "imageCopyFailed": "图片复制失败。请改为下载图片。",
+    "modelResolving": "模型解析中",
+    "readOnlyModelWithProvider": "子 Agent 模型：{{model}} · {{provider}}",
+    "readOnlyModel": "子 Agent 模型：{{model}}",
+    "sendTooltipWhileRunning": "当前运行结束后发送",
+    "fileSuggestions": "文件建议",
+    "loadingFiles": "正在搜索文件...",
+    "noFilesFound": "未找到匹配文件"
   },
   "planReview": {
     "awaitingReview": "待审阅",
@@ -280,7 +287,11 @@
     "runningHint": "当前会话正在按该计划实施。",
     "runningInSession": "该计划正在会话“{{title}}”中执行。",
     "openExecutionSession": "打开执行会话",
-    "approvedHint": "该计划已批准。"
+    "approvedHint": "该计划已批准。",
+    "copyPlan": "复制 Markdown",
+    "downloadPlan": "下载 Markdown",
+    "openPlanFile": "打开计划文件",
+    "executionModel": "执行模型"
   },
   "guide": {
     "title": "对话页新人引导",
@@ -793,7 +804,9 @@
     "toolCalls": "工具调用",
     "summaryEmpty": "暂无摘要",
     "openInRunsRunning": "在右侧执行列表中查看实时进展",
-    "openInRunsDone": "在右侧执行列表中查看完整记录"
+    "openInRunsDone": "在右侧执行列表中查看完整记录",
+    "failureUnknown": "子 Agent 执行失败",
+    "cancel": "取消子 Agent"
   },
   "teamEvent": {
     "teamCreated": "团队已创建",
@@ -967,7 +980,8 @@
         "title": "每日记忆",
         "description": "记录今天的项目临时上下文，后续再整理进 MEMORY.md。"
       }
-    }
+    },
+    "teamMemoryHint": "团队记忆存储在工作区专属目录中，AGENTS.md 仍由本项目共享。"
   },
   "skills": {
     "addActions": "添加操作",
@@ -1039,7 +1053,9 @@
     "selectedFileReadSkipped": "路径引用",
     "selectedFileReadSkippedPdf": "PDF 已作为路径引用插入，未直接读取文件内容",
     "selectedFileReadSkippedNonText": "已作为路径引用插入，未直接读取二进制或文档文件内容",
-    "selectedFileReadFailed": "读取失败"
+    "selectedFileReadFailed": "读取失败",
+    "hideCommand": "收起命令",
+    "showCommand": "展开命令"
   },
   "assistantMessage": {
     "extensionContent": "扩展内容 · {{kind}}",
@@ -1156,7 +1172,11 @@
       "messageRequestInvalid": "请求因配置或参数不正确被拒绝。请检查当前模型设置。",
       "messageToolFailed": "某个工具未能完成操作。请查看技术详情，并修正其中指出的问题。",
       "messageOlaUnavailable": "Ola 模型暂不可用。请登录并刷新工作空间，或手动选择本地模型。当前会话不会自动更换模型。"
-    }
+    },
+    "editImage": "编辑图片",
+    "maskEditImage": "局部重绘",
+    "maskBrush": "画笔",
+    "imageEditPrompt": "描述修改内容"
   },
   "messageActions": {
     "fork": "分叉",
@@ -1446,6 +1466,20 @@
   },
   "home": {
     "showTemplatesAndRecent": "模板与最近会话",
-    "hideTemplatesAndRecent": "收起模板与最近会话"
+    "hideTemplatesAndRecent": "收起模板与最近会话",
+    "recentTitle": "继续对话",
+    "recentDescription": "快速回到你最近的工作。"
+  },
+  "diffViewer": {
+    "inline": "行内对比",
+    "sideBySide": "并排对比",
+    "before": "修改前",
+    "after": "修改后",
+    "unchangedLines": "显示 {{count}} 行未变更代码"
+  },
+  "pickRepo": "选择一个项目以查看仓库和变更。",
+  "pendingQueue": {
+    "persistFailed": "待发送队列保存失败，请保持 Ola 打开后重试。",
+    "restoreFailed": "无法恢复待发送队列中的消息。"
   }
 }

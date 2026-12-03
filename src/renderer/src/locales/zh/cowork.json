@@ -1,4 +1,4 @@
-﻿{
+{
   "context": {
     "workingFolder": "工作目录",
     "clickToCopy": "点击复制路径",
@@ -223,16 +223,28 @@
     "drafting": "计划正在生成中...",
     "noPlan": "该会话暂无计划",
     "noPlanDesc": "进入计划模式，在编写代码前创建详细的实现计划。",
-    "enterPlanMode": "进入计划模式"
+    "enterPlanMode": "进入计划模式",
+    "content": "计划内容"
   },
   "cronPanel": {
     "refreshFailed": "定时任务或运行记录刷新失败，已保留现有记录，请重新刷新。",
     "runRequested": "已提交执行请求，可在运行记录中查看进度。",
-    "views": { "tasks": "任务", "history": "记录", "calendar": "日历" },
-    "scheduleKind": { "at": "单次", "every": "间隔", "cron": "Cron" },
+    "views": {
+      "tasks": "任务",
+      "history": "记录",
+      "calendar": "日历"
+    },
+    "scheduleKind": {
+      "at": "单次",
+      "every": "间隔",
+      "cron": "Cron"
+    },
     "every": "每 {{interval}}",
     "autoDelete": "执行后删除",
-    "deliveryMode": { "session": "投递到会话", "none": "不投递" },
+    "deliveryMode": {
+      "session": "投递到会话",
+      "none": "不投递"
+    },
     "firedCount": "已触发 {{count}} 次",
     "lastFired": "上次：{{time}}",
     "justNow": "刚刚",

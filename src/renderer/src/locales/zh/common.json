@@ -25,7 +25,8 @@
     "unpin": "取消置顶",
     "showMore": "显示更多",
     "showLess": "收起",
-    "more": "更多"
+    "more": "更多",
+    "generate": "生成"
   },
   "status": {
     "running": "运行中",
@@ -87,7 +88,8 @@
       "chat": "快速对话，不调用项目工具",
       "clarify": "厘清需求，先产出可评审计划",
       "execute": "调用工具完成编码、研究、运维并验证结果"
-    }
+    },
+    "cowork": "对话"
   },
   "onboarding": {
     "start": "开始",
@@ -303,7 +305,11 @@
       "failed": "更新失败"
     },
     "errors": {
-      "unhandledTitle": "未处理的错误"
+      "unhandledTitle": "未处理的错误",
+      "settingsHydrationTimeout": "无法从桌面进程加载设置。",
+      "settingsHydrationTitle": "Ola 启动耗时过长",
+      "settingsHydrationRetry": "重试",
+      "settingsHydrationReload": "重新加载窗口"
     }
   },
   "acp": {
@@ -413,5 +419,34 @@
     "empty": "暂无 E2E 已配对设备。",
     "revoke": "撤销",
     "revoked": "已撤销该配对设备"
-  }
+  },
+  "fileChange": {
+    "openFile": "打开文件",
+    "reviewButton": "审查",
+    "loadDiffFailed": "加载完整差异失败"
+  },
+  "preview": {
+    "openFile": "打开文件"
+  },
+  "rightPanel": {
+    "execution": "执行记录",
+    "browser": "浏览器",
+    "reviewEmptyTitle": "暂无文件变更",
+    "reviewEmptyDesc": "当前暂无最新差异记录，本会话产生的文件变更将显示在这里。",
+    "reviewSessionDesc": "查看当前会话捕获的最新文件变更，展开文件即可查看详细差异。"
+  },
+  "rightPanelAction": {
+    "closePanel": "关闭面板"
+  },
+  "common": {
+    "loading": "加载中..."
+  },
+  "subAgentsPanel": {
+    "groupToday": "今天",
+    "groupYesterday": "昨天"
+  },
+  "fileTree": {
+    "selectFolder": "选择工作目录以查看文件"
+  },
+  "somethingWrong": "提交失败"
 }

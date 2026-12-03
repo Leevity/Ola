@@ -137,7 +137,12 @@
     },
     "editProjectModel": "修改项目默认模型",
     "waitingApproval": "待确认",
-    "pendingInbox": "待处理审批"
+    "pendingInbox": "待处理审批",
+    "switchProfile": "工作 / 代码",
+    "advancedRuntime": "高级运行时",
+    "collapse": "收起侧边栏",
+    "deleteProject": "删除项目",
+    "renameProject": "重命名项目"
   },
   "layout": {
     "newModeSession": "新建 {{mode}} 会话",
@@ -196,7 +201,13 @@
           "需要明确审批、实时进度、结果验证和结构化结论的工作"
         ]
       }
-    }
+    },
+    "createdAt": "开始时间",
+    "updatedAt": "结束时间",
+    "splitConversation": "分屏对话",
+    "closeSplitConversation": "关闭分屏对话",
+    "resultReportCopied": "结果报告已复制",
+    "copyResultReport": "复制结果报告"
   },
   "sidebar_toast": {
     "sessionDeleted": "会话已删除",
@@ -231,7 +242,11 @@
     "noProjectSessionsCleared": "没有可清空的项目会话",
     "smartRenameNoContent": "会话里还没有可用于重命名的内容",
     "smartRenameFailed": "智能重命名失败",
-    "smartRenameSuccess": "已智能重命名会话"
+    "smartRenameSuccess": "已智能重命名会话",
+    "switchedProfile": "已切换至 {{profile}}",
+    "sessionRenamed": "会话已重命名",
+    "sessionUnpinned": "已取消置顶会话",
+    "sessionPinned": "已置顶会话"
   },
   "topbar": {
     "togglePanel": "切换面板",
@@ -649,7 +664,8 @@
     "weekdayWed": "三",
     "weekdayThu": "四",
     "weekdayFri": "五",
-    "weekdaySat": "六"
+    "weekdaySat": "六",
+    "statusSkipped": "已跳过"
   },
   "commandPalette": {
     "title": "命令面板",
@@ -696,7 +712,10 @@
       "addTypes": "为以下代码补充合适的 TypeScript 类型和接口：\n\n"
     },
     "messageCount": "{{count}} 条消息",
-    "sessionsGroup": "会话"
+    "sessionsGroup": "会话",
+    "messageCount_one": "{{count}} 条消息",
+    "messageCount_other": "{{count}} 条消息",
+    "toggleTerminal": "终端"
   },
   "sectionExecution": "执行",
   "sectionResources": "资源",
@@ -757,7 +776,9 @@
     "skills": "工具",
     "cron": "定时",
     "expand": "展开",
-    "collapse": "收起"
+    "collapse": "收起",
+    "execution": "执行记录",
+    "previewEmpty": "暂无预览内容"
   },
   "agentFiles": {
     "files": "文件",
@@ -1194,7 +1215,25 @@
         "video": "描述视频任务",
         "text": "输入文本",
         "config": "输入配置"
-      }
+      },
+      "imageProviderRequired": "请先配置并启用一个图片生成模型。",
+      "imageProviderAuthRequired": "需要完成图片模型提供商认证。",
+      "multiAngle": "生成多视角图像",
+      "selectAsset": "选择图片资产",
+      "maskAttached": "已附加可编辑蒙版",
+      "retry": "重试",
+      "cancel": "取消",
+      "generate": "生成",
+      "generateCount": "生成 {{count}} 张",
+      "angleInstructions": "可选：补充一致性或背景说明",
+      "angleCostHint": "每个选中的视角都会单独发起一次模型请求。",
+      "noAssets": "暂无已保存的资产。",
+      "maskHint": "涂抹需要下次图片编辑重新生成的区域。",
+      "clear": "清空",
+      "saveMask": "保存蒙版",
+      "searchPrompts": "搜索提示词",
+      "promptEditableHint": "预设仅作可编辑起点，你的修改会直接用于画布生成。",
+      "usePrompt": "使用此提示词"
     },
     "title": "AI 绘图",
     "subtitle": "聚合所有服务商的图片模型，支持 Gemini 官方图像生成",
@@ -1408,7 +1447,10 @@
     "unsavedChangesDesc": "{{fileName}} 有未保存的更改，你想怎么做？",
     "discard": "丢弃",
     "openInSystem": "系统打开",
-    "docxCompatibilityHint": "当前为转换后的网页预览，版式可能与 WPS 不完全一致。"
+    "docxCompatibilityHint": "当前为转换后的网页预览，版式可能与 WPS 不完全一致。",
+    "openFile": "打开文件",
+    "diffSplit": "并排",
+    "diffInline": "行内"
   },
   "skillsPage": {
     "title": "技能",
@@ -1857,7 +1899,11 @@
     "connectWithoutPassword": "免密连接",
     "disconnectSession": "断开连接",
     "serviceEndpoint": "API 服务地址",
-    "cancel": "取消"
+    "cancel": "取消",
+    "noVncConnectionTimeout": "远程桌面未在规定时间内完成 noVNC 握手，请检查主机、桥接端口与网络后重试。",
+    "noVncMacFailure": "无法打开 macOS VNC 会话。请开启屏幕共享并核对主机端口后重试。",
+    "restoreWorkspace": "还原工作区大小",
+    "maximizeWorkspace": "最大化工作区"
   },
   "terminalDock": {
     "sshContext": "SSH 工作区",
@@ -1879,7 +1925,9 @@
     "connecting": "正在连接终端...",
     "terminalExited": "终端会话已结束",
     "terminalExitedWithError": "终端会话已退出",
-    "exitCode": "退出码：{{code}}"
+    "exitCode": "退出码：{{code}}",
+    "moveRight": "将终端移至右侧",
+    "moveBottom": "将终端移至底部"
   },
   "accountAuth": {
     "workspaceEyebrow": "你的 AI 协同工作区",
@@ -1999,5 +2047,28 @@
   "profile": {
     "code": "编程",
     "work": "工作"
+  },
+  "toolCall": {
+    "videoGeneration": {
+      "title": "视频生成",
+      "cancel": "取消任务"
+    }
+  },
+  "execution": {
+    "loading": "正在加载执行历史…",
+    "loadFailed": "无法加载执行历史",
+    "empty": "当前工作区暂无执行记录",
+    "emptyHint": "对话与定时任务的运行记录将显示在这里。",
+    "started": "开始时间",
+    "finished": "结束时间",
+    "session": "会话",
+    "ssh": "SSH",
+    "local": "本地",
+    "fileChanges": "文件变更",
+    "artifacts": "产物",
+    "openSession": "打开会话"
+  },
+  "rightPanelAction": {
+    "closePanel": "关闭面板"
   }
 }
