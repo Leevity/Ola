@@ -13,10 +13,8 @@ import type {
 import { hooksConfigPaths, loadHooksConfig } from './hooks-loader'
 import { HooksRunner } from './hooks-runner'
 
-// Temporarily disabled while the automation hook workflow is being redesigned. This is the single
-// switch: `withToolHooks` reads it through `HooksService.enabled`, so a disabled service never
-// advertises a veto gate that cannot run.
-const AUTOMATION_HOOKS_ENABLED = false
+// Enabled by default; set OLA_DISABLE_AUTOMATION_HOOKS=1 to globally opt out.
+const AUTOMATION_HOOKS_ENABLED = process.env.OLA_DISABLE_AUTOMATION_HOOKS !== '1'
 
 interface HooksState {
   version: 1

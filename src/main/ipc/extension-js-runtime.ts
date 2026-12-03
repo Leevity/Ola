@@ -1,17 +1,35 @@
+import { runIsolatedJsExtensionTool } from '../extensions/extension-js-sandbox'
+
 type ExtensionJsExecutionResult = {
   success: boolean
   content?: string
   error?: string
 }
 
-// JavaScript extension packages are retained as metadata for migration only.
-// Do not add a Node vm-based fallback here: node:vm is not a security boundary.
+type JsExtensionExecuteParams = {
+  code?: unknown
+  input?: unknown
+  timeoutMs?: unknown
+}
+
+/**
+ * Execute a custom JS extension payload inside the isolated child-process sandbox.
+ * Never evaluates third-party code in the Electron main process or `node:vm`.
+ */
 export async function executeJsExtensionToolInMain(
-  _rawParams: unknown
+  rawParams: unknown
 ): Promise<ExtensionJsExecutionResult> {
-  return {
-    success: false,
-    error:
-      'JavaScript extensions are quarantined pending migration to the isolated extension runtime.'
+  if (!rawParams || typeof rawParams !== 'object') {
+    return { success: false, error: 'Invalid JS extension parameters' }
   }
+  const params = rawParams as JsExtensionExecuteParams
+  if (typeof params.code !== 'string' || !params.code.trim()) {
+    return { success: false, error: 'Missing JS extension code' }
+  }
+
+  return await runIsolatedJsExtensionTool({
+    code: params.code,
+    input: params.input,
+    timeoutMs: typeof params.timeoutMs === 'number' ? params.timeoutMs : undefined
+  })
 }
