@@ -236,21 +236,28 @@ function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
+    let registerSeq = 0
     const register = (workspaceId: string, refresh = false, reloadSessions = false): void => {
+      const seq = ++registerSeq
       if (refresh) invalidateWindowWorkspaceRegistration()
       void ensureWindowWorkspaceRegistered(workspaceId)
         .then(async () => {
-          if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+          if (seq !== registerSeq || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return
           if (reloadSessions) await useChatStore.getState().loadFromDb()
-          if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+          if (seq !== registerSeq || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return
           await ipcClient.invoke('media:settings-update', {
             videoGenerationEnabled: useSettingsStore.getState().videoGenerationEnabled
           })
-          if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+          if (seq !== registerSeq || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return
           void useCronStore.getState().loadJobs()
           void useCronStore.getState().loadRuns()
         })
         .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error)
+          if (seq !== registerSeq && /Media workspace changed/.test(message)) return
           console.warn('[App] Failed to register window workspace', error)
         })
     }

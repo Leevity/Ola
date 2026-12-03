@@ -80,20 +80,6 @@ export const openrouterPreset: BuiltinProviderPreset = {
       cacheHitPrice: 0.5
     },
     {
-      id: 'anthropic/claude-haiku-4.5',
-      name: 'Claude Haiku 4.5',
-      icon: 'claude',
-      enabled: true,
-      contextLength: 200_000,
-      maxOutputTokens: 8_192,
-      supportsVision: true,
-      supportsFunctionCall: true,
-      inputPrice: 1,
-      outputPrice: 5,
-      cacheCreationPrice: 1.25,
-      cacheHitPrice: 0.1
-    },
-    {
       id: 'anthropic/claude-sonnet-4',
       name: 'Claude Sonnet 4',
       icon: 'claude',

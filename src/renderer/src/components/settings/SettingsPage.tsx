@@ -1338,7 +1338,7 @@ function GeneralPanel(): React.JSX.Element {
 function SystemPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const settings = useSettingsStore()
-  const platform = window.ola.desktop.platform
+  const platform = window.ola?.desktop?.platform ?? ''
   const [shellEnvironmentVariablesDraft, setShellEnvironmentVariablesDraft] = useState(
     settings.shellEnvironmentVariablesText
   )
