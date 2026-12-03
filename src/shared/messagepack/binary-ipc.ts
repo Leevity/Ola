@@ -1,6 +1,21 @@
 ﻿import { decode, encode } from '@msgpack/msgpack'
 
 export const DIAGNOSTICS_MEMORY_SAMPLE_MSGPACK_CHANNEL = 'diagnostics:memory-sample:msgpack'
+export const BILLING_PREVIEW_MSGPACK_CHANNEL = 'billing:preview:msgpack'
+export const BILLING_EXPORT_CSV_MSGPACK_CHANNEL = 'billing:export-csv:msgpack'
+export const BILLING_EXPORT_HTML_MSGPACK_CHANNEL = 'billing:export-html:msgpack'
+export const E2E_IDENTITY_GET_MSGPACK_CHANNEL = 'e2e:identity:get:msgpack'
+export const E2E_PEERS_LIST_MSGPACK_CHANNEL = 'e2e:peers:list:msgpack'
+export const E2E_PEERS_REVOKE_MSGPACK_CHANNEL = 'e2e:peers:revoke:msgpack'
+export const ACP_CATALOG_LIST_MSGPACK_CHANNEL = 'acp:catalog:list:msgpack'
+export const ACP_CATALOG_RESCAN_MSGPACK_CHANNEL = 'acp:catalog:rescan:msgpack'
+export const ACP_SESSION_CREATE_MSGPACK_CHANNEL = 'acp:session:create:msgpack'
+export const ACP_SESSION_PROMPT_MSGPACK_CHANNEL = 'acp:session:prompt:msgpack'
+export const ACP_SESSION_CANCEL_MSGPACK_CHANNEL = 'acp:session:cancel:msgpack'
+export const ACP_SESSION_CLOSE_MSGPACK_CHANNEL = 'acp:session:close:msgpack'
+export const ACP_PERMISSION_RESPOND_MSGPACK_CHANNEL = 'acp:permission:respond:msgpack'
+export const ACP_EVENT_MSGPACK_CHANNEL = 'acp:event:msgpack'
+export const TERMINAL_RESOLVE_LINK_MSGPACK_CHANNEL = 'terminal:resolve-link:msgpack'
 
 export const DB_MESSAGES_UPSERT_MSGPACK_CHANNEL = 'db:messages:upsert:msgpack'
 export const DB_MESSAGES_ADD_BATCH_MSGPACK_CHANNEL = 'db:messages:add-batch:msgpack'
@@ -92,6 +107,21 @@ export function decodeMessagePackPayload<T = unknown>(bytes: ArrayBuffer | Array
 export const MESSAGEPACK_CHANNELS = new Set<string>(
   [
     DIAGNOSTICS_MEMORY_SAMPLE_MSGPACK_CHANNEL,
+    BILLING_PREVIEW_MSGPACK_CHANNEL,
+    BILLING_EXPORT_CSV_MSGPACK_CHANNEL,
+    BILLING_EXPORT_HTML_MSGPACK_CHANNEL,
+    E2E_IDENTITY_GET_MSGPACK_CHANNEL,
+    E2E_PEERS_LIST_MSGPACK_CHANNEL,
+    E2E_PEERS_REVOKE_MSGPACK_CHANNEL,
+    ACP_CATALOG_LIST_MSGPACK_CHANNEL,
+    ACP_CATALOG_RESCAN_MSGPACK_CHANNEL,
+    ACP_SESSION_CREATE_MSGPACK_CHANNEL,
+    ACP_SESSION_PROMPT_MSGPACK_CHANNEL,
+    ACP_SESSION_CANCEL_MSGPACK_CHANNEL,
+    ACP_SESSION_CLOSE_MSGPACK_CHANNEL,
+    ACP_PERMISSION_RESPOND_MSGPACK_CHANNEL,
+    ACP_EVENT_MSGPACK_CHANNEL,
+    TERMINAL_RESOLVE_LINK_MSGPACK_CHANNEL,
     DB_MESSAGES_UPSERT_MSGPACK_CHANNEL,
     DB_MESSAGES_ADD_BATCH_MSGPACK_CHANNEL,
     DB_MESSAGES_LIST_MSGPACK_CHANNEL,

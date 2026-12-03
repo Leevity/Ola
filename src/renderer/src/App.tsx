@@ -75,6 +75,8 @@ import {
 } from './lib/agent-runtime-sync'
 import { installSessionRuntimeSyncListener } from './lib/session-runtime-sync'
 import { installRendererMemoryMonitor } from './lib/renderer-memory-monitor'
+import { installAcpEventListener } from './stores/acp-store'
+import { AcpSessionsDialog } from './components/chat/AcpSessionsDialog'
 import {
   getGlobalMemorySnapshot,
   loadGlobalMemorySnapshot,
@@ -426,6 +428,7 @@ function App(): React.JSX.Element {
   }, [sessionWindowView])
 
   useEffect(() => installSessionRuntimeSyncListener(), [])
+  useEffect(() => installAcpEventListener(), [])
   useEffect(() => installRendererMemoryMonitor(), [])
   useEffect(() => installGoalSyncListener(), [])
 
@@ -1136,6 +1139,7 @@ function App(): React.JSX.Element {
           }
           onOpenUpdateDialog={() => setUpdateDialogOpen(true)}
         />
+        <AcpSessionsDialog />
 
         <Dialog
           open={!!(availableUpdate || downloadedUpdateVersion) && updateDialogOpen}

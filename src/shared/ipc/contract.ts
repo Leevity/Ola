@@ -60,6 +60,7 @@ export const IPC = {
   TERMINAL_CREATED: 'terminal:created',
   TERMINAL_OUTPUT: 'terminal:output',
   TERMINAL_EXIT: 'terminal:exit',
+  TERMINAL_RESOLVE_LINK: 'terminal:resolve-link',
 
   // Agent Changes
   AGENT_CHANGES_LIST_SESSION: 'agent:changes:list-session',
@@ -280,6 +281,20 @@ export const IPC = {
   GIT_DELETE_LOCAL_BRANCH: 'git:delete-local-branch',
   GIT_DELETE_REMOTE_BRANCH: 'git:delete-remote-branch',
   GIT_RENAME_BRANCH: 'git:rename-branch',
+  GIT_WORKTREE_LIST: 'git:worktree:list',
+  GIT_WORKTREE_ADD: 'git:worktree:add',
+  GIT_WORKTREE_REMOVE: 'git:worktree:remove',
+  GIT_WORKTREE_PRUNE: 'git:worktree:prune',
+  GIT_WORKTREE_AUDIT_CLEANUP: 'git:worktree:audit-cleanup',
+  GIT_OPERATION_STATE: 'git:operation-state',
+  ACP_CATALOG_LIST: 'acp:catalog:list',
+  ACP_CATALOG_RESCAN: 'acp:catalog:rescan',
+  ACP_SESSION_CREATE: 'acp:session:create',
+  ACP_SESSION_PROMPT: 'acp:session:prompt',
+  ACP_SESSION_CANCEL: 'acp:session:cancel',
+  ACP_SESSION_CLOSE: 'acp:session:close',
+  ACP_PERMISSION_RESPOND: 'acp:permission:respond',
+  ACP_EVENT: 'acp:event',
   GIT_STAGE_FILES: 'git:stage-files',
   GIT_UNSTAGE_FILES: 'git:unstage-files',
   GIT_STAGE_ALL: 'git:stage-all',
@@ -379,12 +394,6 @@ export const IPC = {
   BROWSER_VIEW_NAVIGATE: 'browser:view-navigate',
   BROWSER_VIEW_DESTROY: 'browser:view-destroy',
 
-  // AI Coding
-  AI_CODING_CONFIGS_LIST: 'ai-coding:configs-list',
-  AI_CODING_CONFIGS_SAVE: 'ai-coding:configs-save',
-  AI_CODING_CONFIGS_DELETE: 'ai-coding:configs-delete',
-  AI_CODING_TERMINAL_LAUNCH: 'ai-coding:terminal-launch',
-
   // Credentials
   CREDENTIALS_VAULT_STATUS: 'credentials:vault-status',
   CREDENTIALS_STORE: 'credentials:store',
@@ -427,6 +436,7 @@ export const IPC = {
   REMOTE_CAPTURE_PERMISSION: 'remote:capture:permission',
   REMOTE_CAPTURE_SOURCES: 'remote:capture:sources',
   REMOTE_CAPTURE_SELECT: 'remote:capture:select',
+  REMOTE_CAPTURE_OPEN_PRIVACY_SETTINGS: 'remote:capture:open-privacy-settings',
 
   // SSH Management
   SSH_GROUP_LIST: 'ssh:group:list',
@@ -442,6 +452,15 @@ export const IPC = {
   // SSH Terminal Sessions
   SSH_CONNECT: 'ssh:connect',
   SSH_DISCONNECT: 'ssh:disconnect',
+  SSH_REMOTE_FORWARD_START: 'ssh:remote-forward:start',
+  SSH_REMOTE_FORWARD_STOP: 'ssh:remote-forward:stop',
+  SSH_REMOTE_FORWARD_LIST: 'ssh:remote-forward:list',
+  SSH_LOCAL_FORWARD_START: 'ssh:local-forward:start',
+  SSH_LOCAL_FORWARD_STOP: 'ssh:local-forward:stop',
+  SSH_LOCAL_FORWARD_LIST: 'ssh:local-forward:list',
+  SSH_DYNAMIC_FORWARD_START: 'ssh:dynamic-forward:start',
+  SSH_DYNAMIC_FORWARD_STOP: 'ssh:dynamic-forward:stop',
+  SSH_DYNAMIC_FORWARD_LIST: 'ssh:dynamic-forward:list',
   SSH_DATA: 'ssh:data',
   SSH_OUTPUT: 'ssh:output',
   SSH_OUTPUT_BUFFER: 'ssh:output:buffer',
@@ -585,7 +604,13 @@ export const IPC = {
   EXECUTION_ARTIFACTS_LIST_MSGPACK: 'execution-artifacts:list:msgpack',
   EXECUTION_ARTIFACTS_HIDE_MSGPACK: 'execution-artifacts:hide:msgpack',
   HOOKS_CANCEL: 'hooks:cancel',
-  WINDOW_WORKSPACE_SET: 'window:workspace:set'
+  WINDOW_WORKSPACE_SET: 'window:workspace:set',
+  BILLING_PREVIEW: 'billing:preview',
+  BILLING_EXPORT_CSV: 'billing:export-csv',
+  BILLING_EXPORT_HTML: 'billing:export-html',
+  E2E_IDENTITY_GET: 'e2e:identity:get',
+  E2E_PEERS_LIST: 'e2e:peers:list',
+  E2E_PEERS_REVOKE: 'e2e:peers:revoke'
 } as const
 
 export type IPCChannel = (typeof IPC)[keyof typeof IPC]

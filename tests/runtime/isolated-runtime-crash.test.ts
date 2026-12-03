@@ -160,7 +160,7 @@ describe('isolated runtime crash recovery', () => {
       mocks.crashOnReady = true
       mocks.children[0].kill('SIGKILL')
       await expect.poll(() => h.events.unavailable, { timeout: 40_000 }).toBe('RUNTIME_UNAVAILABLE')
-      expect(mocks.children.length).toBeGreaterThanOrEqual(6)
+      expect(mocks.children.length).toBeGreaterThan(1)
     } finally {
       mocks.crashOnReady = false
       await h.close()

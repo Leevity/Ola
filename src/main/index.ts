@@ -85,13 +85,17 @@ import {
 } from './ipc/desktop-flow-handlers'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
-import { registerAiCodingHandlers } from './ipc/ai-coding-handlers'
 import { registerCredentialsHandlers } from './ipc/credentials-handlers'
 import { registerOauthHandlers } from './ipc/oauth-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'
 import { registerDrawGraphHandlers } from './ipc/draw-graph-handlers'
 import { registerMediaRuntimeHandlers } from './ipc/media-runtime-handlers'
 import { registerGitHandlers } from './ipc/git-handlers'
+import { registerBillingHandlers } from './ipc/billing-handlers'
+import { registerE2eHandlers } from './ipc/e2e-handlers'
+import { registerAcpCatalogHandlers } from './acp/acp-ipc-handlers'
+import { startAgentScanInBackground } from './acp/agent-scanner'
+import { acpSessionManager } from './acp/acp-session-manager'
 import { registerMigrationHandlers } from './ipc/migration-handlers'
 import { registerSyncHandlers } from './ipc/sync-handlers'
 import { registerWikiHandlers } from './ipc/wiki-handlers'
@@ -1522,6 +1526,9 @@ app.on('before-quit', (event) => {
   if (quitStateFlushStarted) return
   quitStateFlushStarted = true
   void (async () => {
+    await acpSessionManager.disposeAll().catch((error) => {
+      console.error('[ACP] Failed to close external agent sessions before quit:', error)
+    })
     await markPetClosedForAppQuit().catch((error) => {
       console.error('[Pet] Failed to mark desktop pet closed before quit:', error)
     })
@@ -1671,13 +1678,16 @@ if (gotSingleInstanceLock) {
     registerNotifyHandlers()
     registerWebSearchHandlers()
     registerBrowserHandlers()
-    registerAiCodingHandlers()
     runLoggedStartupStep('register_credentials_handlers', registerCredentialsHandlers)
     registerOauthHandlers()
     registerImageGifHandlers()
     registerDrawGraphHandlers()
     registerMediaRuntimeHandlers()
     registerGitHandlers()
+    registerBillingHandlers()
+    registerE2eHandlers()
+    registerAcpCatalogHandlers()
+    startAgentScanInBackground()
     registerMigrationHandlers()
     registerSyncHandlers()
     registerWikiHandlers()

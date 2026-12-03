@@ -103,10 +103,6 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'browser:clear-cookies',
   'browser:cookie-profiles',
   'browser:import-cookies',
-  'ai-coding:configs-list',
-  'ai-coding:configs-save',
-  'ai-coding:configs-delete',
-  'ai-coding:terminal-launch',
   'browser:emulation-status',
   'credentials:vault-status',
   'credentials:store',
@@ -165,6 +161,7 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'remote:capture:permission',
   'remote:capture:sources',
   'remote:capture:select',
+  'remote:capture:open-privacy-settings',
   'ssh:group:list',
   'ssh:group:create',
   'ssh:group:update',
@@ -180,6 +177,15 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'ssh:import:apply',
   'ssh:connect',
   'ssh:disconnect',
+  'ssh:remote-forward:start',
+  'ssh:remote-forward:stop',
+  'ssh:remote-forward:list',
+  'ssh:local-forward:start',
+  'ssh:local-forward:stop',
+  'ssh:local-forward:list',
+  'ssh:dynamic-forward:start',
+  'ssh:dynamic-forward:stop',
+  'ssh:dynamic-forward:list',
   'ssh:session:list',
   'ssh:workspace-activity',
   'ssh:diagnostics:list',
@@ -396,7 +402,17 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'pet:export-aniya-template',
   'pet:collection:get',
   'pet:ai-generate-sprite',
-  'pet:save-generated-sprite'
+  'pet:save-generated-sprite',
+  'acp:catalog:list',
+  'acp:catalog:rescan',
+  'acp:session:create',
+  'acp:session:prompt',
+  'acp:session:cancel',
+  'acp:session:close',
+  'acp:permission:respond',
+  'e2e:identity:get',
+  'e2e:peers:list',
+  'e2e:peers:revoke'
 ])
 
 const MESSAGEPACK_SEND_CHANNELS = new Set<string>([
@@ -463,7 +479,8 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   'update:error',
   'pet-window:changed',
   'pet:tts-stream-event',
-  'pet:sync-event'
+  'pet:sync-event',
+  'acp:event'
 ])
 
 export function shouldUseMessagePackInvoke(channel: string, argCount: number): boolean {
