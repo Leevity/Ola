@@ -67,14 +67,6 @@ export function NoVncViewer({
       credentialPromiseRef.current ??= useRemoteStore.getState().claimViewerCredential(sessionId)
       const credential = await credentialPromiseRef.current
       if (disposed) return
-      if (!credential?.password) {
-        terminalError = true
-        setPhase('credential unavailable')
-        setStatus('error')
-        onStatusChange?.('error')
-        setError(t('remote.noVncCredentialsRequired'))
-        return
-      }
 
       setPhase('waiting for VNC authentication')
       target.style.display = 'flex'
@@ -98,6 +90,16 @@ export function NoVncViewer({
       rfb.viewOnly = Boolean(cfg?.viewOnly)
 
       const credentialsRequired = (): void => {
+        if (!credential?.password) {
+          terminalError = true
+          if (handshakeTimer !== null) window.clearTimeout(handshakeTimer)
+          setPhase('credential unavailable')
+          setStatus('error')
+          onStatusChange?.('error')
+          setError(t('remote.noVncCredentialsRequired'))
+          rfb?.disconnect()
+          return
+        }
         setPhase('sending VNC password')
         rfb?.sendCredentials({
           username: credential.username || undefined,

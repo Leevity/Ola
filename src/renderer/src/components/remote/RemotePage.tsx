@@ -40,6 +40,8 @@ import { useRemoteSignalingStore } from '@renderer/stores/remote-signaling-store
 import { useRemotePeerStore } from '@renderer/stores/remote-peer-store'
 import { useRemoteControllerInput } from '@renderer/hooks/use-remote-controller-input'
 import { useRemoteCaptureStore } from '@renderer/stores/remote-capture-store'
+import { RemoteCaptureBanner } from './RemoteCaptureBanner'
+import { RemoteE2ePeersCard } from './RemoteE2ePeersCard'
 import { useSshStore } from '@renderer/stores/ssh-store'
 import {
   createRemoteWorkspaceStyle,
@@ -1324,7 +1326,6 @@ function ManagedAccountWorkspace(): React.JSX.Element {
   const captureStatus = useRemoteCaptureStore((state) => state.status)
   const startCapture = useRemoteCaptureStore((state) => state.startProbe)
   const stopCapture = useRemoteCaptureStore((state) => state.stop)
-  const captureError = useRemoteCaptureStore((state) => state.error)
   const loading = useRemoteAccountStore((state) => state.loading)
   const [registerMode, setRegisterMode] = useState(false)
   const [email, setEmail] = useState('')
@@ -1589,31 +1590,8 @@ function ManagedAccountWorkspace(): React.JSX.Element {
                     </p>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
-                  <span className="min-w-0 flex-1 text-xs">
-                    {t('remote.screenSharingStatus', {
-                      status:
-                        captureStatus === 'capturing'
-                          ? t('remote.screenSharingEnabled')
-                          : captureStatus === 'requesting'
-                            ? t('remote.screenSharingRequesting')
-                            : t('remote.screenSharingDisabled')
-                    })}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={captureStatus === 'requesting'}
-                    onClick={() =>
-                      void (captureStatus === 'capturing' ? stopScreenSharing() : startCapture())
-                    }
-                  >
-                    {captureStatus === 'capturing'
-                      ? t('remote.stopScreenSharing')
-                      : t('remote.startScreenSharing')}
-                  </Button>
-                </div>
-                {captureError && <p className="text-sm text-destructive">{captureError}</p>}
+                <RemoteCaptureBanner onStopScreenSharing={stopScreenSharing} />
+                <RemoteE2ePeersCard />
                 <div className="space-y-2">
                   <p className="text-sm font-semibold">{t('remote.sameAccountDevices')}</p>
                   {devices

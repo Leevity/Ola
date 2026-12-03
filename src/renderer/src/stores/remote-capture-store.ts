@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
+import { useRemotePeerStore } from '@renderer/stores/remote-peer-store'
 
 export type RemoteCaptureProbeStatus = 'idle' | 'requesting' | 'capturing' | 'error'
 export type RemoteCaptureSource = {
@@ -13,6 +14,9 @@ export type RemoteCaptureSource = {
 type RemoteCaptureStore = {
   status: RemoteCaptureProbeStatus
   error: string | null
+  permissionBlocked: 'screen' | 'accessibility' | null
+  accessibilityGranted: boolean
+  isPackaged: boolean
   label: string | null
   width: number | null
   height: number | null
@@ -24,6 +28,7 @@ type RemoteCaptureStore = {
   selectSource: (sourceId: string) => void
   stop: () => void
   startProbe: () => Promise<void>
+  openPrivacySettings: (pane: 'screen' | 'accessibility') => Promise<void>
 }
 
 let captureStream: MediaStream | null = null
@@ -58,6 +63,9 @@ function stopStream(): void {
 export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
   status: 'idle',
   error: null,
+  permissionBlocked: null,
+  accessibilityGranted: true,
+  isPackaged: true,
   label: null,
   width: null,
   height: null,
@@ -76,14 +84,27 @@ export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
     set({ sources, selectedSourceId: selected?.id ?? null })
   },
   selectSource: (sourceId) => {
-    const source = useRemoteCaptureStore.getState().sources.find((item) => item.id === sourceId)
-    if (source) set({ selectedSourceId: source.id })
+    const state = useRemoteCaptureStore.getState()
+    const source = state.sources.find((item) => item.id === sourceId)
+    if (!source) return
+    set({ selectedSourceId: source.id, displayId: source.displayId })
+    if (state.status === 'capturing') {
+      const peerState = useRemotePeerStore.getState()
+      if (peerState.role === 'controlled' && peerState.sessionId) {
+        void ipcClient.invoke(IPC.REMOTE_INPUT_SET_SESSION, {
+          sessionId: peerState.sessionId,
+          displayId: source.displayId,
+          peerDeviceId: peerState.peerDeviceId
+        })
+      }
+    }
   },
   stop: () => {
     stopStream()
     set({
       status: 'idle',
       error: null,
+      permissionBlocked: null,
       label: null,
       width: null,
       height: null,
@@ -98,6 +119,9 @@ export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
       if (probeInFlight === attempt) probeInFlight = null
     })
     return probeInFlight
+  },
+  openPrivacySettings: async (pane) => {
+    await ipcClient.invoke(IPC.REMOTE_CAPTURE_OPEN_PRIVACY_SETTINGS, { pane })
   }
 }))
 
@@ -135,6 +159,7 @@ async function runProbe(): Promise<void> {
     useRemoteCaptureStore.setState({
       status: 'requesting',
       error: null,
+      permissionBlocked: null,
       label: null,
       width: null,
       height: null,
@@ -143,10 +168,20 @@ async function runProbe(): Promise<void> {
     try {
       const permission = (await ipcClient.invoke(IPC.REMOTE_CAPTURE_PERMISSION)) as {
         status: string
+        accessibility?: string
+        isPackaged?: boolean
       }
+      const isPackaged = permission.isPackaged !== false
+      const accessibilityGranted = permission.accessibility !== 'denied'
+      useRemoteCaptureStore.setState({ accessibilityGranted, isPackaged })
       if (permission.status === 'denied' || permission.status === 'restricted') {
+        // Trigger desktopCapturer once so macOS registers Ola/Electron in the TCC list.
+        await fetchCaptureSources().catch(() => undefined)
+        useRemoteCaptureStore.setState({ permissionBlocked: 'screen' })
         throw new Error(
-          'Screen Recording permission is required. Enable Ola in System Settings > Privacy & Security > Screen Recording, then restart Ola.'
+          isPackaged
+            ? 'Screen Recording permission is required. Enable Ola in System Settings > Privacy & Security > Screen Recording, then restart Ola.'
+            : 'Screen Recording permission is required (dev mode: enable Electron / your terminal or IDE in System Settings > Privacy & Security > Screen Recording, then restart).'
         )
       }
       if (!navigator.mediaDevices?.getUserMedia) {

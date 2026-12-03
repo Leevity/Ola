@@ -30,11 +30,14 @@ import { invokeRemoteAccount, type RemoteAccountRequest } from '../remote/accoun
 import { deleteCredential, getCredentialRef, storeCredential } from '../credentials/secret-vault'
 import type { RemoteConnectionCreateRequest } from '../../shared/remote-control'
 import {
+  app,
   BrowserWindow,
   desktopCapturer,
   screen,
   session,
+  shell,
   systemPreferences,
+  webContents,
   type IpcMainInvokeEvent
 } from 'electron'
 import { testRemoteEndpoint } from '../remote/connection-tester'
@@ -579,15 +582,46 @@ export function registerRemoteHandlers(): void {
     return result
   })
 
-  registerTrustedRemoteMessagePackHandler<undefined, { status: string }>(
-    'remote:capture:permission',
-    () => ({
-      status:
-        process.platform === 'darwin'
-          ? systemPreferences.getMediaAccessStatus('screen')
-          : 'not-applicable'
-    })
-  )
+  registerTrustedRemoteMessagePackHandler<
+    undefined,
+    { status: string; accessibility: string; isPackaged: boolean }
+  >('remote:capture:permission', () => ({
+    status:
+      process.platform === 'darwin'
+        ? systemPreferences.getMediaAccessStatus('screen')
+        : 'not-applicable',
+    accessibility:
+      process.platform === 'darwin'
+        ? systemPreferences.isTrustedAccessibilityClient(false)
+          ? 'granted'
+          : 'denied'
+        : 'not-applicable',
+    isPackaged: app.isPackaged
+  }))
+
+  registerTrustedRemoteMessagePackHandler<
+    { pane: 'screen' | 'accessibility' },
+    { opened: boolean }
+  >('remote:capture:open-privacy-settings', async (args) => {
+    const { pane } = requireExactObject(args, ['pane'], 'privacy settings pane')
+    if (pane !== 'screen' && pane !== 'accessibility') {
+      throw new Error('Invalid privacy settings pane')
+    }
+    if (process.platform !== 'darwin') return { opened: false }
+    if (pane === 'screen') {
+      void desktopCapturer
+        .getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
+        .catch(() => undefined)
+    } else {
+      systemPreferences.isTrustedAccessibilityClient(true)
+    }
+    const url =
+      pane === 'screen'
+        ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+        : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'
+    await shell.openExternal(url)
+    return { opened: true }
+  })
 
   registerTrustedRemoteMessagePackHandler<
     undefined,
@@ -609,19 +643,23 @@ export function registerRemoteHandlers(): void {
     }
   })
 
-  // getDisplayMedia carries no source hint, so the renderer names the display it
-  // wants before asking. Without this the handler can only guess, and someone who
-  // picked their second monitor would share the first one.
-  let requestedCaptureDisplayId: string | null = null
+  // getDisplayMedia carries no source hint, so each window names the display it
+  // wants before asking. Scoped per webContents id so concurrent windows never
+  // overwrite each other's target display.
+  const requestedCaptureDisplayIds = new Map<number, string | null>()
 
   registerTrustedRemoteMessagePackHandler<{ displayId: string | null }, { success: true }>(
     'remote:capture:select',
-    (args) => {
+    (args, event) => {
       const { displayId } = requireExactObject(args, ['displayId'], 'capture selection')
       if (displayId !== null && (typeof displayId !== 'string' || displayId.length > 64)) {
         throw new Error('Invalid capture display ID')
       }
-      requestedCaptureDisplayId = displayId
+      const ownerId = event.sender.id
+      if (!requestedCaptureDisplayIds.has(ownerId)) {
+        event.sender.once('destroyed', () => requestedCaptureDisplayIds.delete(ownerId))
+      }
+      requestedCaptureDisplayIds.set(ownerId, displayId)
       return { success: true }
     }
   )
@@ -630,29 +668,40 @@ export function registerRemoteHandlers(): void {
   // when the OS-level (TCC) screen-recording grant is already verified above.
   // Without an explicit handler the stream dies with a bare "Permission
   // denied" — and screen capture is its own permission type (`display-capture`),
-  // separate from camera/microphone (`media`). Only these two are allowed;
-  // every other permission keeps Chromium's conservative default, and webviews
-  // keep their own stricter handlers.
-  const captureAllowed = (permission: string): boolean =>
-    permission === 'media' || permission === 'display-capture'
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission) =>
-    captureAllowed(permission)
+  // separate from camera/microphone (`media`). Only these two are allowed on
+  // trusted main window webContents; webviews keep Chromium's stricter default.
+  const captureAllowed = (
+    sender: Electron.WebContents | null | undefined,
+    permission: string
+  ): boolean => {
+    if (permission !== 'media' && permission !== 'display-capture') return false
+    if (!sender || sender.isDestroyed()) return false
+    const ownerWindow = BrowserWindow.fromWebContents(sender)
+    return Boolean(ownerWindow && !ownerWindow.isDestroyed() && ownerWindow.webContents === sender)
+  }
+  session.defaultSession.setPermissionCheckHandler((sender, permission) =>
+    captureAllowed(sender, permission)
   )
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(captureAllowed(permission))
+  session.defaultSession.setPermissionRequestHandler((sender, permission, callback) => {
+    callback(captureAllowed(sender, permission))
   })
   // The modern path: getDisplayMedia resolves through Main, which answers with the
-  // display the renderer selected. No system picker is shown, so unattended
+  // display the requesting window selected. No system picker is shown, so unattended
   // capture is never blocked waiting for someone to choose a screen. Legacy
   // `chromeMediaSource` callers keep working because this handler is only
   // consulted for getDisplayMedia requests.
-  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+    const senderId =
+      (request.frame ? webContents.fromFrame(request.frame)?.id : undefined) ??
+      BrowserWindow.getFocusedWindow()?.webContents.id
+    const selectedDisplayId =
+      senderId !== undefined ? (requestedCaptureDisplayIds.get(senderId) ?? null) : null
     void desktopCapturer
       .getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } })
       .then((sources) => {
         const primaryDisplayId = String(screen.getPrimaryDisplay().id)
         const selected =
-          sources.find((source) => source.display_id === requestedCaptureDisplayId) ??
+          sources.find((source) => source.display_id === selectedDisplayId) ??
           sources.find((source) => source.display_id === primaryDisplayId) ??
           sources[0]
         // An empty answer rejects the renderer's promise. Leaving it unanswered

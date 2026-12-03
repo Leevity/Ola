@@ -79,6 +79,7 @@ let offerSent = false
 let pendingRemoteCandidates: RTCIceCandidateInit[] = []
 let qualityTimer: number | null = null
 let lastStatsReportAt = 0
+let iceRestartAttempted = false
 
 function createSessionId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `remote-${Date.now()}-${Math.random()}`
@@ -110,6 +111,7 @@ function cleanupPeer(): void {
   if (qualityTimer !== null) window.clearInterval(qualityTimer)
   qualityTimer = null
   lastStatsReportAt = 0
+  iceRestartAttempted = false
 }
 
 /**
@@ -300,8 +302,33 @@ function createPeer(
   }
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'connected') {
+      iceRestartAttempted = false
       startQualityMonitor(pc, set)
     } else if (pc.connectionState === 'failed') {
+      if (
+        useRemotePeerStore.getState().role === 'controller' &&
+        !iceRestartAttempted &&
+        peer === pc
+      ) {
+        iceRestartAttempted = true
+        pc.restartIce()
+        void pc
+          .createOffer({ iceRestart: true })
+          .then(async (offer) => {
+            if (peer !== pc) return
+            await pc.setLocalDescription(offer)
+            sendSignal({
+              type: 'offer',
+              to: targetDeviceId,
+              sessionId,
+              payload: { description: offer, iceServers }
+            })
+          })
+          .catch(() => {
+            terminateTransportSession(pc, 'error', 'Remote peer connection failed', set)
+          })
+        return
+      }
       terminateTransportSession(pc, 'error', 'Remote peer connection failed', set)
     } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
       terminateTransportSession(pc, 'closed', null, set)
@@ -326,6 +353,21 @@ async function handleIncomingSignal(
 
   if (message.type === 'offer') {
     if (!allowIncomingControl || !payload.description) return
+    const isRenegotiation =
+      get().sessionId === message.sessionId && peer !== null && peer.signalingState !== 'closed'
+    if (isRenegotiation && peer) {
+      await peer.setRemoteDescription(payload.description)
+      await flushRemoteCandidates(peer)
+      const answer = await peer.createAnswer()
+      await peer.setLocalDescription(answer)
+      sendSignal({
+        type: 'answer',
+        to: message.from,
+        sessionId: message.sessionId,
+        payload: { description: answer }
+      })
+      return
+    }
     const pc = createPeer(message.from, message.sessionId, payload.iceServers, set)
     let captureStream = getRemoteCaptureStream()
     if (!captureStream) {

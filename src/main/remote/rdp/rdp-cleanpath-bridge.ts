@@ -1,8 +1,11 @@
+import { app } from 'electron'
 import { randomBytes } from 'crypto'
 import { createConnection, isIP, type Socket } from 'net'
+import { join } from 'path'
 import { connect as connectTls, type DetailedPeerCertificate, type TLSSocket } from 'tls'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import type { LanBridge } from '../lan-tcp-websocket-bridge'
+import { RdpCertTrustStore } from './rdp-cert-trust'
 
 const CLEANPATH_VERSION = 3390
 const TAG_SEQUENCE = 0x30
@@ -182,14 +185,23 @@ async function exchangeX224(socket: Socket, request: Buffer): Promise<Buffer> {
   })
 }
 
-async function upgradeTls(socket: Socket, host: string): Promise<TLSSocket> {
-  return new Promise((resolve, reject) => {
-    const tlsSocket = connectTls({
+function getDefaultRdpTrustStore(): RdpCertTrustStore {
+  return new RdpCertTrustStore(join(app.getPath('userData'), 'rdp-trusted-certs.json'))
+}
+
+async function upgradeTls(
+  socket: Socket,
+  host: string,
+  port: number,
+  trustStore: RdpCertTrustStore
+): Promise<TLSSocket> {
+  const tlsSocket = await new Promise<TLSSocket>((resolve, reject) => {
+    const wrapped = connectTls({
       socket,
       servername: isIP(host) ? undefined : host,
-      // Remote-control credentials and screen data must never be sent to an
-      // unauthenticated endpoint. Hosts need a valid, matching certificate.
-      rejectUnauthorized: true,
+      // Windows RDP servers commonly present a machine-generated self-signed cert.
+      // We verify the server's leaf certificate via TOFU SHA-256 pinning below.
+      rejectUnauthorized: false,
       // Some Windows RDP hosts use a machine certificate that only permits RSA key
       // encipherment. Electron's default ECDHE preference then fails in BoringSSL with
       // KEY_USAGE_BIT_INCORRECT before certificate verification can be relaxed. RDP's
@@ -198,9 +210,21 @@ async function upgradeTls(socket: Socket, host: string): Promise<TLSSocket> {
       ciphers:
         'AES256-GCM-SHA384:AES128-GCM-SHA256:AES256-SHA256:AES128-SHA256:AES256-SHA:AES128-SHA'
     })
-    tlsSocket.once('secureConnect', () => resolve(tlsSocket))
-    tlsSocket.once('error', reject)
+    wrapped.once('secureConnect', () => resolve(wrapped))
+    wrapped.once('error', reject)
   })
+  const peer = tlsSocket.getPeerCertificate(true)
+  if (!peer?.raw || peer.raw.length === 0) {
+    tlsSocket.destroy()
+    throw new Error('RDP server certificate is unavailable')
+  }
+  try {
+    await trustStore.verifyOrPin(`${host}:${port}`, peer.raw)
+  } catch (error) {
+    tlsSocket.destroy()
+    throw error
+  }
+  return tlsSocket
 }
 
 function toBuffer(data: RawData): Buffer {
@@ -210,7 +234,11 @@ function toBuffer(data: RawData): Buffer {
   return Buffer.alloc(0)
 }
 
-export async function createRdpCleanPathBridge(host: string, port: number): Promise<LanBridge> {
+export async function createRdpCleanPathBridge(
+  host: string,
+  port: number,
+  trustStore: RdpCertTrustStore = getDefaultRdpTrustStore()
+): Promise<LanBridge> {
   const token = randomBytes(24).toString('hex')
   const path = `/remote/rdp/${token}`
   const expectedDestination = `${host}:${port}`
@@ -234,7 +262,7 @@ export async function createRdpCleanPathBridge(host: string, port: number): Prom
         const socket = await connectSocket(host, port)
         sockets.add(socket)
         const x224 = await exchangeX224(socket, requestData.x224)
-        const tlsSocket = await upgradeTls(socket, host)
+        const tlsSocket = await upgradeTls(socket, host, port, trustStore)
         sockets.delete(socket)
         sockets.add(tlsSocket)
         const certificates = certificateChain(tlsSocket.getPeerCertificate(true))
