@@ -37,3 +37,4 @@ pnpm-lock.yaml
 *.tsbuildinfo
 # Scratch space for one-off local scripts and captures
 /tmp/
+.workbuddy/
