@@ -32,6 +32,10 @@ import { loadOfflineWorkspaceIds } from '../remote/account-client'
 import { onRemoteAccountCleared, onWorkspaceDirectoryChanged } from '../remote/account-lifecycle'
 import { authorizeSshWorkspace } from '../ssh/ssh-workspace-authorization'
 import { sshSessionsForConnection } from '../ssh/ssh-session-scope'
+import { forgetRemoteForwards, stopAllRemoteForwards } from '../ssh/remote-forward'
+import { stopAllLocalForwardsForClient } from '../ssh/local-forward'
+import { stopAllDynamicForwardsForClient } from '../ssh/dynamic-forward'
+import { registerSshForwardHandlers } from './ssh-forward-handlers'
 import {
   applySshImport,
   exportSshConfig,
@@ -2509,6 +2513,7 @@ export async function registerSshHandlers(): Promise<void> {
           session.status = 'error'
           session.error = 'Connection timeout (30s)'
           session.client.end()
+          forgetRemoteForwards(session.client)
           sshSessions.delete(sessionId)
           sendSshSessionMessage(session, 'ssh:status', {
             sessionId,
@@ -2547,6 +2552,7 @@ export async function registerSshHandlers(): Promise<void> {
             })
 
             session.client.on('close', () => {
+              forgetRemoteForwards(session.client)
               session.jumpClient?.end()
               scheduleSshReconnect(session, connection)
             })
@@ -2688,6 +2694,12 @@ export async function registerSshHandlers(): Promise<void> {
 
     session.userInitiatedDisconnect = true
     session.status = 'disconnected'
+    await Promise.allSettled([
+      stopAllRemoteForwards(session.client),
+      stopAllLocalForwardsForClient(session.client),
+      stopAllDynamicForwardsForClient(session.client)
+    ])
+    forgetRemoteForwards(session.client)
     if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
     if (session.shell) session.shell.end()
     session.client.end()
@@ -2700,6 +2712,12 @@ export async function registerSshHandlers(): Promise<void> {
     })
 
     return { success: true }
+  })
+
+  registerSshForwardHandlers({
+    registerHandler: registerSshMessagePackHandler,
+    getSession: (sessionId) => sshSessions.get(sessionId),
+    isSessionOwnedBy: isSshSessionOwnedBy
   })
 
   // ── Terminal Session: List active sessions ──
@@ -3072,6 +3090,10 @@ export function closeAllSshSessions(): void {
   for (const session of sshSessions.values()) {
     try {
       session.userInitiatedDisconnect = true
+      void stopAllRemoteForwards(session.client)
+      void stopAllLocalForwardsForClient(session.client)
+      void stopAllDynamicForwardsForClient(session.client)
+      forgetRemoteForwards(session.client)
       if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
       if (session.shell) session.shell.end()
       session.client.end()
