@@ -134,6 +134,10 @@ async function readCache(cachePath: string): Promise<PersistedCatalogCache | nul
   }
 }
 
+export async function getCachedModelsDevCatalog(): Promise<Record<string, SyncedModelMetadata>> {
+  return (await readCache(defaultCachePath()))?.models ?? {}
+}
+
 async function writeCache(cachePath: string, cache: PersistedCatalogCache): Promise<void> {
   try {
     await mkdir(dirname(cachePath), { recursive: true })

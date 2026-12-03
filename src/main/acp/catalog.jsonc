@@ -1,0 +1,322 @@
+[
+  {
+    "schemaVersion": 1,
+    "id": "claude-code",
+    "name": "Claude Code",
+    "verified": true,
+    "detect": {
+      "executables": ["claude"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": true,
+      "supportsAdditionalDirs": true,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "npx-adapter",
+      "args": ["-y", "--package=@agentclientprotocol/claude-agent-acp", "--", "claude-agent-acp"],
+      "dialectId": "claude",
+      "permissionModes": {
+        "standard": "default",
+        "approve-edits": "acceptEdits",
+        "read-only": "plan",
+        "full-access": "bypassPermissions"
+      }
+    },
+    "providerMapping": {
+      "protocol": "anthropic",
+      "apiKeyEnv": ["ANTHROPIC_API_KEY"],
+      "baseUrlEnv": "ANTHROPIC_BASE_URL",
+      "modelEnv": "ANTHROPIC_MODEL"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "codex",
+    "name": "Codex CLI",
+    "verified": true,
+    "detect": {
+      "executables": ["codex"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": true,
+      "supportsAdditionalDirs": true,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "npx-adapter",
+      "args": ["-y", "@agentclientprotocol/codex-acp"],
+      "dialectId": "codex",
+      "permissionModes": {
+        "standard": "read-only",
+        "approve-edits": "workspace-write",
+        "read-only": "read-only",
+        "full-access": "agent-full-access"
+      }
+    },
+    "providerMapping": {
+      "protocol": "openai",
+      "apiKeyEnv": ["OPENAI_API_KEY"],
+      "baseUrlEnv": "OPENAI_BASE_URL",
+      "modelEnv": "OPENAI_MODEL"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "gemini",
+    "name": "Gemini CLI",
+    "verified": false,
+    "detect": {
+      "executables": ["gemini"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": true,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["--experimental-acp"],
+      "dialectId": "gemini",
+      "permissionModes": {
+        "standard": "default",
+        "approve-edits": "autoEdit",
+        "read-only": "plan",
+        "full-access": "yolo"
+      }
+    },
+    "providerMapping": {
+      "protocol": "google",
+      "apiKeyEnv": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+      "modelEnv": "GEMINI_MODEL"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "devin",
+    "name": "Devin CLI",
+    "verified": false,
+    "detect": {
+      "executables": ["devin"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": false,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["acp"],
+      "dialectId": "devin",
+      "permissionModes": {
+        "standard": "ask",
+        "approve-edits": "accept-edits",
+        "read-only": "plan",
+        "full-access": "bypass"
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "opencode",
+    "name": "OpenCode",
+    "verified": false,
+    "detect": {
+      "executables": ["opencode"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": false,
+      "supportsResume": false,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": true,
+      "mcpConfigFlag": "--mcp-config"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "agy",
+    "name": "Agy",
+    "verified": false,
+    "detect": {
+      "executables": ["agy"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": false,
+      "supportsResume": false,
+      "supportsModelSelect": false,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": false
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "copilot",
+    "name": "GitHub Copilot CLI",
+    "verified": false,
+    "detect": {
+      "executables": ["copilot"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": true,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["--acp"],
+      "dialectId": "default",
+      "permissionModes": {
+        "standard": "default",
+        "full-access": "yolo"
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "qwen",
+    "name": "Qwen Code",
+    "verified": false,
+    "detect": {
+      "executables": ["qwen"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": true,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["--experimental-acp"],
+      "dialectId": "default",
+      "permissionModes": {
+        "standard": "default",
+        "approve-edits": "auto-edit",
+        "read-only": "plan",
+        "full-access": "yolo"
+      }
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "kimi",
+    "name": "Kimi CLI",
+    "verified": false,
+    "detect": {
+      "executables": ["kimi"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": true,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["acp"],
+      "dialectId": "default"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "goose",
+    "name": "Goose",
+    "verified": false,
+    "detect": {
+      "executables": ["goose"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": false,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["acp"],
+      "dialectId": "default"
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "cline",
+    "name": "Cline CLI",
+    "verified": false,
+    "detect": {
+      "executables": ["cline"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": false,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": false
+    }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "cursor",
+    "name": "Cursor Agent",
+    "verified": false,
+    "detect": {
+      "executables": ["cursor-agent"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": false,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": false
+    }
+  }
+]

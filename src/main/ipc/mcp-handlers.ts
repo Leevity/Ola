@@ -67,6 +67,54 @@ async function readServers(): Promise<McpServerConfig[]> {
   return await mcpConfigStore.list()
 }
 
+export async function getAcpMcpServerChoices(): Promise<
+  Array<{ id: string; name: string; enabled: boolean }>
+> {
+  return (await mcpConfigStore.list()).map(({ id, name, enabled }) => ({ id, name, enabled }))
+}
+
+export async function getAcpMcpServerConfigs(
+  serverIds: string[],
+  projectId?: string
+): Promise<unknown[]> {
+  const selected = new Set(serverIds)
+  const servers = await mcpConfigStore.list()
+  return servers.flatMap<unknown>((server) => {
+    if (!server.enabled || !selected.has(server.id)) return []
+    if (server.projectId && server.projectId !== projectId) return []
+    if (server.transport === 'stdio' && server.command) {
+      return [
+        {
+          type: 'stdio',
+          name: server.name,
+          command: server.command,
+          args: server.args ?? [],
+          env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value }))
+        }
+      ]
+    }
+    if ((server.transport === 'sse' || server.transport === 'streamable-http') && server.url) {
+      let url: URL
+      try {
+        url = new URL(server.url)
+      } catch {
+        return []
+      }
+      if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')
+        return []
+      return [
+        {
+          type: server.transport === 'sse' ? 'sse' : 'http',
+          name: server.name,
+          url: server.url,
+          headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value }))
+        }
+      ]
+    }
+    return []
+  })
+}
+
 async function addServer(config: McpServerConfig): Promise<{ success: boolean; error?: string }> {
   return await mcpConfigStore.add(config)
 }

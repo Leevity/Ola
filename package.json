@@ -144,6 +144,7 @@
     "verify:tool-namer-stability": "esbuild tools/verify-tool-namer-stability.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/ola-verify-tool-namer.mjs && node node_modules/.cache/ola-verify-tool-namer.mjs"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "^2.12.0",
     "@base-ui/react": "^1.1.0",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
@@ -197,6 +198,7 @@
     "i18next": "^25.8.6",
     "immer": "^11.1.3",
     "ironrdp-wasm": "^1.1.0",
+    "jsonc-parser": "^3.3.1",
     "jszip": "^3.10.1",
     "katex": "^0.16.45",
     "lucide-react": "^0.563.0",
