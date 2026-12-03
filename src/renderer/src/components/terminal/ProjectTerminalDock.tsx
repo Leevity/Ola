@@ -23,8 +23,6 @@ import {
 } from '@renderer/components/layout/right-panel-defs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { cn } from '@renderer/lib/utils'
-import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import { IPC } from '@renderer/lib/ipc/channels'
 import {
   ensureProjectTerminalReady,
   getProjectTerminalBaseTitle
@@ -39,8 +37,6 @@ import { useSshStore } from '@renderer/stores/ssh-store'
 import { useTerminalStore } from '@renderer/stores/terminal-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
-import { toast } from 'sonner'
-import type { AiCodingConfig } from '../../../../shared/ai-coding-config'
 
 const LocalTerminal = lazy(() =>
   import('./LocalTerminal').then((m) => ({ default: m.LocalTerminal }))
@@ -110,7 +106,6 @@ export function ProjectTerminalDock({
   const localActiveTabId = useTerminalStore((s) => s.activeTabId)
   const initTerminal = useTerminalStore((s) => s.init)
   const createLocalTab = useTerminalStore((s) => s.createTab)
-  const createAiCodingTab = useTerminalStore((s) => s.createAiCodingTab)
   const closeLocalTab = useTerminalStore((s) => s.closeTab)
   const setLocalActiveTab = useTerminalStore((s) => s.setActiveTab)
   const workspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
@@ -133,7 +128,6 @@ export function ProjectTerminalDock({
   const setBottomTerminalDockHeight = useUIStore((s) => s.setBottomTerminalDockHeight)
   const [isEnsuringTerminal, setIsEnsuringTerminal] = useState(false)
   const [isResizing, setIsResizing] = useState(false)
-  const [aiCodingConfigs, setAiCodingConfigs] = useState<AiCodingConfig[]>([])
   const resizeActiveRef = useRef(false)
   const resizeStartYRef = useRef(0)
   const resizeStartHeightRef = useRef(bottomTerminalDockHeight)
@@ -142,17 +136,6 @@ export function ProjectTerminalDock({
     setTerminalWorkspace(workspaceId)
     initTerminal()
   }, [initTerminal, setTerminalWorkspace, workspaceId])
-
-  useEffect(() => {
-    if (sshConnectionId || !workingFolder) {
-      setAiCodingConfigs([])
-      return
-    }
-    void ipcClient.invoke(IPC.AI_CODING_CONFIGS_LIST).then((result) => {
-      const data = result as { configs?: AiCodingConfig[] } | undefined
-      setAiCodingConfigs((data?.configs || []).filter((config) => config.enabled))
-    })
-  }, [sshConnectionId, workingFolder])
 
   useEffect(() => {
     if (!sshLoaded) {
@@ -333,21 +316,6 @@ export function ProjectTerminalDock({
     projectName
   ])
 
-  const handleCreateAiCodingTerminal = useCallback(
-    async (config: AiCodingConfig): Promise<void> => {
-      if (sshConnectionId || !workingFolder) return
-      hasManuallyCreatedTerminalRef.current = true
-      activateSshTab(null)
-      const result = await createAiCodingTab(config.id, workingFolder, config.name, projectId)
-      if (!result.id) {
-        toast.error(t('terminalDock.aiCodingLaunchFailed'), {
-          description: t(`terminalDock.aiCodingErrors.${result.error || 'unknown'}`)
-        })
-      }
-    },
-    [activateSshTab, createAiCodingTab, projectId, sshConnectionId, t, workingFolder]
-  )
-
   const handleSetActive = useCallback(
     (tab: UnifiedTerminalTab): void => {
       if (tab.type === 'local') {
@@ -466,15 +434,6 @@ export function ProjectTerminalDock({
                   <DropdownMenuItem onClick={() => handleCreateTerminal()}>
                     {t('terminalDock.newTerminal')}
                   </DropdownMenuItem>
-                  {!sshConnectionId &&
-                    aiCodingConfigs.map((config) => (
-                      <DropdownMenuItem
-                        key={config.id}
-                        onClick={() => void handleCreateAiCodingTerminal(config)}
-                      >
-                        {t('terminalDock.newAiCoding', { name: config.name })}
-                      </DropdownMenuItem>
-                    ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>

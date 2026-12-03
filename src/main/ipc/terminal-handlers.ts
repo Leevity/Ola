@@ -7,6 +7,7 @@ import {
 import { buildShellEnvironment } from './shell-environment'
 import { registerMessagePackHandler } from './messagepack-handler'
 import { TerminalSessionManager } from '../terminal/terminal-session-manager'
+import { resolveTerminalLink } from '../lib/terminal-link-resolver'
 
 interface CreateTerminalSessionArgs {
   workspaceId?: string
@@ -263,6 +264,27 @@ export function registerTerminalHandlers(): void {
     const session = await getTerminalSessionSnapshot(args.id)
     return session ? { success: true, session } : { success: false, error: 'Terminal not found' }
   })
+
+  registerMessagePackHandler<{ id: string; link: string }>(
+    'terminal:resolve-link',
+    async (args, event) => {
+      if (!isTerminalWorkspaceAuthorized(args.id, event.sender)) {
+        return { success: false, error: 'Terminal not found' }
+      }
+      const session = await getTerminalSessionSnapshot(args.id)
+      if (!session?.cwd) {
+        return { success: false, error: 'Invalid terminal path' }
+      }
+      try {
+        return { success: true, ...(await resolveTerminalLink(session.cwd, args.link)) }
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Terminal path does not exist'
+        }
+      }
+    }
+  )
 
   registerMessagePackHandler<{ workspaceId?: string } | undefined>(
     'terminal:list',
