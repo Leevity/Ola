@@ -20,7 +20,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-Apache_2.0-green" alt="License">
-  <img src="https://img.shields.io/badge/Version-1.0.8-orange" alt="Version">
+  <img src="https://img.shields.io/badge/Version-1.0.9-orange" alt="Version">
   <img src="https://img.shields.io/github/stars/Leevity/Ola?style=social" alt="Stars">
   <img src="https://img.shields.io/github/forks/Leevity/Ola?style=social" alt="Forks">
 </p>
@@ -47,10 +47,10 @@
 - **四层 Electron 架构** — Electron 主进程、极简 Preload 安全桥、React 19 + Zustand 渲染层，以及运行在 `utilityProcess` 中的独立 TypeScript Agent 运行时。
 - **工作 / 代码场景与多模式切换** — 根据任务复杂度灵活选择执行方式：
 
-| 模式      | 用途                                                                                                     |
-| --------- | -------------------------------------------------------------------------------------------------------- |
-| `chat`    | 默认对话模式，适合日常问答、检索与轻量协作。                                                             |
-| `clarify` | 先提问澄清需求、消除歧义，在修改代码前生成可审阅的结构化方案。                                           |
+| 模式      | 用途                                                                                                       |
+| --------- | ---------------------------------------------------------------------------------------------------------- |
+| `chat`    | 默认对话模式，适合日常问答、检索与轻量协作。                                                               |
+| `clarify` | 先提问澄清需求、消除歧义，在修改代码前生成可审阅的结构化方案。                                             |
 | `execute` | 完整自主 Agent：代码检索、文件读写、Shell、浏览器、子智能体派发与团队协同（旧 `cowork`/`code` 自动归并）。 |
 
 - **Plan Mode 与目标追踪** — 支持 `EnterPlanMode` → `ExitPlanMode` 结构化实施计划，以及带 Token 统计的会话级目标（Goals）追踪。
@@ -90,12 +90,12 @@
 
 支持在主流通讯软件中直接交互或接收 Cron / 后台任务的执行结果推送：
 
-| 平台        | 支持 | 平台        | 支持 |
-| ----------- | ---- | ----------- | ---- |
-| 飞书 / Lark | ✅   | Telegram    | ✅   |
-| 钉钉        | ✅   | 企业微信    | ✅   |
-| Discord     | ✅   | 微信公众号  | ✅   |
-| QQ          | ✅   | WhatsApp    | ✅   |
+| 平台        | 支持 | 平台       | 支持 |
+| ----------- | ---- | ---------- | ---- |
+| 飞书 / Lark | ✅   | Telegram   | ✅   |
+| 钉钉        | ✅   | 企业微信   | ✅   |
+| Discord     | ✅   | 微信公众号 | ✅   |
+| QQ          | ✅   | WhatsApp   | ✅   |
 
 ### ⏰ 数据持久化与国际化
 
@@ -140,20 +140,20 @@ npm run dev
 
 ### 常用命令
 
-| 命令                          | 说明                                                    |
-| ----------------------------- | ------------------------------------------------------- |
-| `npm run dev`                 | 启动 Electron + Vite 热重载开发环境                     |
-| `npm run build`               | 类型检查并构建主进程、Preload、渲染进程与独立 Runtime   |
-| `npm run build:win`           | 构建 Windows 安装包（`electron-builder`）               |
-| `npm run build:mac`           | 构建 macOS `.dmg` / `.zip`                              |
-| `npm run build:linux`         | 构建 Linux `.AppImage` / `.deb`                         |
-| `npm run lint`                | 使用 Biome 执行静态代码检查                             |
-| `npm run format`              | 使用 Biome 自动格式化代码                               |
-| `npm run typecheck`           | TypeScript 类型检查（主进程 & 渲染进程）                |
-| `npm run typecheck:runtime`   | 独立 Agent 运行时与测试集类型检查                       |
-| `npm run test:runtime`        | 运行 Vitest 行为与契约测试集（`tests/runtime/`）        |
-| `npm run verify:i18n`         | 执行严格的 i18n 词条完整性审计                          |
-| `npm run verify:ts-codegraph` | 验证 TypeScript/WASM CodeGraph 运行时                   |
+| 命令                          | 说明                                                  |
+| ----------------------------- | ----------------------------------------------------- |
+| `npm run dev`                 | 启动 Electron + Vite 热重载开发环境                   |
+| `npm run build`               | 类型检查并构建主进程、Preload、渲染进程与独立 Runtime |
+| `npm run build:win`           | 构建 Windows 安装包（`electron-builder`）             |
+| `npm run build:mac`           | 构建 macOS `.dmg` / `.zip`                            |
+| `npm run build:linux`         | 构建 Linux `.AppImage` / `.deb`                       |
+| `npm run lint`                | 使用 Biome 执行静态代码检查                           |
+| `npm run format`              | 使用 Biome 自动格式化代码                             |
+| `npm run typecheck`           | TypeScript 类型检查（主进程 & 渲染进程）              |
+| `npm run typecheck:runtime`   | 独立 Agent 运行时与测试集类型检查                     |
+| `npm run test:runtime`        | 运行 Vitest 行为与契约测试集（`tests/runtime/`）      |
+| `npm run verify:i18n`         | 执行严格的 i18n 词条完整性审计                        |
+| `npm run verify:ts-codegraph` | 验证 TypeScript/WASM CodeGraph 运行时                 |
 
 > **数据目录：** `~/.ola/` — 本地 SQLite 数据库、配置、加密凭据、扩展、智能体与运行日志（请勿提交至版本库）。
 

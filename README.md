@@ -20,7 +20,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-Apache_2.0-green" alt="License">
-  <img src="https://img.shields.io/badge/Version-1.0.8-orange" alt="Version">
+  <img src="https://img.shields.io/badge/Version-1.0.9-orange" alt="Version">
   <img src="https://img.shields.io/github/stars/Leevity/Ola?style=social" alt="Stars">
   <img src="https://img.shields.io/github/forks/Leevity/Ola?style=social" alt="Forks">
 </p>
@@ -47,10 +47,10 @@ Most AI chat interfaces are isolated from your actual work environment. You spen
 - **4-layer Electron architecture** — Electron Main process, narrow Preload `contextBridge`, React 19 + Zustand Renderer, and an isolated TypeScript Agent Runtime hosted in `utilityProcess`.
 - **Work & Code Profiles + Modes** — Choose the right workflow for every task:
 
-| Mode      | Purpose                                                                                                                               |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `chat`    | Default conversation mode for everyday Q&A, research, and quick assistance.                                                           |
-| `clarify` | Ask grounded clarifying questions, resolve ambiguity, and produce a reviewable plan before making edits.                              |
+| Mode      | Purpose                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `chat`    | Default conversation mode for everyday Q&A, research, and quick assistance.                                                            |
+| `clarify` | Ask grounded clarifying questions, resolve ambiguity, and produce a reviewable plan before making edits.                               |
 | `execute` | Full autonomous agent with file I/O, code search, shell, browser, sub-agent delegation, and teams (normalizes legacy `cowork`/`code`). |
 
 - **Plan Mode & Goal Tracking** — Structured `EnterPlanMode` → `ExitPlanMode` implementation plans plus session-level goals with token tracking.
@@ -90,12 +90,12 @@ Most AI chat interfaces are isolated from your actual work environment. You spen
 
 Reach your agents or receive Cron/execution deliveries directly across major messaging platforms:
 
-| Platform            | Support | Platform            | Support |
-| ------------------- | ------- | ------------------- | ------- |
-| Feishu / Lark       | ✅      | Telegram            | ✅      |
-| DingTalk            | ✅      | WeCom (WeChat Work) | ✅      |
-| Discord             | ✅      | WeChat Official     | ✅      |
-| QQ                  | ✅      | WhatsApp            | ✅      |
+| Platform      | Support | Platform            | Support |
+| ------------- | ------- | ------------------- | ------- |
+| Feishu / Lark | ✅      | Telegram            | ✅      |
+| DingTalk      | ✅      | WeCom (WeChat Work) | ✅      |
+| Discord       | ✅      | WeChat Official     | ✅      |
+| QQ            | ✅      | WhatsApp            | ✅      |
 
 ### ⏰ Persistence & Internationalization
 
@@ -140,20 +140,20 @@ npm run dev
 
 ### Key Commands
 
-| Command                       | Description                                                |
-| ----------------------------- | ---------------------------------------------------------- |
-| `npm run dev`                 | Start Electron + Vite with hot reload                      |
-| `npm run build`               | Typecheck then build Main, Preload, Renderer, and Runtime  |
-| `npm run build:win`           | Build Windows installer (`electron-builder`)               |
-| `npm run build:mac`           | Build macOS `.dmg` / `.zip`                                |
-| `npm run build:linux`         | Build Linux `.AppImage` / `.deb`                           |
-| `npm run lint`                | Static analysis with Biome                                 |
-| `npm run format`              | Auto-format codebase with Biome                            |
-| `npm run typecheck`           | TypeScript check (`tsconfig.node.json` & `tsconfig.web.json`) |
-| `npm run typecheck:runtime`   | TypeScript check for the isolated Agent runtime and tests  |
+| Command                       | Description                                                    |
+| ----------------------------- | -------------------------------------------------------------- |
+| `npm run dev`                 | Start Electron + Vite with hot reload                          |
+| `npm run build`               | Typecheck then build Main, Preload, Renderer, and Runtime      |
+| `npm run build:win`           | Build Windows installer (`electron-builder`)                   |
+| `npm run build:mac`           | Build macOS `.dmg` / `.zip`                                    |
+| `npm run build:linux`         | Build Linux `.AppImage` / `.deb`                               |
+| `npm run lint`                | Static analysis with Biome                                     |
+| `npm run format`              | Auto-format codebase with Biome                                |
+| `npm run typecheck`           | TypeScript check (`tsconfig.node.json` & `tsconfig.web.json`)  |
+| `npm run typecheck:runtime`   | TypeScript check for the isolated Agent runtime and tests      |
 | `npm run test:runtime`        | Run Vitest behavioral & contract test suite (`tests/runtime/`) |
-| `npm run verify:i18n`         | Strict i18n catalog audit across namespaces                |
-| `npm run verify:ts-codegraph` | Verify the TypeScript/WASM CodeGraph runtime               |
+| `npm run verify:i18n`         | Strict i18n catalog audit across namespaces                    |
+| `npm run verify:ts-codegraph` | Verify the TypeScript/WASM CodeGraph runtime                   |
 
 > **Data directory:** `~/.ola/` — SQLite database, config, credentials, extensions, agents, skills, and logs (never commit its contents).
 
