@@ -5,7 +5,7 @@
   <h1 align="center">Ola</h1>
   <p align="center">
     <strong>A local-first desktop platform for multi-agent AI collaboration</strong><br>
-    Turn coding, research, planning, automation, and cross-app workflows into natural language conversations.
+    Unify autonomous coding, external CLI agents, SSH/remote desktop operations, scheduled automation, and cross-platform messaging into natural language workflows.
   </p>
 </p>
 
@@ -20,7 +20,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-Apache_2.0-green" alt="License">
-  <img src="https://img.shields.io/badge/Version-1.0.6-orange" alt="Version">
+  <img src="https://img.shields.io/badge/Version-1.0.8-orange" alt="Version">
   <img src="https://img.shields.io/github/stars/Leevity/Ola?style=social" alt="Stars">
   <img src="https://img.shields.io/github/forks/Leevity/Ola?style=social" alt="Forks">
 </p>
@@ -29,95 +29,107 @@
 
 ## 🚀 Why Ola?
 
-Most AI chat interfaces are isolated from your actual work environment. You spend half the time copy-pasting code, file contents, and terminal output between windows.
+Most AI chat interfaces are isolated from your actual work environment. You spend half the time copy-pasting code, terminal output, and logs between windows.
 
-**Ola puts the agent on your machine:**
+**Ola brings agents directly into your workspace:**
 
-- **Direct filesystem access** — Agents read, write, and edit files in your project with your approval.
-- **Shell execution** — Run commands, check logs, and manage dev servers without leaving the conversation.
-- **Full context awareness** — Agents explore your codebase on their own. No manual context feeding.
-- **Human-in-the-loop** — Transparent tool-call approval keeps you in control at every step.
+- **Direct filesystem & repository access** — Read, write, edit, inspect diffs, and manage Git worktrees directly in your project.
+- **Local & remote execution** — Run local terminals, SSH sessions, SFTP transfers, and port forwards without leaving the app.
+- **Process-isolated agent runtime** — The TypeScript agent runtime runs inside an Electron `utilityProcess` with MessagePack IPC and reverse-RPC capability guards.
+- **Human-in-the-loop controls** — Transparent tool approvals, automation hooks, and permission modes keep you in control of every critical action.
+
+---
 
 ## ✨ Key Features
 
-### ⚙️ Runtime
+### ⚙️ Isolated Runtime & Agent Modes
 
-- **4-layer Electron architecture** — Main process, Preload bridge, Renderer UI (React 19), and provider-agnostic TypeScript agent runtime.
-- **Typed cross-runtime contracts** — TypeScript DTOs carry SQLite routes through IPC to the UI,
-  with the TypeScript runtime as the single production target.
-- **SSH remote support** — Agents operate on remote hosts transparently via SSH with xterm.js terminal integration.
+- **4-layer Electron architecture** — Electron Main process, narrow Preload `contextBridge`, React 19 + Zustand Renderer, and an isolated TypeScript Agent Runtime hosted in `utilityProcess`.
+- **Work & Code Profiles + Modes** — Choose the right workflow for every task:
 
-### 🔄 Agent Modes
+| Mode      | Purpose                                                                                                                               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `chat`    | Default conversation mode for everyday Q&A, research, and quick assistance.                                                           |
+| `clarify` | Ask grounded clarifying questions, resolve ambiguity, and produce a reviewable plan before making edits.                              |
+| `execute` | Full autonomous agent with file I/O, code search, shell, browser, sub-agent delegation, and teams (normalizes legacy `cowork`/`code`). |
 
-Every conversation picks the right mode:
+- **Plan Mode & Goal Tracking** — Structured `EnterPlanMode` → `ExitPlanMode` implementation plans plus session-level goals with token tracking.
+- **Layered Memory** — Global `SOUL.md` / `USER.md` / `MEMORY.md` alongside project-level `.agents/` and `AGENTS.md` overrides.
+- **Sub-Agents & Agent Teams** — Decompose tasks via `TaskCreate`/`TaskUpdate`, spawn parallel sub-agents, and coordinate Agent Teams with shared messaging.
 
-| Mode      | Purpose                                                                                                                            |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `chat`    | Default conversation mode for everyday questions and tasks.                                                                        |
-| `clarify` | Ask grounded questions, resolve ambiguity, produce a reviewable plan before any code is written.                                   |
-| `execute` | Full agent: code search, file I/O, shell, browser, sub-agent delegation, and more. Legacy `cowork`/`code` sessions normalize here. |
+### 🤖 External CLI Agents (ACP)
 
-### 🧰 Tool System
+- **12-CLI Catalog** — Discover, configure, and run external CLI coding agents over Agent Client Protocol (ACP).
+- **Multi-Session Lifecycle** — Switch between concurrent ACP sessions, resume prior sessions (`resumeSessionId`), inspect structured Markdown/code output, and fold CLI permission modes cleanly.
 
-- **File & Shell** — Read, Write, Edit, Glob, Grep, Bash (local and SSH).
-- **Browser** — Built-in webview with navigate, snapshot, click, type, and content extraction.
-- **Task & Team** — Decompose work with TaskCreate/TaskUpdate, spawn parallel sub-agents via Task, and orchestrate Agent Teams with TeamCreate/SendMessage/TeamStatus.
-- **Plan Mode** — EnterPlanMode → write plan → ExitPlanMode for structured, reviewable implementation plans.
-- **Goal Tracking** — Create, track, and complete session-level goals with token budgets.
-- **Memory System** — Layered memory: global SOUL.md / USER.md / MEMORY.md and per-project .agents/ overrides.
-- **Cron Agent** — Schedule recurring or one-shot background agent tasks with multi-channel delivery.
-- **MCP Client** — Connect to Model Context Protocol servers (stdio, SSE, streamable-HTTP) and expose active MCP tools directly to the agent.
-- **Skill System** — Install domain-specific skills from the Skills Market; loaded dynamically and surfaced to the agent at runtime.
-- **Custom Extensions** — Build plugins with declarative HTTP tools, sandboxed JS handlers, and custom HTML renderers.
+### 🛠️ Developer & Workspace Tooling
 
-### 💬 Messaging Plugins
+- **CodeGraph (TypeScript / WASM)** — Built-in multi-language AST indexing and symbol/reference graph powered by `web-tree-sitter` (zero .NET dependency).
+- **Git & Worktree Lifecycle** — Built-in Git diff viewer, change review, and dedicated Worktree management panel with cleanliness audit, branch isolation, and one-click handoff to external agents.
+- **Integrated Terminal** — `node-pty` + `xterm.js` workspace terminal dock with clickable file/line link resolution (`terminal-link-resolver`) and synchronized output buffering.
+- **Usage & Billing Export** — Track token consumption and cost breakdowns by project and model across preset date ranges (7d / 30d / This month / Last month), with one-click CSV and HTML report export.
 
-Ola ships with integrations for several messaging platforms so the agent can reach you where you already are.
+### 🌐 SSH Workbench & Remote Desktop
 
-| Platform            | Support |
-| ------------------- | ------- |
-| Feishu / Lark       | ✅      |
-| DingTalk            | ✅      |
-| Discord             | ✅      |
-| QQ                  | ✅      |
-| Telegram            | ✅      |
-| WeCom (WeChat Work) | ✅      |
-| WeChat Official     | ✅      |
-| WhatsApp            | ✅      |
+- **SSH & SFTP Workbench** — Multi-host connection manager (with ProxyJump and OpenSSH import/export), `xterm.js` interactive shells, and dual-pane SFTP browse/compare/resumable transfer tasks.
+- **Live Port Forwarding (`-L` / `-R` / `-D`)** — Full runtime management directly in UI and main process for Local forwarding (`-L`), Remote forwarding (`-R`), and Dynamic RFC 1928 SOCKS5 proxies (`-D`) with automatic session teardown cleanup.
+- **Remote Desktop & End-to-End Security**:
+  - **WebRTC Screen Sharing & Control** — Live screen capture and mouse/keyboard control with macOS Screen Recording & Accessibility dual permission detection, display switching, and ICE restart recovery.
+  - **RDP & noVNC Clients** — Built-in RDP bridge with TOFU SHA-256 certificate pinning, plus noVNC viewer supporting both authenticated and passwordless (`None`) VNC targets.
+  - **P-256 End-to-End Pairing** — Persistent peer trust management (`RemoteE2ePeersCard`) with device ID display, paired peer listing, and one-click revocation.
 
-### ⏰ Persistence
+### 🧩 Automation, Extensions & Ecosystem
 
-- **SQLite** — Messages, sessions, projects, tasks, and plans survive restarts.
-- **Versioned migrations** — the TypeScript BusinessRepository owns desktop writes through an append-only migration ledger; historical data is preserved.
+- **MCP Client** — Connect stdio, SSE, and streamable-HTTP Model Context Protocol servers with OAuth loopback authentication, preflight checks, auto-connect, and large-result file offloading.
+- **Skills & Custom Extensions** — Install skills from the Skills Market or build extensions with declarative HTTP tools and an isolated child-process JS sandbox (`ELECTRON_RUN_AS_NODE=1`, stripped environment, timeout enforcement).
+- **Automation Hooks & Cron Agent** — Policy/audit tool hooks (`HooksService`) and background scheduled Cron tasks with retry tracking and multi-channel delivery.
+- **WebDAV Sync & Credential Vault** — 3-way merge WebDAV state sync across devices with per-record conflict resolution, plus encrypted local credential storage.
+- **Creative & Companion Surfaces** — Built-in Browser webview, Draw / Node Canvas image workflows, AI Translation, and configurable Desktop Pet.
 
-### 🌐 Internationalization
+### 💬 Messaging Channels (8 Platforms)
 
-16 languages including English, Chinese, Vietnamese, Turkish, and more — all via i18next.
+Reach your agents or receive Cron/execution deliveries directly across major messaging platforms:
+
+| Platform            | Support | Platform            | Support |
+| ------------------- | ------- | ------------------- | ------- |
+| Feishu / Lark       | ✅      | Telegram            | ✅      |
+| DingTalk            | ✅      | WeCom (WeChat Work) | ✅      |
+| Discord             | ✅      | WeChat Official     | ✅      |
+| QQ                  | ✅      | WhatsApp            | ✅      |
+
+### ⏰ Persistence & Internationalization
+
+- **SQLite `BusinessRepository`** — Messages, sessions, projects, tasks, billing, and SSH configs persist locally with versioned, append-only migrations.
+- **16 Languages via `i18next`** — Full English (`en`) and Simplified Chinese (`zh`) coverage alongside 14 additional locales.
+
+---
 
 ## 🏗️ Architecture
 
 ```
-Renderer (React 19)  ←→  Preload (contextBridge)  ←→  Main Process
-     │                                                      │
-  Agent Loop ─ Tool Registry ─ IPC ──────────→  IPC Handlers
-     │                                              │
-     ├─ File I/O, Grep/Glob, Bash              SQLite (via TypeScript runtime)
-     ├─ Browser (webview)                       Shell / SSH (node-pty, ssh2)
-     ├─ Sub-Agents & Teams                      Messaging Plugins
-     ├─ Plan, Goal, Memory                      MCP Client
-     ├─ Skills & Extensions                     Cron Scheduler
-     └─ MCP Resources                           File System
+Renderer (React 19 + Zustand)  ←── contextBridge / MessagePack IPC ──→  Main Process (Electron)
+         │                                                                       │
+   UI Surfaces (Chat, ACP, Git, SSH, Remote, Settings)                    IPC Handlers, Auth & Hardware
+         │                                                                       │
+         └──────────────────────────→  Isolated Agent Runtime (utilityProcess) ←─┴── Reverse RPC
+                                              │
+                                  Agent Loop · CodeGraph WASM · Scheduler · SQLite
 ```
 
-- **Renderer** — React 19 + Tailwind CSS + Zustand stores. Owns the message surface, approvals, and session UX.
-- **Preload** — Narrow `contextBridge` API for secure main↔renderer communication.
-- **Main Process** — Window and process orchestration, IPC, messaging plugins, cron, and MCP client.
-- **Agent Runtime** — Provider-agnostic TypeScript runtime hosted by Electron Main. It owns
-  MessagePack streams, approvals, workspace-scoped SQLite, file I/O, and offline execution.
+```text
+src/
+├── main/           # Electron Main: IPC handlers, ACP, channels, cron, db, extensions, hooks, mcp, remote, ssh, sync
+├── preload/        # Minimal contextBridge surface
+├── runtime/        # Isolated TypeScript agent runtime, providers, storage, CodeGraph
+├── renderer/src/   # React 19 UI (components, hooks, lib, locales, stores)
+└── shared/         # Cross-process TypeScript contracts (IPC, ACP, Git Worktree, MessagePack)
+```
+
+---
 
 ## 🛠️ Quick Start
 
-**Prerequisites:** Node.js ≥ 22 and npm ≥ 10. The native build toolchain is only used to rebuild Electron native modules on postinstall; CodeGraph runs on TypeScript/WASM.
+**Prerequisites:** Node.js ≥ 22 and npm ≥ 10. Native build tools are only needed to rebuild Electron native modules on `postinstall`; CodeGraph runs on TypeScript/WASM.
 
 ```bash
 git clone https://github.com/Leevity/Ola.git
@@ -128,34 +140,36 @@ npm run dev
 
 ### Key Commands
 
-| Command                       | Description                                  |
-| ----------------------------- | -------------------------------------------- |
-| `npm run dev`                 | Start Electron + Vite with hot reload        |
-| `npm run build`               | Typecheck then build for production          |
-| `npm run build:win`           | Build Windows installer                      |
-| `npm run build:mac`           | Build macOS .dmg/zip                         |
-| `npm run build:linux`         | Build Linux .AppImage/.deb                   |
-| `npm run lint`                | ESLint with cache                            |
-| `npm run typecheck`           | TypeScript check (main + renderer)           |
-| `npm run format`              | Prettier auto-format                         |
-| `npm run verify:ts-codegraph` | Verify the TypeScript/WASM CodeGraph runtime |
+| Command                       | Description                                                |
+| ----------------------------- | ---------------------------------------------------------- |
+| `npm run dev`                 | Start Electron + Vite with hot reload                      |
+| `npm run build`               | Typecheck then build Main, Preload, Renderer, and Runtime  |
+| `npm run build:win`           | Build Windows installer (`electron-builder`)               |
+| `npm run build:mac`           | Build macOS `.dmg` / `.zip`                                |
+| `npm run build:linux`         | Build Linux `.AppImage` / `.deb`                           |
+| `npm run lint`                | Static analysis with Biome                                 |
+| `npm run format`              | Auto-format codebase with Biome                            |
+| `npm run typecheck`           | TypeScript check (`tsconfig.node.json` & `tsconfig.web.json`) |
+| `npm run typecheck:runtime`   | TypeScript check for the isolated Agent runtime and tests  |
+| `npm run test:runtime`        | Run Vitest behavioral & contract test suite (`tests/runtime/`) |
+| `npm run verify:i18n`         | Strict i18n catalog audit across namespaces                |
+| `npm run verify:ts-codegraph` | Verify the TypeScript/WASM CodeGraph runtime               |
 
-> **Data directory:** `~/.ola/` — SQLite database, config, agents, skills, commands, and prompts.
+> **Data directory:** `~/.ola/` — SQLite database, config, credentials, extensions, agents, skills, and logs (never commit its contents).
+
+---
 
 ## 🌟 Use Cases
 
-- **Autonomous coding** — Agents refactor, debug, and write code directly in your workspace.
-- **Scheduled ops** — Cron agents monitor logs or system health and report to Feishu / DingTalk / Discord.
-- **Data research** — Scrape web pages, process CSVs, generate reports with charts.
-- **Remote management** — Operate on remote servers via SSH without leaving the app.
+- **Autonomous coding & review** — Refactor codebases, isolate branches with Git Worktrees, or delegate tasks to external ACP CLI agents.
+- **Server ops & remote desktop** — Manage Linux hosts over SSH (`-L`/`-R`/`-D` tunnels + dual-pane SFTP) or access remote desktops via WebRTC/RDP/noVNC.
+- **Scheduled ops & team alerts** — Run Cron background agents to monitor workflows and report results to Feishu, DingTalk, WeCom, Discord, or Telegram.
+- **Research & multi-step workflows** — Combine built-in Browser, MCP servers, sandboxed extensions, and billing exports in one local workspace.
 
-## 📖 Documentation
+## 📖 Documentation & Contributing
 
-The full documentation site lives at **[lbxai.cn](https://lbxai.cn/)**.
-
-## 🤝 Contributing
-
-We welcome contributions! See [AGENTS.md](AGENTS.md) for the development guide, coding conventions, and commit message format.
+- Full documentation site: **[lbxai.cn](https://lbxai.cn/)**
+- Developer guide, module rules, and Conventional Commits specification: [AGENTS.md](AGENTS.md)
 
 ## 📜 License
 
@@ -165,7 +179,7 @@ We welcome contributions! See [AGENTS.md](AGENTS.md) for the development guide, 
 
 <div align="center">
 
-⭐ If this project helps you, please give it a star.
+⭐ If this project helps you, please consider giving it a star.
 
 Made with ❤️ by the **Ola** Team
 
