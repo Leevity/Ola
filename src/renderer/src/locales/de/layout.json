@@ -1,6 +1,6 @@
 {
   "sidebar": {
-    "openCowork": "Ola",
+    "ola": "Ola",
     "conversations": "Gespräche",
     "newConversation": "Neues Gespräch (Strg+N)",
     "exportAll": "Exportieren Sie alle Gespräche",
@@ -76,8 +76,7 @@
       "chat": "Chat",
       "clarify": "Klarstellen",
       "cowork": "Zusammenarbeit",
-      "code": "Code",
-      "acp": "ACP"
+      "code": "Code"
     },
     "deleteAllSessions": "Alle Sitzungen löschen",
     "deleteAllConfirm": "Alle löschen {{count}} Sitzungen? Das kann nicht rückgängig gemacht werden.",
@@ -104,7 +103,14 @@
     "chats": "Chats",
     "noChats": "Noch keine Chats",
     "smartRename": "Smart Rename",
-    "smartRenaming": "Smart Umbenennung"
+    "smartRenaming": "Smart Umbenennung",
+    "workspaceSwitcher": "Switch workspace",
+    "localWorkspace": "Local workspace",
+    "workspaceBusy": "Wait for running tasks to finish or stop them before switching workspace.",
+    "localModelSource": "Local",
+    "editProjectModel": "Edit project default model",
+    "waitingApproval": "Pending approval",
+    "pendingInbox": "Pending approvals"
   },
   "sidebar_toast": {
     "sessionDeleted": "Sitzung gelöscht",
@@ -139,7 +145,6 @@
     "clarifyPlanModeAutoSwitchTooltip": "Auto-Switch Zielmodus nach Clarify geht in Plan-Modus",
     "clarifyPlanModeAutoSwitchOff": "Aufenthalt",
     "clarifyPlanModeAutoSwitchCode": "Zum Code",
-    "clarifyPlanModeAutoSwitchAcp": "Zu den AKP-Staaten",
     "autoApproveOn": "Auto-Approve ist ON – alle Tools laufen ohne Bestätigung",
     "autoApproveOff": "Auto-Genehmigung ist AUS - Tool-Aufrufe erfordern Bestätigung",
     "pendingCount": "{{count}} anhängig",
@@ -403,7 +408,6 @@
     "switchToClarify": "Wechsel zum Klarstellungsmodus",
     "switchToCowork": "Wechsel in den Cowork Mode",
     "switchToCode": "Wechsel in den Codemodus",
-    "switchToAcp": "Wechsel in den AKP-Modus",
     "currentSession": "Aktuelle Sitzung",
     "exportCurrentChat": "Export aktueller Chat",
     "copiedConversation": "Kopierte Konversation zum Clipboard",
@@ -455,24 +459,6 @@
     "orchestrationToolCalls": "Tool Calls",
     "orchestrationToolCallsEmpty": "Dieses Mitglied hat keine Tool Calls zum Anzeigen",
     "orchestrationToolCallCount": "{{count}} Anrufe",
-    "acp": "AKP",
-    "acpTitle": "ACP · Architekturkontrollplanung",
-    "acpDesc": "Der Hauptagent klärt Anforderungen, definiert Grenzen, entwirft den Ansatz, zerlegt Aufgaben und synthetisiert Ergebnisse; die konkrete Umsetzung wird von Subagenten ausgeführt.",
-    "acpRuleNoCode": "Der Hauptagent schreibt keinen Implementierungscode oder ändert Dateien direkt, sondern klärt zunächst Ziele, Einschränkungen, Risiken und Akzeptanzkriterien.",
-    "acpRuleDelegate": "Implementierungsaufgaben müssen über Task / SubAgent / Teamkollege an den entsprechenden Subagent delegiert werden.",
-    "acpRuleReport": "Jede Teilaufgabe sollte eine strukturierte Markdown-Zusammenfassung zurückgeben, damit der Hauptagent die Ausführung überprüfen, synthetisieren und fortsetzen kann.",
-    "acpCurrentPhase": "Aktuelle Phase",
-    "acpNextAction": "Empfohlen nächster Schritt",
-    "acpPhaseClarify": "Anforderungsklärung",
-    "acpPhasePlan": "Planung",
-    "acpPhaseReview": "Planüberprüfung",
-    "acpPhaseApproved": "Bereit zur Ausführung",
-    "acpPhaseExecute": "Delegierte Ausführung",
-    "acpNextActionClarify": "Füllen Sie Ziele, Einschränkungen, Grenzen und Akzeptanzkriterien aus, bevor Sie planen.",
-    "acpNextActionPlan": "Verfeinern Sie den Implementierungsplan weiter, speichern Sie ihn und beenden Sie dann den Planmodus.",
-    "acpNextActionExecute": "Zerlegen Sie den genehmigten Plan in Aufgaben, delegieren Sie Subagenten und synthetisieren Sie deren Outputs.",
-    "acpInProgressCount_one": "{{count}} im Gange",
-    "acpInProgressCount_other": "{{count}} im Gange",
     "skills": "Werkzeuge",
     "cron": "Cron",
     "expand": "Expansion",
@@ -672,14 +658,6 @@
           "Präzise Implementierung: Schreiben von Features, Beheben von Fehlern, Refactoring oder Vervollständigen von Modulen mit Ingenieurdisziplin",
           "Wenn Sie eine saubere Codeausgabe mit minimaler Narration wünschen - eine knappe Bestätigung anstelle von ausführlichen Walk-throughs",
           "Änderungen, die strenge Aufmerksamkeit auf bestehende Konventionen, Typen, Importe und API-Verträge erfordern"
-        ]
-      },
-      "acp": {
-        "summary": "Architektursteuerung Planung ist für komplexe Arbeit, die Kontrolle vor der Implementierung benötigt: zuerst Ziele und Grenzen klären, dann die Architektur entwerfen, die Ausführung zerlegen und die Lieferung delegieren. Der Hauptagent kodiert nicht direkt.",
-        "solves": [
-          "Komplexe Aufgaben, bei denen Hintergrund, Umfang, Einschränkungen, Abhängigkeiten und Akzeptanzkriterien vor der Implementierung geklärt werden müssen",
-          "Arbeiten, bei denen sich der Hauptagent auf Architektur, Orchestrierung und Prozesskontrolle konzentrieren sollte, anstatt direkt zu codieren",
-          "Fälle, in denen Teilaufgaben parallel ausgeführt werden sollten und strukturierte Markdown-Zusammenfassungen für die fortgesetzte Koordination zurückgegeben werden sollten"
         ]
       }
     }
@@ -1051,5 +1029,23 @@
     "terminalExited": "Terminalsitzung beendet",
     "terminalExitedWithError": "Terminalsitzung verlassen",
     "exitCode": "Ausfahrtscode: {{code}}"
+  },
+  "remote": {
+    "meshTaskTitle": "Entfernte Task-Anfrage",
+    "meshTaskFrom": "Von {{node}}",
+    "meshTaskAccept": "Task ausführen",
+    "meshTaskReject": "Ablehnen",
+    "meshTaskRunning": "Laufende entfernte Tasks: {{running}}",
+    "meshTaskAttendedNote": "Ohne deine Zustimmung wird nichts ausgeführt.",
+    "meshTaskReason": {
+      "unknown-task": "Diese Anfrage ist nicht mehr verfügbar.",
+      "already-decided": "Diese Anfrage wurde bereits beantwortet.",
+      "user-rejected": "Anfrage abgelehnt.",
+      "access-disabled": "Fernzugriff ist ausgeschaltet.",
+      "session-busy": "Eine andere Fernsitzung ist aktiv.",
+      "confirmation-required": "Dieses Gerät erfordert eine Bestätigung.",
+      "quota-exhausted": "Das Kontingent für unbeaufsichtigte Freigaben ist aufgebraucht."
+    },
+    "controlInputHint": "Klicken Sie auf den entfernten Bildschirm, um ihn zu steuern. Maus- und Tastatureingaben enden, wenn der Fokus verloren geht."
   }
 }

@@ -6,7 +6,7 @@ export const RESPONSES_SESSION_SCOPE_PROMPT_RECOMMENDATION = 'prompt-recommendat
 export const RESPONSES_SESSION_SCOPE_CONTEXT_COMPRESSION = 'context-compression'
 export const RESPONSES_SESSION_SCOPE_GENERATE_TITLE = 'generate-title'
 export const RESPONSES_SESSION_SCOPE_AUTO_MODEL_ROUTING = 'auto-model-routing'
-export const RESPONSES_SESSION_SCOPE_SIDECAR_TEXT_REQUEST = 'sidecar-text-request'
+export const RESPONSES_SESSION_SCOPE_AUXILIARY_TEXT_REQUEST = 'auxiliary-text-request'
 
 export function withResponsesSessionScope(config: ProviderConfig, scope: string): ProviderConfig {
   if (config.type !== 'openai-responses') {
@@ -23,13 +23,14 @@ export function withAuxiliaryResponsesRequestPolicy(
   config: ProviderConfig,
   scope: string
 ): ProviderConfig {
-  if (config.type !== 'openai-responses') {
-    return config
-  }
-
+  // Auxiliary callers read a tiny token budget and cannot tell a reasoning-only completion
+  // from a failed one, so no protocol reasons here; the Responses session scope still applies.
   return {
     ...config,
-    responsesSessionScope: scope,
-    websocketMode: 'disabled'
+    ...(config.type === 'openai-responses'
+      ? { responsesSessionScope: scope, websocketMode: 'disabled' }
+      : {}),
+    thinkingEnabled: false,
+    reasoningEffort: undefined
   }
 }

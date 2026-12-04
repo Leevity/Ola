@@ -1,15 +1,22 @@
-﻿import { create } from 'zustand'
+import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { RequestRetryState, ToolCallState } from '../lib/agent/types'
+import type { AgentRunChangeSet, SessionExecutionStatus, SubAgentState } from './agent-types'
+export type {
+  AgentFileSnapshot,
+  AgentRunChangeSet,
+  AgentRunFileChange,
+  SessionExecutionStatus,
+  SubAgentReportStatus,
+  SubAgentState
+} from './agent-types'
 import type { SubAgentEvent } from '../lib/agent/sub-agents/types'
 import type {
   ToolResultContent,
   UnifiedMessage,
   ContentBlock,
-  TokenUsage,
-  MessageRequestModelMeta,
-  RunLifecycleStatus
+  MessageRequestModelMeta
 } from '../lib/api/types'
 import { ipcStorage } from '../lib/ipc/ipc-storage'
 import { ipcClient } from '../lib/ipc/ipc-client'
@@ -17,6 +24,7 @@ import { invokeMessagePackBinary } from '../lib/ipc/messagepack-ipc-client'
 import { IPC } from '../lib/ipc/channels'
 import { emitAgentRuntimeSync, isAgentRuntimeSyncSuppressed } from '../lib/agent-runtime-sync'
 import { useTeamStore } from './team-store'
+import { useWorkspaceStore } from './workspace-store'
 import { sendApprovalResponse, sendPlanApprovalResponse } from '../lib/agent/teams/inbox-poller'
 import { compactBashToolResultContent } from '../lib/tools/bash-output'
 import { summarizeToolInputForHistory } from '../lib/tools/tool-input-sanitizer'
@@ -253,35 +261,6 @@ function toolCallPatchHasChanges(existing: ToolCallState, patch: Partial<ToolCal
 function trimToolCallArray(toolCalls: ToolCallState[]): void {
   if (toolCalls.length <= MAX_TRACKED_TOOL_CALLS) return
   toolCalls.splice(0, toolCalls.length - MAX_TRACKED_TOOL_CALLS)
-}
-
-type SubAgentReportStatus = 'pending' | 'queued' | 'submitted' | 'retrying' | 'fallback' | 'missing'
-
-export interface SubAgentState {
-  name: string
-  displayName?: string
-  toolUseId: string
-  sessionId?: string
-  description: string
-  prompt: string
-  isRunning: boolean
-  /** True while waiting on the sub-agent concurrency limiter, before the inner loop starts. */
-  isQueued?: boolean
-  success: boolean | null
-  cancelled?: boolean
-  errorMessage: string | null
-  iteration: number
-  toolCalls: ToolCallState[]
-  streamingText: string
-  transcript: UnifiedMessage[]
-  currentAssistantMessageId: string | null
-  /** Final result text resolved from the sub-agent's actual output. */
-  report: string
-  reportStatus: SubAgentReportStatus
-  usage?: TokenUsage
-  requestModel?: MessageRequestModelMeta
-  startedAt: number
-  completedAt: number | null
 }
 
 function sumOptionalUsageValue(current?: number, incoming?: number): number | undefined {
@@ -859,7 +838,9 @@ async function hydrateAgentHistoryPersistence(): Promise<void> {
     if (agentHistoryPersistencePending) {
       queueAgentHistoryPersistence()
     }
-    void migrateLegacySubAgentHistoryToSqlite()
+    void migrateLegacySubAgentHistoryToSqlite().catch((retryError) => {
+      console.warn('[AgentStore] Deferred sub-agent history retry failed:', retryError)
+    })
   }
 }
 
@@ -1088,46 +1069,6 @@ function applyProcessOutputEvent(
 
   return next
 }
-
-export interface AgentFileSnapshot {
-  exists: boolean
-  text?: string
-  previewText?: string
-  tailPreviewText?: string
-  textOmitted?: boolean
-  hash: string | null
-  size: number
-  lineCount?: number
-}
-
-export interface AgentRunFileChange {
-  id: string
-  runId: string
-  sessionId?: string
-  toolUseId?: string
-  toolName?: string
-  filePath: string
-  transport: 'local' | 'ssh'
-  connectionId?: string
-  op: 'create' | 'modify'
-  status: 'open' | 'reverted'
-  before: AgentFileSnapshot
-  after: AgentFileSnapshot
-  createdAt: number
-  revertedAt?: number
-}
-
-export interface AgentRunChangeSet {
-  runId: string
-  sessionId?: string
-  assistantMessageId: string
-  status: 'open' | 'reverted'
-  changes: AgentRunFileChange[]
-  createdAt: number
-  updatedAt: number
-}
-
-export type SessionExecutionStatus = RunLifecycleStatus | 'running' | 'retrying'
 
 function isAgentChangeError(value: unknown): value is { error: string } {
   if (!value || typeof value !== 'object') return false
@@ -1925,11 +1866,13 @@ export const useAgentStore = create<AgentStore>()(
 
       refreshSessionRunChanges: async (sessionId) => {
         if (!sessionId) return
+        const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
         try {
           const result = await invokeMessagePackBinary(
             toMessagePackChannel(IPC.AGENT_CHANGES_LIST_SESSION),
-            { sessionId }
+            { sessionId, workspaceId }
           )
+          if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
           if (isAgentChangeError(result) || !Array.isArray(result)) return
           set((state) => {
             clearSessionRunChangeCache(state.runChangesByRunId, sessionId)
@@ -1947,11 +1890,14 @@ export const useAgentStore = create<AgentStore>()(
 
       undoRunChanges: async (runId) => {
         if (!runId) return { error: 'runId is required' }
+        const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
         try {
           const result = await invokeMessagePackBinary(
             toMessagePackChannel(IPC.AGENT_CHANGES_UNDO_RUN),
-            { runId }
+            { runId, workspaceId }
           )
+          if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return { error: 'Workspace changed during file rollback' }
           if (isAgentChangeError(result)) return { error: result.error }
           const changeset =
             result && typeof result === 'object' && 'changeset' in result
@@ -1971,14 +1917,18 @@ export const useAgentStore = create<AgentStore>()(
 
       undoFileChange: async (runId, changeId) => {
         if (!runId || !changeId) return { error: 'runId and changeId are required' }
+        const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
         try {
           const result = await invokeMessagePackBinary(
             toMessagePackChannel(IPC.AGENT_CHANGES_UNDO_FILE),
             {
               runId,
-              changeId
+              changeId,
+              workspaceId
             }
           )
+          if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return { error: 'Workspace changed during file rollback' }
           if (isAgentChangeError(result)) return { error: result.error }
           const changeset =
             result && typeof result === 'object' && 'changeset' in result
@@ -2602,22 +2552,18 @@ export const useAgentStore = create<AgentStore>()(
     {
       name: AGENT_STORE_STORAGE_KEY,
       storage: createJSONStorage(() => ipcStorage),
-      merge: (persisted, current) => {
-        const record =
-          persisted && typeof persisted === 'object' ? (persisted as Partial<AgentStore>) : {}
-        return {
-          ...current,
-          approvedToolNames: Array.isArray(record.approvedToolNames)
-            ? record.approvedToolNames.filter((name): name is string => typeof name === 'string')
-            : current.approvedToolNames
-        }
-      },
-      partialize: (state) => ({
-        approvedToolNames: state.approvedToolNames
+      merge: (_persisted, current) => ({
+        ...current
       }),
+      partialize: () => ({}),
       onRehydrateStorage: () => () => {}
     }
   )
 )
+
+useWorkspaceStore.subscribe((state, previous) => {
+  if (state.activeWorkspaceId !== previous.activeWorkspaceId)
+    useAgentStore.setState({ runChangesByRunId: {} })
+})
 
 void hydrateAgentHistoryPersistence()

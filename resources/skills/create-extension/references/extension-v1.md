@@ -126,7 +126,7 @@ return {
 }
 ```
 
-`index.js` should set `globalThis.olaExtension`: `globalThis.openCoworkExtension` remains supported for existing extensions during the V1 compatibility period.
+`index.js` should set `globalThis.olaExtension`: `globalThis.olaExtension` remains supported for existing extensions during the V1 compatibility period.
 
 ```js
 globalThis.olaExtension = {

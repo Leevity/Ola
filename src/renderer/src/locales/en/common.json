@@ -25,7 +25,8 @@
     "unpin": "Unpin",
     "showMore": "Show more",
     "showLess": "Show less",
-    "more": "More"
+    "more": "More",
+    "generate": "Generate"
   },
   "status": {
     "running": "running",
@@ -83,13 +84,12 @@
     "chat": "Chat",
     "clarify": "Clarify",
     "execute": "Execute",
-    "acp": "ACP",
     "descriptions": {
       "chat": "Quick conversation, no project tools",
       "clarify": "Turn ambiguity into a reviewable plan",
-      "execute": "Use tools to build, research, operate, and verify",
-      "acp": "Architect and delegate to sub-agents"
-    }
+      "execute": "Use tools to build, research, operate, and verify"
+    },
+    "cowork": "Chat"
   },
   "onboarding": {
     "start": "Start",
@@ -176,6 +176,22 @@
       "action": "Enter Ola",
       "toast": "Ola is ready",
       "failed": "Failed to finish setup"
+    },
+    "provider": {
+      "enterKeyOrSkip": "Enter an API key, or skip this step for now.",
+      "title": "Connect an AI model provider",
+      "subtitle": "Choose a provider and add its API key to start chatting.",
+      "apiKeyLabel": "{{provider}} API key",
+      "ollamaLocalHint": "Ollama runs locally and needs no API key. Make sure its service is running on this computer.",
+      "skip": "Skip for now"
+    },
+    "welcome": {
+      "title": "Welcome to Ola"
+    },
+    "ready": {
+      "title": "You’re all set",
+      "subtitle": "Add a name if you like, then start using Ola.",
+      "tip": "You can add more models, MCP tools, or preferences in Settings at any time."
     }
   },
   "builtinSouls": {
@@ -289,7 +305,150 @@
       "failed": "Update failed"
     },
     "errors": {
-      "unhandledTitle": "Unhandled Error"
+      "unhandledTitle": "Unhandled Error",
+      "settingsHydrationTimeout": "Settings could not be loaded from the desktop process.",
+      "settingsHydrationTitle": "Ola is taking too long to start",
+      "settingsHydrationRetry": "Retry",
+      "settingsHydrationReload": "Reload window"
     }
+  },
+  "fileChange": {
+    "openFile": "Open file",
+    "reviewButton": "Review",
+    "loadDiffFailed": "Failed to load the full diff"
+  },
+  "preview": {
+    "openFile": "Open file"
+  },
+  "rightPanel": {
+    "execution": "Execution",
+    "browser": "Browser",
+    "reviewEmptyTitle": "No file changes yet",
+    "reviewEmptyDesc": "Latest diffs are unavailable. File changes for this session will appear here.",
+    "reviewSessionDesc": "Review the latest file changes captured in the current session. Expand a file to inspect the diff."
+  },
+  "rightPanelAction": {
+    "closePanel": "Close panel"
+  },
+  "common": {
+    "loading": "Loading..."
+  },
+  "subAgentsPanel": {
+    "groupToday": "Today",
+    "groupYesterday": "Yesterday"
+  },
+  "fileTree": {
+    "selectFolder": "Select a working folder to view files"
+  },
+  "somethingWrong": "Commit failed",
+  "acp": {
+    "open": "Open external agent",
+    "title": "External agents",
+    "agent": "Agent",
+    "selectAgent": "Select an agent",
+    "workspace": "Workspace",
+    "chooseFolder": "Choose folder",
+    "mcpServers": "MCP servers",
+    "disabled": "ACP is unavailable for this agent installation",
+    "start": "Start session",
+    "cancel": "Cancel turn",
+    "close": "Close session",
+    "prompt": "Send a prompt",
+    "send": "Send",
+    "permissionMode": "Permission mode",
+    "modeStandard": "Standard (ask)",
+    "modeApproveEdits": "Approve edits",
+    "modeReadOnly": "Read-only (plan)",
+    "modeFullAccess": "Full access",
+    "newSession": "New session",
+    "noAgentsFound": "No supported ACP CLI detected locally. Install one to start:",
+    "installCopied": "Install command copied",
+    "thoughtLabel": "Reasoning",
+    "resumeSessionId": "Resume session ID (optional)",
+    "resumePlaceholder": "Leave blank to start a fresh session",
+    "hibernated": "Hibernated",
+    "hibernatedHint": "Send a prompt to auto-resume"
+  },
+  "billing": {
+    "title": "Billing Export",
+    "from": "From",
+    "to": "To",
+    "last7Days": "7d",
+    "last30Days": "30d",
+    "thisMonth": "This month",
+    "lastMonth": "Last month",
+    "preview": "Preview",
+    "exportCsv": "Export CSV",
+    "exportHtml": "Export HTML",
+    "summary": "Total {{cost}} across {{requests}} requests ({{projects}} projects)",
+    "unpriced": "{{count}} unpriced",
+    "exported": "Saved billing report to {{path}}",
+    "showInFolder": "Show in folder",
+    "byProject": "By Project",
+    "byModel": "By Model"
+  },
+  "worktree": {
+    "title": "Worktrees",
+    "newBranchPlaceholder": "feat/new-worktree",
+    "baseRefPlaceholder": "HEAD",
+    "create": "Add",
+    "prune": "Prune",
+    "refresh": "Refresh",
+    "audit": "Audit",
+    "remove": "Remove",
+    "openAcp": "Open in external agent",
+    "mainBadge": "Main",
+    "lockedBadge": "Locked",
+    "prunableBadge": "Prunable",
+    "operationInProgress": "Operation in progress: {{operation}}",
+    "empty": "No linked worktrees",
+    "created": "Worktree created at {{path}}",
+    "pruned": "Pruned stale worktree entries",
+    "removed": "Worktree removed safely",
+    "auditPassed": "Safe to remove",
+    "auditBlocked": "Blocked: {{reasons}}",
+    "reason": {
+      "main_worktree": "Main worktree cannot be removed",
+      "locked": "Worktree is locked",
+      "uncommitted_changes": "Uncommitted changes present",
+      "untracked_files": "Untracked files present",
+      "unpushed_commits": "Unpushed commits ahead of default branch",
+      "unmerged_branch": "Branch is not merged into default branch",
+      "identity_mismatch": "Branch identity does not match expected branch",
+      "operation_in_progress": "Git operation in progress",
+      "unresolved_default_ref": "Default branch could not be resolved"
+    }
+  },
+  "sshForward": {
+    "start": "Start tunnel",
+    "stop": "Stop tunnel",
+    "active": "Active",
+    "offline": "Connect to this SSH host to start remote forwarding.",
+    "offlineAny": "Connect to this SSH host to start port forwarding.",
+    "started": "Remote tunnel started (127.0.0.1:{{remotePort}} -> {{localHost}}:{{localPort}})",
+    "localStarted": "Local tunnel started (127.0.0.1:{{localPort}} -> {{remoteHost}}:{{remotePort}})",
+    "dynamicStarted": "Dynamic SOCKS5 proxy started (127.0.0.1:{{localPort}})",
+    "stopped": "Tunnel stopped",
+    "runtimeHint": "Active remote (-R) tunnels on the connected SSH session:",
+    "runtimeAnyHint": "Active tunnels on the connected SSH session:",
+    "loopbackOnly": "Local target host must be 127.0.0.1, ::1, or localhost.",
+    "localTargetHost": "Local target host",
+    "connectHost": "Connect host"
+  },
+  "remotePermissions": {
+    "openScreenSettings": "Open Screen Recording Settings",
+    "openAccessibilitySettings": "Open Accessibility Settings",
+    "accessibilityHint": "Accessibility permission is disabled. Remote viewers can view the screen, but mouse and keyboard control require Accessibility permission."
+  },
+  "remoteE2e": {
+    "title": "End-to-End Device Security",
+    "refresh": "Refresh E2E peers",
+    "deviceId": "Local P-256 Device ID",
+    "copyDeviceId": "Copy device ID",
+    "copied": "Device ID copied",
+    "pairedPeers": "Paired Devices ({{count}})",
+    "empty": "No E2E paired devices yet.",
+    "revoke": "Revoke",
+    "revoked": "Paired device revoked"
   }
 }

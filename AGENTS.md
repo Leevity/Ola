@@ -10,7 +10,7 @@ src/
 │   ├── index.ts       # App bootstrap, window lifecycle, zoom
 │   ├── channels/      # Messaging plugins (Feishu, DingTalk, Discord, QQ, etc.)
 │   ├── cron/          # Scheduled task agent runtime
-│   ├── db/            # Thin SQLite IPC wrappers backed by the Native Worker
+│   ├── db/            # BusinessRepository-backed data access
 │   ├── ipc/           # IPC handlers (main ↔ renderer bridge)
 │   ├── mcp/           # Model Context Protocol client
 │   ├── goals/         # Goal/task persistence and lifecycle
@@ -19,6 +19,7 @@ src/
 │   ├── migration/     # Legacy migration helpers
 │   └── ssh/           # SSH/terminal support
 ├── preload/           # Secure bridge — narrow API surface
+├── runtime/           # Independent TypeScript Agent, scheduler, storage, providers, CodeGraph
 ├── renderer/src/      # React 19 UI
 │   ├── components/    # UI components (chat, cowork, settings, ssh, tasks)
 │   ├── hooks/         # React hooks
@@ -33,12 +34,27 @@ src/
 **Key architectural patterns:**
 
 - **IPC:** Renderer calls `ipcClient.invoke(channel)`, main handles in `src/main/ipc/*-handlers.ts`.
-- **Agent runtime:** Runs in `Ola.Native.Worker`; main bridges MessagePack streams and renderer
-  reverse requests through `native-agent-runtime.ts` and `sidecar-manager.ts`.
+- **Agent runtime:** TypeScript runtime is the production target. Inside Electron it runs in a
+  `utilityProcess` (`src/runtime/host/isolated.ts`) so a crash costs the run, not the window; Main
+  keeps credentials, desktop tools, hooks and approvals and serves them back over reverse RPC
+  (`src/main/runtime/runtime-host-bridge.ts`). Tests and the CLI have no `utilityProcess` and use
+  the in-process host, which is never granted the `host` capability. No sidecar or Native Worker
+  may be started; any remaining compatibility boundary is fail-closed and the exact exit state is
+  tracked in the migration acceptance ledger.
 - **Tool system:** Tools in `src/renderer/src/lib/tools/`, registered in phases (core → skills → sub-agents → teams).
-- **Session modes:** `chat`, `clarify`, `cowork`, `code`, `acp` — each with distinct prompts/tools/UI.
-- **SQLite schema:** Owned by the Native Worker `DbSchemaMigrator`; migrations are additive and old
-  columns are not dropped.
+- **Desktop input backend:** `@jitsi/robotjs` is reached only through `getRobot()` in
+  `src/main/ipc/desktop-control.ts` — memoized, with a single degraded-result path. Swapping the
+  backend means changing that function and `KEY_MAP`, not the call sites. A load failure is recorded
+  to the remote audit log as `input_backend_unavailable`, because the desktop-flow recorder drops
+  events while no flow is recording. Screenshots use Electron `desktopCapturer` and geometry uses
+  `screen.getAllDisplays`; no robotjs screen/pixel API is used.
+- **Session modes:** `chat`, `clarify`, `cowork`, `code` — each with distinct prompts/tools/UI.
+- **Run events:** `RunEvent` (`src/shared/runtime/contracts.ts`) is the single source of truth for
+  runtime events. `TsRuntimeProjectedEvent` may only project those into UI vocabulary; never invent a
+  runtime event name that duplicates or diverges from `RunEvent`. Main-owned consumers (goals, cron)
+  declare their own narrow input type instead of importing renderer event unions.
+- **SQLite schema:** The TS BusinessRepository owns desktop writes. Preserve historical data and
+  use versioned, tested migrations.
 - **Data directory:** `~/.ola/` — never commit its contents.
 
 ## Build, Test, and Development Commands
@@ -49,20 +65,21 @@ npm run build        # Typecheck (main + renderer) then build
 npm run build:win    # Full Windows installer (electron-builder)
 npm run build:mac    # macOS .dmg/zip
 npm run build:linux  # Linux .AppImage/.deb
-npm run lint         # ESLint with cache
+npm run lint         # Biome lint (biome.json)
 npm run typecheck    # TypeScript check (tsc --noEmit for both tsconfig.node.json & tsconfig.web.json)
-npm run format       # Prettier (single quotes, no semicolons, 100-col width)
-npm run postinstall  # Prepare native Electron dependencies and the .NET Native Worker
-npm run audit:sync   # Compare Ola with the pinned sibling OpenCowork reference
+npm run format       # Biome format (single quotes, no semicolons, 100-col width)
+npm run postinstall  # Prepare native Electron dependencies
+npm run verify:ts-migration-ledger  # Check migration acceptance inventory
+npm run verify:ts-migration-exit    # Strict final gate; expected to fail until full migration
 ```
 
-**CI:** GitHub Actions (`build.yml`) builds on push to release tag across Windows (x64, arm64), macOS (arm64, amd64), and Linux (x64, arm64). Artifacts uploaded to the GitHub Release.
+**CI:** GitHub Actions (`build.yml`) runs the TypeScript runtime, Electron and CodeGraph quality gates on pull requests and `main`; the manual release workflow builds Windows, macOS and Linux on x64/arm64. The Go control plane lives in the separate Ola-admin repository with its own CI. No .NET worker or CodeGraph build is part of the production workflow.
 
 ## Coding Style & Naming Conventions
 
 | Rule             | Convention                                                                                 |
 | ---------------- | ------------------------------------------------------------------------------------------ |
-| Formatting       | Prettier: single quotes, no semicolons, 100-col width, no trailing commas                  |
+| Formatting       | Biome: single quotes, no semicolons, 100-col width, no trailing commas                     |
 | Indentation      | 2 spaces, LF line endings, UTF-8, final newline (EditorConfig)                             |
 | React components | PascalCase (`Layout.tsx`)                                                                  |
 | Stores/helpers   | kebab-case (`chat-store.ts`)                                                               |
@@ -70,17 +87,24 @@ npm run audit:sync   # Compare Ola with the pinned sibling OpenCowork reference
 | i18n             | `t('key', { defaultValue: 'English text' })` — never hardcode Chinese in UI                |
 | Comments         | Explain intent, invariants, boundaries, or non-obvious behavior. Avoid restating the code. |
 
-**Lint/format on save:** ESLint + Prettier enforce these rules automatically. Run `npm run lint` and `npm run format` before pushing.
+**Lint/format on save:** Biome enforces these rules from `biome.json`. Run `npm run lint` and `npm run format` before pushing. The `src/runtime/**` and `src/shared/runtime/**` overrides there forbid `electron`, `react`, `zustand` and any `@renderer/**` / renderer / main import — that boundary is what keeps the Agent runtime independently testable.
 
 ## Testing Guidelines
 
-**There is no test suite.** Validation is done through:
+**Behavioral tests use Vitest** (`tests/runtime/`); the staged Node runtime has its own typecheck. Validation includes:
 
+- `npm run test:runtime` — isolated Agent, scheduler, model binding, SQLite, transport and CLI tests
+- `npm run typecheck:runtime` — staged Node runtime and test types
 - `npm run typecheck` — TypeScript compilation check across both main and renderer
-- `npm run lint` — ESLint static analysis
+- `npm run lint` — Biome static analysis
 - Manual smoke testing via `npm run dev`
 
-When adding behavioral changes, verify with `npm run typecheck` at minimum.
+When adding behavioral changes, run the affected behavioral tests and typechecks.
+
+`src/runtime/` is the TypeScript implementation, but full Agent, channel, Cron and CodeGraph parity
+has not passed. See `docs/migrations/ts-runtime/SUPPLEMENTAL-ACCEPTANCE.md` and
+`acceptance-ledger.json` for the current migration gate. Remove each legacy path only after its
+contract, data and end-to-end acceptance evidence is recorded.
 
 ## Commit & Pull Request Guidelines
 

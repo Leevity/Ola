@@ -5,6 +5,11 @@ import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-clien
 import { toMessagePackChannel } from '../../../shared/messagepack/binary-ipc'
 import { useChatStore } from './chat-store'
 import { useUIStore } from './ui-store'
+import type {
+  GitInProgressOperation,
+  GitWorktreeEntry,
+  WorktreeCleanupAudit
+} from '../../../shared/git/worktree'
 
 export interface GitRepositoryItem {
   name: string
@@ -58,6 +63,8 @@ interface GitRepositoryDetails {
   diffByKey: Record<string, string>
   /** 缓存 `commitHash:filePath` → 该提交中此文件的 patch */
   historyFileDiffByKey: Record<string, string>
+  worktrees: GitWorktreeEntry[]
+  operationState: GitInProgressOperation
   loading: boolean
   error: string | null
 }
@@ -138,6 +145,25 @@ interface GitStore {
     ref: string
   ) => Promise<{ content: string; exists: boolean; isBinary: boolean }>
   invalidateFileDiff: (repoPath: string, filePath: string) => void
+  loadWorktrees: (repoPath: string) => Promise<void>
+  addWorktree: (
+    repoPath: string,
+    branch: string,
+    startPoint?: string
+  ) => Promise<{ success: boolean; path?: string; branch?: string; error?: string }>
+  auditWorktree: (
+    repoPath: string,
+    worktreePath: string,
+    expectedBranch: string,
+    defaultRef: string
+  ) => Promise<{ success: boolean; audit?: WorktreeCleanupAudit; error?: string }>
+  removeWorktree: (
+    repoPath: string,
+    worktreePath: string,
+    expectedBranch: string,
+    defaultRef: string
+  ) => Promise<{ success: boolean; audit?: WorktreeCleanupAudit; error?: string }>
+  pruneWorktrees: (repoPath: string) => Promise<{ success: boolean; error?: string }>
   startPolling: () => void
   stopPolling: () => void
   reset: () => void
@@ -177,6 +203,8 @@ function createEmptyRepoDetails(): GitRepositoryDetails {
     currentBranch: null,
     diffByKey: {},
     historyFileDiffByKey: {},
+    worktrees: [],
+    operationState: 'none',
     loading: false,
     error: null
   }
@@ -805,6 +833,103 @@ export const useGitStore = create<GitStore>((set, get) => ({
     return result.success
       ? { success: true }
       : { success: false, error: getErrorMessage(result, 'Commit failed') }
+  },
+
+  loadWorktrees: async (repoPath) => {
+    const target = getGitTarget(repoPath)
+    if (target.sshConnectionId) return
+    const [wtResult, opResult] = await Promise.all([
+      invokeGit<{ success?: boolean; worktrees?: GitWorktreeEntry[] }>(
+        IPC.GIT_WORKTREE_LIST,
+        target
+      ),
+      invokeGit<{ success?: boolean; operation?: GitInProgressOperation }>(
+        IPC.GIT_OPERATION_STATE,
+        target
+      )
+    ])
+    set((state) => {
+      const current = ensureRepoDetails(state.repoDetailsByPath, repoPath)
+      return {
+        repoDetailsByPath: {
+          ...state.repoDetailsByPath,
+          [repoPath]: {
+            ...current,
+            worktrees:
+              wtResult.success && Array.isArray(wtResult.worktrees)
+                ? wtResult.worktrees
+                : current.worktrees,
+            operationState:
+              opResult.success && opResult.operation ? opResult.operation : current.operationState
+          }
+        }
+      }
+    })
+  },
+
+  addWorktree: async (repoPath, branch, startPoint) => {
+    const result = await invokeGit<GitResultBase & { path?: string; branch?: string }>(
+      IPC.GIT_WORKTREE_ADD,
+      {
+        ...getGitTarget(repoPath),
+        branch,
+        ...(startPoint ? { startPoint } : {})
+      }
+    )
+    if (result.success) {
+      await get().loadWorktrees(repoPath)
+      await get().refreshRepository(repoPath, { force: true })
+    }
+    return result.success
+      ? { success: true, path: result.path, branch: result.branch }
+      : { success: false, error: getErrorMessage(result, 'Failed to add worktree') }
+  },
+
+  auditWorktree: async (repoPath, worktreePath, expectedBranch, defaultRef) => {
+    const result = await invokeGit<GitResultBase & { audit?: WorktreeCleanupAudit }>(
+      IPC.GIT_WORKTREE_AUDIT_CLEANUP,
+      {
+        ...getGitTarget(repoPath),
+        worktreePath,
+        expectedBranch,
+        defaultRef
+      }
+    )
+    return result.success && result.audit
+      ? { success: true, audit: result.audit }
+      : { success: false, error: getErrorMessage(result, 'Failed to audit worktree') }
+  },
+
+  removeWorktree: async (repoPath, worktreePath, expectedBranch, defaultRef) => {
+    const result = await invokeGit<GitResultBase & { audit?: WorktreeCleanupAudit }>(
+      IPC.GIT_WORKTREE_REMOVE,
+      {
+        ...getGitTarget(repoPath),
+        worktreePath,
+        expectedBranch,
+        defaultRef
+      }
+    )
+    if (result.success) {
+      await get().loadWorktrees(repoPath)
+      await get().refreshRepository(repoPath, { force: true })
+    }
+    return {
+      success: Boolean(result.success),
+      audit: result.audit,
+      error: result.success ? undefined : getErrorMessage(result, 'Worktree removal blocked')
+    }
+  },
+
+  pruneWorktrees: async (repoPath) => {
+    const result = await invokeGit<GitResultBase>(IPC.GIT_WORKTREE_PRUNE, {
+      ...getGitTarget(repoPath),
+      worktreePath: repoPath
+    })
+    if (result.success) await get().loadWorktrees(repoPath)
+    return result.success
+      ? { success: true }
+      : { success: false, error: getErrorMessage(result, 'Failed to prune worktrees') }
   },
 
   startPolling: () => {

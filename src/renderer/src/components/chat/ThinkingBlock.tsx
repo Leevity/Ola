@@ -4,7 +4,6 @@ import { BrainCircuit, ChevronRight, ChevronDown } from 'lucide-react'
 import Markdown from 'react-markdown'
 import { MONO_FONT } from '@renderer/lib/constants'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import { normalizeLanguageCode } from '@renderer/lib/i18n-language'
 import {
   getLiveOutputComponentClass,
   getLiveOutputCursorClass,
@@ -35,7 +34,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   startedAt,
   completedAt
 }: ThinkingBlockProps): React.JSX.Element | null {
-  const { t, i18n } = useTranslation('chat')
+  const { t } = useTranslation('chat')
   const liveOutputAnimationStyle = useSettingsStore((s) => s.liveOutputAnimationStyle)
   const isThinking = isStreaming && !completedAt
   const renderPool = useStreamingRenderPool(thinking, isThinking, liveOutputAnimationStyle)
@@ -68,7 +67,6 @@ export const ThinkingBlock = memo(function ThinkingBlock({
   }
 
   const expanded = isThinking || (hasThinkingContent && !collapsed)
-  const compactLanguage = normalizeLanguageCode(i18n.language)
 
   // Compute duration label from persisted timestamps
   const persistedDuration =
@@ -87,13 +85,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
     : t('thinking.deepThought', { defaultValue: 'Thought deeply' })
 
   const compactElapsedLabel =
-    liveElapsed > 0
-      ? compactLanguage === 'ko'
-        ? `${liveElapsed}초`
-        : compactLanguage === 'zh' || compactLanguage === 'ja'
-          ? `${liveElapsed} 秒`
-          : `${liveElapsed}s`
-      : ''
+    liveElapsed > 0 ? t('thinking.elapsedSeconds', { seconds: liveElapsed }) : ''
 
   return (
     <div className={`my-4 min-w-0${liveComponentClassName ? ` ${liveComponentClassName}` : ''}`}>
@@ -106,13 +98,11 @@ export const ThinkingBlock = memo(function ThinkingBlock({
         className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-0.5 py-1 text-left text-[13px] text-muted-foreground/70 transition-colors hover:text-foreground"
       >
         <span
-          className={`flex size-5 shrink-0 items-center justify-center rounded-md border border-border/60 bg-muted/20 text-violet-600 transition-colors group-hover:border-violet-500/30 group-hover:text-violet-500 dark:border-white/[0.08] dark:bg-white/[0.025] dark:text-violet-400 ${
-            isThinking
-              ? 'shadow-[0_0_0_1px_rgba(139,92,246,0.08)] animate-pulse'
-              : 'shadow-[0_0_0_1px_rgba(139,92,246,0.04)]'
+          className={`flex size-4 shrink-0 items-center justify-center text-muted-foreground/70 transition-colors group-hover:text-foreground ${
+            isThinking ? 'animate-pulse text-foreground/85' : ''
           }`}
         >
-          <BrainCircuit className="size-3" />
+          <BrainCircuit className="size-3.5" />
         </span>
         <span className="min-w-0 truncate font-medium">{headerLabel}</span>
         {expanded ? (

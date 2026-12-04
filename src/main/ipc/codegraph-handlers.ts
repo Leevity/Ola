@@ -4,13 +4,10 @@ import {
   encodeMessagePackPayload,
   toMessagePackChannel
 } from '../../shared/messagepack/binary-ipc'
-import {
-  getCodeGraphGrammarStatus,
-  getCodeGraphWorker,
-  resolveCodeGraphGrammarsDir,
-  resolveCodeGraphWorkerPath
-} from '../lib/codegraph-worker'
 import { observeCodeGraphOperation, startCodeGraphSync } from '../lib/codegraph-sync'
+import { TsCodeGraphService } from '../codegraph/ts-codegraph-service'
+import { getWasmGrammarStatus, WASM_CODEGRAPH_LANGUAGES } from '../../runtime/codegraph/wasm-parser'
+import { assertTrustedRendererIpcEvent } from '../renderer-security'
 
 interface CodeGraphRequestArgs {
   method: string
@@ -18,32 +15,62 @@ interface CodeGraphRequestArgs {
   timeoutMs?: number
 }
 
-const RECOVERABLE_DASHBOARD_METHODS = new Set(['codegraph/index-status', 'codegraph/stats'])
+let tsService: TsCodeGraphService | null = null
 
-function isStalledWorkerError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  return error.message.includes('request timed out') || error.message === 'CodeGraph worker stopped'
+function getTsCodeGraphService(): TsCodeGraphService {
+  if (!tsService) {
+    tsService = new TsCodeGraphService(undefined, (progress) =>
+      broadcast('codegraph:index-progress', {
+        indexId: progress.indexId,
+        phase: progress.phase,
+        processed: progress.filesDone,
+        total: progress.filesTotal,
+        nodeCount: progress.nodeCount,
+        edgeCount: progress.edgeCount,
+        message: progress.message,
+        done: progress.phase === 'complete'
+      })
+    )
+  }
+  return tsService
 }
 
-async function requestCodeGraph(args: CodeGraphRequestArgs): Promise<unknown> {
-  const worker = getCodeGraphWorker()
-  try {
-    return await worker.request(args.method, args.params, args.timeoutMs)
-  } catch (error) {
-    if (!RECOVERABLE_DASHBOARD_METHODS.has(args.method) || !isStalledWorkerError(error)) {
-      throw error
-    }
+async function stopTsCodeGraphService(): Promise<void> {
+  const active = tsService
+  tsService = null
+  await active?.close()
+}
 
-    console.warn('[CodeGraphWorker] recycling stalled dashboard request', {
-      method: args.method,
-      error: error instanceof Error ? error.message : String(error)
-    })
-    await worker.stop()
-    return await worker.request(args.method, args.params, args.timeoutMs)
+export function getTsCodeGraphStatus(): {
+  running: true
+  workerReady: true
+  workerPath: null
+  grammarsDir: null
+  grammarStatus: { expected: number; available: number; missing: string[] }
+  generation: 1
+  runtime: 'ts-wasm'
+} {
+  const available = WASM_CODEGRAPH_LANGUAGES.filter(
+    (language) => getWasmGrammarStatus(language) === 'available'
+  )
+  return {
+    running: true,
+    workerReady: true,
+    workerPath: null,
+    grammarsDir: null,
+    grammarStatus: {
+      expected: WASM_CODEGRAPH_LANGUAGES.length,
+      available: available.length,
+      missing: WASM_CODEGRAPH_LANGUAGES.filter((language) => !available.includes(language))
+    },
+    generation: 1,
+    runtime: 'ts-wasm'
   }
 }
 
-let forwardingRegistered = false
+export async function requestCodeGraph(args: CodeGraphRequestArgs): Promise<unknown> {
+  return await getTsCodeGraphService().request(args.method, args.params)
+}
 
 function broadcast(channel: string, payload: unknown): void {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -51,53 +78,31 @@ function broadcast(channel: string, payload: unknown): void {
   }
 }
 
-function registerProgressForwarding(): void {
-  if (forwardingRegistered) return
-  forwardingRegistered = true
-  const worker = getCodeGraphWorker()
-  worker.onEvent('codegraph/index-progress', (payload) =>
-    broadcast('codegraph:index-progress', payload)
-  )
-  worker.onEvent('codegraph/index-complete', (payload) =>
-    broadcast('codegraph:index-progress', {
-      ...(payload && typeof payload === 'object' ? payload : {}),
-      done: true
-    })
-  )
-}
-
 export function registerCodeGraphHandlers(): void {
-  registerProgressForwarding()
   void startCodeGraphSync()
-  ipcMain.handle(toMessagePackChannel('codegraph:request'), async (_event, bytes: Uint8Array) => {
+  ipcMain.handle(toMessagePackChannel('codegraph:request'), async (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     const args = decodeMessagePackPayload<CodeGraphRequestArgs>(bytes)
     if (!args.method?.startsWith('codegraph/')) {
-      throw new Error('Only codegraph/* methods may use the CodeGraph worker')
+      throw new Error('Only codegraph/* methods may use the TS CodeGraph service')
     }
     const result = await requestCodeGraph(args)
     observeCodeGraphOperation(args.method, args.params, result)
     return encodeMessagePackPayload(result)
   })
-  ipcMain.handle(toMessagePackChannel('codegraph:status'), async () => {
-    const worker = getCodeGraphWorker()
-    const workerPath = resolveCodeGraphWorkerPath()
-    const grammarsDir = workerPath ? resolveCodeGraphGrammarsDir(workerPath) : null
-    const grammarStatus = getCodeGraphGrammarStatus(grammarsDir)
-    return encodeMessagePackPayload({
-      running: worker.isRunning,
-      workerReady: workerPath !== null,
-      workerPath,
-      grammarsDir,
-      grammarStatus,
-      generation: worker.generation
-    })
+  ipcMain.handle(toMessagePackChannel('codegraph:status'), async (event) => {
+    assertTrustedRendererIpcEvent(event)
+    return encodeMessagePackPayload(getTsCodeGraphStatus())
   })
-  ipcMain.handle(toMessagePackChannel('codegraph:stop'), async () => {
-    await getCodeGraphWorker().stop()
+  ipcMain.handle(toMessagePackChannel('codegraph:stop'), async (event) => {
+    assertTrustedRendererIpcEvent(event)
+    await stopTsCodeGraphService()
     return encodeMessagePackPayload({ ok: true })
   })
-  ipcMain.handle(toMessagePackChannel('codegraph:recycle'), async () => {
-    await getCodeGraphWorker().recycle()
+  ipcMain.handle(toMessagePackChannel('codegraph:recycle'), async (event) => {
+    assertTrustedRendererIpcEvent(event)
+    await stopTsCodeGraphService()
+    getTsCodeGraphService()
     return encodeMessagePackPayload({ ok: true })
   })
 }

@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
+import i18n from '@renderer/locales'
+import { LOCAL_PERSONAL_WORKSPACE_ID } from '../../../shared/runtime/model-source'
 
 export type LocalTerminalStatus = 'running' | 'exited' | 'error'
 
@@ -44,11 +46,13 @@ interface TerminalListEntry {
 }
 
 interface TerminalStore {
+  workspaceId: string
   tabs: LocalTerminalTab[]
   sessions: Record<string, LocalTerminalSession>
   activeTabId: string | null
   initialized: boolean
   init: () => void
+  setWorkspace: (workspaceId: string) => void
   refreshSessions: () => Promise<void>
   createTab: (
     cwd?: string,
@@ -56,12 +60,6 @@ interface TerminalStore {
     initialCommand?: string,
     projectId?: string | null
   ) => Promise<string | null>
-  createAiCodingTab: (
-    configId: string,
-    cwd: string,
-    title: string,
-    projectId?: string | null
-  ) => Promise<{ id?: string; error?: string }>
   closeTab: (id: string) => Promise<void>
   closeSession: (id: string) => Promise<void>
   setActiveTab: (id: string | null) => void
@@ -121,10 +119,16 @@ function buildNextTitle(
 }
 
 export const useTerminalStore = create<TerminalStore>()((set, get) => ({
+  workspaceId: LOCAL_PERSONAL_WORKSPACE_ID,
   tabs: [],
   sessions: {},
   activeTabId: null,
   initialized: false,
+  setWorkspace: (workspaceId) => {
+    if (!workspaceId || workspaceId === get().workspaceId) return
+    set({ workspaceId, tabs: [], sessions: {}, activeTabId: null })
+    void get().refreshSessions()
+  },
   init: () => {
     if (subscribed) {
       if (!get().initialized) set({ initialized: true })
@@ -161,7 +165,9 @@ export const useTerminalStore = create<TerminalStore>()((set, get) => ({
   },
   refreshSessions: async () => {
     try {
-      const result = await ipcClient.invoke(IPC.TERMINAL_LIST)
+      const result = await ipcClient.invoke(IPC.TERMINAL_LIST, {
+        workspaceId: get().workspaceId
+      })
       const entries = Array.isArray(result) ? (result as TerminalListEntry[]) : []
       const sessions: Record<string, LocalTerminalSession> = {}
       for (const entry of entries) {
@@ -177,7 +183,8 @@ export const useTerminalStore = create<TerminalStore>()((set, get) => ({
     const title = buildNextTitle(get().tabs, preferredTitle, projectId)
     const result = (await ipcClient.invoke(IPC.TERMINAL_CREATE, {
       cwd,
-      title
+      title,
+      workspaceId: get().workspaceId
     })) as
       | {
           id?: string
@@ -191,8 +198,9 @@ export const useTerminalStore = create<TerminalStore>()((set, get) => ({
       | undefined
 
     if (!result?.id || result.error) {
-      toast.error('Failed to create terminal', {
-        description: result?.error || 'Unknown error'
+      toast.error(i18n.t('input.terminalCreateFailed', { ns: 'chat' }), {
+        description:
+          result?.error || i18n.t('assistantMessage.agentError.descUnknown', { ns: 'chat' })
       })
       return null
     }
@@ -238,34 +246,6 @@ export const useTerminalStore = create<TerminalStore>()((set, get) => ({
 
     return tab.id
   },
-  createAiCodingTab: async (configId, cwd, preferredTitle, projectId) => {
-    const title = buildNextTitle(get().tabs, preferredTitle, projectId)
-    const result = (await ipcClient.invoke(IPC.AI_CODING_TERMINAL_LAUNCH, {
-      configId,
-      cwd,
-      projectId
-    })) as { success?: boolean; terminal?: TerminalListEntry; error?: string } | undefined
-    const terminal = result?.terminal
-    if (!result?.success || !terminal?.id || result.error)
-      return { error: result?.error || 'unknown' }
-
-    const tab: LocalTerminalTab = {
-      id: terminal.id,
-      projectId: projectId ?? null,
-      title: terminal.title || title,
-      cwd: terminal.cwd || cwd,
-      shell: terminal.shell || '',
-      createdAt: terminal.createdAt || Date.now(),
-      status: 'running'
-    }
-    const session = normalizeTerminalSession({ ...terminal, title: tab.title })
-    set((state) => ({
-      tabs: [...state.tabs, tab],
-      sessions: session ? { ...state.sessions, [session.id]: session } : state.sessions,
-      activeTabId: tab.id
-    }))
-    return { id: tab.id }
-  },
   closeTab: async (id) => {
     await get().closeSession(id)
     set((state) => {
@@ -287,14 +267,14 @@ export const useTerminalStore = create<TerminalStore>()((set, get) => ({
         | { success?: boolean; error?: string }
         | undefined
     } catch (error) {
-      toast.error('Failed to close terminal', {
+      toast.error(i18n.t('input.terminalCloseFailed', { ns: 'chat' }), {
         description: error instanceof Error ? error.message : String(error)
       })
       return
     }
 
     if (result?.error && !result.error.includes('Terminal not found')) {
-      toast.error('Failed to close terminal', {
+      toast.error(i18n.t('input.terminalCloseFailed', { ns: 'chat' }), {
         description: result.error
       })
       return

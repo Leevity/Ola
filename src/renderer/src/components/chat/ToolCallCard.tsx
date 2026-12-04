@@ -45,6 +45,7 @@ import { writeSvgStringToClipboard } from '@renderer/lib/utils/image-clipboard'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useAgentStore } from '@renderer/stores/agent-store'
+import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { Button } from '@renderer/components/ui/button'
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter'
@@ -58,6 +59,7 @@ import {
   type CompactToolHeaderModel
 } from './CompactToolCallHeader'
 import { parseExtensionToolResult } from '@renderer/lib/extensions/extension-result'
+import { parseMcpExternalToolName } from '../../../../shared/mcp-tool-policy'
 import { BashArtifactsCard } from './BashArtifactsCard'
 import { CodeGraphToolCard } from './CodeGraphToolCard'
 import { WebSearchBlock } from './WebSearchBlock'
@@ -184,6 +186,24 @@ function getStringInput(input: Record<string, unknown>, keys: string[]): string 
 }
 
 function compactPath(value: string, depth = 2): string {
+  const activeWorkingFolder = (() => {
+    const state = useChatStore.getState()
+    const active = state.activeSessionId
+      ? state.sessions.find((session) => session.id === state.activeSessionId)
+      : null
+    return active?.workingFolder?.trim() || ''
+  })()
+  if (activeWorkingFolder) {
+    const normalizedRoot = activeWorkingFolder.replaceAll('\\', '/').replace(/\/+$/, '')
+    const normalizedValue = value.replaceAll('\\', '/')
+    if (
+      normalizedRoot &&
+      normalizedValue.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)
+    ) {
+      const relative = normalizedValue.slice(normalizedRoot.length + 1)
+      if (relative) return relative
+    }
+  }
   const parts = value.split(/[\\/]/).filter(Boolean)
   if (parts.length === 0) return value
   return parts.slice(-depth).join('/')
@@ -445,7 +465,7 @@ function buildWidgetDocument(payload: WidgetToolPayload): string {
           applyWidgetCode(data.code);
         });
 
-        window.__openCoworkWidgetReady = () => {
+        window.__olaWidgetReady = () => {
           const root = document.getElementById('ola-widget-root');
           if (typeof ResizeObserver !== 'undefined' && root) {
             const observer = new ResizeObserver(() => reportSize());
@@ -462,7 +482,7 @@ function buildWidgetDocument(payload: WidgetToolPayload): string {
   </head>
   <body>
     <div id="ola-widget-root"></div>
-    <script>window.__openCoworkWidgetReady && window.__openCoworkWidgetReady();</script>
+    <script>window.__olaWidgetReady && window.__olaWidgetReady();</script>
   </body>
 </html>`
 }
@@ -797,7 +817,7 @@ interface ShellOutputSummary {
   spawnMs?: number
   firstChunkMs?: number
   shell?: string
-  executionEngine?: 'main' | 'sidecar'
+  executionEngine?: 'main' | 'ts-runtime' | 'unavailable'
   timedOut?: boolean
   aborted?: boolean
 }
@@ -1207,7 +1227,6 @@ function formatSearchEngineLabel(engine: string | undefined): string | null {
   if (!engine) return null
   if (engine === 'git_grep') return 'git grep'
   if (engine === 'ripgrep') return 'ripgrep'
-  if (engine === 'native_aot') return '.NET native'
   if (engine === 'node' || engine.startsWith('node_')) return 'legacy local search'
   if (engine === 'remote_rg') return 'remote rg'
   if (engine === 'remote_grep') return 'remote grep'
@@ -1549,7 +1568,7 @@ function GlobOutputBlock({ output }: { output: string }): React.JSX.Element {
     <div>
       <div className="mb-1 flex items-center gap-1.5">
         <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-          {t('Glob')}
+          {t('permission.toolLabels.Glob')}
         </span>
         <SearchStateBadge state={visualState} />
         <span className="text-[9px] text-muted-foreground">
@@ -2013,7 +2032,9 @@ function ToolDetailSectionHeader({ label }: { label: string }): React.JSX.Elemen
   )
 }
 
-const STRUCTURED_INPUT_VALUE_CHARS = 300
+// Head truncation is what an approval card must never do to a confirmable payload: the last characters
+// are where a sentence's meaning sits. 320 is the longest string any tool schema accepts.
+const STRUCTURED_INPUT_VALUE_CHARS = 320
 const STRUCTURED_INPUT_OBJECT_KEY_LIMIT = 12
 const STRUCTURED_INPUT_ARRAY_ITEM_LIMIT = 6
 
@@ -2366,7 +2387,7 @@ function StructuredInput({
       <div className="space-y-1">
         <div className="flex items-center gap-1.5 text-xs">
           <span className="shrink-0 text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-            {t('Glob')}
+            {t('permission.toolLabels.Glob')}
           </span>
           <span
             className="font-mono text-[11px] text-sky-600 dark:text-sky-300"
@@ -3203,10 +3224,12 @@ function ToolCallCardInner({
     () => inputSummary(name, input, outputText),
     [input, name, outputText]
   )
-  const displayName = React.useMemo(
-    () => t(`permission.toolLabels.${name}`, { defaultValue: name }),
-    [name, t]
-  )
+  const displayName = React.useMemo(() => {
+    // `mcp__<alias>__<tool>` reads as noise in a card; show `alias · tool` instead.
+    const mcp = parseMcpExternalToolName(name)
+    if (mcp) return `${mcp.alias} · ${mcp.toolSegment}`
+    return t(`permission.toolLabels.${name}`, { defaultValue: name })
+  }, [name, t])
   const headerSummary = React.useMemo(() => {
     if (name !== 'TaskList') return summary
     if (!outputText) return null
@@ -3262,10 +3285,10 @@ function ToolCallCardInner({
     isCommandTool &&
     Boolean(
       status === 'running' ||
-      status === 'streaming' ||
-      outputText ||
-      getBashInputTerminalId(input) ||
-      getShellInputCommand(input)
+        status === 'streaming' ||
+        outputText ||
+        getBashInputTerminalId(input) ||
+        getShellInputCommand(input)
     )
   const hasFocusedOutput =
     shouldRenderOutputPanels &&
@@ -3279,9 +3302,9 @@ function ToolCallCardInner({
       (isCommandTool &&
         Boolean(
           status === 'running' ||
-          status === 'streaming' ||
-          getBashInputTerminalId(input) ||
-          getShellInputCommand(input)
+            status === 'streaming' ||
+            getBashInputTerminalId(input) ||
+            getShellInputCommand(input)
         )))
 
   return (

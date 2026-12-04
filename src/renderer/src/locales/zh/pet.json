@@ -204,12 +204,6 @@
     "hide": "隐藏宠物",
     "requiresLevel": "{{level}}级解锁"
   },
-  "hud": {
-    "level": "Lv.{{level}}",
-    "hunger": "饱食",
-    "clean": "清洁",
-    "mood": "心情"
-  },
   "away": {
     "working": "打工中… {{time}}",
     "studying": "上学中… {{time}}"
@@ -470,6 +464,18 @@
     "archived": "已归档",
     "archiveConfirmTitle": "归档这只宠物？",
     "archiveConfirmDesc": "归档后「{{name}}」将从桌面隐藏并停止状态更新。稍后可以从列表里恢复。",
-    "archiveConfirm": "归档"
+    "archiveConfirm": "归档",
+    "defaultBadge": "默认",
+    "newPetPlaceholder": "例如：Aniya、Momo、Beans",
+    "deletedToast": "已删除 {{name}}",
+    "delete": {
+      "title": "删除该桌面伙伴？",
+      "desc": "这将从你的收藏中永久移除“{{name}}”，且无法撤销。",
+      "cancel": "取消",
+      "confirm": "删除"
+    }
+  },
+  "common": {
+    "close": "关闭"
   }
 }

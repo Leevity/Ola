@@ -11,20 +11,44 @@ import {
   clampWorkingFolderPanelWidth
 } from '@renderer/components/layout/right-panel-defs'
 import { ipcStorage } from '@renderer/lib/ipc/ipc-storage'
+import {
+  captureWorkspaceLayout,
+  restoreWorkspaceLayout,
+  workspaceLayoutStorageKey,
+  type WorkspaceLayoutSnapshot
+} from '@renderer/lib/workbench/workspace-layout'
+import {
+  closeSessionTab,
+  normalizeSessionTabScopes,
+  openSessionTab,
+  pruneSessionTabs,
+  reorderSessionTab
+} from '@renderer/lib/workbench/session-tabs'
+import { resolveSplitSessionId } from '@renderer/lib/workbench/conversation-split'
 import { parseChatRoute, replaceChatRoute } from '@renderer/lib/chat-route'
 import { useChatStore } from '@renderer/stores/chat-store'
 import {
   DEFAULT_SETTINGS_TAB,
+  buildPetStudioRoute,
+  buildUsageRoute,
+  parseSettingsDestination,
   parseSettingsRoute,
   replaceSettingsRoute
 } from '@renderer/lib/settings-route'
+import {
+  resolveSettingsNavigationTarget,
+  type SettingsNavigationTarget,
+  type SettingsPageId
+} from '@renderer/components/settings/settings-registry'
+import type { ExtensionWorkbenchViewDefinition } from '../../../shared/extension-types'
 
-export type AppMode = 'chat' | 'clarify' | 'execute' | 'acp'
-export type LegacyAppMode = 'cowork' | 'code'
+export type AppMode = 'chat' | 'clarify' | 'execute'
+/** Modes persisted by earlier releases; `acp` is read back as `execute`. */
+export type LegacyAppMode = 'cowork' | 'code' | 'acp'
 
 export function normalizeAppMode(mode: unknown): AppMode {
-  if (mode === 'cowork' || mode === 'code' || mode === 'execute') return 'execute'
-  if (mode === 'clarify' || mode === 'acp') return mode
+  if (mode === 'cowork' || mode === 'code' || mode === 'execute' || mode === 'acp') return 'execute'
+  if (mode === 'clarify') return 'clarify'
   return 'chat'
 }
 export type RemoteWorkspaceSection = 'ssh' | 'direct' | 'managed' | 'mobile'
@@ -40,6 +64,8 @@ export type ActiveSurface =
   | 'resources'
   | 'draw'
   | 'translate'
+  | 'usage'
+  | 'petStudio'
 
 export type NavItem =
   | 'chat'
@@ -66,14 +92,15 @@ export type LegacyRightPanelTab =
   | 'browser'
   | 'subagents'
   | 'team'
-  | 'acp'
 export type RightPanelSection = 'execution' | 'resources' | 'collaboration' | 'monitoring'
 export type AgentFilesSurface = 'sheet'
 export type AgentFilesTab = 'files' | 'changes'
 export type AgentFilesChangeSource = 'all' | 'agent' | 'git'
 export type RightPanelTabKind =
+  | 'files'
   | 'context'
   | 'review'
+  | 'execution'
   | 'preview'
   | 'browser'
   | 'subagent'
@@ -227,29 +254,8 @@ export interface BrowserPanelSessionState {
   errorInfo: BrowserErrorInfo | null
 }
 
-export type SettingsTab =
-  | 'general'
-  | 'workModes'
-  | 'system'
-  | 'permission'
-  | 'hooks'
-  | 'memory'
-  | 'analytics'
-  | 'provider'
-  | 'modelManagement'
-  | 'model'
-  | 'aiCoding'
-  | 'plugin'
-  | 'extension'
-  | 'channel'
-  | 'mcp'
-  | 'websearch'
-  | 'skillsmarket'
-  | 'credentials'
-  | 'wiki'
-  | 'desktopAutomation'
-  | 'pet'
-  | 'about'
+export type SettingsTab = SettingsPageId
+export type { SettingsNavigationTarget }
 
 export type DetailPanelContent =
   | { type: 'team' }
@@ -266,6 +272,26 @@ function createReviewTab(): RightPanelTabInstance {
     id: RIGHT_PANEL_REVIEW_TAB_ID,
     kind: 'review',
     title: 'Review',
+    closable: true,
+    createdAt: 0
+  }
+}
+
+function createFilesTab(): RightPanelTabInstance {
+  return {
+    id: 'files',
+    kind: 'files',
+    title: 'Files',
+    closable: true,
+    createdAt: 0
+  }
+}
+
+function createExecutionTab(): RightPanelTabInstance {
+  return {
+    id: 'execution',
+    kind: 'execution',
+    title: 'Execution',
     closable: true,
     createdAt: 0
   }
@@ -300,7 +326,13 @@ function keepGlobalRightPanelTabs(
   tabs: RightPanelTabInstance[] | null | undefined
 ): RightPanelTabInstance[] {
   return ensureReviewTab(
-    (tabs ?? []).filter((tab) => tab.kind === 'review' || tab.kind === 'browser')
+    (tabs ?? []).filter(
+      (tab) =>
+        tab.kind === 'files' ||
+        tab.kind === 'review' ||
+        tab.kind === 'browser' ||
+        tab.kind === 'execution'
+    )
   )
 }
 
@@ -333,6 +365,29 @@ function rightPanelPreviewTabId(previewTabId: string): string {
 }
 
 interface UIStore {
+  workspaceLayouts: Record<string, WorkspaceLayoutSnapshot>
+  sessionTabsByWorkspace: Record<string, string[]>
+  splitSessionByWorkspace: Record<string, string | null>
+  openWorkspaceSessionTab: (workspaceId: string, sessionId: string) => void
+  reorderWorkspaceSessionTab: (
+    workspaceId: string,
+    sessionId: string,
+    targetSessionId: string
+  ) => void
+  closeWorkspaceSessionTab: (
+    workspaceId: string,
+    sessionId: string,
+    activeSessionId: string | null
+  ) => string | null
+  pruneWorkspaceSessionTabs: (workspaceId: string, validSessionIds: ReadonlySet<string>) => void
+  openWorkspaceSplit: (
+    workspaceId: string,
+    sessionId: string,
+    activeSessionId: string | null
+  ) => void
+  closeWorkspaceSplit: (workspaceId: string) => void
+  saveWorkspaceLayout: (workspaceId: string) => void
+  restoreWorkspaceLayout: (workspaceId: string) => void
   mode: AppMode
   setMode: (mode: AppMode) => void
   activeNavItem: NavItem
@@ -357,6 +412,8 @@ interface UIStore {
   setWorkingFolderPanelWidth: (width: number) => void
   bottomTerminalDockOpenByProjectId: Record<string, boolean>
   setBottomTerminalDockOpen: (projectId: string, open: boolean) => void
+  terminalDockAreaByProjectId: Record<string, 'bottom' | 'right'>
+  setTerminalDockArea: (projectId: string, area: 'bottom' | 'right') => void
   toggleBottomTerminalDock: (projectId: string) => void
   isBottomTerminalDockOpen: (projectId?: string | null) => boolean
   bottomTerminalDockHeight: number
@@ -369,6 +426,8 @@ interface UIStore {
   rightPanelActiveTabId: string
   setRightPanelActiveTab: (tabId: string) => void
   openReviewTab: (initialChangeId?: string | null) => void
+  ensureFilesTab: () => void
+  ensureExecutionTab: () => void
   ensureBrowserTab: (url?: string, sessionId?: string | null, projectId?: string | null) => void
   ensureSubAgentTab: (
     toolUseId?: string | null,
@@ -396,7 +455,9 @@ interface UIStore {
   setActiveSurface: (surface: ActiveSurface) => void
   settingsPageOpen: boolean
   settingsTab: SettingsTab
-  openSettingsPage: (tab?: SettingsTab) => void
+  openSettingsPage: (tab?: SettingsNavigationTarget) => void
+  openUsagePage: () => void
+  openPetStudioPage: () => void
   closeSettingsPage: () => void
   accountAuthPageOpen: boolean
   openAccountAuthPage: () => void
@@ -427,6 +488,19 @@ interface UIStore {
   closeTasksPage: () => void
   shortcutsOpen: boolean
   setShortcutsOpen: (open: boolean) => void
+  commandPaletteOpen: boolean
+  setCommandPaletteOpen: (open: boolean) => void
+  extensionWorkbenchView: {
+    extensionId: string
+    extensionName: string
+    view: ExtensionWorkbenchViewDefinition
+  } | null
+  openExtensionWorkbenchView: (
+    extensionId: string,
+    extensionName: string,
+    view: ExtensionWorkbenchViewDefinition
+  ) => void
+  closeExtensionWorkbenchView: () => void
   changelogDialogOpen: boolean
   setChangelogDialogOpen: (open: boolean) => void
   conversationGuideOpen: boolean
@@ -578,7 +652,7 @@ interface UIStore {
   navigateToChannels: (projectId?: string | null) => void
   navigateToGit: (projectId?: string | null) => void
   navigateToSession: (sessionId?: string | null) => void
-  applyRouteFromLocation: () => void
+  applyRouteFromLocation: (options?: { deferred?: boolean }) => void
   applyChatRouteFromLocation: () => void
 }
 
@@ -974,6 +1048,94 @@ function activatePreviewTab(
 export const useUIStore = create<UIStore>()(
   persist(
     (set, get) => ({
+      workspaceLayouts: {},
+      sessionTabsByWorkspace: {},
+      splitSessionByWorkspace: {},
+      openWorkspaceSessionTab: (workspaceId, sessionId) =>
+        set((state) => {
+          const key = workspaceLayoutStorageKey(workspaceId)
+          const current = state.sessionTabsByWorkspace[key]
+          const next = openSessionTab(current, sessionId)
+          if (JSON.stringify(current ?? []) === JSON.stringify(next)) return state
+          return {
+            sessionTabsByWorkspace: {
+              ...state.sessionTabsByWorkspace,
+              [key]: next
+            }
+          }
+        }),
+      reorderWorkspaceSessionTab: (workspaceId, sessionId, targetSessionId) =>
+        set((state) => {
+          const key = workspaceLayoutStorageKey(workspaceId)
+          const current = state.sessionTabsByWorkspace[key]
+          const next = reorderSessionTab(current, sessionId, targetSessionId)
+          if (JSON.stringify(current ?? []) === JSON.stringify(next)) return state
+          return { sessionTabsByWorkspace: { ...state.sessionTabsByWorkspace, [key]: next } }
+        }),
+      closeWorkspaceSessionTab: (workspaceId, sessionId, activeSessionId) => {
+        const key = workspaceLayoutStorageKey(workspaceId)
+        const result = closeSessionTab(
+          get().sessionTabsByWorkspace[key],
+          sessionId,
+          activeSessionId
+        )
+        set((state) => ({
+          sessionTabsByWorkspace: { ...state.sessionTabsByWorkspace, [key]: result.tabs }
+        }))
+        return result.nextSessionId
+      },
+      pruneWorkspaceSessionTabs: (workspaceId, validSessionIds) =>
+        set((state) => {
+          const key = workspaceLayoutStorageKey(workspaceId)
+          const current = state.sessionTabsByWorkspace[key]
+          const next = pruneSessionTabs(current, validSessionIds)
+          if (JSON.stringify(current ?? []) === JSON.stringify(next)) return state
+          return { sessionTabsByWorkspace: { ...state.sessionTabsByWorkspace, [key]: next } }
+        }),
+      openWorkspaceSplit: (workspaceId, sessionId, activeSessionId) =>
+        set((state) => {
+          const key = workspaceLayoutStorageKey(workspaceId)
+          const validSessionIds = new Set(
+            useChatStore
+              .getState()
+              .sessions.filter(
+                (session) => (session.workspaceId ?? 'local-personal') === workspaceId
+              )
+              .map((session) => session.id)
+          )
+          const next = resolveSplitSessionId(activeSessionId, sessionId, validSessionIds)
+          if (state.splitSessionByWorkspace[key] === next) return state
+          return {
+            splitSessionByWorkspace: { ...state.splitSessionByWorkspace, [key]: next }
+          }
+        }),
+      closeWorkspaceSplit: (workspaceId) =>
+        set((state) => {
+          const key = workspaceLayoutStorageKey(workspaceId)
+          if (!state.splitSessionByWorkspace[key]) return state
+          return {
+            splitSessionByWorkspace: { ...state.splitSessionByWorkspace, [key]: null }
+          }
+        }),
+      saveWorkspaceLayout: (workspaceId) =>
+        set((state) => ({
+          workspaceLayouts: {
+            ...state.workspaceLayouts,
+            [workspaceLayoutStorageKey(workspaceId)]: captureWorkspaceLayout(state)
+          }
+        })),
+      restoreWorkspaceLayout: (workspaceId) =>
+        set((state) => {
+          // The workspace-id fallback keeps layouts written before window scoping.
+          const layout = restoreWorkspaceLayout(
+            state.workspaceLayouts[workspaceLayoutStorageKey(workspaceId)] ??
+              state.workspaceLayouts[workspaceId]
+          )
+          // A malformed persisted layout is ignored; default current layout
+          // remains usable and users never lose workspace data to reset it.
+          if (!layout) return {}
+          return layout
+        }),
       mode: 'execute',
       setMode: (mode) => set({ mode: normalizeAppMode(mode) }),
       activeNavItem: 'chat',
@@ -1043,12 +1205,20 @@ export const useUIStore = create<UIStore>()(
       setWorkingFolderPanelWidth: (width) =>
         set({ workingFolderPanelWidth: clampWorkingFolderPanelWidth(width) }),
       bottomTerminalDockOpenByProjectId: {},
+      terminalDockAreaByProjectId: {},
       bottomTerminalDockHeight: BOTTOM_TERMINAL_DOCK_DEFAULT_HEIGHT,
       setBottomTerminalDockOpen: (projectId, open) =>
         set((state) => ({
           bottomTerminalDockOpenByProjectId: {
             ...state.bottomTerminalDockOpenByProjectId,
             [projectId]: open
+          }
+        })),
+      setTerminalDockArea: (projectId, area) =>
+        set((state) => ({
+          terminalDockAreaByProjectId: {
+            ...state.terminalDockAreaByProjectId,
+            [projectId]: area
           }
         })),
       toggleBottomTerminalDock: (projectId) =>
@@ -1129,15 +1299,51 @@ export const useUIStore = create<UIStore>()(
           }
         }),
       openReviewTab: (initialChangeId) =>
-        set((state) => ({
-          workingFolderSheetOpen: true,
-          agentFilesActiveTabBySurface: {
-            ...state.agentFilesActiveTabBySurface,
-            sheet: 'changes'
-          },
-          agentFilesSelectedChangeKey:
-            normalizeAgentChangeKey(initialChangeId) ?? state.agentFilesSelectedChangeKey
-        })),
+        set((state) => {
+          const existing = state.rightPanelTabs.find((tab) => tab.kind === 'files')
+          const tab = existing ?? createFilesTab()
+          const rightPanelTabs = existing
+            ? ensureRightPanelTabs(state.rightPanelTabs)
+            : ensureRightPanelTabs([tab, ...state.rightPanelTabs])
+          return {
+            rightPanelTabs,
+            rightPanelActiveTabId: tab.id,
+            rightPanelOpen: true,
+            agentFilesActiveTabBySurface: {
+              ...state.agentFilesActiveTabBySurface,
+              sheet: 'changes'
+            },
+            agentFilesSelectedChangeKey:
+              normalizeAgentChangeKey(initialChangeId) ?? state.agentFilesSelectedChangeKey
+          }
+        }),
+      ensureFilesTab: () =>
+        set((state) => {
+          const existing = state.rightPanelTabs.find((tab) => tab.kind === 'files')
+          const tab = existing ?? createFilesTab()
+          const rightPanelTabs = existing
+            ? ensureRightPanelTabs(state.rightPanelTabs)
+            : ensureRightPanelTabs([tab, ...state.rightPanelTabs])
+          return {
+            rightPanelTabs,
+            rightPanelActiveTabId: tab.id,
+            rightPanelOpen: true
+          }
+        }),
+      ensureExecutionTab: () =>
+        set((state) => {
+          const existing = state.rightPanelTabs.find((tab) => tab.kind === 'execution')
+          const tab = existing ?? createExecutionTab()
+          const rightPanelTabs = existing
+            ? ensureRightPanelTabs(state.rightPanelTabs)
+            : ensureRightPanelTabs([...state.rightPanelTabs, tab])
+          return {
+            rightPanelTabs,
+            rightPanelActiveTabId: tab.id,
+            rightPanelTab: 'context',
+            rightPanelOpen: true
+          }
+        }),
       ensureBrowserTab: (url, sessionId, projectId) =>
         set((state) => {
           const existing = state.rightPanelTabs.find((tab) => tab.kind === 'browser')
@@ -1320,14 +1526,34 @@ export const useUIStore = create<UIStore>()(
       settingsPageOpen: false,
       settingsTab: DEFAULT_SETTINGS_TAB,
       openSettingsPage: (tab) => {
-        const nextTab = tab ?? DEFAULT_SETTINGS_TAB
+        const target = resolveSettingsNavigationTarget(tab)
+        if (target === 'usage') {
+          get().openUsagePage()
+          return
+        }
+        if (target === 'petStudio') {
+          get().openPetStudioPage()
+          return
+        }
         set({
           ...activeSurfacePatch('settings'),
           settingsOpen: false,
-          settingsTab: nextTab,
+          settingsTab: target,
           ...closeRightSidePanels()
         })
-        replaceSettingsRoute(nextTab)
+        replaceSettingsRoute(target)
+      },
+      openUsagePage: () => {
+        set({ ...activeSurfacePatch('usage'), settingsOpen: false, ...closeRightSidePanels() })
+        if (window.location.hash !== buildUsageRoute()) {
+          window.history.replaceState(null, '', buildUsageRoute())
+        }
+      },
+      openPetStudioPage: () => {
+        set({ ...activeSurfacePatch('petStudio'), settingsOpen: false, ...closeRightSidePanels() })
+        if (window.location.hash !== buildPetStudioRoute()) {
+          window.history.replaceState(null, '', buildPetStudioRoute())
+        }
       },
       closeSettingsPage: () => {
         if (get().activeSurface === 'settings') set(activeSurfacePatch('workspace'))
@@ -1424,6 +1650,12 @@ export const useUIStore = create<UIStore>()(
       },
       shortcutsOpen: false,
       setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
+      commandPaletteOpen: false,
+      setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+      extensionWorkbenchView: null,
+      openExtensionWorkbenchView: (extensionId, extensionName, view) =>
+        set({ extensionWorkbenchView: { extensionId, extensionName, view } }),
+      closeExtensionWorkbenchView: () => set({ extensionWorkbenchView: null }),
       changelogDialogOpen: false,
       setChangelogDialogOpen: (open) => set({ changelogDialogOpen: open }),
       conversationGuideOpen: false,
@@ -1984,7 +2216,28 @@ export const useUIStore = create<UIStore>()(
           sessionId: resolvedSessionId
         })
       },
-      applyRouteFromLocation: () => {
+      applyRouteFromLocation: (options) => {
+        if (window.location.hash === buildUsageRoute()) {
+          set({ ...activeSurfacePatch('usage'), settingsOpen: false, ...closeRightSidePanels() })
+          return
+        }
+        if (window.location.hash === buildPetStudioRoute()) {
+          set({
+            ...activeSurfacePatch('petStudio'),
+            settingsOpen: false,
+            ...closeRightSidePanels()
+          })
+          return
+        }
+        const settingsDestination = parseSettingsDestination(window.location.hash)
+        if (settingsDestination === 'usage') {
+          get().openUsagePage()
+          return
+        }
+        if (settingsDestination === 'petStudio') {
+          get().openPetStudioPage()
+          return
+        }
         const settingsRoute = parseSettingsRoute(window.location.hash)
         if (settingsRoute) {
           set({
@@ -1999,6 +2252,20 @@ export const useUIStore = create<UIStore>()(
           return
         }
 
+        // A standalone surface (tasks, translate, draw, skills, ...) owns activeSurface while the
+        // hash may still point at the previous chat route. The bootstrap sync runs after async
+        // hydration, so by then the user may have navigated to one of those surfaces; that deferred
+        // sync must not reset it. An explicit location change is real navigation and must win.
+        if (
+          options?.deferred &&
+          get().activeSurface !== 'workspace' &&
+          get().activeSurface !== 'settings'
+        ) {
+          return
+        }
+        if (get().activeSurface !== 'workspace' && get().activeSurface !== 'settings') {
+          set(activeSurfacePatch('workspace'))
+        }
         get().applyChatRouteFromLocation()
       },
       applyChatRouteFromLocation: () => {
@@ -2053,6 +2320,9 @@ export const useUIStore = create<UIStore>()(
       version: 1,
       storage: createJSONStorage(() => ipcStorage),
       partialize: (state) => ({
+        workspaceLayouts: state.workspaceLayouts,
+        sessionTabsByWorkspace: state.sessionTabsByWorkspace,
+        splitSessionByWorkspace: state.splitSessionByWorkspace,
         leftSidebarOpen: state.leftSidebarOpen,
         leftSidebarWidth: clampLeftSidebarWidth(state.leftSidebarWidth),
         conversationPanelFullWidth: state.conversationPanelFullWidth,
@@ -2065,6 +2335,7 @@ export const useUIStore = create<UIStore>()(
         agentFilesChangeSource: state.agentFilesChangeSource,
         remoteWorkspaceSection: state.remoteWorkspaceSection,
         bottomTerminalDockOpenByProjectId: state.bottomTerminalDockOpenByProjectId,
+        terminalDockAreaByProjectId: state.terminalDockAreaByProjectId,
         bottomTerminalDockHeight: clampBottomTerminalDockHeight(state.bottomTerminalDockHeight)
       }),
       merge: (persisted, current) => {
@@ -2072,6 +2343,15 @@ export const useUIStore = create<UIStore>()(
         return {
           ...current,
           ...state,
+          workspaceLayouts:
+            state.workspaceLayouts && typeof state.workspaceLayouts === 'object'
+              ? state.workspaceLayouts
+              : current.workspaceLayouts,
+          sessionTabsByWorkspace: normalizeSessionTabScopes(state.sessionTabsByWorkspace),
+          splitSessionByWorkspace:
+            state.splitSessionByWorkspace && typeof state.splitSessionByWorkspace === 'object'
+              ? state.splitSessionByWorkspace
+              : current.splitSessionByWorkspace,
           toolbarCollapsedByDefault: undefined,
           leftSidebarOpen:
             typeof state.leftSidebarOpen === 'boolean'
@@ -2117,7 +2397,16 @@ export const useUIStore = create<UIStore>()(
           ),
           bottomTerminalDockHeight: clampBottomTerminalDockHeight(
             state.bottomTerminalDockHeight ?? current.bottomTerminalDockHeight
-          )
+          ),
+          terminalDockAreaByProjectId:
+            state.terminalDockAreaByProjectId &&
+            typeof state.terminalDockAreaByProjectId === 'object'
+              ? Object.fromEntries(
+                  Object.entries(state.terminalDockAreaByProjectId).filter(
+                    ([, area]) => area === 'bottom' || area === 'right'
+                  )
+                )
+              : current.terminalDockAreaByProjectId
         }
       }
     }

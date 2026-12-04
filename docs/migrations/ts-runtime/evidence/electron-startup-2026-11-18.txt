@@ -1,0 +1,92 @@
+
+[credentials] sanity tests passed
+[DB][TS] initialized {
+  dbPath: 'C:\\Users\\80663\\AppData\\Local\\Temp\\ola-electron-e2e-HO9sve/data.db'
+}
+[Updater] Running in development mode - using dev-app-update.yml
+[Updater] Source checkout detected. Skip startup update check.
+[TS] settings startup ready
+[Main] System proxy configured: http://127.0.0.1:10808
+[CrashLogger] Logs will be written to C:\Users\80663\AppData\Local\Temp\ola-electron-e2e-HO9sve\logs
+[CrashLogger] Native crash dumps will be written to C:\Users\80663\AppData\Local\Temp\ola-electron-e2e-HO9sve\crash-dumps
+[TS] legacy runtime global startup skipped; compatibility routes are lazy
+[Main] Renderer finished loading: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/index.html?layoutWindowScope=primary',
+  title: 'Ola',
+  isVisible: false,
+  processId: 4
+}
+[TsRuntime] isolated runtime ready (pid 47504)
+[TsRuntime] desktop host ready
+[TS] TypeScript runtime is authoritative; legacy executable startup is removed
+[CronScheduler] Loaded 0/0 persisted cron jobs
+[Pet] Installed built-in pet files: aniya (+13)
+[Pet] Installed built-in pet files: penguin (+13)
+[Channels] Loaded 8 channels (8 built-in)
+[Channels] Loaded 8 channels (8 built-in)
+
+
+DevTools listening on ws://127.0.0.1:9306/devtools/browser/aa041b85-b262-40e6-9bb7-b263e9fbd1f7
+(electron) 'console-message' arguments are deprecated and will be removed. Please use Event<WebContentsConsoleMessageEventParams> object instead.
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/index.html?layoutWindowScope=primary',
+  title: 'Ola',
+  isVisible: true,
+  processId: 4,
+  level: 1,
+  message: '🌐 i18next is maintained with support from Locize — consider powering your project with managed localization (AI, CDN, integrations): https://locize.com 💙',
+  line: 1,
+  sourceId: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/assets/index-CP6mNwIM.js'
+}
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/index.html?layoutWindowScope=primary',
+  title: 'Ola',
+  isVisible: true,
+  processId: 4,
+  level: 1,
+  message: '[PluginAutoReply] Listener initialized',
+  line: 1392,
+  sourceId: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/assets/App-D7Ww4lB0.js'
+}
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/index.html?layoutWindowScope=primary#/settings/integrations/plugin',
+  title: 'Ola',
+  isVisible: true,
+  processId: 4,
+  level: 1,
+  message: '[ChannelStore] Loaded 8 plugins: feishu-bot(CWLi54B5XhhOztEsHLCzQ),dingtalk-bot(VQcZAXetf_8kdoQtMPrhN),wecom-bot(LaDUsxPwxmS8LycvKhGqu),qq-bot(H7s5cpJ066v07mrsdH22y),weixin-official(kaDnt1F5nXHgwR-_Ll_Q3),telegram-bot(_lKleZGq69JOI_s7zSwW3),discord-bot(a_FNC895BCrPTX732CO7S),whatsapp-bot(hQ9xgs-Eh7UAG8KbFEnAJ)',
+  line: 66,
+  sourceId: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/assets/App-D7Ww4lB0.js'
+}
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/index.html?layoutWindowScope=primary#/settings/integrations/channel',
+  title: 'Ola',
+  isVisible: true,
+  processId: 4,
+  level: 1,
+  message: '[ChannelStore] Loaded 8 plugins: feishu-bot(CWLi54B5XhhOztEsHLCzQ),dingtalk-bot(VQcZAXetf_8kdoQtMPrhN),wecom-bot(LaDUsxPwxmS8LycvKhGqu),qq-bot(H7s5cpJ066v07mrsdH22y),weixin-official(kaDnt1F5nXHgwR-_Ll_Q3),telegram-bot(_lKleZGq69JOI_s7zSwW3),discord-bot(a_FNC895BCrPTX732CO7S),whatsapp-bot(hQ9xgs-Eh7UAG8KbFEnAJ)',
+  line: 66,
+  sourceId: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/assets/App-D7Ww4lB0.js'
+}
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/index.html?layoutWindowScope=primary#/project/oc_97ef1f41c2d34f21b760dfa8c95c7350/session/Ius4yM4_5Pe5mStIdgPG-',
+  title: '⏳ E2E startup reply: the workspace is read... — Ola',
+  isVisible: true,
+  processId: 4,
+  level: 1,
+  message: '[ChatActions] Agent execution path [object Object]',
+  line: 521,
+  sourceId: 'file:///C:/Users/80663/Desktop/vibecoding/Ola/out/renderer/assets/App-D7Ww4lB0.js'
+}

@@ -223,19 +223,6 @@ export const siliconflowPreset: BuiltinProviderPreset = {
     },
     // ── OpenAI (开源) ──
     {
-      id: 'MiniMaxAI/MiniMax-M1-80k',
-      name: 'MiniMax M1 80K',
-      icon: 'minimax',
-      enabled: true,
-      contextLength: 131_072,
-      maxOutputTokens: 16_384,
-      supportsVision: false,
-      supportsFunctionCall: true,
-      inputPrice: 0.55,
-      outputPrice: 2.2
-    },
-    // ── OpenAI (开源) ──
-    {
       id: 'openai/gpt-oss-120b',
       name: 'GPT-OSS 120B',
       icon: 'openai',

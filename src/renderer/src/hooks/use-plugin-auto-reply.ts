@@ -2,7 +2,7 @@
  * Plugin Auto-Reply Hook
  *
  * Listens for `plugin:auto-reply-task` window events and runs an
- * independent native sidecar Agent Loop with
+ * independent TypeScript Agent Loop with
  * the full main-agent configuration: all tools, system prompt with
  * plugin context, thinking, context compression, etc.
  *
@@ -12,10 +12,9 @@
 
 import { useEffect } from 'react'
 import { nanoid } from 'nanoid'
-import { runAgentViaSidecar } from '@renderer/lib/agent/run-agent-via-sidecar'
-import { buildSidecarAgentRunRequest } from '@renderer/lib/ipc/sidecar-protocol'
-import { agentBridge } from '@renderer/lib/ipc/agent-bridge'
 import { toolRegistry } from '@renderer/lib/agent/tool-registry'
+import { createRequestTaskToolDefinition } from '@renderer/lib/agent/sub-agents/builtin'
+import { createRequestToolDefinitionSnapshot } from '@renderer/lib/agent/task-profile-tool-definitions'
 import {
   buildSystemPrompt,
   resolvePromptEnvironmentContext
@@ -23,7 +22,13 @@ import {
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useProviderStore, modelSupportsVision } from '@renderer/stores/provider-store'
 import { ensureProviderAuthReady } from '@renderer/lib/auth/provider-auth'
-import { useChannelStore } from '@renderer/stores/channel-store'
+import { ensureTokenEncoder } from '@renderer/lib/token-encoder'
+import {
+  markChannelTaskAccepted,
+  releaseUnacceptedChannelTask,
+  useChannelStore
+} from '@renderer/stores/channel-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useSshStore } from '@renderer/stores/ssh-store'
@@ -40,6 +45,7 @@ import {
   getDefaultPluginToolNamesForType
 } from '@renderer/lib/channel/plugin-tools'
 import { DEFAULT_PLUGIN_PERMISSIONS } from '@renderer/lib/channel/types'
+import { TS_RUNTIME_CHANNEL_TOOL_NAMES } from '@renderer/lib/ipc/ts-runtime-text-eligibility'
 import {
   loadLayeredMemorySnapshot,
   type SessionMemoryScope
@@ -51,7 +57,7 @@ import type {
   ToolUseBlock,
   RunOutcomeMeta
 } from '@renderer/lib/api/types'
-import type { LoopEndReason, ToolCallState } from '@renderer/lib/agent/types'
+import type { AgentEvent, LoopEndReason, ToolCallState } from '@renderer/lib/agent/types'
 import { generateFinalOutcome } from '@renderer/lib/agent/final-outcome'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
 import { hasPendingSessionMessagesForSession } from '@renderer/hooks/use-chat-actions'
@@ -67,6 +73,14 @@ import {
   summarizeToolInputForLiveCard
 } from '@renderer/lib/tools/tool-input-sanitizer'
 import { filterTeamToolDefinitions } from '@renderer/lib/agent/teams/register'
+import {
+  completeDurableChannelTask,
+  hasChannelDeliveryReceipt
+} from '@renderer/lib/channel/durable-channel-task'
+import { beginChannelTaskActivity } from '@renderer/lib/channel/channel-task-activity'
+import { assessTsRuntimeAgentEligibility } from '@renderer/lib/ipc/ts-runtime-agent-eligibility'
+import { explicitTsRuntimeModelSource } from '@renderer/lib/ipc/ts-runtime-text-eligibility'
+import { isTsRuntimeAvailable, streamTsRuntimeTextTurn } from '@renderer/lib/ipc/ts-runtime-bridge'
 
 interface PluginSessionSummaryRow {
   id: string
@@ -89,6 +103,7 @@ interface PluginSessionSummaryRow {
 
 interface PluginAutoReplyTask {
   sessionId: string
+  workspaceId: string
   pluginId: string
   pluginType: string
   chatId: string
@@ -99,6 +114,7 @@ interface PluginAutoReplyTask {
   sessionTitle?: string
   content: string
   messageId: string
+  deliveryId?: string
   supportsStreaming: boolean
   projectId?: string
   workingFolder?: string
@@ -108,7 +124,6 @@ interface PluginAutoReplyTask {
 }
 
 const PLUGIN_STREAM_DELTA_FLUSH_MS = 66
-const OPENAI_AUDIO_NATIVE_TIMEOUT_MS = 10 * 60 * 1000
 const pluginTaskChains = new Map<string, Promise<void>>()
 const queuedPluginTasksByScope = new Map<string, number>()
 const queuedPluginTasksBySession = new Map<string, number>()
@@ -304,10 +319,27 @@ function updatePluginRuntimeToolUseInput(
 }
 
 async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
+  if (task.workspaceId !== useWorkspaceStore.getState().activeWorkspaceId) return
+  await ensureTokenEncoder()
   const { sessionId, pluginId, pluginType, chatId, supportsStreaming } = task
 
   // ── Check feature toggles ──
-  const channelMeta = useChannelStore.getState().channels.find((p) => p.id === pluginId)
+  let channelMeta = useChannelStore
+    .getState()
+    .channels.find(
+      (channel) =>
+        channel.id === pluginId && (channel.workspaceId || 'local-personal') === task.workspaceId
+    )
+  if (!channelMeta) {
+    await useChannelStore.getState().loadChannels()
+    channelMeta = useChannelStore
+      .getState()
+      .channels.find(
+        (channel) =>
+          channel.id === pluginId && (channel.workspaceId || 'local-personal') === task.workspaceId
+      )
+  }
+  if (!channelMeta || task.workspaceId !== useWorkspaceStore.getState().activeWorkspaceId) return
   const features = channelMeta?.features ?? {
     autoReply: true,
     streamingReply: true,
@@ -332,13 +364,18 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
 
   const sendPluginMessage = async (message: string): Promise<boolean> => {
     try {
-      await ipcClient.invoke(IPC.PLUGIN_EXEC, {
+      const receipt = await ipcClient.invoke(IPC.PLUGIN_EXEC, {
         pluginId,
+        workspaceId: task.workspaceId,
         action: shouldReplyToIncomingMessage ? 'replyMessage' : 'sendMessage',
         params: shouldReplyToIncomingMessage
           ? { messageId: task.messageId, content: message }
           : { chatId, content: message }
       })
+      if (!hasChannelDeliveryReceipt(receipt)) {
+        console.error('[PluginAutoReply] Channel send returned no delivery receipt')
+        return false
+      }
       return true
     } catch (err) {
       console.error('[PluginAutoReply] Failed to send plugin message:', err)
@@ -347,7 +384,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
   }
 
   const sendChannelNotice = async (message: string): Promise<void> => {
-    await sendPluginMessage(message)
+    if (!(await sendPluginMessage(message))) throw new Error('CHANNEL_NOTICE_DELIVERY_FAILED')
   }
 
   // ── Provider config (with per-channel model override) ──
@@ -455,6 +492,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
     try {
       const res = (await ipcClient.invoke('plugin:stream:start', {
         pluginId,
+        workspaceId: task.workspaceId,
         chatId,
         streamId,
         initialContent: '',
@@ -500,7 +538,10 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
           working_folder?: string | null
           ssh_connection_id?: string | null
           plugin_id?: string | null
-        } | null>(DB_PROJECTS_GET_MSGPACK_CHANNEL, channelProjectId)
+        } | null>(DB_PROJECTS_GET_MSGPACK_CHANNEL, {
+          id: channelProjectId,
+          workspaceId: task.workspaceId
+        })
         if (row) {
           useChatStore.setState((state) => {
             const projectExists = state.projects.some((project) => project.id === row.id)
@@ -556,7 +597,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
     try {
       const row = await invokeMessagePackBinary<{
         session?: Partial<PluginSessionSummaryRow>
-      } | null>(DB_SESSIONS_GET_MSGPACK_CHANNEL, sessionId)
+      } | null>(DB_SESSIONS_GET_MSGPACK_CHANNEL, { id: sessionId, workspaceId: task.workspaceId })
       const dbSession = row?.session
       if (dbSession) {
         const sessionRow = buildPluginSessionSummaryRow({
@@ -652,12 +693,15 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
     registerPluginTools()
   }
 
-  await ensureRequestToolCatalogFresh()
-
   // ── Build tools (same as main agent's cowork branch) ──
   const settings = useSettingsStore.getState()
   const allToolDefs = filterTeamToolDefinitions(
-    toolRegistry.getStableDefinitions(),
+    await createRequestToolDefinitionSnapshot({
+      taskProfile: session.taskProfile ?? 'work',
+      refreshCatalog: ensureRequestToolCatalogFresh,
+      getDefinitions: () => toolRegistry.getStableDefinitions(),
+      getTaskDefinition: createRequestTaskToolDefinition
+    }),
     settings.teamToolsEnabled
   )
   let userPrompt = settings.systemPrompt || ''
@@ -689,6 +733,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
 
   const sessionScope: SessionMemoryScope = 'channel'
   const memorySnapshot = await loadLayeredMemorySnapshot(ipcClient, {
+    workspaceId: session.workspaceId ?? 'local-personal',
     workingFolder: session.workingFolder,
     sshConnectionId: session.sshConnectionId,
     scope: sessionScope
@@ -801,9 +846,8 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
     sessionId
   }
 
-  // Tool execution / channel permissions now live on the sidecar side. Plugin
-  // and SSH context are propagated via buildSidecarAgentRunRequest → sidecar →
-  // renderer-tool-bridge, so the static toolCtx/loopConfig are no longer needed.
+  // Tool execution and channel permissions are Main-owned. Plugin and SSH
+  // context are propagated through the TS Agent Loop directly.
   void permissions
   void homedir
 
@@ -844,6 +888,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
     pluginStreamUpdateInFlight = ipcClient
       .invoke(IPC.PLUGIN_STREAM_APPEND, {
         pluginId,
+        workspaceId: task.workspaceId,
         chatId,
         streamId,
         delta
@@ -981,25 +1026,60 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
       return false
     })
 
-    const sidecarRequest = buildSidecarAgentRunRequest({
-      messages: historyMessages,
-      provider: agentProviderConfig,
-      tools: effectiveToolDefs,
-      sessionId,
-      workingFolder: session.workingFolder,
-      maxIterations: 15,
-      forceApproval: false,
-      pluginId,
-      pluginChatId: chatId,
-      pluginChatType: task.chatType,
-      pluginSenderId: task.senderId,
-      pluginSenderName: task.senderName,
-      sshConnectionId: session.sshConnectionId
+    const tsModelSource = explicitTsRuntimeModelSource({
+      providerId: agentProviderConfig.providerId,
+      modelId: agentProviderConfig.model
     })
-    if (!sidecarRequest) {
-      throw new Error('Failed to build sidecar agent request for plugin auto-reply')
-    }
-    const loop = runAgentViaSidecar(sidecarRequest, { signal: ac.signal })
+    const tsChannelToolNames = effectiveToolDefs
+      .map((tool) => tool.name)
+      .filter((name) => TS_RUNTIME_CHANNEL_TOOL_NAMES.has(name))
+    const tsEligibility = tsModelSource
+      ? assessTsRuntimeAgentEligibility({
+          mode: 'execute',
+          messages: historyMessages,
+          provider: agentProviderConfig,
+          modelSource: tsModelSource,
+          workspaceId: task.workspaceId,
+          toolNames: tsChannelToolNames,
+          hasPlan: false,
+          hasGoal: false,
+          hasSsh: Boolean(session.sshConnectionId),
+          // Main owns the channel tool authorization. The explicit context
+          // binds every unattended read/write to this inbound chat.
+          hasPlugin: true,
+          hasChannels: true,
+          hasTeam: false,
+          hasImages: false,
+          channelContext: { pluginId, chatId, messageId: task.messageId }
+        })
+      : { eligible: false as const, reason: 'MODEL_SOURCE_NOT_MIGRATED' }
+    const useTsChannelRuntime =
+      !task.images?.length &&
+      !task.audio &&
+      Boolean(tsModelSource) &&
+      tsEligibility.eligible &&
+      (await isTsRuntimeAvailable().catch(() => false))
+
+    if (!useTsChannelRuntime || !tsModelSource || !tsEligibility.eligible)
+      throw new Error('TS_RUNTIME_CHANNEL_UNAVAILABLE')
+    // The TS projection is consumed at this boundary as an event stream so
+    // existing channel streaming and CardKit rendering remain unchanged.
+    const tsLoop = streamTsRuntimeTextTurn({
+      workspaceId: task.workspaceId,
+      sessionId,
+      assistantMessageId: assistantMsgId,
+      modelSource: tsModelSource!,
+      modelOptions: tsEligibility.eligible ? tsEligibility.modelOptions : undefined,
+      prompt: tsEligibility.eligible ? tsEligibility.prompt : effectiveContent,
+      history: tsEligibility.eligible ? tsEligibility.history : undefined,
+      sshConnectionId: session.sshConnectionId ?? undefined,
+      toolNames: tsChannelToolNames,
+      channelContext: { pluginId, chatId, messageId: task.messageId },
+      maxTurns: 15,
+      unattended: true,
+      signal: ac.signal
+    }) as unknown as AsyncIterable<AgentEvent>
+    const loop: AsyncIterable<AgentEvent> = tsLoop
 
     for await (const event of loop) {
       if (ac.signal.aborted) break
@@ -1328,6 +1408,8 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
     useAgentStore.getState().setSessionStatus(sessionId, 'summarizing')
     const fastProvider = useProviderStore.getState().getFastProviderConfig()
     const outcome = await generateFinalOutcome({
+      sessionId,
+      workspaceId: task.workspaceId,
       goal: effectiveContent,
       loopEndReason: resolvedLoopEndReason,
       toolCalls: [...runToolCalls.values()],
@@ -1406,6 +1488,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
       }
       const finishRes = (await ipcClient.invoke('plugin:stream:finish', {
         pluginId,
+        workspaceId: task.workspaceId,
         chatId,
         streamId,
         content: finalText
@@ -1421,6 +1504,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
       console.log(
         `[PluginAutoReply] Streaming fallback send ${fallbackSent ? 'succeeded' : 'failed'} for ${pluginId}:${chatId}:${streamId}`
       )
+      if (!fallbackSent) throw new Error('CHANNEL_REPLY_DELIVERY_FAILED')
     }
   }
 
@@ -1431,6 +1515,7 @@ async function _runPluginAgent(task: PluginAutoReplyTask): Promise<void> {
         `[PluginAutoReply] Sent non-streaming ${shouldReplyToIncomingMessage ? 'reply' : 'message'} for ${pluginId}:${chatId}`
       )
     }
+    if (!sent) throw new Error('CHANNEL_REPLY_DELIVERY_FAILED')
   }
 
   console.log(`[PluginAutoReply] Completed for session=${sessionId}, ${fullText.length} chars`)
@@ -1534,24 +1619,14 @@ async function transcribeFeishuAudio(params: {
   mediaType: string
   fileName: string
 }): Promise<string> {
-  const initialized = await agentBridge.initialize()
-  if (!initialized) {
-    throw new Error('Native worker unavailable for audio transcription.')
-  }
-
-  const result = (await agentBridge.request(
-    'openai-audio/transcribe',
-    {
-      provider: params.config,
-      file: {
-        base64: params.base64,
-        mediaType: params.mediaType,
-        fileName: params.fileName
-      }
-    },
-    OPENAI_AUDIO_NATIVE_TIMEOUT_MS
-  )) as { text?: string }
-
+  const result = (await ipcClient.invoke('pet:transcribe', {
+    provider: params.config,
+    file: {
+      base64: params.base64,
+      mediaType: params.mediaType,
+      fileName: params.fileName
+    }
+  })) as { text?: string }
   return result.text ?? ''
 }
 
@@ -1560,6 +1635,11 @@ function hasQueuedPluginTasks(sessionId: string): boolean {
 }
 
 async function handlePluginAutoReply(task: PluginAutoReplyTask): Promise<void> {
+  const releaseActivity = beginChannelTaskActivity()
+  if (!releaseActivity) {
+    releaseUnacceptedChannelTask(task)
+    return
+  }
   const scopeKey = buildPluginTaskScopeKey(task.pluginId, task.chatId)
   const previous = pluginTaskChains.get(scopeKey) ?? Promise.resolve()
 
@@ -1571,7 +1651,10 @@ async function handlePluginAutoReply(task: PluginAutoReplyTask): Promise<void> {
     .then(async () => {
       adjustQueuedPluginTaskCount(queuedPluginTasksByScope, scopeKey, -1)
       adjustQueuedPluginTaskCount(queuedPluginTasksBySession, task.sessionId, -1)
-      await _runPluginAgent(task)
+      await completeDurableChannelTask(
+        () => _runPluginAgent(task),
+        () => markChannelTaskAccepted(task)
+      )
     })
     .catch((err) => {
       console.error('[PluginAutoReply] Error handling plugin auto-reply:', err)
@@ -1582,6 +1665,8 @@ async function handlePluginAutoReply(task: PluginAutoReplyTask): Promise<void> {
   try {
     await run
   } finally {
+    releaseActivity()
+    releaseUnacceptedChannelTask(task)
     if (pluginTaskChains.get(scopeKey) === run) {
       pluginTaskChains.delete(scopeKey)
     }

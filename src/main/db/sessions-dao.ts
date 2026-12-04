@@ -1,4 +1,6 @@
-import { getNativeWorker } from '../lib/native-worker'
+import { getTsDatabaseRouteGuard } from './business-write-canary'
+import { canaryGetSession, canaryListSessions } from './legacy-read-canary'
+import { businessWriteCanary } from './business-write-canary'
 
 export interface SessionRow {
   id: string
@@ -13,9 +15,16 @@ export interface SessionRow {
   plan_id: string | null
   pinned: number
   plugin_id: string | null
+  external_chat_id?: string | null
   provider_id: string | null
   model_id: string | null
   model_selection_mode: string | null
+  /** Serialized public ModelSource; credentials are never stored here. */
+  model_source?: string | null
+  task_profile?: string | null
+  task_profile_locked?: number
+  scenario_policy?: 'project-read-only' | 'ssh-read-only' | 'materials-no-tools' | null
+  workspace_id: string
   message_count?: number
 }
 
@@ -40,21 +49,50 @@ interface SessionClearAllResult {
 }
 
 async function requestMutation(method: string, params: object): Promise<SessionMutationResult> {
-  const result = await getNativeWorker().request<SessionMutationResult>(method, params, 120_000)
+  const result = await getTsDatabaseRouteGuard().request<SessionMutationResult>(
+    method,
+    params,
+    120_000
+  )
   if (!result.success) {
     throw new Error(result.error || `Native session mutation failed: ${method}`)
   }
   return result
 }
 
-export function listSessions(limit = 2000, offset = 0): Promise<SessionRow[]> {
-  return getNativeWorker().request<SessionRow[]>('db/sessions-list', { limit, offset }, 120_000)
+export async function listSessions(
+  limit = 2000,
+  offset = 0,
+  workspaceId?: string
+): Promise<SessionRow[]> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.sessions<SessionRow>(workspaceId, limit, offset)
+  }
+  const migrated = await canaryListSessions({ workspaceId, limit, offset })
+  if (migrated) return migrated
+  return getTsDatabaseRouteGuard().request<SessionRow[]>(
+    'db/sessions-list',
+    { limit, offset, workspaceId },
+    120_000
+  )
 }
 
-export async function getSession(id: string): Promise<SessionRow | undefined> {
-  const result = await getNativeWorker().request<SessionFindResult>(
+export async function getSession(
+  id: string,
+  workspaceId?: string
+): Promise<SessionRow | undefined> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return (await writer.session<SessionRow>(id, workspaceId)) ?? undefined
+  }
+  const migrated = await canaryGetSession({ id, workspaceId })
+  if (migrated !== undefined) return migrated ?? undefined
+  const result = await getTsDatabaseRouteGuard().request<SessionFindResult>(
     'db/sessions-get',
-    { id },
+    { id, workspaceId },
     120_000
   )
   if (!result.success) {
@@ -79,12 +117,45 @@ export async function createSession(session: {
   providerId?: string
   modelId?: string
   modelSelectionMode?: string
+  modelSource?: string
+  taskProfile?: string | null
+  taskProfileLocked?: boolean
+  scenarioPolicy?: 'project-read-only' | 'ssh-read-only' | 'materials-no-tools' | null
+  workspaceId?: string
 }): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!session.workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.createSession<SessionRow>({
+      id: session.id,
+      title: session.title,
+      mode: session.mode,
+      createdAt: session.createdAt,
+      updatedAt: session.updatedAt,
+      workspaceId: session.workspaceId,
+      icon: session.icon ?? null,
+      projectId: session.projectId ?? null,
+      workingFolder: session.workingFolder ?? null,
+      sshConnectionId: session.sshConnectionId ?? null,
+      planId: session.planId ?? null,
+      pinned: session.pinned ?? false,
+      pluginId: session.pluginId ?? null,
+      providerId: session.providerId ?? null,
+      modelId: session.modelId ?? null,
+      modelSelectionMode: session.modelSelectionMode ?? null,
+      modelSource: session.modelSource ?? null,
+      taskProfile: session.taskProfile ?? null,
+      taskProfileLocked: session.taskProfileLocked ?? false,
+      scenarioPolicy: session.scenarioPolicy ?? null
+    })
+    return
+  }
   await requestMutation('db/sessions-create', session)
 }
 
 export async function updateSession(
   id: string,
+  workspaceId: string | undefined,
   patch: Partial<{
     title: string
     icon: string | null
@@ -99,19 +170,44 @@ export async function updateSession(
     providerId: string | null
     modelId: string | null
     modelSelectionMode: string | null
+    modelSource: string | null
+    taskProfile: string | null
+    taskProfileLocked: boolean
+    workspaceId: string | null
   }>
 ): Promise<void> {
-  await requestMutation('db/sessions-update', { id, patch })
+  if (!Object.entries(patch).some(([key, value]) => key !== 'updatedAt' && value !== undefined))
+    return
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.updateSession<SessionRow>({
+      id,
+      ...patch,
+      workspaceId,
+      updatedAt: patch.updatedAt ?? Date.now()
+    })
+    return
+  }
+  await requestMutation('db/sessions-update', { id, workspaceId, patch })
 }
 
-export async function deleteSession(id: string): Promise<void> {
-  await requestMutation('db/sessions-delete', { id })
+export async function deleteSession(id: string, workspaceId?: string): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.deleteSession({ id, workspaceId })
+    return
+  }
+  await requestMutation('db/sessions-delete', { id, workspaceId })
 }
 
-export async function clearAllSessions(): Promise<SessionClearAllResult> {
-  const result = await getNativeWorker().request<SessionClearAllResult>(
+export async function clearAllSessions(workspaceId: string): Promise<SessionClearAllResult> {
+  const writer = businessWriteCanary()
+  if (writer) return writer.clearAllSessions(workspaceId)
+  const result = await getTsDatabaseRouteGuard().request<SessionClearAllResult>(
     'db/sessions-clear-all',
-    {},
+    { workspaceId },
     120_000
   )
   if (!result.success) {

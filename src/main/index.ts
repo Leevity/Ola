@@ -1,6 +1,5 @@
 import {
   app,
-  shell,
   BrowserWindow,
   ipcMain,
   Menu,
@@ -9,15 +8,19 @@ import {
   nativeImage,
   dialog,
   session,
-  type IpcMainEvent
+  type IpcMainEvent,
+  type IpcMainInvokeEvent
 } from 'electron'
 
 import { join, extname } from 'path'
 import { pathToFileURL } from 'url'
-import { mkdirSync, writeFileSync } from 'fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { homedir, hostname, release, totalmem } from 'os'
 import { randomUUID } from 'crypto'
 import { spawn } from 'child_process'
+import { ensureGeneratedImagesDirectory } from './lib/generated-image-path'
+import { authorizeGeneratedImageWorkspace } from './ipc/generated-image-workspace'
+import { registerImageGenerationHandlers } from './ipc/image-generation-handlers'
 
 // Delay import of @electron-toolkit/utils to avoid accessing app before ready
 let electronApp: { setAppUserModelId: (id: string) => void }
@@ -26,6 +29,8 @@ let is: { dev: boolean }
 
 import icon from '../../resources/icon.png?asset'
 import icon_mac from '../../resources/icon-mac.png?asset'
+import trayTemplate from '../../resources/trayTemplate.png?asset'
+import trayTemplateRetina from '../../resources/trayTemplate@2x.png?asset'
 
 import { registerFsHandlers } from './ipc/fs-handlers'
 import { registerAgentChangeHandlers } from './ipc/agent-change-handlers'
@@ -51,17 +56,21 @@ import { registerTerminalHandlers, killAllTerminalSessions } from './ipc/termina
 import { registerDbHandlers } from './ipc/db-handlers'
 import { registerGoalRuntimeHandlers } from './ipc/goal-runtime-handlers'
 import { registerMemoryAutomationHandlers } from './ipc/memory-automation-handlers'
-import { registerConfigHandlers } from './ipc/secure-key-store'
+import { readConfig, registerConfigHandlers } from './ipc/secure-key-store'
 import { registerExtensionHandlers } from './ipc/extension-handlers'
+import { getExtensionManager } from './extensions/extension-runtime'
 import { registerChannelHandlers, autoStartChannels } from './ipc/channel-handlers'
 import { ChannelManager } from './channels/channel-manager'
-import { autoConnectMcpServers, registerMcpHandlers } from './ipc/mcp-handlers'
+import { autoConnectMcpServers, registerMcpHandlers, stopMcpOAuthFlows } from './ipc/mcp-handlers'
 import { registerCronHandlers } from './ipc/cron-handlers'
 import { registerInputHandlers } from './ipc/input-handlers'
 import { registerInputDraftHandlers } from './ipc/input-draft-handlers'
 import { registerHooksHandlers } from './ipc/hooks-handlers'
 import { closeAllRemoteSessions, registerRemoteHandlers } from './ipc/remote-handlers'
-import { handleRemoteOAuthCallback } from './remote/account-client'
+import { handleRemoteOAuthCallback, loadOfflineWorkspaceIds } from './remote/account-client'
+import { workspaceMemoryDataRoot } from './lib/workspace-memory-path'
+import { olaDataRoot, olaExternalDataHome } from './lib/ola-data-root'
+import { configureIsolatedElectronUserData } from './lib/isolated-electron-user-data'
 import { registerNotifyHandlers } from './ipc/notify-handlers'
 import {
   installBuiltinPets,
@@ -70,26 +79,44 @@ import {
   togglePetWindow
 } from './ipc/pet-handlers'
 import { registerScreenshotHandlers } from './ipc/screenshot-handlers'
-import { registerDesktopFlowHandlers } from './ipc/desktop-flow-handlers'
+import {
+  isDesktopFlowActiveForSender,
+  registerDesktopFlowHandlers
+} from './ipc/desktop-flow-handlers'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
-import { registerAiCodingHandlers } from './ipc/ai-coding-handlers'
 import { registerCredentialsHandlers } from './ipc/credentials-handlers'
 import { registerOauthHandlers } from './ipc/oauth-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'
 import { registerDrawGraphHandlers } from './ipc/draw-graph-handlers'
 import { registerMediaRuntimeHandlers } from './ipc/media-runtime-handlers'
 import { registerGitHandlers } from './ipc/git-handlers'
+import { registerBillingHandlers } from './ipc/billing-handlers'
+import { registerE2eHandlers } from './ipc/e2e-handlers'
+import { registerAcpCatalogHandlers } from './acp/acp-ipc-handlers'
+import { startAgentScanInBackground } from './acp/agent-scanner'
+import { acpSessionManager } from './acp/acp-session-manager'
 import { registerMigrationHandlers } from './ipc/migration-handlers'
 import { registerSyncHandlers } from './ipc/sync-handlers'
 import { registerWikiHandlers } from './ipc/wiki-handlers'
 import { registerProviderHandlers } from './ipc/provider-handlers'
-import { registerSidecarHandlers, getSidecarManager } from './ipc/sidecar-manager'
 import { registerCodeGraphHandlers } from './ipc/codegraph-handlers'
-import { getNativeWorker, stopNativeWorker } from './lib/native-worker'
-import { getCodeGraphWorker } from './lib/codegraph-worker'
+import { restoreBusinessHandoverIfEnabled } from './db/business-handover-state'
+import {
+  quiesceDesktopLegacyBusinessWriter,
+  resumeDesktopTsChannelWriter
+} from './runtime/business-handover-quiesce'
+import { desktopRuntime } from './runtime/desktop-runtime'
+import { registerTsRuntimeHandlers } from './ipc/ts-runtime-handlers'
+import { registerAgentRuntimeDataHandlers } from './ipc/agent-runtime-data-handlers'
+import {
+  forgetSessionWindow,
+  getSessionWindowIds,
+  setSessionWindowVisibility
+} from './ipc/session-visibility'
 import { stopCodeGraphSync } from './lib/codegraph-sync'
 import { registerTeamRuntimeHandlers } from './ipc/team-runtime-handlers'
+import { registerRuntimeJobHandlers } from './ipc/runtime-job-handlers'
 import { loadPersistedJobs, cancelAllJobs } from './cron/cron-scheduler'
 import { McpManager } from './mcp/mcp-manager'
 import { closeDb } from './db/database'
@@ -102,7 +129,15 @@ import {
   startNativeCrashReporter
 } from './crash-logger'
 import { setupAutoUpdater } from './updater'
-import { safeSendMessagePackToWindow } from './window-ipc'
+import {
+  beginWindowWorkspaceRegistration,
+  getTrustedWorkspaceRegistrationWindow,
+  getRegisteredWindowWorkspace,
+  isWindowRegisteredForChannelTasks,
+  registerWindowWorkspace,
+  safeSendMessagePackToWindow
+} from './window-ipc'
+import { authorizeChannelSessionWorkspace } from './channels/channel-session-workspace'
 import { registerMessagePackHandler } from './ipc/messagepack-handler'
 import {
   decodeMessagePackPayload,
@@ -114,10 +149,19 @@ import {
   configureBuiltInBrowserSession,
   flushBuiltInBrowserStorage,
   getBuiltInBrowserStorageSessions,
-  resolveBrowserSessionStorageMode
+  resolveBrowserSessionStorageMode,
+  shouldUseDefaultBrowserSession
 } from './browser/browser-emulation'
+import { browserPartitionForWorkspace } from '../shared/browser-plugin'
+import { registerTrustedRendererUrl } from './renderer-security'
+import { assertTrustedRendererIpcEvent } from './renderer-security'
 
-import { setPluginManager } from './channels/auto-reply'
+import {
+  acknowledgeChannelTaskDelivery,
+  closeChannelTaskInbox,
+  flushPendingChannelTasks,
+  setPluginManager
+} from './channels/auto-reply'
 
 const channelManager = new ChannelManager()
 setPluginManager(channelManager)
@@ -187,16 +231,13 @@ let sshWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuiting = false
 const detachedSessionWindows = new Map<string, BrowserWindow>()
-const visibleSessionWindowIds = new Map<string, Set<number>>()
 
-function ensureGlobalMemoryHome(): string {
-  const rootPath = join(homedir(), '.ola')
+function ensureGlobalMemoryHome(workspaceId = 'local-personal'): string {
+  const rootPath = workspaceMemoryDataRoot(olaDataRoot(), workspaceId)
   mkdirSync(join(rootPath, 'memory'), { recursive: true })
   return rootPath
 }
 
-const GENERATED_IMAGES_DIR = 'ola'
-const GENERATED_IMAGES_SUBDIR = 'image'
 const MACOS_SHELL_ENV_TIMEOUT_MS = 4000
 const USAGE_EVENTS_STARTUP_CLEANUP_DELAY_MS = 5000
 const USAGE_EVENTS_CLEANUP_INTERVAL_MS = 30 * 60 * 1000
@@ -261,6 +302,7 @@ function parseShellEnvironmentOutput(output: string): Record<string, string> {
 
 async function syncMacOSShellEnvironment(): Promise<void> {
   if (process.platform !== 'darwin') return
+  if (process.env.OLA_E2E_DATA_ROOT !== undefined) return
 
   const shellPath = process.env.SHELL?.trim() || '/bin/zsh'
 
@@ -335,10 +377,8 @@ async function syncMacOSShellEnvironment(): Promise<void> {
   })
 }
 
-function getGeneratedImagesDir(): string {
-  const dir = join(homedir(), GENERATED_IMAGES_DIR, GENERATED_IMAGES_SUBDIR)
-  mkdirSync(dir, { recursive: true })
-  return dir
+function getGeneratedImagesDir(workspaceId: string): string {
+  return ensureGeneratedImagesDirectory(olaDataRoot(), workspaceId)
 }
 
 function guessMimeTypeFromExtension(ext: string): string {
@@ -380,6 +420,7 @@ function persistGeneratedImageFile(args: {
   buffer: Buffer
   mediaType?: string
   sourceUrl?: string
+  workspaceId: string
 }): { filePath: string; mediaType: string; data: string } {
   const urlExt = args.sourceUrl ? extname(args.sourceUrl.split('?')[0]) : ''
   const mediaType =
@@ -387,7 +428,10 @@ function persistGeneratedImageFile(args: {
       ? args.mediaType
       : guessMimeTypeFromExtension(urlExt || '.png')
   const fileExt = urlExt || guessExtensionFromMimeType(mediaType)
-  const filePath = join(getGeneratedImagesDir(), `${Date.now()}-${randomUUID()}${fileExt}`)
+  const filePath = join(
+    getGeneratedImagesDir(args.workspaceId),
+    `${Date.now()}-${randomUUID()}${fileExt}`
+  )
   writeFileSync(filePath, args.buffer)
   return {
     filePath,
@@ -397,17 +441,36 @@ function persistGeneratedImageFile(args: {
 }
 
 type ClipboardWriteImageArgs = { data: string }
-type ImagePersistGeneratedArgs = { data?: string; mediaType?: string; url?: string }
+type ImagePersistGeneratedArgs = {
+  workspaceId: string
+  data?: string
+  mediaType?: string
+  url?: string
+}
 type ImageFetchBase64Args = { url: string }
 
 function registerBinaryInvokeHandler<TArgs>(
   channel: string,
-  handler: (args: TArgs) => Promise<unknown> | unknown
+  handler: (args: TArgs, event: IpcMainInvokeEvent) => Promise<unknown> | unknown
 ): void {
-  ipcMain.handle(toMessagePackChannel(channel), async (_event, bytes: Uint8Array) => {
+  ipcMain.handle(toMessagePackChannel(channel), async (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     const args = decodeMessagePackPayload<TArgs>(bytes)
-    return encodeMessagePackPayload(await handler(args))
+    return encodeMessagePackPayload(await handler(args, event))
   })
+}
+
+async function authorizeImageWorkspace(
+  event: IpcMainInvokeEvent,
+  requestedWorkspaceId: unknown
+): Promise<string> {
+  const window = getTrustedWorkspaceRegistrationWindow(event)
+  if (!window) throw new Error('GENERATED_IMAGE_SENDER_UNTRUSTED')
+  return authorizeGeneratedImageWorkspace(
+    requestedWorkspaceId,
+    getRegisteredWindowWorkspace(window),
+    loadOfflineWorkspaceIds
+  )
 }
 
 function handleClipboardWriteImage(args: ClipboardWriteImageArgs): {
@@ -431,9 +494,11 @@ async function downloadRemoteImage(url: string): Promise<Buffer> {
 }
 
 async function handleImagePersistGenerated(
-  args: ImagePersistGeneratedArgs
+  args: ImagePersistGeneratedArgs,
+  event: IpcMainInvokeEvent
 ): Promise<{ filePath?: string; mediaType?: string; data?: string; error?: string }> {
   try {
+    const workspaceId = await authorizeImageWorkspace(event, args.workspaceId)
     let buffer: Buffer
     if (typeof args.data === 'string' && args.data.trim()) {
       buffer = Buffer.from(args.data, 'base64')
@@ -443,10 +508,12 @@ async function handleImagePersistGenerated(
       return { error: 'Missing image data or url' }
     }
 
+    await authorizeImageWorkspace(event, workspaceId)
     return persistGeneratedImageFile({
       buffer,
       mediaType: args.mediaType,
-      sourceUrl: args.url
+      sourceUrl: args.url,
+      workspaceId
     })
   } catch (err) {
     return { error: String(err) }
@@ -543,6 +610,25 @@ function attachWindowCrashLogging(window: BrowserWindow): void {
   let attemptedOomReload = false
   let lastOomReloadAt = 0
 
+  webContents.on('did-finish-load', () => {
+    const loadInfo = getWindowDiagnosticContext(window)
+    console.log('[Main] Renderer finished loading:', loadInfo)
+    recordCrash('window_did_finish_load', loadInfo)
+  })
+
+  webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    const consoleInfo = {
+      ...getWindowDiagnosticContext(window),
+      level,
+      message,
+      line,
+      sourceId
+    }
+    if (level >= 2) console.error('[Main] Renderer console message:', consoleInfo)
+    else console.warn('[Main] Renderer console message:', consoleInfo)
+    recordCrash('window_console_message', consoleInfo)
+  })
+
   webContents.on('render-process-gone', (_event, details) => {
     const crashInfo = {
       ...getWindowDiagnosticContext(window),
@@ -620,9 +706,9 @@ function configureChromiumCachePaths(): void {
       console.log(
         `[Browser] Using isolated browser storage while emulating ${browserStorageMode.browserName} profile: ${browserStorageMode.browserProfilePath}`
       )
-    } else if (browserStorageMode.reuseEnabled) {
-      console.log('[Browser] Browser profile reuse enabled, but no supported profile was found')
     }
+    // No supported host browser profile is a normal fallback (isolated storage is used).
+    // Do not log it on every startup — it made fresh installs look broken.
   } catch (error) {
     console.error('[Main] Failed to configure Chromium cache paths:', error)
     recordCrash('configure_chromium_cache_failed', { error })
@@ -649,16 +735,32 @@ function resolveRendererHeapLimitMb(systemMemMb: number): number {
   return Math.min(Math.max(defaultLimit, MIN_RENDERER_HEAP_MB), MAX_DEFAULT_RENDERER_HEAP_MB)
 }
 
+/**
+ * Central place for Chromium feature switches. `appendSwitch` replaces any
+ * earlier value of the same switch, so every feature must be decided here.
+ *
+ * `WebRtcHideLocalIpsWithMdns` is disabled because Chromium hides local ICE
+ * candidates behind mDNS hostnames that a peer on the same machine or LAN
+ * cannot resolve; without host candidates, remote control falls back to
+ * public-reflexive candidates only and dies without a TURN relay. An
+ * authorized controller already sees the screen, so a real host candidate
+ * discloses nothing new.
+ */
+function configureChromiumFeatures(): void {
+  const features = new Set<string>(['WebRtcHideLocalIpsWithMdns'])
+  if (process.env.OLA_DISABLE_MEMORY_PRESSURE === '1') {
+    features.add('MemoryPressureBasedSourceBufferGC')
+    app.commandLine.appendSwitch('memory-pressure-off')
+  }
+  app.commandLine.appendSwitch('disable-features', [...features].join(','))
+}
+
 /** Keep renderer V8 headroom bounded while allowing explicit overrides for large local runs. */
 function configureRendererHeapLimit(): void {
   try {
     const systemMemMb = Math.floor(totalmem() / (1024 * 1024))
     const rendererHeapMb = resolveRendererHeapLimitMb(systemMemMb)
     app.commandLine.appendSwitch('js-flags', `--max-old-space-size=${rendererHeapMb}`)
-    if (process.env.OLA_DISABLE_MEMORY_PRESSURE === '1') {
-      app.commandLine.appendSwitch('disable-features', 'MemoryPressureBasedSourceBufferGC')
-      app.commandLine.appendSwitch('memory-pressure-off')
-    }
   } catch (error) {
     console.warn('[Main] Failed to set renderer heap limit:', error)
   }
@@ -724,11 +826,39 @@ function buildRendererUrl(searchParams?: URLSearchParams): string {
   return fileUrl.toString()
 }
 
+function buildBundledRendererUrl(searchParams?: URLSearchParams): string {
+  const fileUrl = pathToFileURL(join(__dirname, '../renderer/index.html'))
+  if (searchParams) {
+    for (const [key, value] of searchParams.entries()) {
+      fileUrl.searchParams.set(key, value)
+    }
+  }
+  return fileUrl.toString()
+}
+
 async function loadRendererWindow(
   window: BrowserWindow,
   searchParams?: URLSearchParams
 ): Promise<void> {
-  await window.loadURL(buildRendererUrl(searchParams))
+  const rendererUrl = buildRendererUrl(searchParams)
+  registerTrustedRendererUrl(window, rendererUrl)
+  try {
+    await window.loadURL(rendererUrl)
+  } catch (error) {
+    // A detached dev process can outlive electron-vite and leave the window
+    // pointed at a dead localhost server. Keep the app usable by falling back
+    // to the last successful bundled renderer instead of showing a blank page.
+    if (!is.dev || rendererUrl.startsWith('file:')) throw error
+
+    const fallbackUrl = buildBundledRendererUrl(searchParams)
+    registerTrustedRendererUrl(window, fallbackUrl)
+    console.warn('[Main] Dev renderer failed to load; falling back to bundled renderer', {
+      rendererUrl,
+      fallbackUrl,
+      error: error instanceof Error ? error.message : String(error)
+    })
+    await window.loadURL(fallbackUrl)
+  }
 }
 
 function showSshWindow(): void {
@@ -806,7 +936,7 @@ function addRuntimeSyncTarget(
 
 function getSessionRuntimeSyncTargets(sessionId: string): BrowserWindow[] {
   const targets = new Map<number, BrowserWindow>()
-  const visibleWindowIds = visibleSessionWindowIds.get(sessionId)
+  const visibleWindowIds = getSessionWindowIds(sessionId)
 
   if (visibleWindowIds) {
     for (const windowId of Array.from(visibleWindowIds)) {
@@ -816,9 +946,6 @@ function getSessionRuntimeSyncTargets(sessionId: string): BrowserWindow[] {
       } else {
         visibleWindowIds.delete(windowId)
       }
-    }
-    if (visibleWindowIds.size === 0) {
-      visibleSessionWindowIds.delete(sessionId)
     }
   }
 
@@ -836,12 +963,7 @@ function getGlobalRuntimeSyncTargets(): BrowserWindow[] {
 }
 
 function forgetVisibleSessionWindow(windowId: number): void {
-  for (const [sessionId, windowIds] of visibleSessionWindowIds) {
-    windowIds.delete(windowId)
-    if (windowIds.size === 0) {
-      visibleSessionWindowIds.delete(sessionId)
-    }
-  }
+  forgetSessionWindow(windowId)
 }
 
 function rememberVisibleSessionWindow(
@@ -854,21 +976,10 @@ function rememberVisibleSessionWindow(
   if (!isUsableSyncWindow(window)) return
 
   if (payload?.visible === true) {
-    let windowIds = visibleSessionWindowIds.get(sessionId)
-    if (!windowIds) {
-      windowIds = new Set()
-      visibleSessionWindowIds.set(sessionId, windowIds)
-    }
-    windowIds.add(window.id)
+    setSessionWindowVisibility(sessionId, window.id, true)
     return
   }
-
-  const windowIds = visibleSessionWindowIds.get(sessionId)
-  if (!windowIds) return
-  windowIds.delete(window.id)
-  if (windowIds.size === 0) {
-    visibleSessionWindowIds.delete(sessionId)
-  }
+  setSessionWindowVisibility(sessionId, window.id, false)
 }
 
 function routeRuntimeSync(event: IpcMainEvent, channel: string, payload: unknown): void {
@@ -906,17 +1017,18 @@ function closeDetachedSessionWindow(sessionId: string): boolean {
 }
 
 async function openDetachedSessionWindow(
-  sessionId: string
+  sessionId: string,
+  workspaceId: string
 ): Promise<{ handled: boolean; created?: boolean; error?: string }> {
-  if (!sessionId) {
-    return { handled: false, error: 'missing-session-id' }
+  if (!sessionId || !workspaceId) {
+    return { handled: false, error: 'missing-session-or-workspace-id' }
   }
 
   if (focusDetachedSessionWindow(sessionId)) {
     return { handled: true, created: false }
   }
 
-  const session = await sessionsDao.getSession(sessionId)
+  const session = await sessionsDao.getSession(sessionId, workspaceId)
   if (!session) {
     return { handled: false, error: 'session-not-found' }
   }
@@ -936,7 +1048,7 @@ async function openDetachedSessionWindow(
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: true
     }
   })
@@ -952,7 +1064,11 @@ async function openDetachedSessionWindow(
     }
   })
 
-  const params = new URLSearchParams({ appView: 'session', sessionId })
+  const params = new URLSearchParams({
+    appView: 'session',
+    sessionId,
+    layoutWindowScope: `session:${sessionId}`
+  })
 
   try {
     await loadRendererWindow(window, params)
@@ -969,10 +1085,10 @@ async function openDetachedSessionWindow(
 
 function getTrayIcon(): ReturnType<typeof nativeImage.createFromPath> {
   if (process.platform === 'darwin') {
-    const image = nativeImage.createFromPath(icon_mac)
-    const resized = image.resize({ width: 18, height: 18 })
-    resized.setTemplateImage(true)
-    return resized
+    const image = nativeImage.createFromPath(trayTemplate)
+    image.addRepresentation({ scaleFactor: 2, buffer: readFileSync(trayTemplateRetina) })
+    image.setTemplateImage(true)
+    return image
   }
 
   const image = nativeImage.createFromPath(icon)
@@ -1034,6 +1150,50 @@ function createTray(): void {
 }
 
 function registerWindowControlHandlers(): void {
+  registerMessagePackHandler<{ workspaceId: string; deliveryId: string }>(
+    'plugin:session-task:ack',
+    async (args, event) => {
+      const targetWindow = getTrustedWorkspaceRegistrationWindow(event)
+      if (
+        !targetWindow ||
+        typeof args?.deliveryId !== 'string' ||
+        !args.deliveryId ||
+        args.deliveryId.length > 128 ||
+        !isWindowRegisteredForChannelTasks(targetWindow, args.workspaceId)
+      )
+        throw new Error('CHANNEL_TASK_DELIVERY_UNAVAILABLE')
+      const workspaceId = await authorizeChannelSessionWorkspace(
+        args.workspaceId,
+        loadOfflineWorkspaceIds
+      )
+      return { acknowledged: acknowledgeChannelTaskDelivery(workspaceId, args.deliveryId) }
+    }
+  )
+  registerMessagePackHandler<{ workspaceId: string }>(
+    'window:workspace:set',
+    async (args, event) => {
+      const targetWindow = getTrustedWorkspaceRegistrationWindow(event)
+      if (!targetWindow) throw new Error('WINDOW_WORKSPACE_UNAVAILABLE')
+      const version = beginWindowWorkspaceRegistration(targetWindow)
+      const workspaceId = await authorizeChannelSessionWorkspace(
+        args?.workspaceId,
+        loadOfflineWorkspaceIds
+      )
+      if (
+        getRegisteredWindowWorkspace(targetWindow) !== workspaceId &&
+        isDesktopFlowActiveForSender(event.sender.id)
+      )
+        throw new Error('DESKTOP_FLOW_WORKSPACE_BUSY')
+      if (!registerWindowWorkspace(targetWindow, workspaceId, version, targetWindow === mainWindow))
+        throw new Error('WINDOW_WORKSPACE_SUPERSEDED')
+      if (targetWindow === mainWindow)
+        void flushPendingChannelTasks(workspaceId).catch((error) => {
+          if (error instanceof Error && error.message === 'CHANNEL_HANDOVER_QUIESCED') return
+          console.warn('[AutoReply] Failed to flush pending channel tasks:', error)
+        })
+      return { workspaceId }
+    }
+  )
   registerMessagePackHandler<void>('window:minimize', (_args, event) => {
     const targetWindow = BrowserWindow.fromWebContents(event.sender)
     targetWindow?.minimize()
@@ -1061,15 +1221,21 @@ function registerWindowControlHandlers(): void {
     return { success: true }
   })
 
-  registerMessagePackHandler<string>('session-window:open', async (sessionId) => {
-    return openDetachedSessionWindow(sessionId)
+  registerMessagePackHandler<string>('session-window:open', async (sessionId, event) => {
+    const senderWindow = getTrustedWorkspaceRegistrationWindow(event)
+    if (!senderWindow) throw new Error('UNTRUSTED_IPC_SENDER')
+    const workspaceId = getRegisteredWindowWorkspace(senderWindow)
+    if (!workspaceId) throw new Error('WINDOW_WORKSPACE_UNAVAILABLE')
+    return openDetachedSessionWindow(sessionId, workspaceId)
   })
 
-  registerMessagePackHandler<string>('session-window:focus-if-open', (sessionId) => {
+  registerMessagePackHandler<string>('session-window:focus-if-open', (sessionId, event) => {
+    if (!getTrustedWorkspaceRegistrationWindow(event)) throw new Error('UNTRUSTED_IPC_SENDER')
     return { handled: focusDetachedSessionWindow(sessionId) }
   })
 
   ipcMain.on(toMessagePackChannel('agent:session-visibility'), (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     rememberVisibleSessionWindow(
       event,
       decodeMessagePackPayload<{ sessionId?: string; visible?: boolean }>(bytes)
@@ -1077,23 +1243,40 @@ function registerWindowControlHandlers(): void {
   })
 
   ipcMain.on(toMessagePackChannel('session-runtime:sync'), (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     routeRuntimeSync(event, 'session-runtime:sync', decodeMessagePackPayload(bytes))
   })
 
   ipcMain.on(toMessagePackChannel('session-control:sync'), (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     routeRuntimeSync(event, 'session-control:sync', decodeMessagePackPayload(bytes))
   })
 
   ipcMain.on(toMessagePackChannel('agent-runtime:sync'), (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     routeRuntimeSync(event, 'agent-runtime:sync', decodeMessagePackPayload(bytes))
   })
 }
 
 function configureBuiltInBrowserPermissions(): void {
+  // Deny-by-default for embedded web content, but the handler is per
+  // webContents, not per session: the browser panel (a webview) gets nothing,
+  // while the app's own windows keep the screen-capture permission the remote
+  // control feature depends on. Blanket-denying the session also blanket-denied
+  // the main window and silently killed screen capture.
+  const isAppWindow = (webContents: Electron.WebContents | null | undefined): boolean =>
+    Boolean(webContents && !webContents.isDestroyed() && webContents.getType() === 'window')
+  const allowForAppWindow = (
+    webContents: Electron.WebContents | null | undefined,
+    permission: string
+  ): boolean =>
+    isAppWindow(webContents) && (permission === 'media' || permission === 'display-capture')
   for (const browserSession of getBuiltInBrowserStorageSessions()) {
-    browserSession.setPermissionCheckHandler(() => false)
-    browserSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false)
+    browserSession.setPermissionCheckHandler((webContents, permission) =>
+      allowForAppWindow(webContents, permission)
+    )
+    browserSession.setPermissionRequestHandler((webContents, permission, callback) => {
+      callback(allowForAppWindow(webContents, permission))
     })
   }
 }
@@ -1105,7 +1288,13 @@ function configureAppWindow(
   window.webContents.on('will-attach-webview', (event, webPreferences, params) => {
     const sourceUrl = params.src ?? ''
     const isHttpUrl = /^https?:\/\//i.test(sourceUrl)
-    const isAllowedPartition = !params.partition || params.partition === 'persist:ola-browser'
+    const workspaceId = getRegisteredWindowWorkspace(window)
+    const expectedPartition = workspaceId ? browserPartitionForWorkspace(workspaceId) : null
+    const isAllowedPartition =
+      workspaceId !== null &&
+      (shouldUseDefaultBrowserSession(workspaceId ?? undefined)
+        ? !params.partition
+        : params.partition === expectedPartition)
 
     if (!isHttpUrl || !isAllowedPartition) {
       event.preventDefault()
@@ -1124,6 +1313,13 @@ function configureAppWindow(
     webPreferences.sandbox = true
     webPreferences.webSecurity = true
     webPreferences.allowRunningInsecureContent = false
+    const browserSession = params.partition
+      ? session.fromPartition(params.partition)
+      : session.defaultSession
+    browserSession.setPermissionCheckHandler(() => false)
+    browserSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+      callback(false)
+    })
   })
 
   window.on('maximize', () => {
@@ -1149,17 +1345,6 @@ function configureAppWindow(
   window.on('closed', () => {
     forgetVisibleSessionWindow(window.id)
     options?.onClosed?.()
-  })
-
-  window.webContents.setWindowOpenHandler((details) => {
-    const url = details.url || ''
-    if (/^https?:\/\//i.test(url)) {
-      void shell.openExternal(url).catch((error) => {
-        console.error('[Main] Failed to open external URL:', url, error)
-      })
-    }
-
-    return { action: 'deny' }
   })
 }
 
@@ -1187,7 +1372,7 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: true
     }
   })
@@ -1205,7 +1390,7 @@ function createWindow(): void {
     }
   })
 
-  void loadRendererWindow(window)
+  void loadRendererWindow(window, new URLSearchParams({ layoutWindowScope: 'primary' }))
   if (process.env.OLA_OPEN_DEVTOOLS === '1') {
     window.webContents.once('did-finish-load', () => {
       if (!window.isDestroyed() && !window.webContents.isDevToolsOpened()) {
@@ -1262,7 +1447,7 @@ async function createSshWindow(): Promise<void> {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       webviewTag: false
     }
   })
@@ -1276,7 +1461,7 @@ async function createSshWindow(): Promise<void> {
     }
   })
 
-  const params = new URLSearchParams({ appView: 'ssh' })
+  const params = new URLSearchParams({ appView: 'ssh', layoutWindowScope: 'ssh' })
   await loadRendererWindow(window, params)
 }
 
@@ -1313,15 +1498,27 @@ app.on('child-process-gone', (_event, details) => {
 
 let quitStateFlushed = false
 let quitStateFlushStarted = false
+
+function stopBackgroundServicesForQuit(): void {
+  getExtensionManager().stopIdleSweep()
+  channelManager.stopAll()
+  mcpManager.disconnectAll()
+  stopMcpOAuthFlows()
+  killAllManagedProcesses()
+  killAllTerminalSessions()
+  closeAllSshSessions()
+  closeAllRemoteSessions()
+  cancelAllJobs()
+  stopCodeGraphSync()
+  closeDb()
+  closeChannelTaskInbox()
+}
+
 app.on('before-quit', (event) => {
   isQuiting = true
   if (quitStateFlushed) {
     flushBuiltInBrowserStorage()
-    void flushSettingsSync()
-    closeAllRemoteSessions()
-    void stopNativeWorker()
-    stopCodeGraphSync()
-    void getCodeGraphWorker().stop()
+    stopBackgroundServicesForQuit()
     return
   }
 
@@ -1329,22 +1526,27 @@ app.on('before-quit', (event) => {
   if (quitStateFlushStarted) return
   quitStateFlushStarted = true
   void (async () => {
+    await acpSessionManager.disposeAll().catch((error) => {
+      console.error('[ACP] Failed to close external agent sessions before quit:', error)
+    })
     await markPetClosedForAppQuit().catch((error) => {
       console.error('[Pet] Failed to mark desktop pet closed before quit:', error)
     })
-    quitStateFlushed = true
     flushBuiltInBrowserStorage()
-    void flushSettingsSync()
-    closeAllRemoteSessions()
-    void stopNativeWorker()
-    stopCodeGraphSync()
-    void getCodeGraphWorker().stop()
+    await desktopRuntime.stop().catch((error) => {
+      console.error('[TsRuntime] Failed to stop desktop runtime before quit:', error)
+    })
+    await flushSettingsSync()
+    stopBackgroundServicesForQuit()
+    quitStateFlushed = true
     app.quit()
   })()
 })
 
+runLoggedStartupStep('configure_isolated_user_data', () => configureIsolatedElectronUserData(app))
 startNativeCrashReporter()
 runLoggedStartupStep('configure_chromium_cache_paths', configureChromiumCachePaths)
+runLoggedStartupStep('configure_chromium_features', configureChromiumFeatures)
 runLoggedStartupStep('configure_renderer_heap_limit', configureRendererHeapLimit)
 
 // 防止dev环境和生产环境冲突，导致无法启动
@@ -1364,7 +1566,6 @@ if (!gotSingleInstanceLock) {
 
 if (gotSingleInstanceLock) {
   const handleProtocolArguments = (commandLine: string[]): void => {
-    console.log('[RemoteAuth] protocol arguments:', JSON.stringify(commandLine))
     const rawCallback = commandLine.find((arg) => {
       const normalized = arg.replace(/^['"]|['"]$/g, '')
       return normalized.toLowerCase().includes('ola://auth/callback')
@@ -1401,6 +1602,8 @@ if (gotSingleInstanceLock) {
   })
 
   app.whenReady().then(async () => {
+    recordStartupStep('app_when_ready', 'start')
+    recordStartupStep('register_app_protocol', 'start')
     if (app.isPackaged) {
       app.setAsDefaultProtocolClient('ola')
     } else {
@@ -1411,8 +1614,8 @@ if (gotSingleInstanceLock) {
       // Electron-Vite development mode.
       app.setAsDefaultProtocolClient('ola', process.execPath, [app.getAppPath(), '--'])
     }
+    recordStartupStep('register_app_protocol', 'success')
     handleProtocolArguments(process.argv)
-    recordStartupStep('app_when_ready', 'start')
     // Import @electron-toolkit/utils after app is ready
     const utils = await runLoggedStartupStepAsync(
       'import_electron_toolkit_utils',
@@ -1426,22 +1629,129 @@ if (gotSingleInstanceLock) {
       optimizer.watchWindowShortcuts(window)
       attachWindowCrashLogging(window)
     })
+    // The renderer reattaches TS runs during its first render. This must be
+    // registered before creating that window; the runtime itself can still
+    // report unavailable while the remaining startup work is in progress.
+    registerTsRuntimeHandlers()
+    registerAgentRuntimeDataHandlers()
+    registerRuntimeJobHandlers()
+    // Prompt cache and offline workspace initialization read config during the
+    // first renderer paint, so make the file-backed handler available early.
+    registerConfigHandlers()
+    // Settings hydrate from the Main-owned local store and are requested by
+    // the persisted offline workspace state during the first render.
+    registerSettingsHandlers()
+    // Catalog and extension panes request their initial data during the first
+    // renderer paint. Register their TS MessagePack handlers before creating
+    // the window so startup cannot race handler installation.
+    registerAgentsHandlers()
+    registerExtensionHandlers()
+    // Lazy-activation idle sweep: hibernates extension contexts that have been idle past the
+    // timeout. Started once at startup; torn down on quit.
+    getExtensionManager().startIdleSweep()
+    // The first renderer paint hydrates several independent panes in parallel.
+    // Install every synchronous IPC surface before creating the window so a
+    // fast renderer cannot observe a partially registered Main process.
+    registerFsHandlers()
+    registerAgentChangeHandlers()
+    registerSubAgentHistoryHandlers()
+    registerShellHandlers()
+    registerApiProxyHandlers()
+    registerSkillsHandlers()
+    registerSoulsHandlers()
+    registerPromptsHandlers()
+    registerCommandsHandlers()
+    registerProcessManagerHandlers()
+    registerTerminalHandlers()
+    registerGoalRuntimeHandlers()
+    registerMemoryAutomationHandlers()
+    registerChannelHandlers(channelManager)
+    registerMcpHandlers(mcpManager)
+    registerCronHandlers()
+    registerScreenshotHandlers()
+    registerDesktopFlowHandlers()
+    registerInputHandlers()
+    registerHooksHandlers()
+    registerRemoteHandlers()
+    registerCodeGraphHandlers()
+    registerTeamRuntimeHandlers()
+    registerNotifyHandlers()
+    registerWebSearchHandlers()
+    registerBrowserHandlers()
+    runLoggedStartupStep('register_credentials_handlers', registerCredentialsHandlers)
+    registerOauthHandlers()
+    registerImageGifHandlers()
+    registerDrawGraphHandlers()
+    registerMediaRuntimeHandlers()
+    registerGitHandlers()
+    registerBillingHandlers()
+    registerE2eHandlers()
+    registerAcpCatalogHandlers()
+    startAgentScanInBackground()
+    registerMigrationHandlers()
+    registerSyncHandlers()
+    registerWikiHandlers()
+    registerProviderHandlers()
+    registerImageGenerationHandlers()
+    registerMessagePackHandler<void>('app:homedir', () => olaExternalDataHome())
+    registerMessagePackHandler<{ workspaceId?: string } | undefined>(
+      'app:global-memory-home',
+      async (args) => {
+        const workspaceId = args?.workspaceId ?? 'local-personal'
+        if (workspaceId !== 'local-personal' && !(await loadOfflineWorkspaceIds()).has(workspaceId))
+          throw new Error('Memory workspace is not available')
+        return ensureGlobalMemoryHome(workspaceId)
+      }
+    )
+    registerMessagePackHandler<void>('app:system-info', () => ({
+      machineName: hostname(),
+      platform: process.platform,
+      arch: process.arch,
+      release: release()
+    }))
+    // Restore an explicitly promoted repository before DB handlers can open
+    // the default repository. Otherwise the startup handover collides with the
+    // already-open write canary and prevents the TS runtime from starting.
+    await runLoggedStartupStepAsync('restore_business_handover', async () => {
+      const marker = await restoreBusinessHandoverIfEnabled()
+      if (marker) {
+        // Reapply the complete legacy-writer quiesce boundary on every
+        // restart, so Cron, channels, and sync must not issue late writes.
+        await quiesceDesktopLegacyBusinessWriter()
+        if (process.env.OLA_ENABLE_TS_CHANNEL_RESUME === '1') {
+          await resumeDesktopTsChannelWriter()
+        }
+        console.log(`[BusinessHandover] restored TS ownership from ${marker.manifestPath}`)
+      }
+    })
+
+    // The first renderer paint loads persisted projects and sessions. Register
+    // the TS-owned database IPC surface before creating the window so a fast
+    // renderer cannot race database handler installation.
+    await runLoggedStartupStepAsync('register_db_handlers', () =>
+      registerDbHandlers({
+        onSessionDeleted: (sessionId) => {
+          closeDetachedSessionWindow(sessionId)
+        }
+      })
+    )
+    registerWindowControlHandlers()
+    registerPetHandlers({
+      loadRendererWindow,
+      showMainWindow
+    })
+    await registerInputDraftHandlers()
+    setupAutoUpdater({
+      getMainWindow: () => mainWindow,
+      markAppWillQuit: () => {
+        isQuiting = true
+      }
+    })
     runLoggedStartupStep('create_main_window', createWindow)
 
     await runLoggedStartupStepAsync('sync_macos_shell_environment', syncMacOSShellEnvironment)
-    try {
-      await runLoggedStartupStepAsync('native_worker_settings_startup', async () => {
-        await getNativeWorker().ensureStarted()
-        await initializeSettingsCache()
-      })
-      console.log('[NativeWorker] settings startup ready')
-    } catch (error) {
-      console.warn(
-        `[NativeWorker] settings startup failed: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      )
-    }
+    await runLoggedStartupStepAsync('ts_settings_startup', initializeSettingsCache)
+    console.log('[TS] settings startup ready')
     await runLoggedStartupStepAsync('reset_pet_desktop_state', markPetClosedForAppQuit)
     await runLoggedStartupStepAsync('configure_system_proxy', configureSystemProxy)
     const browserEmulationStatus = runLoggedStartupStep(
@@ -1473,116 +1783,39 @@ if (gotSingleInstanceLock) {
 
     // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
 
-    registerMessagePackHandler<void>('app:homedir', () => homedir())
-    registerMessagePackHandler<void>('app:global-memory-home', () => {
-      return ensureGlobalMemoryHome()
-    })
-    registerMessagePackHandler<void>('app:system-info', () => ({
-      machineName: hostname(),
-      platform: process.platform,
-      arch: process.arch,
-      release: release()
-    }))
-    registerWindowControlHandlers()
-    registerPetHandlers({
-      loadRendererWindow,
-      showMainWindow
-    })
-
     // Register IPC handlers
 
-    registerFsHandlers()
-    registerAgentChangeHandlers()
-    registerSubAgentHistoryHandlers()
+    // Legacy capabilities are not started here. The offline workspace and TS
+    // runtime must be ready without a legacy executable.
+    console.log('[TS] legacy runtime global startup skipped; compatibility routes are lazy')
 
-    registerShellHandlers()
-
-    registerApiProxyHandlers()
-
-    registerSettingsHandlers()
-
-    registerSkillsHandlers()
-    registerSoulsHandlers()
-    registerAgentsHandlers()
-    registerPromptsHandlers()
-    registerCommandsHandlers()
-    registerProcessManagerHandlers()
-    registerTerminalHandlers()
-
+    // The runtime resolves local provider secrets in Main. Hydrate the mirror
+    // before starting it so no renderer or socket client ever receives them.
+    await runLoggedStartupStepAsync('hydrate_provider_main_mirror', readConfig)
     try {
-      await runLoggedStartupStepAsync('native_worker_startup', () =>
-        getNativeWorker().ensureStarted()
+      await runLoggedStartupStepAsync('ts_runtime_desktop_startup', () =>
+        desktopRuntime.start(join(app.getPath('userData'), 'ts-runtime'))
       )
-      await runLoggedStartupStepAsync('native_worker_reap_stale_jobs', async () => {
-        const result = await getNativeWorker().request<{ reaped?: number }>(
-          'runtime/jobs-reap-stale',
-          {
-            maxAgeMs: 30 * 60 * 1000
-          }
-        )
-        if ((result.reaped ?? 0) > 0) {
-          console.warn(`[NativeWorker] marked ${result.reaped} stale runtime job(s) as failed`)
-        }
-      })
-      console.log('[NativeWorker] startup ready')
+      console.log('[TsRuntime] desktop host ready')
     } catch (error) {
-      console.warn(
-        `[NativeWorker] startup failed: ${error instanceof Error ? error.message : String(error)}`
+      // Production has no legacy runtime fallback. Fail the startup
+      // transaction explicitly so a broken TS runtime cannot become a blank
+      // window with an indefinitely spinning legacy request.
+      console.error(
+        `[TsRuntime] desktop host startup failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`
       )
+      throw error
     }
 
-    await runLoggedStartupStepAsync('register_db_handlers', () =>
-      registerDbHandlers({
-        onSessionDeleted: (sessionId) => {
-          closeDetachedSessionWindow(sessionId)
-        }
-      })
-    )
-    registerGoalRuntimeHandlers()
-    registerMemoryAutomationHandlers()
-    registerConfigHandlers()
-    registerExtensionHandlers()
     await runLoggedStartupStepAsync('register_ssh_handlers', registerSshHandlers)
-    registerChannelHandlers(channelManager)
-    registerMcpHandlers(mcpManager)
-    registerCronHandlers()
-    registerScreenshotHandlers()
-    registerDesktopFlowHandlers()
-    registerInputHandlers()
-    await registerInputDraftHandlers()
-    registerHooksHandlers()
-    registerRemoteHandlers()
 
-    registerSidecarHandlers()
-    registerCodeGraphHandlers()
-    registerTeamRuntimeHandlers()
-
-    try {
-      const sidecarReady = await runLoggedStartupStepAsync('sidecar_global_startup', () =>
-        getSidecarManager().ensureStarted()
-      )
-      console.log(`[Sidecar] global startup ${sidecarReady ? 'ready' : 'unavailable'}`)
-    } catch (error) {
-      console.warn(
-        `[Sidecar] global startup failed: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
+    // A packaged desktop finishes booting on the TypeScript runtime without
+    // waiting for or implicitly spawning a legacy executable.
+    console.log('[TS] TypeScript runtime is authoritative; legacy executable startup is removed')
 
     await runLoggedStartupStepAsync('load_persisted_jobs', loadPersistedJobs)
-    registerNotifyHandlers()
-    registerWebSearchHandlers()
-    registerBrowserHandlers()
-    registerAiCodingHandlers()
-    registerCredentialsHandlers()
-    registerOauthHandlers()
-    registerImageGifHandlers()
-    registerDrawGraphHandlers()
-    registerMediaRuntimeHandlers()
-    registerGitHandlers()
-    registerMigrationHandlers()
-    registerSyncHandlers()
-    registerWikiHandlers()
-    registerProviderHandlers()
 
     // Clipboard/image payloads can be large; renderer callers use MessagePack where possible.
     registerBinaryInvokeHandler<ClipboardWriteImageArgs>(
@@ -1667,13 +1900,6 @@ if (gotSingleInstanceLock) {
     createTray()
     void installBuiltinPets()
 
-    setupAutoUpdater({
-      getMainWindow: () => mainWindow,
-      markAppWillQuit: () => {
-        isQuiting = true
-      }
-    })
-
     recordStartupStep('app_when_ready', 'success')
 
     app.on('activate', function () {
@@ -1694,23 +1920,10 @@ if (gotSingleInstanceLock) {
 // explicitly with Cmd + Q.
 
 app.on('window-all-closed', () => {
-  channelManager.stopAll()
-  mcpManager.disconnectAll()
-  killAllManagedProcesses()
-  killAllTerminalSessions()
-  closeAllSshSessions()
-  closeAllRemoteSessions()
-  cancelAllJobs()
-  void stopNativeWorker()
-  stopCodeGraphSync()
-  void getCodeGraphWorker().stop()
-  getSidecarManager()
-    .stop()
-    .catch(() => {})
-  closeDb()
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
+  // Closing UI windows is distinct from exiting Ola. The Main process keeps
+  // the scheduler, channel routes and protected runtime socket alive so a
+  // running chat, Cron job or CLI client can finish and be reopened from tray.
+  console.log('[Main] All windows closed; background runtime remains active')
 })
 
 // In this file you can include the rest of your app's specific main process

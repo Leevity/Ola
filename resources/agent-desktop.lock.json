@@ -1,0 +1,106 @@
+{
+  "name": "agent-desktop",
+  "version": "1.4.0",
+  "license": "Apache-2.0",
+  "repository": "https://github.com/vercel-labs/agent-desktop",
+  "archiveBaseUrl": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.0",
+  "checksumsFile": "checksums.txt",
+  "checksumsSha256": "001431b696103840934f68ae933c1292057254e8b5863179949ff5851aa5e705",
+  "comment": "Release-scoped supply pins for the agent-desktop accessibility CLI. scripts/stage-agent-desktop.mjs downloads each archive, verifies its sha256, and extracts only the listed binaries into resources/agent-desktop/<key>/. The first member of every archive is the CLI executable; the remaining members are helpers that upstream installs beside it under their own names.",
+  "platforms": {
+    "darwin-arm64": {
+      "target": "aarch64-apple-darwin",
+      "archive": "agent-desktop-v1.4.0-aarch64-apple-darwin.tar.gz",
+      "sha256": "39f611c44c6e1b3619356bc081f535030b3e096df7e8a39994eb9667417a6fb2",
+      "size": 2422801,
+      "cli": "agent-desktop",
+      "binaries": {
+        "agent-desktop": {
+          "sha256": "66bd2ee63fcf7a8dfe489ee001aeb44e6b1b75831412038daa7dfa0011c8ee0b",
+          "size": 4139616
+        },
+        "agent-desktop-macos-helper": {
+          "sha256": "e0b0bfdc0d6ed061ffc6566debd5cf8fadb5ab1deed5e6f450fd94698c8eff80",
+          "size": 546928
+        }
+      }
+    },
+    "darwin-x64": {
+      "target": "x86_64-apple-darwin",
+      "archive": "agent-desktop-v1.4.0-x86_64-apple-darwin.tar.gz",
+      "sha256": "4ebddfbb7f0bb46d6ae08a46f30a02a14943cef0a6bbdefcc5aa9508018c59f6",
+      "size": 2571051,
+      "cli": "agent-desktop",
+      "binaries": {
+        "agent-desktop": {
+          "sha256": "72778add97bb73854656ff19f8df4640c06d9b60eb998dcb20727c1cd4f76b6a",
+          "size": 4921692
+        },
+        "agent-desktop-macos-helper": {
+          "sha256": "cd1693591ab41da08a8b9101fd2490ebe3aa992964956f5652316014edcd8301",
+          "size": 571964
+        }
+      }
+    },
+    "linux-arm64": {
+      "target": "aarch64-unknown-linux-gnu",
+      "archive": "agent-desktop-v1.4.0-aarch64-unknown-linux-gnu.tar.gz",
+      "sha256": "40132c7eb6d9e4393137ba6a6700848c3114966cd75fea45618bbd72e0be898d",
+      "size": 3509254,
+      "cli": "agent-desktop",
+      "binaries": {
+        "agent-desktop": {
+          "sha256": "6d3a2c5057cdcd16b8e3087f791df7e7d9e58bb0e7f2fcf68d5e0581c9cd9d31",
+          "size": 6099464
+        },
+        "agent-desktop-linux-clipboard-owner": {
+          "sha256": "e6acd6eef44326edf1ff25032ae1d004a9052cb8d3b155c84a24b47147a5dff3",
+          "size": 512640
+        }
+      }
+    },
+    "linux-x64": {
+      "target": "x86_64-unknown-linux-gnu",
+      "archive": "agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3",
+      "size": 3649117,
+      "cli": "agent-desktop",
+      "binaries": {
+        "agent-desktop": {
+          "sha256": "08faed0c1d4fc770c51bacc99fe4190d9ca842e1a0deeee0acdd662e67c81542",
+          "size": 7582368
+        },
+        "agent-desktop-linux-clipboard-owner": {
+          "sha256": "8d8f63fe7f5eb54c2b91cb2f4e1ab18470dbf705a37672c6c851c8f82e140f9b",
+          "size": 586512
+        }
+      }
+    },
+    "win32-arm64": {
+      "target": "aarch64-pc-windows-msvc",
+      "archive": "agent-desktop-v1.4.0-aarch64-pc-windows-msvc.tar.gz",
+      "sha256": "acc9a548e0363799fb23db382f8347b2bc8f7942bbd000cd97942ab724658bb7",
+      "size": 1863031,
+      "cli": "agent-desktop.exe",
+      "binaries": {
+        "agent-desktop.exe": {
+          "sha256": "c2e8870c4a29e51ce9b631ef122c7c610b742d826a0ede1a099bd4ea0c8f6ccb",
+          "size": 3632128
+        }
+      }
+    },
+    "win32-x64": {
+      "target": "x86_64-pc-windows-msvc",
+      "archive": "agent-desktop-v1.4.0-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "d06458d3780ff3e39816940d863e3e81cb3b5150ce35d9da482b36f0f832dcad",
+      "size": 1919932,
+      "cli": "agent-desktop.exe",
+      "binaries": {
+        "agent-desktop.exe": {
+          "sha256": "0a07be6eb122c0a27e3a21e559fe060feedf78178facb98ea8d55db7d2a9f8ff",
+          "size": 4177920
+        }
+      }
+    }
+  }
+}

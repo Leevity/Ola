@@ -30,7 +30,7 @@ export interface TaskProfileConfig {
 
 export const DEFAULT_WORK_PROFILE: TaskProfileConfig = {
   profile: 'work',
-  defaultSessionMode: 'chat',
+  defaultSessionMode: 'execute',
   promptPreset: 'work',
   resultStyle: 'work',
   preferredCapabilities: ['web-search', 'browser', 'documents', 'channels', 'automation'],
@@ -51,7 +51,7 @@ export const DEFAULT_WORK_PROFILE: TaskProfileConfig = {
 
 export const DEFAULT_CODE_PROFILE: TaskProfileConfig = {
   profile: 'code',
-  defaultSessionMode: 'chat',
+  defaultSessionMode: 'execute',
   promptPreset: 'code',
   resultStyle: 'code',
   preferredCapabilities: ['files', 'shell', 'git', 'codegraph', 'wiki', 'diff', 'tests'],
@@ -99,5 +99,5 @@ export function profileConfigFor(
 }
 
 export function profileForAppMode(mode: AppMode): TaskProfile {
-  return mode === 'execute' || mode === 'acp' ? 'code' : 'work'
+  return mode === 'execute' ? 'code' : 'work'
 }

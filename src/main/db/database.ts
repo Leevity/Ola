@@ -1,25 +1,15 @@
-import * as os from 'os'
-import * as path from 'path'
-import { getNativeWorker } from '../lib/native-worker'
-
-const DATA_DIR = path.join(os.homedir(), '.ola')
-
-interface DbInitializeResult {
-  success: boolean
-  dbPath: string
-  error?: string | null
-}
+import { olaDataRoot } from '../lib/ola-data-root'
+import { closeLegacyReadCanary } from './legacy-read-canary'
+import { businessWriteCanary, closeBusinessWriteCanary } from './business-write-canary'
 
 let initializePromise: Promise<void> | null = null
 
 export async function initializeDatabase(): Promise<void> {
-  initializePromise ??= getNativeWorker()
-    .request<DbInitializeResult>('db/initialize', {}, 120_000)
-    .then((result) => {
-      if (!result.success) {
-        throw new Error(result.error || 'Native DB initialization failed')
-      }
-      console.log('[DB][Native] initialized', { dbPath: result.dbPath })
+  initializePromise ??= Promise.resolve()
+    .then(() => businessWriteCanary())
+    .then((repository) => {
+      if (!repository) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+      console.log('[DB][TS] initialized', { dbPath: getDataDir() + '/data.db' })
     })
     .catch((error) => {
       initializePromise = null
@@ -31,8 +21,10 @@ export async function initializeDatabase(): Promise<void> {
 
 export function closeDb(): void {
   initializePromise = null
+  void closeLegacyReadCanary()
+  void closeBusinessWriteCanary()
 }
 
 export function getDataDir(): string {
-  return DATA_DIR
+  return olaDataRoot()
 }

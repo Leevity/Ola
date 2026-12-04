@@ -51,6 +51,8 @@ export interface SyncRecord {
   hash: string
   value: unknown
   updatedAt?: number | null
+  /** Present on v2 records whose row has no direct workspace_id column. */
+  workspaceId?: string
 }
 
 export interface SyncTombstone {
@@ -64,6 +66,20 @@ export interface SyncBundle {
   manifest: SyncBundleManifest
   records: SyncRecord[]
   tombstones: SyncTombstone[]
+}
+
+export interface WorkspaceSyncScope {
+  accountId: string
+  apiBaseUrl: string
+  workspaceId: string
+}
+
+export interface WorkspaceSyncBundle extends Omit<SyncBundle, 'manifest' | 'tombstones'> {
+  manifest: SyncBundleManifest & {
+    schemaVersion: 2
+    scopeHash: string
+  }
+  tombstones: Array<SyncTombstone & { workspaceId: string }>
 }
 
 export type SyncConflictKind = 'modify-modify' | 'delete-modify' | 'create-create'

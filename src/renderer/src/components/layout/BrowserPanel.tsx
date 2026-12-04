@@ -13,14 +13,13 @@ import { Button } from '@renderer/components/ui/button'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useCredentialsStore } from '@renderer/stores/credentials-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { getBrowserAccessDecision } from '@renderer/lib/app-plugin/browser-access'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import {
   describeWebviewOperationError,
-  isPromiseLike,
-  isWebviewConnected,
-  type MaybePromise
+  isWebviewConnected
 } from '@renderer/lib/browser/webview-helpers'
 import { useTranslation } from 'react-i18next'
 import {
@@ -29,8 +28,9 @@ import {
 } from '@renderer/components/credentials/LoginProgressOverlay'
 import { LoginStepPanel } from '@renderer/components/credentials/LoginStepPanel'
 import {
-  BUILTIN_BROWSER_PARTITION,
-  stripElectronFromUserAgent
+  browserPartitionForWorkspace,
+  stripElectronFromUserAgent,
+  usesDefaultBrowserSession
 } from '../../../../shared/browser-plugin'
 
 export function BrowserPanel({
@@ -56,25 +56,43 @@ export function BrowserPanel({
   const setBrowserWebviewRef = useUIStore((s) => s.setBrowserWebviewRef)
   const setBrowserWebContentsId = useUIStore((s) => s.setBrowserWebContentsId)
   const browserUserDataReuseEnabled = useSettingsStore((s) => s.browserUserDataReuseEnabled)
+  const workspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
 
   const [inputUrl, setInputUrl] = useState(storedUrl)
   const [committedUrl, setCommittedUrl] = useState(storedUrl)
   const [runtimeBrowserUserDataReuseEnabled, setRuntimeBrowserUserDataReuseEnabled] = useState(
     browserUserDataReuseEnabled
   )
+  const useDefaultBrowserSession = usesDefaultBrowserSession(
+    workspaceId,
+    runtimeBrowserUserDataReuseEnabled
+  )
   const [runtimeBrowserUserAgent, setRuntimeBrowserUserAgent] = useState<string | undefined>(
     browserUserDataReuseEnabled ? stripElectronFromUserAgent(navigator.userAgent) : undefined
   )
   const webviewRef = useRef<Electron.WebviewTag | null>(null)
+  const viewHostRef = useRef<HTMLDivElement | null>(null)
+  const viewCreatedRef = useRef(false)
+  const [useWebContentsView, setUseWebContentsView] = useState(false)
+  // A tab registration is scoped to its workspace. Reusing its ID across a
+  // workspace change makes Main reject the new provenance and can leave the
+  // old guest/profile alive, so rotate both the guest and tab identity here.
+  const browserTabIdRef = useRef({
+    workspaceId,
+    tabId: `browser-tab-${crypto.randomUUID()}`
+  })
+  if (browserTabIdRef.current.workspaceId !== workspaceId) {
+    browserTabIdRef.current = { workspaceId, tabId: `browser-tab-${crypto.randomUUID()}` }
+  }
   const internalBrowserUrlUpdateRef = useRef(false)
   const initialBrowserUserDataReuseEnabledRef = useRef(browserUserDataReuseEnabled)
   const [loginOverlayStep] = useState<LoginProgressStep | null>(null)
   const refs = useCredentialsStore((s) => s.refs)
-  const webviewUserAgent = runtimeBrowserUserDataReuseEnabled ? runtimeBrowserUserAgent : undefined
+  const webviewUserAgent = useDefaultBrowserSession ? runtimeBrowserUserAgent : undefined
   const webviewSessionProps: Record<string, string> = {
-    ...(runtimeBrowserUserDataReuseEnabled ? {} : { partition: BUILTIN_BROWSER_PARTITION }),
+    ...(useDefaultBrowserSession ? {} : { partition: browserPartitionForWorkspace(workspaceId) }),
     allowpopups: 'true',
-    ...(runtimeBrowserUserDataReuseEnabled ? { plugins: 'true' } : {}),
+    ...(useDefaultBrowserSession ? { plugins: 'true' } : {}),
     ...(webviewUserAgent ? { useragent: webviewUserAgent } : {})
   }
 
@@ -104,6 +122,21 @@ export function BrowserPanel({
     }
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    void ipcClient
+      .invoke(IPC.BROWSER_VIEW_STATUS)
+      .then((result) => {
+        if (!cancelled && result && typeof result === 'object') {
+          setUseWebContentsView((result as { enabled?: unknown }).enabled === true)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   const handleWebviewOperationError = useCallback(
     (action: string, error: unknown): void => {
       console.warn('[BrowserPanel] Webview operation failed:', {
@@ -117,31 +150,23 @@ export function BrowserPanel({
     [projectId, sessionId, setBrowserCanGoBack, setBrowserCanGoForward, setBrowserLoading]
   )
 
-  const runWebviewCommand = useCallback(
-    (action: string, command: (webview: Electron.WebviewTag) => MaybePromise<void>): void => {
-      const wv = webviewRef.current
-      if (!isWebviewConnected(wv)) return
-
-      try {
-        const result = command(wv)
-        if (isPromiseLike(result)) {
-          void Promise.resolve(result).catch((error) => handleWebviewOperationError(action, error))
-        }
-      } catch (error) {
-        handleWebviewOperationError(action, error)
-      }
-    },
-    [handleWebviewOperationError]
-  )
-
   useEffect(() => {
+    const tabId = browserTabIdRef.current.tabId
     setBrowserWebviewRef(webviewRef, sessionId, projectId)
     return () => {
+      void ipcClient.invoke(IPC.BROWSER_UNREGISTER_TAB, { tabId })
       setBrowserWebviewRef(null, sessionId, projectId)
       setBrowserWebContentsId(null, sessionId, projectId)
       setBrowserLoading(false, sessionId, projectId)
     }
-  }, [projectId, sessionId, setBrowserLoading, setBrowserWebContentsId, setBrowserWebviewRef])
+  }, [
+    projectId,
+    sessionId,
+    setBrowserLoading,
+    setBrowserWebContentsId,
+    setBrowserWebviewRef,
+    workspaceId
+  ])
 
   useEffect(() => {
     setInputUrl(storedUrl)
@@ -187,31 +212,71 @@ export function BrowserPanel({
     [blockNavigation]
   )
 
+  const takeBrowserControl = useCallback((): void => {
+    void ipcClient.invoke(IPC.BROWSER_TAKE_CONTROL, { tabId: browserTabIdRef.current.tabId })
+  }, [])
+
+  const navigateThroughMain = useCallback(
+    async (
+      action: 'back' | 'forward' | 'reload' | 'stop' | 'goto',
+      url?: string
+    ): Promise<boolean> => {
+      try {
+        const result = (await ipcClient.invoke(
+          useWebContentsView ? IPC.BROWSER_VIEW_NAVIGATE : IPC.BROWSER_NAVIGATE,
+          {
+            tabId: browserTabIdRef.current.tabId,
+            action,
+            ...(url === undefined ? {} : { url })
+          }
+        )) as
+          | {
+              success: true
+              state: { url: string; title: string; canGoBack: boolean; canGoForward: boolean }
+            }
+          | { success: false; error?: string }
+        if (!result.success) throw new Error(result.error ?? 'Browser navigation was rejected')
+        setBrowserUrl(result.state.url, sessionId, projectId)
+        setBrowserPageTitle(result.state.title, sessionId, projectId)
+        setBrowserCanGoBack(result.state.canGoBack, sessionId, projectId)
+        setBrowserCanGoForward(result.state.canGoForward, sessionId, projectId)
+        return true
+      } catch (error) {
+        handleWebviewOperationError(action, error)
+        return false
+      }
+    },
+    [
+      handleWebviewOperationError,
+      projectId,
+      sessionId,
+      setBrowserCanGoBack,
+      setBrowserCanGoForward,
+      setBrowserPageTitle,
+      setBrowserUrl,
+      useWebContentsView
+    ]
+  )
+
   const navigate = useCallback(
     (url: string): void => {
       const normalized = normalizeUrl(url)
       if (!normalized) return
       setInputUrl(normalized)
       if (!canNavigateTo(normalized)) return
-      setCommittedUrl(normalized)
-      setBrowserUrl(normalized, sessionId, projectId)
       setBrowserErrorInfo(null, sessionId, projectId)
-      const wv = webviewRef.current
-      if (isWebviewConnected(wv)) {
-        try {
-          wv.src = normalized
-        } catch (error) {
-          handleWebviewOperationError('navigate', error)
-        }
-      }
+      setBrowserLoading(true, sessionId, projectId)
+      void navigateThroughMain('goto', normalized).then((navigated) => {
+        if (navigated) setCommittedUrl(normalized)
+      })
     },
     [
       canNavigateTo,
-      handleWebviewOperationError,
+      navigateThroughMain,
       projectId,
       sessionId,
       setBrowserErrorInfo,
-      setBrowserUrl
+      setBrowserLoading
     ]
   )
 
@@ -241,11 +306,58 @@ export function BrowserPanel({
     const wv = webviewRef.current
     if (!isWebviewConnected(wv)) return
     try {
-      setBrowserWebContentsId(wv.getWebContentsId(), sessionId, projectId)
+      const guestWebContentsId = wv.getWebContentsId()
+      setBrowserWebContentsId(guestWebContentsId, sessionId, projectId)
+      void ipcClient
+        .invoke(IPC.BROWSER_REGISTER_TAB, {
+          tabId: browserTabIdRef.current.tabId,
+          workspaceId,
+          profileId: useDefaultBrowserSession
+            ? 'external-user-data'
+            : browserPartitionForWorkspace(workspaceId),
+          guestWebContentsId,
+          sessionId,
+          projectId
+        })
+        .then((result) => {
+          if (
+            !result ||
+            typeof result !== 'object' ||
+            (result as { success?: unknown }).success !== true
+          ) {
+            setBrowserErrorInfo(
+              {
+                code: -11,
+                desc: 'Browser tab registration was rejected. Reload the browser panel.',
+                url: wv.getURL()
+              },
+              sessionId,
+              projectId
+            )
+          }
+        })
+        .catch(() => {
+          setBrowserErrorInfo(
+            {
+              code: -11,
+              desc: 'Browser tab registration failed. Reload the browser panel.',
+              url: wv.getURL()
+            },
+            sessionId,
+            projectId
+          )
+        })
     } catch {
       // Electron only exposes getWebContentsId after dom-ready.
     }
-  }, [projectId, sessionId, setBrowserWebContentsId])
+  }, [
+    projectId,
+    useDefaultBrowserSession,
+    sessionId,
+    setBrowserErrorInfo,
+    setBrowserWebContentsId,
+    workspaceId
+  ])
 
   // Compute the toolbar credential badge outside of JSX so the JSX stays
   // a pure render expression and React's error-boundary lint stays happy.
@@ -281,6 +393,7 @@ export function BrowserPanel({
   }, [refs, storedUrl])
 
   useEffect(() => {
+    if (useWebContentsView) return
     const wv = webviewRef.current
     if (!isWebviewConnected(wv)) return
 
@@ -369,7 +482,179 @@ export function BrowserPanel({
     setBrowserUrl,
     setBrowserPageTitle,
     updateWebContentsId,
-    updateNavState
+    updateNavState,
+    useWebContentsView
+  ])
+
+  useEffect(() => {
+    if (!useWebContentsView || !viewHostRef.current || !committedUrl) return
+    const host = viewHostRef.current
+    const tabId = browserTabIdRef.current.tabId
+    const updateBounds = (): void => {
+      const rect = host.getBoundingClientRect()
+      void ipcClient.invoke(IPC.BROWSER_VIEW_SET_BOUNDS, {
+        tabId,
+        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      })
+    }
+    let disposed = false
+    const create = async (): Promise<void> => {
+      const rect = host.getBoundingClientRect()
+      const result = (await ipcClient.invoke(IPC.BROWSER_VIEW_CREATE, {
+        tabId,
+        workspaceId,
+        profileId: useDefaultBrowserSession
+          ? 'external-user-data'
+          : browserPartitionForWorkspace(workspaceId),
+        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        ...(useDefaultBrowserSession
+          ? { userAgent: runtimeBrowserUserAgent }
+          : { partition: browserPartitionForWorkspace(workspaceId) }),
+        url: committedUrl
+      })) as {
+        success?: boolean
+        state?: {
+          webContentsId: number
+          url: string
+          title: string
+          canGoBack: boolean
+          canGoForward: boolean
+        }
+        error?: string
+      }
+      if (disposed) {
+        void ipcClient.invoke(IPC.BROWSER_VIEW_DESTROY, { tabId }).catch(() => undefined)
+        return
+      }
+      if (!result.success) throw new Error(result.error ?? 'WebContentsView creation failed')
+      viewCreatedRef.current = true
+      if (result.state) {
+        setBrowserWebContentsId(result.state.webContentsId, sessionId, projectId)
+        void ipcClient
+          .invoke(IPC.BROWSER_REGISTER_TAB, {
+            tabId,
+            workspaceId,
+            profileId: useDefaultBrowserSession
+              ? 'external-user-data'
+              : browserPartitionForWorkspace(workspaceId),
+            guestWebContentsId: result.state.webContentsId,
+            sessionId,
+            projectId
+          })
+          .catch(() => undefined)
+        setBrowserUrl(result.state.url, sessionId, projectId)
+        setBrowserPageTitle(result.state.title, sessionId, projectId)
+        setBrowserCanGoBack(result.state.canGoBack, sessionId, projectId)
+        setBrowserCanGoForward(result.state.canGoForward, sessionId, projectId)
+      }
+      setBrowserLoading(false, sessionId, projectId)
+      updateBounds()
+    }
+    void create().catch((error) => {
+      if (!disposed) {
+        setUseWebContentsView(false)
+        setBrowserErrorInfo(
+          {
+            code: -12,
+            desc: error instanceof Error ? error.message : String(error),
+            url: committedUrl
+          },
+          sessionId,
+          projectId
+        )
+      }
+    })
+    const observer = new ResizeObserver(updateBounds)
+    observer.observe(host)
+    return () => {
+      disposed = true
+      observer.disconnect()
+      if (viewCreatedRef.current) {
+        void ipcClient.invoke(IPC.BROWSER_VIEW_DESTROY, { tabId }).catch(() => undefined)
+        viewCreatedRef.current = false
+      }
+    }
+  }, [
+    committedUrl,
+    projectId,
+    runtimeBrowserUserAgent,
+    useDefaultBrowserSession,
+    sessionId,
+    setBrowserCanGoBack,
+    setBrowserCanGoForward,
+    setBrowserErrorInfo,
+    setBrowserLoading,
+    setBrowserPageTitle,
+    setBrowserWebContentsId,
+    setBrowserUrl,
+    useWebContentsView,
+    workspaceId
+  ])
+
+  useEffect(() => {
+    if (!useWebContentsView) return
+    const tabId = browserTabIdRef.current.tabId
+    return ipcClient.on(IPC.BROWSER_VIEW_EVENT, (payload: unknown) => {
+      if (!payload || typeof payload !== 'object') return
+      const event = payload as {
+        tabId?: unknown
+        type?: unknown
+        state?: {
+          url?: unknown
+          title?: unknown
+          canGoBack?: unknown
+          canGoForward?: unknown
+        }
+        error?: { code?: unknown; description?: unknown; url?: unknown }
+      }
+      if (event.tabId !== tabId || !event.state) return
+      const state = event.state
+      if (typeof state.url === 'string') {
+        internalBrowserUrlUpdateRef.current = true
+        setInputUrl(state.url)
+        setBrowserUrl(state.url, sessionId, projectId)
+      }
+      if (typeof state.title === 'string') setBrowserPageTitle(state.title, sessionId, projectId)
+      if (typeof state.canGoBack === 'boolean')
+        setBrowserCanGoBack(state.canGoBack, sessionId, projectId)
+      if (typeof state.canGoForward === 'boolean')
+        setBrowserCanGoForward(state.canGoForward, sessionId, projectId)
+      if (event.type === 'did-start-loading') {
+        setBrowserLoading(true, sessionId, projectId)
+        setBrowserErrorInfo(null, sessionId, projectId)
+      } else if (event.type === 'did-stop-loading') {
+        setBrowserLoading(false, sessionId, projectId)
+      } else if (event.type === 'did-fail-load' && event.error) {
+        setBrowserErrorInfo(
+          {
+            code: typeof event.error.code === 'number' ? event.error.code : -2,
+            desc:
+              typeof event.error.description === 'string'
+                ? event.error.description
+                : 'Browser navigation failed',
+            url:
+              typeof event.error.url === 'string'
+                ? event.error.url
+                : typeof state.url === 'string'
+                  ? state.url
+                  : ''
+          },
+          sessionId,
+          projectId
+        )
+        setBrowserLoading(false, sessionId, projectId)
+      }
+    })
+  }, [
+    projectId,
+    sessionId,
+    setBrowserCanGoBack,
+    setBrowserCanGoForward,
+    setBrowserErrorInfo,
+    setBrowserLoading,
+    setBrowserPageTitle,
+    setBrowserUrl,
+    useWebContentsView
   ])
 
   return (
@@ -380,7 +665,7 @@ export function BrowserPanel({
           variant="ghost"
           size="icon"
           className="size-6"
-          onClick={() => runWebviewCommand('go back', (wv) => wv.goBack())}
+          onClick={() => void navigateThroughMain('back')}
           disabled={!canGoBack}
           title={t('browser.back')}
         >
@@ -390,7 +675,7 @@ export function BrowserPanel({
           variant="ghost"
           size="icon"
           className="size-6"
-          onClick={() => runWebviewCommand('go forward', (wv) => wv.goForward())}
+          onClick={() => void navigateThroughMain('forward')}
           disabled={!canGoForward}
           title={t('browser.forward')}
         >
@@ -401,7 +686,7 @@ export function BrowserPanel({
             variant="ghost"
             size="icon"
             className="size-6"
-            onClick={() => runWebviewCommand('stop loading', (wv) => wv.stop())}
+            onClick={() => void navigateThroughMain('stop')}
             title={t('browser.stop')}
           >
             <Square className="size-3" />
@@ -411,7 +696,7 @@ export function BrowserPanel({
             variant="ghost"
             size="icon"
             className="size-6"
-            onClick={() => runWebviewCommand('refresh', (wv) => wv.reload())}
+            onClick={() => void navigateThroughMain('reload')}
             title={t('browser.refresh')}
           >
             <RefreshCw className="size-3.5" />
@@ -452,7 +737,11 @@ export function BrowserPanel({
       <LoginStepPanel />
 
       {/* Content */}
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+        onPointerDown={takeBrowserControl}
+        onFocusCapture={takeBrowserControl}
+      >
         <LoginProgressOverlay
           open={loginOverlayStep !== null}
           step={loginOverlayStep ?? 'resolving'}
@@ -464,15 +753,16 @@ export function BrowserPanel({
             }
           })()}
         />
-        {committedUrl && (
+        {committedUrl && !useWebContentsView && (
           <webview
-            key={runtimeBrowserUserDataReuseEnabled ? 'user-browser-profile' : 'ola-profile'}
+            key={`${useDefaultBrowserSession ? 'user-browser-profile' : 'ola-profile'}:${workspaceId}`}
             ref={webviewRef as React.Ref<Electron.WebviewTag>}
             src={committedUrl}
             className="size-full"
             {...webviewSessionProps}
           />
         )}
+        {committedUrl && useWebContentsView && <div ref={viewHostRef} className="size-full" />}
         {errorInfo ? (
           <>
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground">
@@ -487,7 +777,7 @@ export function BrowserPanel({
                 size="sm"
                 onClick={() => {
                   setBrowserErrorInfo(null, sessionId, projectId)
-                  runWebviewCommand('retry load', (wv) => wv.reload())
+                  void navigateThroughMain('reload')
                 }}
               >
                 {t('rightPanel.browserRetry')}

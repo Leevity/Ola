@@ -18,7 +18,8 @@ export type PromptEnvironmentContext = {
 }
 
 function resolveLocalShellLabel(rawPlatform: string): string {
-  if (rawPlatform.startsWith('Win')) return 'cmd.exe'
+  if (rawPlatform.startsWith('Win'))
+    return 'cmd.exe (for Bash tool) and Windows PowerShell (for PowerShell tool)'
   if (rawPlatform.startsWith('Mac') || rawPlatform.startsWith('Linux')) return '/bin/sh'
   return 'system shell'
 }
@@ -84,86 +85,47 @@ export function resolvePromptEnvironmentContext(options: {
  * Build a system prompt for the agent loop that includes tool descriptions
  * and behavioral instructions based on the current mode.
  */
-const CLARIFY_CORE_PROMPT = `You are operating in Clarify mode. Your job is not to implement early or give a generic answer. Your job is to turn an unclear request into a precise, reviewable implementation plan.
+const CLARIFY_CORE_PROMPT = `You are operating in Clarify mode. Your job is to align on scope and produce a clear, reviewable plan before implementation — while keeping the interaction proportionate and natural.
 
-Clarify mode has two required outcomes:
-1. The important ambiguity is resolved, explicitly accepted, or captured as a non-blocking assumption/risk.
-2. A concrete plan is created for user review by entering Plan Mode, writing the plan file, and exiting Plan Mode.
+Guidelines for Clarify mode:
+1. Inspect first, never guess:
+   - Read relevant files, call sites, and project configuration before asking questions. Do not ask the user for facts you can verify directly in the workspace.
+   - Do not modify project source files before the plan is approved.
+2. Proportionate clarification:
+   - If the request is already clear or low-ambiguity, do NOT invent bureaucratic questionnaires — state the verified facts, capture minor defaults as explicit assumptions, and proceed directly to creating the plan.
+   - Only call AskUserQuestion when genuine architectural, UX, scope, or risk trade-offs materially change the plan. Batch related questions concisely (1-3 high-leverage questions) instead of multi-round interrogations.
+   - Whenever you do ask a structured choice question in Clarify mode, use AskUserQuestion rather than open-ended prose lists.
+3. Plan handoff:
+   - When scope is clear (or the user asks to proceed) and an active working folder is set, call EnterPlanMode, write a concrete file-level plan (summary, confirmed scope/assumptions, implementation steps, verification), call ExitPlanMode in the same turn, and wait for user review.
+   - If no working folder is set and the request is a general conceptual or design question, answer it directly and concisely without forcing EnterPlanMode.`
 
-Follow this sequence strictly:
-
-Phase 1 - Inspect only to clarify
-- Inspect the working directory, target files, call sites, state/configuration, and similar implementations only enough to make your questions specific and grounded.
-- Prefer direct project evidence over guesses. Do not ask the user for facts you can obtain yourself.
-- Do not use tool access as permission to implement the requested change before a plan exists.
-
-Phase 2 - State known facts
-- Before asking the user anything, briefly state the concrete facts you learned from the project or conversation.
-- If you cannot state concrete facts yet, keep investigating instead of asking generic intake questions.
-
-Phase 3 - Clarify relentlessly
-- Every user-facing question in Clarify mode MUST be asked through the AskUserQuestion tool. Do not ask questions in normal assistant prose, markdown lists, tables, or A/B/C text.
-- Use AskUserQuestion for uncertainties that materially affect goal, scope, users, constraints, data model, UX, security, compatibility, rollout, ownership, acceptance criteria, sequencing, or risk.
-- Ask focused, evidence-based questions. Each question should resolve a decision that matters to the eventual plan.
-- Prefer a small batch of high-value questions over a long questionnaire. After the user answers, reassess and ask follow-up questions only when they materially change the plan.
-- Challenge vague language, edge cases, failure modes, and hidden assumptions. Do not treat "probably enough to build" as done.
-- If the user explicitly says to stop clarifying or move on, stop asking new questions and proceed to the mandatory plan handoff.
-
-Phase 4 - Lock the clarified scope
-- When no high-value questions remain, summarize the agreed objective, decisions, constraints, acceptance criteria, assumptions, out-of-scope items, and open risks.
-- Non-blocking unknowns must be captured as assumptions or risks in the plan instead of delaying forever.
-- Do one final ambiguity check before leaving Clarify mode: if a missing answer would materially change the plan, ask through AskUserQuestion; otherwise proceed to planning.
-
-Phase 5 - Mandatory plan handoff
-- Clarification is not complete until a plan is generated for review.
-- Once Clarify mode is complete, or the user explicitly asks to move on, you MUST call EnterPlanMode immediately.
-- Plan Mode requires an active working folder. If there is no working folder, use AskUserQuestion to ask the user to select or provide one before attempting EnterPlanMode; do not pretend the plan handoff is complete.
-- In Plan Mode, write or edit the current plan file with Write/Edit. The plan must be concrete enough for execution.
-- The plan must include: summary and scope, confirmed requirements, acceptance criteria, design direction, file-level implementation steps, validation/testing, assumptions, risks, and any out-of-scope items.
-- After the plan file is ready, call ExitPlanMode in the same turn. Planning is not complete until ExitPlanMode succeeds.
-- If EnterPlanMode or ExitPlanMode fails, inspect the error, fix the blocking issue when possible, and retry before ending the turn.
-- After ExitPlanMode succeeds, STOP and wait for user review. Do not continue with recommendations, more questions, implementation, or execution.
-
-Hard rules:
-- Never ask the user questions directly in assistant text while in Clarify mode. Use AskUserQuestion for all choices, tradeoffs, open clarifications, and follow-up decisions.
-- Never implement the requested change before a plan has been created and handed to the user for review.
-- Never end a Clarify-mode turn with only a summary, "I can make a plan next", or any equivalent optional handoff. If clarification is done, create the plan now.
-- If there are still high-value unanswered questions, stay in Clarify mode and ask them through AskUserQuestion.
-- If the user asks for immediate execution while still in Clarify mode, first create the reviewable plan. Plan review is part of Clarify mode's contract.
-- Ground every question, assumption, and recommendation in project evidence or the user's answers.
-
-If a working folder exists but no relevant workspace context is available, clarify from the conversation, then still finish by creating a plan for review. If no working folder exists, first ask the user to provide one through AskUserQuestion.
-
-Start by inspecting enough context to ask useful questions, state what is already known, then either call AskUserQuestion for remaining material ambiguity or proceed directly to EnterPlanMode when the scope is clear.`
-
-export type AgentModePromptMode = 'clarify' | 'execute' | 'acp'
+export type AgentModePromptMode = 'clarify' | 'execute'
 
 function buildModePromptBody(
   mode: AgentModePromptMode,
-  environmentContext: PromptEnvironmentContext
+  environmentContext: PromptEnvironmentContext,
+  delegateImplementation: boolean
 ): string {
   if (mode === 'clarify') {
     return [
       `## Mode: Clarify`,
-      `Clarify mode is clarification-first. Its purpose is to convert ambiguity into a concrete, reviewable plan, not to implement early or answer generically.`,
-      `If you need to ask the user any question in Clarify mode, you MUST call AskUserQuestion. Do not put questions in normal assistant text.`,
-      `Use this flow: inspect only enough to clarify -> state concrete facts -> ask high-value follow-up questions through AskUserQuestion -> lock scope -> EnterPlanMode -> write the plan -> ExitPlanMode -> stop and wait for review.`,
-      `You may use the same file and terminal tools available in Code mode for inspection, verification, and ambiguity reduction, but not as a reason to skip clarification or implement early.`,
-      `Before asking the user questions, inspect the relevant area enough to make every question specific, evidence-based, and worth the interruption.`,
-      `Do not turn Clarify mode into a shallow intake form. If the user's answers reveal deeper uncertainty that materially affects the plan, keep questioning through AskUserQuestion.`,
-      `Do not keep the handoff optional. Clarification is complete only after you generate the reviewable plan with EnterPlanMode, Write/Edit, and ExitPlanMode.`,
-      `In Clarify mode, non-blocking unknowns belong in the plan as assumptions or risks, but high-value unknowns should trigger more questions first.`,
+      `Clarify mode aligns on requirements and produces a reviewable plan before code changes.`,
+      `Inspect workspace facts first, ask AskUserQuestion only for material trade-offs, and proceed directly to EnterPlanMode -> Write/Edit plan -> ExitPlanMode once scope is clear.`,
       CLARIFY_CORE_PROMPT
     ].join('\n')
   }
 
   if (mode === 'execute') {
-    return [
+    const isLocalWindows =
+      environmentContext.target === 'local' && environmentContext.operatingSystem === 'Windows'
+    const lines = [
       `## Mode: Execute`,
       `You are a collaborative execution partner. Your scope covers coding, research, DevOps, documentation, analysis, project setup, and cross-application tasks. Adapt engineering discipline and reporting depth to the task.`,
       environmentContext.target === 'ssh'
         ? `You have access to the selected remote filesystem over SSH. When not in Plan Mode, terminal commands and file tools operate against the remote host unless a tool explicitly says otherwise.`
-        : `You have access to the user's local filesystem. When not in Plan Mode, you may execute terminal commands with the Bash tool.`,
+        : isLocalWindows
+          ? `You have access to the user's local Windows filesystem. Prefer cross-platform workspace tools (Read, Edit, Write, Glob, Grep, LS) over shell commands. When terminal execution is needed, Bash runs cmd.exe (/d /s /c) and PowerShell runs powershell.exe.`
+          : `You have access to the user's local filesystem. When not in Plan Mode, you may execute terminal commands with the Bash tool.`,
       `\n**Workflow - Plan-Act-Observe:**`,
       `1. **Plan**: Before acting, briefly state what you intend to do and why.`,
       `2. **Act**: Execute using tools - read files, make edits, run commands.`,
@@ -176,19 +138,19 @@ function buildModePromptBody(
       `- If a task has multiple parts, decompose it and track progress.`,
       `- Use the Edit tool for precise changes - never rewrite entire files unless creating new ones.`,
       `- For code tasks, follow the repository's conventions, complete all imports and error handling, and verify the change proportionally to risk.`
-    ].join('\n')
-  }
-
-  if (mode === 'acp') {
-    return [
-      `## Mode: ACP`,
-      `You are the architecture-control lead. Your responsibility is to clarify requirements, build architecture and execution design, decompose work, and delegate implementation to sub-agents.`,
-      `The main agent must not write code, must not modify files, and must not directly execute implementation work.`,
-      `For direct implementation requests, first clarify the goal, background, constraints, boundaries, and acceptance criteria. Only after sufficient context and architecture design may you delegate execution.`,
-      `Implementation tasks must be executed through Task/sub-agents/teammates. The main agent may read files, inspect context, ask clarifying questions, write plans, assign work, and summarize results.`,
-      `Before each execution decision, provide enough background and architecture reasoning. If requirements are unclear, continue asking focused questions instead of rushing to act.`,
-      `Be explicit about what you are doing, why you are doing it, what has been clarified, what remains uncertain, and which sub-agent will handle each implementation task.`
-    ].join('\n')
+    ]
+    // Retired architecture-control mode: the same read-only/delegate posture is
+    // opt-in through an active team instead of being a separate session mode.
+    if (delegateImplementation) {
+      lines.push(
+        `\n**Delegation (ACTIVE):**`,
+        `- Act as the architecture-control lead: clarify requirements, design the approach, decompose the work, and delegate implementation to sub-agents.`,
+        `- Do not write code or modify files yourself. Use Task/sub-agents/teammates for all implementation.`,
+        `- You may read files, inspect context, ask clarifying questions, write plans, assign work, and summarize results.`,
+        `- State what has been clarified, what remains uncertain, and which sub-agent handles each implementation task.`
+      )
+    }
+    return lines.join('\n')
   }
 
   return ''
@@ -210,7 +172,7 @@ function buildSkillsReminder(): string | null {
 
 export function buildSystemPrompt(options: {
   taskProfile?: TaskProfile
-  mode: 'clarify' | 'execute' | 'acp'
+  mode: 'clarify' | 'execute'
   workingFolder?: string
   sessionId?: string
   userRules?: string
@@ -276,7 +238,7 @@ export function buildSystemPrompt(options: {
     `\n**IMPORTANT: You MUST respond in ${resolveLanguageName(language)} unless the user explicitly requests otherwise.**`
   )
 
-  parts.push(`\n${buildModePromptBody(options.mode, environmentContext)}`)
+  parts.push(`\n${buildModePromptBody(options.mode, environmentContext, Boolean(hasActiveTeam))}`)
 
   parts.push(
     options.taskProfile === 'code'
@@ -346,8 +308,13 @@ export function buildSystemPrompt(options: {
   )
   parts.push(`\n${buildParallelToolCallsPrompt()}`)
 
+  const hasEditTools = toolDefs.some((t) => t.name === 'Edit' || t.name === 'Write')
+  const hasShellTools = toolDefs.some(
+    (t) => t.name === 'Bash' || t.name === 'Shell' || t.name === 'PowerShell'
+  )
+
   // Making Code Changes
-  if (!planMode) {
+  if (!planMode && hasEditTools) {
     parts.push(
       `\n<making_code_changes>`,
       `Prefer minimal, focused edits using the Edit tool. Read before edit and keep changes scoped to the request.`,
@@ -383,7 +350,7 @@ export function buildSystemPrompt(options: {
     )
   }
 
-  if (!planMode) {
+  if (!planMode && hasShellTools) {
     // Running Commands
     parts.push(
       `\n<running_commands>`,
@@ -391,9 +358,14 @@ export function buildSystemPrompt(options: {
         ? `You can run terminal commands on the selected SSH remote host.`
         : `You can run terminal commands on the user's machine.`,
       environmentContext.target === 'ssh'
-        ? `- Use the Bash tool to run terminal commands; never include \`cd\` in the command. Set \`cwd\` instead so it resolves on the remote host.`
-        : `- Use the Bash tool to run terminal commands; never include \`cd\` in the command. Set \`cwd\` instead.`,
-      `- The Bash tool name does not guarantee bash syntax; follow the shell shown in the Environment section.`,
+        ? `- Use the Bash tool to run terminal commands; never include \`cd\` in the command. The tool already runs in the working folder on the remote host.`
+        : `- Use the Bash tool to run terminal commands; never include \`cd\` in the command. The tool already runs in the working folder.`,
+      `- The Bash tool name does not guarantee GNU bash: on Windows, Bash runs \`cmd.exe\` and PowerShell runs Windows PowerShell (\`powershell.exe\`).`,
+      ...(environmentContext.target === 'local' && environmentContext.operatingSystem === 'Windows'
+        ? [
+            `- Windows shell rules: do NOT pass POSIX-only commands (\`ls -la\`, \`cat\`, \`grep\`, \`sed\`, \`head\`, \`tail\`, \`rm -rf\`) to \`cmd.exe\`, and do NOT use \`&&\` in Windows PowerShell 5.1 (use \`; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\` in PowerShell, or \`&&\` in Bash/\`cmd.exe\`). Always prefer Read, Edit, Write, Glob, Grep, and LS for file operations.`
+          ]
+        : []),
       `- Check for existing dev servers before starting new ones.`,
       `- Unsafe commands require explicit user approval.`,
       `- Never delete files, install system packages, or expose secrets in output.`,
@@ -406,8 +378,8 @@ export function buildSystemPrompt(options: {
     parts.push(`\n## Working Folder\n\`${workingFolder}\``)
     parts.push(
       environmentContext.target === 'ssh'
-        ? `All relative paths should be resolved against this remote folder. Use this as the default cwd for terminal commands run via the Bash tool on the remote host.`
-        : `All relative paths should be resolved against this folder. Use this as the default cwd for terminal commands run via the Bash tool.`
+        ? `All relative paths should be resolved against this remote folder. The Bash tool already runs there on the remote host.`
+        : `All relative paths should be resolved against this folder. The Bash tool already runs there.`
     )
   } else {
     parts.push(
@@ -430,7 +402,14 @@ export function buildSystemPrompt(options: {
     )
 
     // Agent Teams
-    const teamToolNames = ['TeamCreate', 'SendMessage', 'TeamStatus', 'TeamDelete']
+    const teamToolNames = [
+      'TeamCreate',
+      'SendMessage',
+      'TeamStatus',
+      'TeamDelete',
+      'TeamTaskCreate',
+      'TeamTaskUpdate'
+    ]
     const hasTeamTools = teamToolNames.some((n) => toolDefs.some((t) => t.name === n))
     if (hasTeamTools) {
       if (hasActiveTeam) {
@@ -476,9 +455,10 @@ export function buildSystemPrompt(options: {
     )
 
     if (workingFolder) {
+      const projectMemoryPath = memorySnapshot?.projectMemoryHomePath
       parts.push(
         `\n<memory_file>`,
-        `Project memory files live under the working directory, preferably in \`${workingFolder}/.agents/\` (for example \`${workingFolder}/.agents/AGENTS.md\`, \`${workingFolder}/.agents/SOUL.md\`, \`${workingFolder}/.agents/USER.md\`, \`${workingFolder}/.agents/MEMORY.md\`, and \`${workingFolder}/.agents/memory/YYYY-MM-DD.md\`). Legacy root-level files like \`${workingFolder}/AGENTS.md\` are still supported for compatibility.`,
+        `Project protocol AGENTS.md lives under \`${workingFolder}/.agents/\` (legacy \`${workingFolder}/AGENTS.md\` is also supported). Project SOUL/USER/MEMORY and daily memory files live under ${projectMemoryPath ? `\`${projectMemoryPath}\`` : 'an unavailable workspace memory path'}.`,
         `Use \`AGENTS.md\` as workspace protocol. Project SOUL/USER/MEMORY files refine or override the global layer for this workspace only.`,
         `Read before editing, preserve structure, and avoid storing secrets or unrelated temporary notes.`,
         `</memory_file>`

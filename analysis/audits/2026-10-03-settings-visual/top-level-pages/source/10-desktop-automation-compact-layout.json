@@ -1,0 +1,14 @@
+{
+  "viewport": {
+    "width": 760,
+    "height": 560
+  },
+  "documentWidth": 760,
+  "startButton": {
+    "top": 343.84375,
+    "bottom": 379.84375,
+    "width": 116
+  },
+  "inputLabel": "流程名称",
+  "safetyNoticeVisible": true
+}

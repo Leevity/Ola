@@ -1,9 +1,18 @@
-import { getNativeWorker } from '../lib/native-worker'
+import { getTsDatabaseRouteGuard } from './business-write-canary'
+import { loadOfflineWorkspaceIds } from '../remote/account-client'
+import {
+  canaryGetRawUsageRows,
+  canaryGetUsageActivity,
+  canaryGetUsageOverview,
+  canaryListUsageEvents
+} from './legacy-read-canary'
+import { businessWriteCanary } from './business-write-canary'
 
 let cleanupInFlight: Promise<UsageEventsCleanupResult> | null = null
 
 export interface UsageEventRow {
   id: string
+  workspace_id?: string
   created_at: number
   request_started_at: number | null
   request_finished_at: number | null
@@ -48,6 +57,7 @@ export interface UsageEventRow {
 export interface UsageEventsQuery {
   from: number
   to: number
+  workspaceId?: string
   providerId?: string | null
   modelId?: string | null
   sourceKind?: string | null
@@ -58,6 +68,7 @@ export interface UsageEventsQuery {
 export interface UsageActivityQuery {
   from: number
   to: number
+  workspaceId?: string
   limit?: number
   offset?: number
 }
@@ -105,15 +116,26 @@ async function usageQuery(
   params: object,
   timeoutMs = 120_000
 ): Promise<NativeUsageAnalyticsResult> {
-  const result = await getNativeWorker().request<NativeUsageAnalyticsResult>(
+  const workspaceId = await requireUsageWorkspace((params as { workspaceId?: string }).workspaceId)
+  const result = await getTsDatabaseRouteGuard().request<NativeUsageAnalyticsResult>(
     'db/usage-query',
-    { operation, ...params },
+    { operation, ...params, workspaceId },
     timeoutMs
   )
   if (!result.success) {
     throw new Error(result.error || 'Native usage query failed: ' + operation)
   }
+  if (operation !== 'delete') await requireUsageWorkspace(workspaceId)
   return result
+}
+
+async function requireUsageWorkspace(raw?: string): Promise<string> {
+  const workspaceId = raw ?? 'local-personal'
+  if (!workspaceId || workspaceId !== workspaceId.trim())
+    throw new Error('Usage workspace is invalid')
+  if (workspaceId !== 'local-personal' && !(await loadOfflineWorkspaceIds()).has(workspaceId))
+    throw new Error('Usage workspace is not available')
+  return workspaceId
 }
 
 async function usageQueryRow(operation: string, params: object): Promise<Record<string, unknown>> {
@@ -132,9 +154,19 @@ async function usageQueryRows(
 export async function addUsageEvent(
   event: Omit<UsageEventRow, 'created_at'> & { created_at?: number }
 ): Promise<void> {
-  const result = await getNativeWorker().request<NativeUsageAddEventResult>(
+  const workspaceId = await requireUsageWorkspace(event.workspace_id)
+  const writer = businessWriteCanary()
+  if (writer) {
+    await writer.addUsageEvent({
+      ...event,
+      workspace_id: workspaceId,
+      created_at: event.created_at ?? Date.now()
+    })
+    return
+  }
+  const result = await getTsDatabaseRouteGuard().request<NativeUsageAddEventResult>(
     'db/usage-add-event',
-    event,
+    { ...event, workspace_id: workspaceId },
     120_000
   )
   if (!result.success) {
@@ -143,59 +175,143 @@ export async function addUsageEvent(
 }
 
 export function getUsageOverview(query: UsageEventsQuery): Promise<Record<string, unknown>> {
-  return usageQueryRow('overview', query)
+  return getUsageOverviewInternal(query)
+}
+
+async function getUsageOverviewInternal(query: UsageEventsQuery): Promise<Record<string, unknown>> {
+  const workspaceId = await requireUsageWorkspace(query.workspaceId)
+  const canary = await canaryGetUsageOverview<Record<string, unknown>>({ ...query, workspaceId })
+  if (canary !== undefined) {
+    await requireUsageWorkspace(workspaceId)
+    return canary
+  }
+  const writer = businessWriteCanary()
+  if (writer) {
+    return (
+      (await writer.usageOverview<Record<string, unknown>>({
+        ...query,
+        workspaceId
+      })) ?? {}
+    )
+  }
+  return usageQueryRow('overview', { ...query, workspaceId })
 }
 
 export function getUsageDaily(query: UsageEventsQuery): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('daily', query)
+  return rawUsageRowsWithCanary('daily', query)
 }
 
 export function getUsageTimeline(
   query: UsageEventsQuery,
   bucket: UsageTimelineBucket
 ): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('timeline', { ...query, bucket })
+  return rawUsageRowsWithCanary('timeline', { ...query, bucket })
 }
 
 export function getUsageByModel(query: UsageEventsQuery): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('by-model', query)
+  return rawUsageRowsWithCanary('by-model', query)
 }
 
 export function getUsageByProvider(query: UsageEventsQuery): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('by-provider', query)
+  return rawUsageRowsWithCanary('by-provider', query)
+}
+
+async function rawUsageRowsWithCanary(
+  operation: 'daily' | 'timeline' | 'by-model' | 'by-provider',
+  query: UsageEventsQuery & { bucket?: UsageTimelineBucket }
+): Promise<Record<string, unknown>[]> {
+  const workspaceId = await requireUsageWorkspace(query.workspaceId)
+  const canary = await canaryGetRawUsageRows<Record<string, unknown>>(operation, {
+    ...query,
+    workspaceId
+  })
+  if (canary !== undefined) {
+    await requireUsageWorkspace(workspaceId)
+    return canary
+  }
+  const writer = businessWriteCanary()
+  if (writer) {
+    return writer.usageRawRows<Record<string, unknown>>(operation, {
+      ...query,
+      workspaceId
+    })
+  }
+  return usageQueryRows(operation, { ...query, workspaceId })
 }
 
 export function getUsageActivityOverview(
   query: UsageActivityQuery
 ): Promise<Record<string, unknown>> {
-  return usageQueryRow('activity-overview', query)
+  return usageActivityWithCanary('activity-overview', query) as Promise<Record<string, unknown>>
 }
 
 export function getUsageActivityDaily(
   query: UsageActivityQuery
 ): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('activity-daily', query)
+  return usageActivityWithCanary('activity-daily', query) as Promise<Record<string, unknown>[]>
 }
 
 export function getUsageActivityByModel(
   query: UsageActivityQuery
 ): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('activity-by-model', query)
+  return usageActivityWithCanary('activity-by-model', query) as Promise<Record<string, unknown>[]>
 }
 
 export function getUsageActivityByProvider(
   query: UsageActivityQuery
 ): Promise<Record<string, unknown>[]> {
-  return usageQueryRows('activity-by-provider', query)
+  return usageActivityWithCanary('activity-by-provider', query) as Promise<
+    Record<string, unknown>[]
+  >
+}
+
+async function usageActivityWithCanary(
+  operation: 'activity-overview' | 'activity-daily' | 'activity-by-model' | 'activity-by-provider',
+  query: UsageActivityQuery
+): Promise<Record<string, unknown> | Record<string, unknown>[]> {
+  const workspaceId = await requireUsageWorkspace(query.workspaceId)
+  const canary = await canaryGetUsageActivity<Record<string, unknown>>(operation, {
+    ...query,
+    workspaceId
+  })
+  if (canary !== undefined) {
+    await requireUsageWorkspace(workspaceId)
+    return operation === 'activity-overview' ? (canary.row ?? {}) : (canary.rows ?? [])
+  }
+  const writer = businessWriteCanary()
+  if (writer) {
+    const result = await writer.queryActivityUsage<Record<string, unknown>>(operation, {
+      ...query,
+      workspaceId
+    })
+    return operation === 'activity-overview' ? (result.row ?? {}) : (result.rows ?? [])
+  }
+  return operation === 'activity-overview'
+    ? usageQueryRow(operation, { ...query, workspaceId })
+    : usageQueryRows(operation, { ...query, workspaceId })
 }
 
 export async function deleteUsageEvents(query: UsageEventsQuery): Promise<{ deleted: number }> {
+  const workspaceId = await requireUsageWorkspace(query.workspaceId)
+  const writer = businessWriteCanary()
+  if (writer) {
+    return {
+      deleted: await writer.deleteUsageEvents({
+        ...query,
+        workspaceId,
+        from: query.from,
+        to: query.to
+      })
+    }
+  }
   const result = await usageQuery('delete', query)
   return { deleted: result.deleted ?? 0 }
 }
 
 async function cleanupExpiredUsageEventsInternal(): Promise<UsageEventsCleanupResult> {
-  const result = await getNativeWorker().request<NativeUsageMaintenanceResult>(
+  const writer = businessWriteCanary()
+  if (writer) return writer.maintainUsage(Date.now())
+  const result = await getTsDatabaseRouteGuard().request<NativeUsageMaintenanceResult>(
     'db/usage-maintenance',
     {},
     120_000
@@ -221,5 +337,24 @@ export function cleanupExpiredUsageEvents(): Promise<UsageEventsCleanupResult> {
 }
 
 export function listUsageEvents(query: UsageEventsQuery): Promise<UsageEventListRow[]> {
-  return usageQueryRows('list', query) as Promise<UsageEventListRow[]>
+  return listUsageEventsInternal(query)
+}
+
+async function listUsageEventsInternal(query: UsageEventsQuery): Promise<UsageEventListRow[]> {
+  const workspaceId = await requireUsageWorkspace(query.workspaceId)
+  const canary = await canaryListUsageEvents<UsageEventListRow>({ ...query, workspaceId })
+  if (canary !== undefined) {
+    await requireUsageWorkspace(workspaceId)
+    return canary
+  }
+  const writer = businessWriteCanary()
+  if (writer) {
+    return writer.usageEvents<UsageEventListRow>({
+      ...query,
+      workspaceId,
+      limit: query.limit,
+      offset: query.offset
+    })
+  }
+  return usageQueryRows('list', { ...query, workspaceId }) as Promise<UsageEventListRow[]>
 }

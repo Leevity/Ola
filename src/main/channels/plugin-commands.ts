@@ -18,8 +18,13 @@ import * as path from 'path'
 import * as fs from 'fs'
 import * as os from 'os'
 import { app } from 'electron'
-import { getNativeWorker } from '../lib/native-worker'
+import { businessWriteCanary } from '../db/business-write-canary'
 import { readChannelPlugins } from './channel-config-store'
+import {
+  authorizeChannelSessionWorkspace,
+  runAuthorizedChannelCommand
+} from './channel-session-workspace'
+import { loadOfflineWorkspaceIds } from '../remote/account-client'
 import type { ChannelManager } from './channel-manager'
 import type { ChannelIncomingMessageData, ChannelInstance } from './channel-types'
 
@@ -33,6 +38,7 @@ export interface CommandContext {
   chatId: string
   data: ChannelIncomingMessageData
   sessionId: string | undefined
+  workspaceId: string
   pluginWorkDir: string
   pluginManager: ChannelManager
 }
@@ -49,46 +55,6 @@ interface CommandResult {
 }
 
 type CommandHandler = (ctx: CommandContext, args: string) => CommandResult | Promise<CommandResult>
-
-interface NativeMessageCompactResult {
-  success: boolean
-  totalMessages: number
-  compacted: number
-  error?: string | null
-}
-
-interface NativeSessionResetResult {
-  success: boolean
-  deletedMessages: number
-  updatedAt: number
-  error?: string | null
-}
-
-interface NativeSessionStatusResult {
-  success: boolean
-  found: boolean
-  title?: string | null
-  createdAt?: number | null
-  updatedAt?: number | null
-  messageCount: number
-  error?: string | null
-}
-
-interface NativeMessageUsageStatsResult {
-  success: boolean
-  hasUsage: boolean
-  totalInput: number
-  totalOutput: number
-  totalCacheCreation: number
-  totalCacheRead: number
-  totalReasoning: number
-  totalDurationMs: number
-  requestCount: number
-  assistantReplies: number
-  firstCreatedAt?: number | null
-  lastCreatedAt?: number | null
-  error?: string | null
-}
 
 function tokenizeSlashCommandArguments(text: string): string[] {
   const normalized = text.trim()
@@ -222,12 +188,15 @@ export async function tryHandleCommand(ctx: CommandContext): Promise<boolean | s
   const handler = commands.get(cmd)
   if (!handler) return false
 
-  const result = await handler(ctx, args)
+  const result = await runAuthorizedChannelCommand(ctx.workspaceId, loadOfflineWorkspaceIds, () =>
+    handler(ctx, args)
+  )
 
   // Command wants to delegate to the agent loop with rewritten content
   if (result.rewriteContent) {
     // Send an optional acknowledgment reply before handing off to the agent
     if (result.reply) {
+      await authorizeChannelSessionWorkspace(ctx.workspaceId, loadOfflineWorkspaceIds)
       const service = ctx.pluginManager.getService(ctx.pluginId)
       if (service) {
         const send =
@@ -249,6 +218,7 @@ export async function tryHandleCommand(ctx: CommandContext): Promise<boolean | s
 
   // Send reply via plugin service
   if (result.reply) {
+    await authorizeChannelSessionWorkspace(ctx.workspaceId, loadOfflineWorkspaceIds)
     const service = ctx.pluginManager.getService(ctx.pluginId)
     if (service) {
       const send =
@@ -296,17 +266,14 @@ async function handleNew(ctx: CommandContext, args: string): Promise<CommandResu
   }
 
   try {
-    const result = await getNativeWorker().request<NativeSessionResetResult>(
-      'db/session-reset-conversation',
-      { sessionId: ctx.sessionId },
-      120_000
-    )
-    if (!result.success) {
-      throw new Error(result.error || 'Native session reset failed')
-    }
-
+    const writer = businessWriteCanary()
+    if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+    const deletedMessages = await writer.clearChannelSession({
+      sessionId: ctx.sessionId,
+      workspaceId: ctx.workspaceId
+    })
     console.log(
-      `[PluginCommand] Cleared session ${ctx.sessionId}, removed ${result.deletedMessages} messages`
+      `[PluginCommand] Cleared session ${ctx.sessionId}, removed ${deletedMessages} messages`
     )
     return {
       handled: true,
@@ -424,13 +391,14 @@ async function handleStatus(ctx: CommandContext, args: string): Promise<CommandR
   lines.push('')
   if (ctx.sessionId) {
     try {
-      const session = await getNativeWorker().request<NativeSessionStatusResult>(
-        'db/session-status',
-        { sessionId: ctx.sessionId },
-        120_000
-      )
+      const writer = businessWriteCanary()
+      if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+      const session = await writer.sessionStatus({
+        sessionId: ctx.sessionId,
+        workspaceId: ctx.workspaceId
+      })
       if (!session.success) {
-        throw new Error(session.error || 'Native session status failed')
+        throw new Error('TS session status failed')
       }
 
       lines.push(`💬 Session: ${session.found ? session.title || 'Untitled' : 'Untitled'}`)
@@ -473,13 +441,14 @@ async function handleCompress(ctx: CommandContext, args: string): Promise<Comman
   }
 
   try {
-    const result = await getNativeWorker().request<NativeMessageCompactResult>(
-      'db/messages-compact-session',
-      { sessionId: ctx.sessionId },
-      120_000
-    )
+    const writer = businessWriteCanary()
+    if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+    const result = await writer.compactSessionMessages({
+      sessionId: ctx.sessionId,
+      workspaceId: ctx.workspaceId
+    })
     if (!result.success) {
-      throw new Error(result.error || 'Native message compaction failed')
+      throw new Error('TS message compaction failed')
     }
 
     if (result.totalMessages < 6) {
@@ -561,13 +530,14 @@ async function handleStats(ctx: CommandContext, args: string): Promise<CommandRe
   }
 
   try {
-    const stats = await getNativeWorker().request<NativeMessageUsageStatsResult>(
-      'db/messages-usage-stats',
-      { sessionId: ctx.sessionId },
-      120_000
-    )
+    const writer = businessWriteCanary()
+    if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+    const stats = await writer.sessionUsageStats({
+      sessionId: ctx.sessionId,
+      workspaceId: ctx.workspaceId
+    })
     if (!stats.success) {
-      throw new Error(stats.error || 'Native message usage stats failed')
+      throw new Error('TS message usage stats failed')
     }
 
     if (!stats.hasUsage) {

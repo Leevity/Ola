@@ -1,6 +1,34 @@
 import { ipcMain } from 'electron'
-import { getNativeSshConnectionPayload } from './ssh-handlers'
-import { getNativeWorker } from '../lib/native-worker'
+import { assertTrustedRendererIpcEvent } from '../renderer-security'
+import { execSshCommand } from './ssh-handlers'
+import {
+  currentSshWorkspaceId,
+  initializeSshConfigCache,
+  withSshWorkspace
+} from '../ssh/ssh-config'
+import { authorizeSshWorkspace } from '../ssh/ssh-workspace-authorization'
+import { loadOfflineWorkspaceIds } from '../remote/account-client'
+import { scanLocalGitRepositories } from '../../runtime/host/git-scan'
+import { getLocalGitStatusDetailed } from '../../runtime/host/git-status'
+import {
+  executeLocalGitMutation,
+  requireSafeGitPaths,
+  requireSafeGitReference
+} from '../../runtime/host/git-mutation'
+import { executeGit } from '../../runtime/host/git-executor'
+import {
+  auditWorktreeCleanup,
+  detectGitOperationState,
+  listGitWorktrees
+} from '../../runtime/host/worktree-audit'
+import { basename, dirname, join, resolve } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import type { WorktreeCleanupAudit } from '../../shared/git/worktree'
+import {
+  queryLocalGit,
+  type LocalGitQuery,
+  type LocalGitQueryOptions
+} from '../../runtime/host/git-query'
 import {
   decodeMessagePackPayload,
   encodeMessagePackPayload,
@@ -29,15 +57,16 @@ type GitErrorType =
   | 'MERGE_CONFLICT'
   | 'UNCOMMITTED_CHANGES_BLOCKING'
   | 'NON_FAST_FORWARD'
+  | 'VALIDATION'
+  | 'TIMEOUT'
+  | 'SPAWN'
+  | 'OUTPUT_LIMIT'
   | 'UNKNOWN'
 
 interface GitTarget {
   cwd: string
   sshConnectionId?: string | null
-}
-
-interface NativeGitTarget extends GitTarget {
-  connection?: Record<string, unknown>
+  workspaceId?: string
 }
 
 interface ScanRepositoriesArgs extends GitTarget {
@@ -96,7 +125,7 @@ interface GitRepoSummary {
   behind: number
 }
 
-type NativeGitStatusDetailedResult =
+type RemoteGitStatusDetailedResult =
   | ({ success: true } & { status: GitStatusDetailed })
   | {
       success: false
@@ -107,7 +136,7 @@ type NativeGitStatusDetailedResult =
       stderr?: string
     }
 
-type NativeGitQueryResult =
+type RemoteGitQueryResult =
   | ({
       success: true
       commitId?: string
@@ -137,8 +166,8 @@ type NativeGitQueryResult =
       stderr?: string
     }
 
-const gitQueryInflight = new Map<string, Promise<NativeGitQueryResult>>()
-const gitQueryCache = new Map<string, { expiresAt: number; result: NativeGitQueryResult }>()
+const gitQueryInflight = new Map<string, Promise<RemoteGitQueryResult>>()
+const gitQueryCache = new Map<string, { expiresAt: number; result: RemoteGitQueryResult }>()
 const gitQueryRevisionByTarget = new Map<string, number>()
 
 class GitRouteError extends Error {
@@ -172,7 +201,7 @@ function stableQueryValue(value: unknown): unknown {
 }
 
 function gitTargetKey(target: GitTarget): string {
-  return `${target.sshConnectionId?.trim() || 'local'}\u0000${target.cwd}`
+  return `${currentSshWorkspaceId()}\u0000${target.sshConnectionId?.trim() || 'local'}\u0000${target.cwd}`
 }
 
 function gitQueryKey(target: GitTarget, params: Record<string, unknown>): string {
@@ -230,18 +259,6 @@ function invalidateGitQueryCache(target?: GitTarget): void {
   }
 }
 
-function toNativeGitTarget<T extends GitTarget>(target: T): T & NativeGitTarget {
-  const sshConnectionId = target.sshConnectionId?.trim()
-  if (!sshConnectionId) return { ...target, sshConnectionId: target.sshConnectionId ?? undefined }
-
-  const connection = getNativeSshConnectionPayload(sshConnectionId)
-  if (!connection) {
-    throw new GitRouteError('SSH connection not found', 'SSH_DISCONNECTED')
-  }
-
-  return { ...target, sshConnectionId, connection }
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -295,23 +312,194 @@ function okMutation(
   return ok({ stdout: result.stdout, stderr: result.stderr })
 }
 
-async function nativeGitRequest<T>(
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`
+}
+
+export function remoteGitCommand(cwd: string, args: string[]): string {
+  return ['git', '-C', cwd, ...args].map(shellQuote).join(' ')
+}
+
+export function remoteGitOperation(
+  operation: string,
+  params: Record<string, unknown>
+): { args: string[]; parse: (stdout: string) => unknown } {
+  const file = typeof params.filePath === 'string' ? params.filePath : ''
+  const ref = typeof params.ref === 'string' ? params.ref : ''
+  const commitHash = typeof params.commitHash === 'string' ? params.commitHash : ''
+  const parseSuccess = (stdout: string): unknown => ({ success: true, stdout })
+  switch (operation) {
+    case 'get-head':
+      return {
+        args: ['rev-parse', 'HEAD'],
+        parse: (stdout) => ({ success: true, commitId: stdout.trim() })
+      }
+    case 'get-status':
+      return { args: ['status', '--porcelain=v1', '-b'], parse: parseRemoteStatus }
+    case 'get-line-summary':
+      return { args: ['diff', '--numstat'], parse: (stdout) => ({ success: true, stat: stdout }) }
+    case 'get-range-commits':
+      return {
+        args: [
+          'log',
+          '--format=%H',
+          `${String(params.base ?? '')}..${String(params.head ?? 'HEAD')}`
+        ],
+        parse: (stdout) => ({ success: true, commits: stdout.split('\n').filter(Boolean) })
+      }
+    case 'get-changed-files':
+      return {
+        args: [
+          'diff',
+          '--name-only',
+          `${String(params.base ?? '')}..${String(params.head ?? 'HEAD')}`
+        ],
+        parse: (stdout) => ({ success: true, files: stdout.split('\n').filter(Boolean) })
+      }
+    case 'get-file-diff':
+      return {
+        args: [params.staged ? 'diff' : 'diff', ...(params.staged ? ['--cached'] : []), '--', file],
+        parse: (stdout) => ({ success: true, diff: stdout, empty: !stdout })
+      }
+    case 'get-staged-diff-bundle':
+      return {
+        args: ['diff', '--cached'],
+        parse: (stdout) => ({ success: true, patch: stdout, empty: !stdout })
+      }
+    case 'get-file-content-at-ref':
+      return {
+        args: ['show', `${ref}:${file}`],
+        parse: (stdout) => ({ success: true, content: stdout, exists: true })
+      }
+    case 'get-file-diff-at-commit':
+      return {
+        args: ['show', commitHash, '--', file],
+        parse: (stdout) => ({ success: true, diff: stdout })
+      }
+    case 'get-commit-history':
+    case 'get-file-history': {
+      const limit = Math.max(1, Math.min(Number(params.limit) || 50, 500))
+      const args = ['log', `-${limit}`, '--format=%H%x01%h%x01%an%x01%ae%x01%aI%x01%s']
+      if (operation === 'get-file-history') args.push('--', file)
+      return {
+        args,
+        parse: (stdout) => ({
+          success: true,
+          history: stdout
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => {
+              const [hash, shortHash, author, email, date, ...subject] = line.split('\x01')
+              return { hash, shortHash, author, email, date, subject: subject.join('\x01') }
+            })
+        })
+      }
+    }
+    case 'list-branches':
+      return {
+        args: [
+          'for-each-ref',
+          '--format=%(refname:short)%x01%(HEAD)%x01%(objectname)',
+          'refs/heads',
+          'refs/remotes'
+        ],
+        parse: (stdout) => ({
+          success: true,
+          branches: stdout
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => {
+              const [name, head] = line.split('\x01')
+              return {
+                name,
+                fullName: name,
+                type: name.startsWith('origin/') ? 'remote' : 'local',
+                isCurrent: head === '*'
+              }
+            })
+        })
+      }
+    default:
+      return { args: [], parse: parseSuccess }
+  }
+}
+
+export function parseRemoteStatus(stdout: string): unknown {
+  const lines = stdout.split('\n').filter(Boolean)
+  const branchLine = lines.find((line) => line.startsWith('## '))?.slice(3) ?? ''
+  const files = lines.filter((line) => !line.startsWith('## '))
+  const staged = files
+    .filter((line) => line[0] && line[0] !== ' ' && !line.startsWith('??'))
+    .map((line) => ({ path: line.slice(3) }))
+  const unstaged = files
+    .filter((line) => line[1] && line[1] !== ' ' && !line.startsWith('??'))
+    .map((line) => ({ path: line.slice(3) }))
+  return {
+    success: true,
+    status: {
+      branch: branchLine.split('...')[0],
+      upstream: branchLine.includes('...') ? branchLine.split('...')[1]?.split(' ')[0] : undefined,
+      ahead: 0,
+      behind: 0,
+      staged,
+      unstaged,
+      untracked: files
+        .filter((line) => line.startsWith('??'))
+        .map((line) => ({ path: line.slice(3) })),
+      conflicted: []
+    }
+  }
+}
+
+async function remoteGitRequest<T>(
   method: string,
   target: GitTarget,
   params: Record<string, unknown> = {},
   timeoutMs?: number
 ): Promise<T> {
-  return await getNativeWorker().request<T>(
-    method,
-    {
-      ...toNativeGitTarget(target),
-      ...params
-    },
-    timeoutMs
-  )
+  const connectionId = target.sshConnectionId?.trim()
+  if (!connectionId) throw new GitRouteError('SSH connection not found', 'SSH_DISCONNECTED')
+  let args: string[] = []
+  let parse: (stdout: string) => unknown = (stdout) => ({ success: true, stdout })
+  if (method === 'git/exec') {
+    args = Array.isArray(params.args) ? params.args.map(String) : []
+  } else if (method === 'git/query') {
+    const operation = typeof params.operation === 'string' ? params.operation : ''
+    const mapped = remoteGitOperation(operation, params)
+    args = mapped.args
+    parse = mapped.parse
+  } else if (method === 'git/status-detailed') {
+    args = ['status', '--porcelain=v1', '-b']
+    parse = parseRemoteStatus
+  } else if (method === 'git/scan-repositories') {
+    const rootPath = typeof params.rootPath === 'string' ? params.rootPath : target.cwd
+    args = ['-C', rootPath, 'rev-parse', '--show-toplevel']
+    parse = (stdout) => ({
+      success: true,
+      repositories: [
+        {
+          name: rootPath.split('/').filter(Boolean).at(-1) ?? rootPath,
+          fullPath: stdout.trim(),
+          relativePath: '.',
+          branch: '',
+          isRootRepo: true,
+          sshConnectionId: connectionId
+        }
+      ]
+    })
+  }
+  if (!args.length && method !== 'git/exec')
+    throw new GitRouteError('Unsupported remote Git operation', 'VALIDATION')
+  const result = await execSshCommand(connectionId, remoteGitCommand(target.cwd, args), timeoutMs)
+  if (!result.success) return result as unknown as T
+  return {
+    ...(parse(result.stdout) as Record<string, unknown>),
+    stdout: result.stdout,
+    stderr: result.stderr
+  } as T
 }
 
-function queryGit<T extends NativeGitQueryResult = NativeGitQueryResult>(
+function queryGit<T extends RemoteGitQueryResult = RemoteGitQueryResult>(
   target: GitTarget,
   params: Record<string, unknown>
 ): Promise<T> {
@@ -345,7 +533,13 @@ function queryGit<T extends NativeGitQueryResult = NativeGitQueryResult>(
     operation: params.operation
   })
   const requestRevision = gitQueryRevision(target)
-  const request = nativeGitRequest<T>('git/query', target, params)
+  const request = (
+    isLocalGitQuery(params.operation) && !target.sshConnectionId
+      ? queryLocalGit(target.cwd, params.operation, params as LocalGitQueryOptions).then(
+          (result) => result as T
+        )
+      : remoteGitRequest<T>('git/query', target, params)
+  )
     .then((result) => {
       const ttl = gitQueryTtl(params)
       if (gitQueryRevision(target) === requestRevision) {
@@ -364,12 +558,38 @@ function queryGit<T extends NativeGitQueryResult = NativeGitQueryResult>(
       }
     })
 
-  gitQueryInflight.set(cacheKey, request as Promise<NativeGitQueryResult>)
+  gitQueryInflight.set(cacheKey, request as Promise<RemoteGitQueryResult>)
   return request
 }
 
+function isLocalGitQuery(operation: unknown): operation is LocalGitQuery {
+  return (
+    typeof operation === 'string' &&
+    [
+      'get-head',
+      'get-range-commits',
+      'get-changed-files',
+      'get-status',
+      'get-line-summary',
+      'get-file-diff',
+      'get-file-diff-at-commit',
+      'get-file-content-at-ref',
+      'get-staged-diff-bundle',
+      'get-commit-history',
+      'list-branches',
+      'get-file-history'
+    ].includes(operation)
+  )
+}
+
 async function execGit(args: string[], target: GitTarget): Promise<GitExecResult> {
-  return await nativeGitRequest<GitExecResult>(
+  // Local Git is a Main-owned TS path. Remote targets use the Main-owned SSH
+  // transport until the SSH execution host moves, so the two environments do
+  // not accidentally share credentials or command semantics.
+  if (!target.sshConnectionId) {
+    return await executeLocalGitMutation(target.cwd, args)
+  }
+  return await remoteGitRequest<GitExecResult>(
     'git/exec',
     target,
     {
@@ -386,10 +606,19 @@ function registerGitMessagePackHandler<TArgs>(
   channel: string,
   handler: (args: TArgs) => Promise<unknown> | unknown
 ): void {
-  ipcMain.handle(toMessagePackChannel(channel), async (_event, bytes: Uint8Array) => {
+  ipcMain.handle(toMessagePackChannel(channel), async (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
     try {
       const args = decodeMessagePackPayload<TArgs>(bytes)
-      return encodeMessagePackPayload(await handler(args))
+      const rawWorkspaceId = (args as { workspaceId?: unknown } | null)?.workspaceId
+      const workspaceId = await authorizeSshWorkspace(rawWorkspaceId, loadOfflineWorkspaceIds)
+      return encodeMessagePackPayload(
+        await withSshWorkspace(workspaceId, async () => {
+          if ((args as { sshConnectionId?: unknown } | null)?.sshConnectionId)
+            await initializeSshConfigCache()
+          return handler(args)
+        })
+      )
     } catch (error) {
       return encodeMessagePackPayload(failFromError(error))
     }
@@ -397,6 +626,16 @@ function registerGitMessagePackHandler<TArgs>(
 }
 
 export function registerGitHandlers(): void {
+  const localWorktreeTarget = (target: GitTarget): void => {
+    if (target.sshConnectionId)
+      throw new Error('Worktree lifecycle currently supports local repositories only')
+  }
+  const runWorktreeGit = async (cwd: string, args: string[]) => {
+    const result = await executeGit(cwd, args, { timeoutMs: 60_000 })
+    if (!result.success) throw new Error(result.stderr || `git ${args[0]} failed`)
+    return result.stdout.trim()
+  }
+
   registerGitMessagePackHandler<GitTarget>('git:get-head', async (args) => {
     return await queryGit(args, { operation: 'get-head' })
   })
@@ -432,7 +671,16 @@ export function registerGitHandlers(): void {
   })
 
   registerGitMessagePackHandler<ScanRepositoriesArgs>('git:scan-repositories', async (args) => {
-    const repositories = await nativeGitRequest<GitRepositorySummary[]>(
+    if (!args.sshConnectionId) {
+      return ok({
+        repositories: await scanLocalGitRepositories({
+          rootPath: args.rootPath,
+          maxDepth: args.maxDepth ?? DEFAULT_SCAN_DEPTH,
+          excludeDirs: args.excludeDirs ?? []
+        })
+      })
+    }
+    const repositories = await remoteGitRequest<GitRepositorySummary[]>(
       'git/scan-repositories',
       args,
       {
@@ -446,10 +694,9 @@ export function registerGitHandlers(): void {
   })
 
   registerGitMessagePackHandler<GitTarget>('git:get-repo-summary', async (args) => {
-    const result = await nativeGitRequest<NativeGitStatusDetailedResult>(
-      'git/status-detailed',
-      args
-    )
+    const result = args.sshConnectionId
+      ? await remoteGitRequest<RemoteGitStatusDetailedResult>('git/status-detailed', args)
+      : await getLocalGitStatusDetailed(args.cwd)
     if (!result.success) return result
     const summary: GitRepoSummary = {
       branch: result.status.branch,
@@ -461,7 +708,9 @@ export function registerGitHandlers(): void {
   })
 
   registerGitMessagePackHandler<GitTarget>('git:get-status-detailed', async (args) => {
-    return await nativeGitRequest<NativeGitStatusDetailedResult>('git/status-detailed', args)
+    return args.sshConnectionId
+      ? await remoteGitRequest<RemoteGitStatusDetailedResult>('git/status-detailed', args)
+      : await getLocalGitStatusDetailed(args.cwd)
   })
 
   registerGitMessagePackHandler<GitTarget & { filePath: string; staged?: boolean }>(
@@ -556,7 +805,11 @@ export function registerGitHandlers(): void {
     'git:create-branch',
     async (args) => {
       const result = await execGit(
-        ['branch', args.name, ...(args.startPoint ? [args.startPoint] : [])],
+        [
+          'branch',
+          requireSafeGitReference(args.name, 'branch name'),
+          ...(args.startPoint ? [requireSafeGitReference(args.startPoint, 'start point')] : [])
+        ],
         args
       )
       if (!result.success) return fail(result, 'Failed to create branch')
@@ -567,20 +820,26 @@ export function registerGitHandlers(): void {
   registerGitMessagePackHandler<GitTarget & { name: string }>(
     'git:checkout-branch',
     async (args) => {
-      const result = await execGit(['checkout', args.name], args)
+      const result = await execGit(
+        ['checkout', requireSafeGitReference(args.name, 'branch name')],
+        args
+      )
       if (!result.success) return fail(result, 'Failed to checkout branch')
       return okMutation(args, result)
     }
   )
 
   registerGitMessagePackHandler<GitTarget & { ref: string }>('git:merge-branch', async (args) => {
-    const result = await execGit(['merge', '--no-edit', args.ref], args)
+    const result = await execGit(
+      ['merge', '--no-edit', requireSafeGitReference(args.ref, 'reference')],
+      args
+    )
     if (!result.success) return fail(result, 'Failed to merge branch')
     return okMutation(args, result)
   })
 
   registerGitMessagePackHandler<GitTarget & { ref: string }>('git:rebase-branch', async (args) => {
-    const result = await execGit(['rebase', args.ref], args)
+    const result = await execGit(['rebase', requireSafeGitReference(args.ref, 'reference')], args)
     if (!result.success) return fail(result, 'Failed to rebase branch')
     return okMutation(args, result)
   })
@@ -588,7 +847,10 @@ export function registerGitHandlers(): void {
   registerGitMessagePackHandler<GitTarget & { name: string; force?: boolean }>(
     'git:delete-local-branch',
     async (args) => {
-      const result = await execGit(['branch', args.force ? '-D' : '-d', args.name], args)
+      const result = await execGit(
+        ['branch', args.force ? '-D' : '-d', requireSafeGitReference(args.name, 'branch name')],
+        args
+      )
       if (!result.success) return fail(result, 'Failed to delete local branch')
       return okMutation(args, result)
     }
@@ -597,7 +859,15 @@ export function registerGitHandlers(): void {
   registerGitMessagePackHandler<GitTarget & { remote: string; branchName: string }>(
     'git:delete-remote-branch',
     async (args) => {
-      const result = await execGit(['push', args.remote, '--delete', args.branchName], args)
+      const result = await execGit(
+        [
+          'push',
+          requireSafeGitReference(args.remote, 'remote name'),
+          '--delete',
+          requireSafeGitReference(args.branchName, 'branch name')
+        ],
+        args
+      )
       if (!result.success) return fail(result, 'Failed to delete remote branch')
       return okMutation(args, result)
     }
@@ -608,8 +878,13 @@ export function registerGitHandlers(): void {
     async (args) => {
       const cmd =
         args.oldName !== undefined && args.oldName !== ''
-          ? (['branch', '-m', args.oldName, args.newName] as const)
-          : (['branch', '-m', args.newName] as const)
+          ? ([
+              'branch',
+              '-m',
+              requireSafeGitReference(args.oldName, 'branch name'),
+              requireSafeGitReference(args.newName, 'branch name')
+            ] as const)
+          : (['branch', '-m', requireSafeGitReference(args.newName, 'branch name')] as const)
       const result = await execGit([...cmd], args)
       if (!result.success) return fail(result, 'Failed to rename branch')
       return okMutation(args, result)
@@ -619,8 +894,9 @@ export function registerGitHandlers(): void {
   registerGitMessagePackHandler<GitTarget & { paths: string[] }>(
     'git:stage-files',
     async (args) => {
-      if (!args.paths.length) return ok({})
-      const result = await execGit(['add', '--', ...args.paths], args)
+      const paths = requireSafeGitPaths(args.paths)
+      if (!paths.length) return ok({})
+      const result = await execGit(['add', '--', ...paths], args)
       if (!result.success) return fail(result, 'Failed to stage files')
       return okMutation(args, result)
     }
@@ -629,8 +905,9 @@ export function registerGitHandlers(): void {
   registerGitMessagePackHandler<GitTarget & { paths: string[] }>(
     'git:unstage-files',
     async (args) => {
-      if (!args.paths.length) return ok({})
-      const result = await execGit(['restore', '--staged', '--', ...args.paths], args)
+      const paths = requireSafeGitPaths(args.paths)
+      if (!paths.length) return ok({})
+      const result = await execGit(['restore', '--staged', '--', ...paths], args)
       if (!result.success) return fail(result, 'Failed to unstage files')
       return okMutation(args, result)
     }
@@ -651,16 +928,17 @@ export function registerGitHandlers(): void {
   registerGitMessagePackHandler<
     GitTarget & { paths: string[]; scope: 'worktree' | 'full' | 'untracked' }
   >('git:discard-files', async (args) => {
-    if (!args.paths.length) return ok({})
+    const paths = requireSafeGitPaths(args.paths)
+    if (!paths.length) return ok({})
     if (args.scope === 'untracked') {
-      const result = await execGit(['clean', '-fd', '--', ...args.paths], args)
+      const result = await execGit(['clean', '-fd', '--', ...paths], args)
       if (!result.success) return fail(result, 'Failed to remove untracked files')
       return okMutation(args, result)
     }
     const restoreArgs =
       args.scope === 'full'
-        ? (['restore', '--source=HEAD', '--staged', '--worktree', '--', ...args.paths] as const)
-        : (['restore', '--worktree', '--', ...args.paths] as const)
+        ? (['restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths] as const)
+        : (['restore', '--worktree', '--', ...paths] as const)
     const result = await execGit([...restoreArgs], args)
     if (!result.success) return fail(result, 'Failed to discard changes')
     return okMutation(args, result)
@@ -678,5 +956,92 @@ export function registerGitHandlers(): void {
     const result = await execGit(['commit', '-m', message], args)
     if (!result.success) return fail(result, 'Failed to commit')
     return okMutation(args, result)
+  })
+
+  registerGitMessagePackHandler<GitTarget>('git:worktree:list', async (args) => {
+    localWorktreeTarget(args)
+    return { success: true, worktrees: await listGitWorktrees(args.cwd) }
+  })
+
+  registerGitMessagePackHandler<GitTarget & { branch: string; startPoint?: string }>(
+    'git:worktree:add',
+    async (args) => {
+      localWorktreeTarget(args)
+      const branch = requireSafeGitReference(args.branch, 'branch')
+      const startPoint = args.startPoint
+        ? requireSafeGitReference(args.startPoint, 'start point')
+        : 'HEAD'
+      const repoRoot = await runWorktreeGit(args.cwd, ['rev-parse', '--show-toplevel'])
+      const worktreeDirName = branch.replaceAll('/', '__')
+      const path = join(dirname(repoRoot), '.ola-worktrees', basename(repoRoot), worktreeDirName)
+      await mkdir(dirname(path), { recursive: true })
+      await runWorktreeGit(args.cwd, ['worktree', 'add', path, '-b', branch, startPoint])
+      return { success: true, path, branch }
+    }
+  )
+
+  registerGitMessagePackHandler<GitTarget & { worktreePath?: string }>(
+    'git:worktree:prune',
+    async (args) => {
+      localWorktreeTarget(args)
+      await runWorktreeGit(args.cwd, ['worktree', 'prune'])
+      return { success: true }
+    }
+  )
+
+  registerGitMessagePackHandler<
+    GitTarget & { worktreePath: string; expectedBranch: string; defaultRef: string }
+  >('git:worktree:audit-cleanup', async (args) => {
+    localWorktreeTarget(args)
+    const expectedBranch = requireSafeGitReference(args.expectedBranch, 'branch')
+    const defaultRef = requireSafeGitReference(args.defaultRef, 'default ref')
+    const audit = await auditWorktreeCleanup(
+      args.cwd,
+      resolve(args.worktreePath),
+      expectedBranch,
+      defaultRef
+    )
+    return { success: true, audit }
+  })
+
+  registerGitMessagePackHandler<
+    GitTarget & { worktreePath: string; expectedBranch: string; defaultRef: string }
+  >('git:worktree:remove', async (args) => {
+    localWorktreeTarget(args)
+    const expectedBranch = requireSafeGitReference(args.expectedBranch, 'branch')
+    const defaultRef = requireSafeGitReference(args.defaultRef, 'default ref')
+    const worktreePath = resolve(args.worktreePath)
+    const firstAudit: WorktreeCleanupAudit = await auditWorktreeCleanup(
+      args.cwd,
+      worktreePath,
+      expectedBranch,
+      defaultRef
+    )
+    if (!firstAudit.safeToRemove) return { success: false, audit: firstAudit }
+    const secondAudit = await auditWorktreeCleanup(
+      args.cwd,
+      worktreePath,
+      expectedBranch,
+      defaultRef
+    )
+    if (!secondAudit.safeToRemove) return { success: false, audit: secondAudit }
+    const operation = await detectGitOperationState(worktreePath)
+    if (operation !== 'none') {
+      return {
+        success: false,
+        audit: {
+          ...secondAudit,
+          safeToRemove: false,
+          blockReasons: [...secondAudit.blockReasons, 'operation_in_progress']
+        }
+      }
+    }
+    await runWorktreeGit(args.cwd, ['worktree', 'remove', '--', worktreePath])
+    return { success: true, removedPath: worktreePath, audit: secondAudit }
+  })
+
+  registerGitMessagePackHandler<GitTarget>('git:operation-state', async (args) => {
+    localWorktreeTarget(args)
+    return { success: true, operation: await detectGitOperationState(args.cwd) }
   })
 }

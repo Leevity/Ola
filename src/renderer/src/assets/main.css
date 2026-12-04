@@ -1,8 +1,8 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
-@import 'markstream-react/index.css';
 @import 'katex/dist/katex.min.css';
-@plugin "@tailwindcss/typography";
+@import './ola-design-tokens.css';
+@plugin '@tailwindcss/typography';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -207,42 +207,6 @@
   }
 }
 
-@keyframes ai-live-typewriter-node {
-  0% {
-    opacity: 0;
-  }
-  58% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes ai-live-typewriter-delta-a {
-  0% {
-    opacity: 0;
-  }
-  72% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
-@keyframes ai-live-typewriter-delta-b {
-  0% {
-    opacity: 0;
-  }
-  72% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 1;
-  }
-}
-
 @keyframes ai-live-component-enter {
   0% {
     opacity: 0;
@@ -328,21 +292,21 @@
   --accent-foreground: oklch(0.22 0.012 260);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.577 0.245 27.325);
-  --border: #dedee3;
-  --input: #dedee3;
+  --border: #e5e5e7;
+  --input: #e5e5e7;
   --ring: oklch(0.648 0.03 260);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: #f1f2f4;
+  --sidebar: #f7f7f8;
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: #e7e8ec;
+  --sidebar-accent: #ebebef;
   --sidebar-accent-foreground: oklch(0.22 0.012 260);
-  --sidebar-border: #d9dbe2;
+  --sidebar-border: #e5e5e7;
   --sidebar-ring: oklch(0.648 0.03 260);
   --workspace-titlebar-bg: #ffffff;
   --workspace-titlebar-border: #e6e6ea;
@@ -461,42 +425,43 @@
   --app-background: var(--background);
   --app-font-family:
     Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell,
-    'Fira Sans', 'Droid Sans', 'Helvetica Neue', sans-serif;
+    'Fira Sans', 'Droid Sans', 'Helvetica Neue', 'Microsoft YaHei', 'PingFang SC',
+    'Noto Sans CJK SC', sans-serif;
   --app-font-size: 16px;
 }
 
 .dark {
-  --background: #191919;
+  --background: #111113;
   --foreground: oklch(0.985 0.004 260);
-  --card: #242424;
+  --card: #18181b;
   --card-foreground: oklch(0.985 0.004 260);
-  --popover: #2b2b2b;
+  --popover: #1c1c20;
   --popover-foreground: oklch(0.985 0.004 260);
   --primary: oklch(0.72 0.12 255);
   --primary-foreground: oklch(0.18 0.01 260);
-  --secondary: #2b2b2b;
+  --secondary: #202024;
   --secondary-foreground: oklch(0.985 0.004 260);
-  --muted: #222222;
+  --muted: #1b1b1f;
   --muted-foreground: oklch(0.74 0.014 260);
-  --accent: #303030;
+  --accent: #27272c;
   --accent-foreground: oklch(0.985 0.004 260);
   --destructive: oklch(0.396 0.141 25.723);
   --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: #3a3a3a;
-  --input: #3a3a3a;
+  --border: #27272c;
+  --input: #27272c;
   --ring: oklch(0.62 0.09 255);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: #151515;
+  --sidebar: #141417;
   --sidebar-foreground: oklch(0.985 0.004 260);
   --sidebar-primary: oklch(0.72 0.12 255);
   --sidebar-primary-foreground: oklch(0.18 0.01 260);
-  --sidebar-accent: #252525;
+  --sidebar-accent: #222227;
   --sidebar-accent-foreground: oklch(0.985 0.004 260);
-  --sidebar-border: #303030;
+  --sidebar-border: #232328;
   --sidebar-ring: oklch(0.62 0.09 255);
   --workspace-titlebar-bg: color-mix(in srgb, var(--sidebar) 88%, var(--background) 12%);
   --workspace-titlebar-border: color-mix(in srgb, var(--border) 76%, black 24%);
@@ -667,7 +632,7 @@
 ::-webkit-scrollbar-thumb {
   background: oklch(0.7 0 0 / 0.15);
   border-radius: 999px;
-  transition: background 0.2s;
+  transition: background var(--ola-motion-transition) ease;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: oklch(0.6 0 0 / 0.4);
@@ -714,6 +679,11 @@
   background: oklch(0.65 0.15 250 / 0.3);
 }
 
+/*
+ * Motion levels: `off` kills every animation and transition; `reduced` keeps fades
+ * and colour changes but drops anything that moves or resizes. `full` is the
+ * default and needs no rule. Both attrs are written by `ThemeRuntimeSync`.
+ */
 /* Smooth global transitions */
 * {
   scroll-behavior: smooth;
@@ -732,6 +702,24 @@
 }
 
 :root[data-animations='disabled'] .animate-pulse {
+  animation: var(--animate-pulse) !important;
+}
+
+:root[data-motion-level='reduced'] *,
+:root[data-motion-level='reduced'] *::before,
+:root[data-motion-level='reduced'] *::after {
+  animation: none !important;
+  scroll-behavior: auto !important;
+  transition-property:
+    opacity, color, background-color, border-color, outline-color, box-shadow, fill, stroke !important;
+  transition-duration: var(--ola-motion-feedback) !important;
+}
+
+:root[data-motion-level='reduced'] .animate-spin {
+  animation: var(--animate-spin) !important;
+}
+
+:root[data-motion-level='reduced'] .animate-pulse {
   animation: var(--animate-pulse) !important;
 }
 
@@ -917,106 +905,6 @@
     --stream-update-steps: 4;
   }
 
-  .ola-markstream .typewriter-node {
-    animation-name: ai-live-typewriter-node;
-    animation-duration: var(--typewriter-fade-duration, 70ms);
-    animation-timing-function: var(--typewriter-fade-ease, ease-out);
-    will-change: opacity;
-  }
-
-  .ola-markstream .markdown-renderer,
-  .ola-markstream .markdown-renderer.virtualized {
-    content-visibility: visible;
-    contain: none;
-    contain-intrinsic-size: auto;
-  }
-
-  .ola-markstream .node-placeholder {
-    display: none;
-  }
-
-  .ola-markstream .table-node-wrapper {
-    margin-top: 0.75rem !important;
-    margin-bottom: 0.75rem !important;
-    max-width: 100%;
-    overflow-x: auto;
-    border: 1px solid var(--ola-md-table-border) !important;
-    border-radius: 0.5rem;
-  }
-
-  .ola-markstream .table-node {
-    margin: 0 !important;
-    width: 100%;
-    min-width: 0;
-    border-collapse: collapse;
-    table-layout: auto;
-    font-size: 0.875rem;
-    line-height: 1.25rem;
-  }
-
-  .ola-markstream .table-node thead {
-    border-color: transparent !important;
-    background: var(--ola-md-table-header-bg);
-  }
-
-  .ola-markstream .table-node tr {
-    border-color: var(--ola-md-table-row-border) !important;
-    transition-property: color, background-color, border-color, text-decoration-color, fill, stroke;
-    transition-duration: 150ms;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  .ola-markstream .table-node tr:hover {
-    background: var(--ola-md-table-row-hover-bg);
-  }
-
-  .ola-markstream .table-node thead tr {
-    border-bottom: 0 !important;
-  }
-
-  .ola-markstream .table-node tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--ola-md-table-row-border) !important;
-  }
-
-  .ola-markstream .table-node th,
-  .ola-markstream .table-node td {
-    padding: 0.5rem 0.75rem !important;
-    text-align: left !important;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-  }
-
-  .ola-markstream .table-node th {
-    border-bottom: 1px solid var(--ola-md-table-border) !important;
-    color: var(--ola-md-table-header-fg);
-    font-weight: 600;
-  }
-
-  .ola-markstream .table-node td {
-    border-right: 1px solid var(--ola-md-table-cell-border) !important;
-    color: var(--ola-md-table-cell-fg);
-  }
-
-  .ola-markstream .table-node td:last-child {
-    border-right: 0 !important;
-  }
-
-  .ola-markstream .text-node-stream-delta {
-    display: inline;
-    animation-duration: var(--stream-update-fade-duration, 62ms);
-    animation-timing-function: var(--stream-update-fade-ease, ease-out);
-    animation-fill-mode: both;
-    will-change: opacity;
-  }
-
-  .ola-markstream .text-node-stream-delta--a {
-    animation-name: ai-live-typewriter-delta-a;
-  }
-
-  .ola-markstream .text-node-stream-delta--b {
-    animation-name: ai-live-typewriter-delta-b;
-  }
-
   .ai-live-component {
     --ai-live-component-duration: 96ms;
     --ai-live-component-ease: ease-out;
@@ -1103,6 +991,7 @@
   .composer-shell {
     position: relative;
     isolation: isolate;
+    border-radius: 1.125rem;
     border: 1px solid var(--composer-shell-border);
     background: linear-gradient(
       180deg,
@@ -1110,6 +999,9 @@
       var(--composer-shell-bottom) 100%
     );
     box-shadow: var(--composer-shell-shadow);
+    transition:
+      border-color 140ms ease,
+      box-shadow 140ms ease;
   }
 
   .composer-shell::before {
@@ -1126,11 +1018,11 @@
   }
 
   .composer-shell[data-composer-variant='project'] {
-    border-radius: 1.375rem;
+    border-radius: 1.25rem;
   }
 
   .composer-shell[data-composer-variant='session'] {
-    border-radius: 1.0625rem;
+    border-radius: 1.125rem;
   }
 
   .composer-shell.composer-shell--attached-footer {
@@ -1157,6 +1049,17 @@
     position: relative;
     z-index: 1;
     background: transparent;
+  }
+
+  @media (max-height: 600px) {
+    .pending-session-composer-root {
+      padding-top: 0.25rem !important;
+      padding-bottom: 0 !important;
+    }
+
+    .pending-session-queue-list {
+      max-height: 5.5rem !important;
+    }
   }
 
   .composer-panel {
@@ -1868,4 +1771,217 @@
 }
 .titlebar-no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* Settings contains many compact controls; keep their labels readable in Chinese. */
+.settings-page [class~='text-[10px]'] {
+  font-size: max(11px, 0.6875rem);
+}
+
+.settings-page [class~='text-[11px]'] {
+  font-size: max(12px, 0.75rem);
+}
+
+.settings-page [class~='text-[13px]'] {
+  font-size: max(14px, 0.875rem);
+}
+
+.settings-page .text-xs {
+  font-size: max(13px, 0.8125rem);
+}
+
+.settings-page .text-sm {
+  font-size: max(15px, 0.9375rem);
+}
+
+/* Settings dialogs and Radix menus render in portals outside .settings-page. */
+.settings-dialog [class~='text-[10px]'] {
+  font-size: max(12px, 0.75rem);
+}
+
+.settings-dialog [class~='text-[11px]'],
+.settings-dialog .text-xs {
+  font-size: max(14px, 0.875rem);
+}
+
+.settings-dialog [class~='h-7'] {
+  min-height: 32px;
+}
+
+.settings-menu [class~='text-[10px]'] {
+  font-size: max(12px, 0.75rem);
+}
+
+.settings-menu [class~='text-[11px]'],
+.settings-menu .text-xs {
+  font-size: max(14px, 0.875rem);
+}
+
+/* The overview entry point only exists in short windows; taller windows keep the
+   health and lifecycle sections inline. */
+.capability-center-overview-toggle {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .app-plugin-tab-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-x: visible;
+  }
+}
+
+/* Short windows (the minimum height at 125–200% display scaling) cannot fit the
+   capability header, its tabs and a usable plugin form in one screenful, so the
+   panel stops filling the viewport and the settings page scrolls as a whole. */
+@media (max-height: 500px) {
+  .capability-center-overview-toggle {
+    display: flex;
+  }
+
+  .capability-center-overview:not(.is-expanded) {
+    display: none;
+  }
+
+  .capability-center,
+  .app-plugin-panel {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .capability-center-tabpanel {
+    min-height: 13rem;
+  }
+
+  .app-plugin-content {
+    overflow-y: visible;
+  }
+}
+
+body:has(.settings-page) [data-slot='select-content'] [class~='text-[11px]'],
+body:has(.settings-page) [data-slot='select-content'] .text-xs {
+  font-size: max(14px, 0.875rem);
+}
+
+.mcp-settings-container {
+  container-type: inline-size;
+}
+
+.provider-settings-container {
+  container-type: inline-size;
+}
+
+.channel-settings-container {
+  container-type: inline-size;
+}
+
+.channel-settings-panels {
+  flex-direction: column;
+}
+
+.channel-settings-mobile-switch {
+  display: flex;
+}
+
+.channel-settings-list {
+  width: 100%;
+}
+
+.channel-settings-detail {
+  flex: 1;
+  overflow: hidden;
+}
+
+.channel-config-header {
+  flex-direction: column;
+}
+
+.channel-config-header-controls {
+  align-self: flex-end;
+}
+
+.channel-settings-list[data-mobile-active='false'],
+.channel-settings-detail[data-mobile-active='false'] {
+  display: none;
+}
+
+.provider-settings-panels {
+  flex-direction: column;
+}
+
+.provider-settings-list {
+  width: 100%;
+  max-height: 13rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.mcp-settings-panels {
+  flex-direction: column;
+}
+
+.mcp-settings-list {
+  width: 100%;
+  max-height: 13rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.mcp-settings-list-empty {
+  flex: 1;
+  max-height: none;
+  border: 0;
+}
+
+@container (min-width: 42rem) {
+  .channel-settings-mobile-switch {
+    display: none;
+  }
+
+  .channel-settings-panels {
+    flex-direction: row;
+  }
+
+  .channel-settings-list {
+    width: 20rem;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .channel-settings-list[data-mobile-active='false'] {
+    display: flex;
+  }
+
+  .channel-settings-detail[data-mobile-active='false'] {
+    display: block;
+  }
+
+  .channel-config-header {
+    flex-direction: row;
+  }
+
+  .provider-settings-panels {
+    flex-direction: row;
+  }
+
+  .provider-settings-list {
+    width: 15rem;
+    max-height: none;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .mcp-settings-panels {
+    flex-direction: row;
+  }
+
+  .mcp-settings-list {
+    width: 16rem;
+    max-height: none;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .mcp-settings-list-empty {
+    width: 100%;
+    border: 0;
+  }
 }

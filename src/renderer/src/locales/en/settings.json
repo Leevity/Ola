@@ -1,4 +1,21 @@
-﻿{
+{
+  "providerHealth": {
+    "title": "Model provider health",
+    "description": "Tracks temporary request outcomes without reading or showing request credentials.",
+    "lastChecked": "Last checked: {{time}}",
+    "notChecked": "Provider status has not been checked",
+    "loadFailed": "Status check failed",
+    "retryHint": "Provider status could not be loaded. Refresh to retry; failures are never shown as healthy.",
+    "refresh": "Refresh provider status",
+    "requestCounts": "Successful requests / total requests",
+    "reset": "Reset health statistics for {{provider}}",
+    "empty": "No requests have been recorded, so provider health is unknown.",
+    "status": {
+      "healthy": "Healthy",
+      "degraded": "Degraded",
+      "down": "Unavailable"
+    }
+  },
   "wiki": {
     "title": "Project Wiki",
     "subtitle": "Build an incremental local project map",
@@ -10,8 +27,56 @@
     "export": "Export Markdown"
   },
   "desktopAutomation": {
-    "title": "Desktop Automation",
-    "subtitle": "Record and replay approved desktop flows"
+    "title": "Desktop automation",
+    "subtitle": "Record and safely replay local desktop workflows.",
+    "defaultFlowName": "Desktop flow",
+    "safetyNotice": "Typed text is never saved. Every high-risk replay requires a separate native confirmation.",
+    "recording": {
+      "title": "Record a flow",
+      "description": "Create a local workflow from your desktop actions."
+    },
+    "flowName": "Flow name",
+    "flowNameDescription": "Use a clear name so this flow is easy to find later.",
+    "start": "Start recording",
+    "stopAndSave": "Stop and save",
+    "status": {
+      "recording": "Recording · {{count}} steps",
+      "idle": "Idle · {{count}} steps"
+    },
+    "replay": {
+      "success": "Replay completed · {{count}} steps changed the screen.",
+      "failed": "Replay stopped: {{error}}"
+    },
+    "unknownError": "Unknown error",
+    "current": {
+      "title": "Current flow",
+      "description": "The recording currently held in memory."
+    },
+    "saveCurrent": "Save current flow",
+    "saved": {
+      "title": "Saved flows",
+      "description": "Run or remove a previously saved desktop workflow.",
+      "empty": "No saved desktop flows yet."
+    },
+    "cancelReplay": "Cancel replay",
+    "flowSummary": "{{name}} · {{count}} steps",
+    "run": "Run",
+    "delete": "Delete {{name}}",
+    "errors": {
+      "workspaceUnavailable": "This workspace is temporarily unavailable. Desktop flows could not be loaded.",
+      "loadFailed": "Could not load desktop flows. Try again.",
+      "retry": "Retry loading",
+      "startFailed": "Could not start recording. Check desktop recording permissions and try again.",
+      "stopFailed": "Could not stop or save the recording. Check the current recording state.",
+      "saveFailed": "Could not save the desktop flow.",
+      "replayFailed": "Replay failed. Check the flow and run history.",
+      "cancelFailed": "Could not cancel replay.",
+      "deleteFailed": "Could not delete the desktop flow."
+    },
+    "reviewRequired": "Typing steps cannot be replayed; re-record without typing.",
+    "runs": {
+      "title": "Recent runs"
+    }
   },
   "hooks": {
     "title": "Automation hooks",
@@ -20,7 +85,10 @@
     "securityNotice": "Hooks run local commands. Review the resolved path and hashes before trusting them; any file change requires trust again.",
     "configured": "Configured hooks",
     "empty": "No hooks were found for the user or current project.",
-    "source": { "user": "User", "project": "Project" },
+    "source": {
+      "user": "User",
+      "project": "Project"
+    },
     "configHash": "config",
     "revoke": "Revoke trust",
     "reviewAndTrust": "Review and trust",
@@ -82,6 +150,8 @@
     "globalScope": "Global",
     "saving": "Saving…",
     "saved": "Saved",
+    "failed": "Save failed",
+    "retrySave": "Retry saving settings",
     "poweredBy": "Powered by Ola",
     "groups": {
       "general": "General",
@@ -91,7 +161,10 @@
       "personalization": "Personalization",
       "dataUsage": "Data & Usage",
       "about": "About"
-    }
+    },
+    "back": "Back",
+    "hideAdvancedNav": "Hide advanced & extensions",
+    "showAdvancedNav": "More & advanced settings"
   },
   "profile": {
     "title": "Profile",
@@ -170,6 +243,10 @@
       "remoteHint": "Remote",
       "current": "Active",
       "presets": {
+        "connected": {
+          "label": "Ola Connected Workspace",
+          "desc": "A calm blue-violet workspace shared across Ola desktop, mobile and the console."
+        },
         "mulberry": {
           "label": "Obsidian Gray",
           "desc": "A high-contrast black, white, and gray palette with a clean host library and restrained terminal surface."
@@ -211,8 +288,22 @@
     },
     "language": "Language",
     "languageDesc": "Set the interface display language",
-    "animations": "Enable animations",
-    "animationsDesc": "Enabled by default. Turning this off disables transitions, motion effects, and smooth scrolling as much as possible.",
+    "motionLevel": "Motion",
+    "motionLevelDesc": "Choose how much interface motion plays. If your system asks for reduced motion, that always applies.",
+    "motionLevels": {
+      "full": {
+        "label": "Full",
+        "desc": "All transitions and animated effects."
+      },
+      "reduced": {
+        "label": "Reduced",
+        "desc": "Fades only; nothing slides, scales, or changes height."
+      },
+      "off": {
+        "label": "Off",
+        "desc": "No transitions, motion effects, or smooth scrolling."
+      }
+    },
     "liveOutputAnimation": {
       "title": "AI live output animation",
       "desc": "Choose the motion style used while the assistant is streaming a reply.",
@@ -337,11 +428,21 @@
       "clearConfirm": "Delete all {{count}} sessions? This cannot be undone.",
       "cleared": "Deleted {{count}} sessions",
       "noSessions": "No sessions available"
-    }
+    },
+    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)"
   },
   "sync": {
     "title": "Sync",
     "subtitle": "Record-level Ola data sync with WebDAV.",
+    "workspaceUnavailable": {
+      "title": "Sync is unavailable here",
+      "description": "Legacy WebDAV sync has no workspace isolation. It is available only for local personal data when no managed workspace is active; personal and team workspace sync is still being migrated.",
+      "conflicts": "Sync paused with {{count}} conflict(s).",
+      "result": "Workspace sync completed: {{uploaded}} uploaded, {{downloaded}} applied.",
+      "v2Description": "This workspace uses isolated v2 WebDAV sync. It only runs after TS business ownership has been enabled for this device.",
+      "running": "Syncing workspace…",
+      "action": "Sync workspace now"
+    },
     "loading": "Loading sync settings...",
     "provider": {
       "title": "Provider",
@@ -367,6 +468,13 @@
     },
     "status": {
       "title": "Status",
+      "state": {
+        "idle": "Idle",
+        "running": "Syncing",
+        "success": "Synced",
+        "conflict": "Needs conflict resolution",
+        "error": "Sync failed"
+      },
       "device": "Device: {{deviceId}}",
       "lastRun": "Last run",
       "remoteUpdated": "Remote updated",
@@ -631,7 +739,8 @@
     "clearConfirmDescription": "Permanently delete {{count}} log entries created before {{date}}. This cannot be undone.",
     "clearSuccess": "Cleared {{count}} log entries",
     "clearFailed": "Failed to clear logs",
-    "clearEmpty": "No logs older than 7 days to clear"
+    "clearEmpty": "No logs older than 7 days to clear",
+    "billableInputTokens": "Billable Input Tokens"
   },
   "model": {
     "title": "Model Configuration",
@@ -651,6 +760,7 @@
     "manualMainCandidate": "Manual main model",
     "manualMainCandidateDesc": "This model is used both as the fixed manual model and as the main branch target when Auto routes to main.",
     "selectModel": "Select model",
+    "selectProvider": "Select provider",
     "noModelsHint": "No models available for this provider, please go to \"AI Providers\" to add models",
     "fastModel": "Fast Model",
     "fastModelDesc": "For Auto routing classification, lightweight main-chat requests, title generation, and sub-agent tasks (cheaper, faster)",
@@ -660,14 +770,12 @@
     "promptRecommendationModes": {
       "chat": "Chat Mode",
       "clarify": "Clarify Mode",
-      "execute": "Execute Mode",
-      "acp": "ACP Mode"
+      "execute": "Execute Mode"
     },
     "promptRecommendationModesDesc": {
       "chat": "For general conversation and next-question suggestions",
       "clarify": "For requirement clarification and follow-up suggestions",
-      "execute": "For implementation, research, operations, debugging, and task breakdown suggestions",
-      "acp": "For goal clarification, architecture design, and delegation suggestions in ACP control flows"
+      "execute": "For implementation, research, operations, debugging, and task breakdown suggestions"
     },
     "selectRecommendationModel": "Select recommendation model",
     "useFastModelRecommendation": "Use fast model (default)",
@@ -733,8 +841,68 @@
     }
   },
   "capabilityCenter": {
+    "refreshFailed": "Some capabilities could not be checked. Review the affected row and open its settings to repair.",
     "title": "Capability Center",
     "description": "Manage installed capabilities, custom extensions, MCP servers, skills, channels, scopes, permissions, and health from one place.",
+    "healthTitle": "Capability connection and installation status",
+    "healthDescription": "Summarizes states that have been read. Unchecked, no request history, and load failures remain distinct and are never inferred as healthy.",
+    "refreshHealth": "Refresh status",
+    "openSettings": "Settings",
+    "diagnostics": {
+      "export": "Export redacted diagnostics",
+      "exportSuccess": "Redacted diagnostics saved.",
+      "exportFailed": "Could not export diagnostics.",
+      "privacyHint": "Exports aggregate states, counts, and time only; names, identifiers, paths, configuration, credentials, messages, and raw errors are excluded."
+    },
+    "health": {
+      "providers": "Model providers",
+      "skills": "Skills",
+      "extensions": "Extensions",
+      "builtinPlugins": "Built-in plugin setup",
+      "mcp": "MCP servers",
+      "channels": "Channels in the current workspace"
+    },
+    "healthTone": {
+      "healthy": "Healthy",
+      "attention": "Needs attention",
+      "unknown": "Unconfirmed",
+      "inventory": "Inventoried"
+    },
+    "healthDetail": {
+      "loadFailed": "Could not read status. Retry from the corresponding settings page.",
+      "notChecked": "Status has not been read yet.",
+      "noProviderRequests": "No request history is available to assess provider health.",
+      "providerCounts": "{{healthy}} of {{total}} providers have healthy recent requests; read at {{checkedAt}}",
+      "skillCount": "{{count}} Skills installed; installation does not mean every Skill fits the current task.",
+      "extensionCounts": "{{installed}} installed, {{enabled}} enabled; enabled does not mean the extension is running correctly.",
+      "builtinPluginCounts": "{{enabled}} of {{total}} enabled; {{needsSetup}} need required configuration (this check includes image model setup).",
+      "mcpCounts": "{{enabled}} enabled, {{connected}} connected, {{connecting}} connecting, {{disconnected}} disconnected, {{failed}} with errors; checked at {{checkedAt}}",
+      "mcpAuthorizationCount": "{{count}} need browser authorization",
+      "channelCounts": "{{enabled}} enabled, {{running}} running, {{stopped}} stopped, {{failed}} with errors; checked at {{checkedAt}}",
+      "noneEnabled": "Nothing is enabled in this category.",
+      "statusCheckFailed": "Could not read one or more channel statuses. Retry in Channel settings."
+    },
+    "lifecycleTitle": "Capability delivery status",
+    "lifecycleDescription": "Status labels reflect each capability's actual delivery stage and availability.",
+    "lifecyclePolicy": "Delivery status",
+    "status": {
+      "prototype": "Prototype",
+      "internal": "Internal",
+      "beta": "In testing",
+      "ga": "Generally available",
+      "deprecated": "Deprecated"
+    },
+    "capabilities": {
+      "local-agent-workspace": "Local Agent workspace",
+      "remote-ssh-operations": "Remote SSH operations",
+      "channel-automation": "Channel automation",
+      "browser-cookie-import": "Browser cookie import",
+      "media-generation": "Media generation",
+      "unified-execution-audit": "Unified execution audit",
+      "draw-canvas": "Draw canvas",
+      "pet-companion": "Pet companion",
+      "novnc-remote-desktop": "NoVNC remote desktop"
+    },
     "installed": "Installed capabilities",
     "extensions": "Extensions",
     "mcp": "MCP servers",
@@ -830,14 +998,22 @@
       "allowedDomains": "Allowed domains",
       "allowedDomainsDesc": "Leave empty to allow all domains. When set, only matching domains can be opened.",
       "domainPlaceholder": "example.com\nsub.example.org",
-      "domainRuleHint": "Enter one domain per line or separate with commas. Blocked domains take priority over allowed domains; subdomains match automatically."
+      "domainRuleHint": "Enter one domain per line or separate with commas. Blocked domains take priority over allowed domains; subdomains match automatically.",
+      "exportCookies": "Export encrypted cookies",
+      "exportingCookies": "Exporting...",
+      "cookieExportComplete": "Exported {{exported}} cookies in an encrypted archive",
+      "cookieExportErrors": {
+        "secure_storage_unavailable": "System secure storage is unavailable; encrypted cookie export is disabled",
+        "write_failed": "Failed to export encrypted browser cookies",
+        "unknown": "Browser cookie export failed"
+      }
     },
     "items": {
       "image": {
         "title": "Image Plugin",
         "description": "Expose a dedicated image-generation Tool to the Agent.",
         "promptTitle": "Tool usage constraints",
-        "promptDesc": "Enable this only when you want the Agent to directly generate images. The Tool accepts only `prompt` and `count`, and uses the configured image model."
+        "promptDesc": "Generate images with the configured image model. The prompt parameter is required; count, reference_images, size, and quality are optional. Support depends on the model service."
       },
       "browser": {
         "title": "Browser Plugin",
@@ -909,7 +1085,9 @@
       "analytics": "Graph health",
       "circularDependencies": "Circular dependencies: {{count}}",
       "deadCode": "Potentially unused symbols: {{count}}",
-      "fileDetails": "{{language}} · {{symbols}} symbols · {{size}}"
+      "fileDetails": "{{language}} · {{symbols}} symbols · {{size}}",
+      "advancedDiagnostics": "Advanced diagnostics",
+      "noSourceFiles": "Index completed, but no indexable source files were found."
     },
     "productDesign": {
       "workflowTitle": "Workflow plugin",
@@ -948,7 +1126,9 @@
         "share": "Share target",
         "shareDesc": "Optional, detected from connected hosting or deployment MCP tools."
       }
-    }
+    },
+    "defaultPlugins": "Built-in plugins",
+    "customPlugins": "Custom extensions"
   },
   "migration": {
     "title": "Migration Center",
@@ -1006,7 +1186,28 @@
       "agent": "Agents",
       "mcp": "MCP Servers",
       "instructions": "Instructions / MEMORY"
-    }
+    },
+    "businessHandoverSchemaUnsupported": "The legacy database schema is missing a required business field.",
+    "businessHandoverBackupSpace": "There is not enough free space for a rollback snapshot.",
+    "businessHandoverBackupDirectory": "The rollback directory is unavailable or unsafe.",
+    "businessHandoverSourceUnavailable": "The legacy business database is not available yet.",
+    "businessHandoverPreflightUnknown": "Preflight could not complete: {{reason}}",
+    "businessHandoverConfirm": "Create a rollback snapshot and switch business writes to the TS runtime now?",
+    "businessHandoverSuccess": "Business data is now owned by the TS runtime.",
+    "businessHandoverIncomplete": "The handover did not reach TS ownership. Review the status and retry.",
+    "businessHandoverFailed": "Business handover failed: {{error}}",
+    "businessHandoverTitle": "TS business runtime ownership",
+    "businessHandoverDescription": "Create a verified rollback snapshot, stop legacy writers, and route business data through the offline-first TS runtime.",
+    "businessHandoverActive": "TS active",
+    "businessHandoverPending": "Not promoted",
+    "businessHandoverRunning": "Preparing…",
+    "businessHandoverDone": "Completed",
+    "businessHandoverAction": "Promote to TS",
+    "businessHandoverUnavailable": "Promotion is unavailable until the TS runtime is ready and the handover safety flag is enabled.",
+    "businessHandoverPreflight": "Preflight check: {{reason}}",
+    "businessHandoverWarning": "Existing Native Project Wiki records will be preserved in the TS-owned archive during handover.",
+    "businessHandoverBackup": "Rollback snapshot",
+    "businessHandoverManifest": "Handover manifest"
   },
   "pet": {
     "title": "Desktop Pet",
@@ -1023,30 +1224,26 @@
     "description": "Ola is an open-source AI collaboration platform supporting multiple LLM providers.",
     "github": "GitHub",
     "heroTagline": "AI Collaborative Workbench",
-    "heroDescription": "Unifies multi-model workflows, MCP servers, skills, and custom chat channels in one desktop experience. Switch freely between Chat, Clarify, Cowork, Code, and ACP modes while keeping full local control over your data.",
-    "workflowLabel": "WORKFLOW",
-    "workflowTitle": "Work Modes",
-    "workflowDescription": "Choose the right mode for your task. All data stays local.",
+    "heroDescription": "Ola is a local-first AI workbench that brings projects, team spaces, models, tools, and automation into one desktop app. Use natural language for coding, research, writing, and cross-app work, then review the process and results in the workbench.",
+    "workflowLabel": "CAPABILITIES",
+    "workflowTitle": "Core capabilities",
+    "workflowDescription": "Organize work around project workspaces, agent collaboration, automation, and integrations.",
     "workflowCta": "View release history",
     "featureCards": {
       "chat": {
-        "title": "Chat Mode",
-        "desc": "General conversation for Q&A, brainstorming, content creation, and everyday interaction."
+        "title": "Project workbench",
+        "desc": "Manage projects and sessions, and review files, terminals, Git changes, previews, and execution results in one workspace."
       },
       "clarify": {
-        "title": "Clarify Mode",
-        "desc": "Requirement clarification: before starting a task, the agent asks questions and confirms your intent — ideal for complex or ambiguous requests."
+        "title": "AI agents",
+        "desc": "Connect different models and let agents use files, terminals, browsers, and other tools within the permissions you set."
       },
       "execute": {
-        "title": "Execute Mode",
-        "desc": "Hands-on work across coding, research, documents, DevOps, and connected applications, with auditable tool calls and verification."
-      },
-      "acp": {
-        "title": "ACP Mode",
-        "desc": "Multi-agent collaboration (Agent Collaboration Protocol): automatically decomposes goals, assigns subtasks to specialized agent teams — suited for large-scale engineering or cross-domain projects."
+        "title": "Account and team workspaces",
+        "desc": "Sign in to Ola to view your workspaces, devices, and authorized team models, or use custom models on this device. Resources and actions depend on your account permissions."
       }
     },
-    "summary": "Four modes cover the full workflow from everyday Q&A to multi-agent collaboration. All data stays local."
+    "summary": "Ola also supports SSH and remote desktop workspaces, browser automation, memory, credential management, desktop companions, a multilingual interface, and multi-window workflows. App data is stored locally by default, with permissions governing agent access to workspaces and tools."
   },
   "dialog": {
     "title": "Quick Settings",
@@ -1065,6 +1262,10 @@
     "openFullSettings": "Open Full Settings"
   },
   "provider": {
+    "credentialVaultUnavailable": {
+      "title": "Provider credentials are unavailable",
+      "description": "Encrypted storage could not be read. Editing is paused to protect saved accounts. Quit and reopen Ola; if this continues, keep your local data and check the logs."
+    },
     "accounts": {
       "title": "OAuth Accounts",
       "addAccount": "Add Account",
@@ -1103,6 +1304,7 @@
         "importFailed": "Import failed: {{error}}",
         "fileApiMissing": "File picker API is not available",
         "exportCopied": "Accounts JSON copied to clipboard",
+        "clipboardUnavailable": "Clipboard is unavailable",
         "exportFailed": "Export failed: {{error}}",
         "refreshSuccess": "Token refreshed",
         "refreshFailed": "Refresh failed: {{error}}",
@@ -1421,11 +1623,30 @@
     "channelUserRefreshFailed": "Failed to refresh user info",
     "channelDisconnect": "Disconnect",
     "channelDisconnected": "Channel disconnected",
-    "channelRequired": "Please complete channel verification first"
+    "channelRequired": "Please complete channel verification first",
+    "setAsMainModelDone": "Set {{model}} as default main model",
+    "currentMainModel": "Main",
+    "setAsMainModel": "Set Main",
+    "setAsFastModelDone": "Set {{model}} as fast model",
+    "currentFastModel": "Fast",
+    "setAsFastModel": "Set Fast",
+    "catalogSyncFailed": "Failed to sync models.dev catalog: {{error}}",
+    "catalogSyncSuccess": "Synced models.dev ({{total}} catalog entries, updated {{updated}} models)",
+    "activeMainSummary": "Main:",
+    "activeFastSummary": "Fast:",
+    "notConfigured": "Not set",
+    "syncModelsDev": "Sync models.dev",
+    "openModelRouting": "Routing & Auxiliary",
+    "advancedSettings": "Advanced settings (billing, icon, and capability options)",
+    "advancedConnectionSettings": "Advanced connection settings (Base URL, User-Agent, and protocol)",
+    "advancedBodyParams": "Advanced request JSON parameters"
   },
   "channel": {
     "title": "Channels",
     "subtitle": "Configure and manage your channels",
+    "narrowPaneLabel": "Channel view",
+    "narrowList": "Channel list",
+    "narrowConfig": "Channel settings",
     "search": "Search channels...",
     "platforms": "Platforms",
     "categoryChina": "China",
@@ -1437,6 +1658,8 @@
     "added": "Channel added",
     "removed": "Channel removed",
     "plugin": "Plugin",
+    "olaTeamModels": "Ola team models",
+    "olaPersonalModels": "Ola personal models",
     "botName": "Channel Name",
     "botNameDesc": "Used to identify this chat channel within the project.",
     "systemPrompt": "System Prompt",
@@ -1470,7 +1693,7 @@
     "disabled": "Disabled",
     "conversations": "Conversations",
     "conversationsDesc": "Channel conversation history will appear here.",
-    "messagesCleared": "Messages cleared",
+    "messagesCleared": "Conversation and tasks cleared",
     "sessionDeleted": "Conversation deleted",
     "clearMessages": "Clear messages",
     "deleteSession": "Delete conversation",
@@ -1585,6 +1808,8 @@
     "importJsonFailed": "JSON import failed",
     "importJsonInvalid": "No valid MCP server config found",
     "serverAdded": "MCP server \"{{name}}\" added",
+    "saveFailed": "MCP server config could not be saved",
+    "capabilitiesTruncated": "Capability discovery stopped at the page limit, so this list is only part of what the server advertises.",
     "serverRemoved": "MCP server removed",
     "noServers": "No MCP servers configured",
     "selectToConfig": "Select a server to configure",
@@ -1599,7 +1824,7 @@
     "commandPlaceholder": "npx, node, python, etc.",
     "arguments": "Arguments",
     "argumentsPlaceholder": "-y @anthropic/mcp-server-filesystem /path",
-    "argumentsHint": "Space-separated arguments",
+    "argumentsHint": "Space-separated arguments; quote values that contain spaces",
     "workingDirectory": "Working Directory",
     "workingDirectoryPlaceholder": "Optional working directory",
     "envVars": "Environment Variables",
@@ -1625,7 +1850,51 @@
     "deleteConfirm": "Delete MCP server \"{{name}}\"?",
     "noTools": "No tools available",
     "noResources": "No resources available",
-    "noPrompts": "No prompts available"
+    "noPrompts": "No prompts available",
+    "authorize": "Authorize",
+    "authorizeDesc": "Open the browser to authorize this server",
+    "signOut": "Sign out",
+    "signOutDesc": "Remove the stored authorization for this server",
+    "oauthRequired": "This server needs a browser authorization before it can be used.",
+    "oauthWaiting": "Waiting for the browser authorization to finish.",
+    "signedOut": "Authorization removed",
+    "status": {
+      "disconnected": "disconnected",
+      "connecting": "connecting",
+      "connected": "connected",
+      "authorization-required": "authorization required",
+      "error": "error"
+    },
+    "toolExposure": "Tool Exposure",
+    "exposureCounter": "{{exposed}} of {{advertised}} tools exposed (max {{max}} per server)",
+    "exposureUnfilteredWarning": "No allowlist set: all {{total}} advertised tools would be exposed, above the {{max}} cap. Select the tools you need.",
+    "presets": "Presets",
+    "presetNone": "All",
+    "filterToolsPlaceholder": "Filter tools...",
+    "notExposable": "Not exposable ({{total}})",
+    "excludedByAllowlist": "Excluded by allowlist ({{total}})",
+    "exposeReasons": {
+      "INVALID_ALIAS": "The server tool alias is invalid, so no external name can be formed.",
+      "EMPTY_TOOL_NAME": "The advertised tool name is empty.",
+      "TOO_LONG": "The external tool name is too long or collides with another tool."
+    },
+    "preflightBlocked": "Preflight blocked this server: {{code}}",
+    "preflightRecheck": "Recheck",
+    "preflightIgnore": "Ignore preflight",
+    "preflightIgnoredNote": "Preflight ignored",
+    "preflightPassed": "Preflight passed",
+    "preflightFailed": "Preflight check failed",
+    "diagnosticCodes": {
+      "NODE_VERSION_UNSUPPORTED": "Node version unsupported",
+      "COMMAND_MISSING": "Required command missing",
+      "ENGINE_MISSING": "Engine missing",
+      "TOOL_NOT_EXPOSABLE": "Some tools cannot be exposed"
+    },
+    "runtimeLimits": "Runtime Limits",
+    "runtimeLimitsHint": "Optional: per-call timeout in milliseconds and per-result byte caps (inline text, max total).",
+    "timeoutMsPlaceholder": "Timeout (ms)",
+    "inlineBytesPlaceholder": "Inline bytes",
+    "maxResultBytesPlaceholder": "Max result bytes"
   },
   "skillsmarket": {
     "title": "Skills Market",
@@ -1651,7 +1920,23 @@
     "testSuccess": "Connection successful! Found {{count}} skills.",
     "testFailed": "Connection failed: {{error}}",
     "configSummary": "Configuration Summary",
-    "notSet": "Not set"
+    "notSet": "Not set",
+    "marketTab": "Skills market",
+    "installedTab": "Installed",
+    "installedTitle": "Installed Skills",
+    "installedDescription": "Skills currently installed and available for Ola to load.",
+    "refreshInstalled": "Refresh",
+    "loadingInstalled": "Loading installed Skills…",
+    "emptyInstalled": "No installed Skills",
+    "emptyInstalledDescription": "Install Skills from the Skills page and they will appear here.",
+    "installedBadge": "Installed",
+    "noDescription": "No description",
+    "openFolder": "Open folder",
+    "delete": "Delete",
+    "deleteTitle": "Delete {{name}}",
+    "deleteDescription": "This removes the Skill from Ola’s installed Skills directory.",
+    "deleteSuccess": "Deleted {{name}}",
+    "deleteFailed": "Could not delete {{name}}"
   },
   "soulmarket": {
     "title": "SOUL Market",
@@ -1690,7 +1975,8 @@
     "disabledError": "Web search is disabled. Please enable it in settings.",
     "apiKeyRequired": "API key is required for this provider.",
     "testSuccess": "Web search test successful! Found {{count}} results.",
-    "testFailed": "Web search test failed: {{error}}"
+    "testFailed": "Web search test failed: {{error}}",
+    "apiKeySaved": "API key saved securely"
   },
   "extension": {
     "title": "Extensions",
@@ -1700,6 +1986,9 @@
     "tools": "Tools",
     "renderers": "Renderers",
     "components": "Components",
+    "workbenchViews": "Workbench views",
+    "workbenchCommands": "Commands",
+    "workbenchCommandsHint": "Enabled commands are available in the command palette.",
     "hostRendered": "host-rendered",
     "network": "Network",
     "noNetwork": "No network access",
@@ -1746,8 +2035,12 @@
     "toggleRightPanel": "Toggle right panel",
     "commandPalette": "Command Palette",
     "prevNextSession": "Previous/next session",
-    "switchMode": "Switch mode (Chat/Cowork/Code)",
+    "previousSession": "Switch to previous session",
+    "nextSession": "Switch to next session",
+    "switchMode": "Switch mode (Chat/Clarify/Execute)",
     "scrollTopBottom": "Scroll to top/bottom",
+    "scrollTop": "Scroll to conversation top",
+    "scrollBottom": "Scroll to conversation bottom",
     "cycleRightTab": "Cycle right panel tab",
     "sendMessage": "Send message",
     "sendMessageAlt": "Send message (alt)",
@@ -1786,10 +2079,121 @@
       "securityDesc": "Permissions, approvals, credentials, MCP, Extensions and desktop automation are shared by both profiles.",
       "defaultTitle": "Default profile",
       "defaultDesc": "New conversations start with this profile. You can override it before sending."
-    }
+    },
+    "shellType": "Shell type",
+    "shellDefault": "System default",
+    "gitPolicy": "Git policy",
+    "gitInspect": "Inspect only",
+    "gitAsk": "Ask before write",
+    "gitApproval": "Allow with approval",
+    "verificationPolicy": "Verification policy",
+    "verifyNone": "No automatic verification",
+    "verifyStatic": "Lint and typecheck",
+    "verifyFull": "Tests and build",
+    "diffStyle": "Diff display",
+    "diffInline": "Inline in conversation",
+    "diffSidePanel": "Open in side panel",
+    "fileApproval": "File approval",
+    "approvalAlways": "Always ask",
+    "approvalRisk": "Ask on risk",
+    "approvalGlobal": "Use global policy",
+    "useTeams": "Prefer Team delegation",
+    "useTeamsDesc": "Suggest sub-agents and Team workflows for larger engineering tasks.",
+    "defaultsDescription": "Defaults: {{mode}}. Profile changes apply to new conversations.",
+    "defaultsChat": "starts with conversation",
+    "defaultsExecution": "starts with execution"
   },
   "credentials": {
     "title": "Credentials",
     "subtitle": "Manage the credentials the agent can use to log into sites"
+  },
+  "architecture": {
+    "groups": {
+      "common": "Common",
+      "models": "Models & account",
+      "execution": "Execution & security",
+      "integrations": "Extensions & integrations",
+      "personalization": "Data & personalization",
+      "advanced": "Advanced"
+    },
+    "pages": {
+      "modelManagement": {
+        "description": "Manage available models and their capabilities."
+      },
+      "model": {
+        "description": "Choose defaults and task-specific model behavior."
+      },
+      "projectIntelligence": {
+        "title": "Project intelligence",
+        "description": "Manage project Wiki and CodeGraph indexing."
+      },
+      "advanced": {
+        "title": "Advanced",
+        "description": "Context, concurrency, developer, and experimental controls."
+      },
+      "olaAccount": {
+        "title": "Ola account",
+        "description": "Manage your account, workspaces, and authorized models.",
+        "localProviderNotice": "Custom models on this device can be used across workspaces. Network models still require a connection. Current Ola-managed model API keys stay on the service.",
+        "connection": {
+          "title": "Account connection",
+          "description": "Your account, registered device, and workspace resources are shown separately.",
+          "signIn": "Sign in",
+          "signOut": "Sign out",
+          "manage": "Manage on Ola",
+          "notSignedIn": "Not signed in",
+          "notSignedInDescription": "Sign in to load the workspaces and models your account can access."
+        },
+        "spaces": {
+          "title": "Workspaces",
+          "description": "Switching spaces changes what new work uses. Existing conversations keep their original binding.",
+          "local": "Use models and content configured on this device",
+          "personal": "Personal workspace",
+          "team": "Team workspace",
+          "localModels": "Custom device models",
+          "resourceCount": "{{count}} managed models",
+          "localName": "Device workspace",
+          "current": "Current workspace",
+          "switchFailed": "Could not switch workspaces. Please try again."
+        },
+        "resources": {
+          "title": "Workspace models",
+          "description": "Only metadata is stored on this device; API keys never leave Ola.",
+          "refresh": "Refresh",
+          "available": "Available",
+          "unavailable": "Unavailable",
+          "empty": "No Ola-managed models have been assigned to this workspace. Check the Ola console or contact your workspace administrator.",
+          "workspace": "Current workspace: {{name}}",
+          "loading": "Syncing",
+          "notVerified": "Status unverified",
+          "localDescription": "Configure custom models under AI providers. Sign in and select a team workspace to view its authorized models.",
+          "localAction": "Manage custom device models"
+        },
+        "syncUnavailable": "Workspaces and models could not be synced. Check the service connection and try again. Model availability cannot be confirmed right now.",
+        "deviceRegistered": "Registered device: {{name}}",
+        "lastSynced": "Last refreshed: {{time}}",
+        "defaultModel": "Default model"
+      }
+    },
+    "usage": {
+      "title": "Usage & cost",
+      "description": "Review local model usage, cost, and performance."
+    },
+    "petStudio": {
+      "title": "Pet studio",
+      "description": "Manage your desktop companion outside system settings."
+    }
+  },
+  "projectIntelligence": {
+    "title": "Project intelligence",
+    "description": "Use project Wiki and CodeGraph to understand the current project.",
+    "activeProject": "Active project: {{path}}",
+    "noProject": "Select a project with a working folder to use both capabilities.",
+    "wikiTitle": "Project Wiki",
+    "codeGraphTitle": "CodeGraph"
+  },
+  "common": {
+    "save": "Save",
+    "delete": "Delete"
   }
 }

@@ -1,5 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, MonitorSmartphone, Plus, SquareTerminal, X } from 'lucide-react'
+import {
+  ChevronDown,
+  MonitorSmartphone,
+  PanelBottom,
+  PanelRight,
+  Plus,
+  SquareTerminal,
+  X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import {
@@ -15,8 +23,6 @@ import {
 } from '@renderer/components/layout/right-panel-defs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { cn } from '@renderer/lib/utils'
-import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import { IPC } from '@renderer/lib/ipc/channels'
 import {
   ensureProjectTerminalReady,
   getProjectTerminalBaseTitle
@@ -30,8 +36,7 @@ import {
 import { useSshStore } from '@renderer/stores/ssh-store'
 import { useTerminalStore } from '@renderer/stores/terminal-store'
 import { useUIStore } from '@renderer/stores/ui-store'
-import { toast } from 'sonner'
-import type { AiCodingConfig } from '../../../../shared/ai-coding-config'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 
 const LocalTerminal = lazy(() =>
   import('./LocalTerminal').then((m) => ({ default: m.LocalTerminal }))
@@ -81,13 +86,19 @@ interface ProjectTerminalDockProps {
   projectName?: string | null
   workingFolder?: string | null
   sshConnectionId?: string | null
+  dockArea?: 'bottom' | 'right'
+  canMove?: boolean
+  moveDisabledReason?: string
 }
 
 export function ProjectTerminalDock({
   projectId,
   projectName,
   workingFolder,
-  sshConnectionId
+  sshConnectionId,
+  dockArea = 'bottom',
+  canMove = false,
+  moveDisabledReason
 }: ProjectTerminalDockProps): React.JSX.Element {
   const { t } = useTranslation('layout')
 
@@ -95,9 +106,10 @@ export function ProjectTerminalDock({
   const localActiveTabId = useTerminalStore((s) => s.activeTabId)
   const initTerminal = useTerminalStore((s) => s.init)
   const createLocalTab = useTerminalStore((s) => s.createTab)
-  const createAiCodingTab = useTerminalStore((s) => s.createAiCodingTab)
   const closeLocalTab = useTerminalStore((s) => s.closeTab)
   const setLocalActiveTab = useTerminalStore((s) => s.setActiveTab)
+  const workspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
+  const setTerminalWorkspace = useTerminalStore((s) => s.setWorkspace)
 
   const sshConnections = useSshStore((s) => s.connections)
   const sshSessions = useSshStore((s) => s.sessions)
@@ -111,29 +123,19 @@ export function ProjectTerminalDock({
   const setSshActiveTab = useSshStore((s) => s.setActiveTab)
 
   const setBottomTerminalDockOpen = useUIStore((s) => s.setBottomTerminalDockOpen)
+  const setTerminalDockArea = useUIStore((s) => s.setTerminalDockArea)
   const bottomTerminalDockHeight = useUIStore((s) => s.bottomTerminalDockHeight)
   const setBottomTerminalDockHeight = useUIStore((s) => s.setBottomTerminalDockHeight)
   const [isEnsuringTerminal, setIsEnsuringTerminal] = useState(false)
   const [isResizing, setIsResizing] = useState(false)
-  const [aiCodingConfigs, setAiCodingConfigs] = useState<AiCodingConfig[]>([])
   const resizeActiveRef = useRef(false)
   const resizeStartYRef = useRef(0)
   const resizeStartHeightRef = useRef(bottomTerminalDockHeight)
 
   useEffect(() => {
+    setTerminalWorkspace(workspaceId)
     initTerminal()
-  }, [initTerminal])
-
-  useEffect(() => {
-    if (sshConnectionId || !workingFolder) {
-      setAiCodingConfigs([])
-      return
-    }
-    void ipcClient.invoke(IPC.AI_CODING_CONFIGS_LIST).then((result) => {
-      const data = result as { configs?: AiCodingConfig[] } | undefined
-      setAiCodingConfigs((data?.configs || []).filter((config) => config.enabled))
-    })
-  }, [sshConnectionId, workingFolder])
+  }, [initTerminal, setTerminalWorkspace, workspaceId])
 
   useEffect(() => {
     if (!sshLoaded) {
@@ -314,21 +316,6 @@ export function ProjectTerminalDock({
     projectName
   ])
 
-  const handleCreateAiCodingTerminal = useCallback(
-    async (config: AiCodingConfig): Promise<void> => {
-      if (sshConnectionId || !workingFolder) return
-      hasManuallyCreatedTerminalRef.current = true
-      activateSshTab(null)
-      const result = await createAiCodingTab(config.id, workingFolder, config.name, projectId)
-      if (!result.id) {
-        toast.error(t('terminalDock.aiCodingLaunchFailed'), {
-          description: t(`terminalDock.aiCodingErrors.${result.error || 'unknown'}`)
-        })
-      }
-    },
-    [activateSshTab, createAiCodingTab, projectId, sshConnectionId, t, workingFolder]
-  )
-
   const handleSetActive = useCallback(
     (tab: UnifiedTerminalTab): void => {
       if (tab.type === 'local') {
@@ -371,13 +358,21 @@ export function ProjectTerminalDock({
 
   return (
     <div
+      data-project-terminal-dock
+      data-project-id={projectId}
       className={cn(
-        'workspace-terminal-dock relative shrink-0',
+        'workspace-terminal-dock relative h-full min-h-0 min-w-0 shrink-0',
+        dockArea === 'right' && 'w-full',
         isResizing && 'workspace-terminal-dock--resizing select-none'
       )}
     >
-      <div className="workspace-terminal-resize-handle" onMouseDown={startResize} />
-      <div className="flex flex-col" style={{ height: bottomTerminalDockHeight }}>
+      {dockArea === 'bottom' && (
+        <div className="workspace-terminal-resize-handle" onMouseDown={startResize} />
+      )}
+      <div
+        className="flex h-full min-h-0 flex-col"
+        style={dockArea === 'bottom' ? { height: bottomTerminalDockHeight } : undefined}
+      >
         <div className="workspace-terminal-header flex h-10 shrink-0 items-center gap-2 px-3">
           <div className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]">
             <div className="flex min-w-max items-center gap-1">
@@ -439,21 +434,45 @@ export function ProjectTerminalDock({
                   <DropdownMenuItem onClick={() => handleCreateTerminal()}>
                     {t('terminalDock.newTerminal')}
                   </DropdownMenuItem>
-                  {!sshConnectionId &&
-                    aiCodingConfigs.map((config) => (
-                      <DropdownMenuItem
-                        key={config.id}
-                        onClick={() => void handleCreateAiCodingTerminal(config)}
-                      >
-                        {t('terminalDock.newAiCoding', { name: config.name })}
-                      </DropdownMenuItem>
-                    ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </div>
 
           <div className="ml-auto flex items-center gap-1">
+            {canMove ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="workspace-terminal-action size-7 rounded-[10px]"
+                    disabled={Boolean(moveDisabledReason)}
+                    title={moveDisabledReason}
+                    aria-label={
+                      dockArea === 'bottom'
+                        ? t('terminalDock.moveRight', { defaultValue: 'Move terminal to right' })
+                        : t('terminalDock.moveBottom', { defaultValue: 'Move terminal to bottom' })
+                    }
+                    onClick={() =>
+                      setTerminalDockArea(projectId, dockArea === 'bottom' ? 'right' : 'bottom')
+                    }
+                  >
+                    {dockArea === 'bottom' ? (
+                      <PanelRight className="size-3.5" />
+                    ) : (
+                      <PanelBottom className="size-3.5" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {moveDisabledReason ??
+                    (dockArea === 'bottom'
+                      ? t('terminalDock.moveRight', { defaultValue: 'Move terminal to right' })
+                      : t('terminalDock.moveBottom', { defaultValue: 'Move terminal to bottom' }))}
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

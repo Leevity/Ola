@@ -1,4 +1,3 @@
-﻿/* eslint-disable @typescript-eslint/explicit-function-return-type */
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
@@ -82,7 +81,7 @@ async function validateHandlers(manifest) {
     timeout: 1000
   })
 
-  const handlers = (sandbox.olaExtension || sandbox.openCoworkExtension)?.handlers
+  const handlers = (sandbox.olaExtension || sandbox.olaExtension)?.handlers
   assert(isRecord(handlers), 'olaExtension.handlers is missing')
   const jsTools = manifest.tools.filter((tool) => tool.kind === 'js')
   for (const tool of jsTools) {

@@ -1,0 +1,57 @@
+
+[credentials] sanity tests passed
+[DB][TS] initialized {
+  dbPath: 'C:\\Users\\80663\\AppData\\Local\\Temp\\ola-packaged-startup-kcN955/data.db'
+}
+Checking for update
+[Updater] Checking for updates...
+[TS] settings startup ready
+Generated new staging user ID: 2c93d9a6-e5c7-5258-ae56-7c450e449eec
+[Main] System proxy configured: http://127.0.0.1:10808
+[CrashLogger] Logs will be written to C:\Users\80663\AppData\Local\Temp\ola-packaged-startup-kcN955\logs
+[CrashLogger] Native crash dumps will be written to C:\Users\80663\AppData\Local\Temp\ola-packaged-startup-kcN955\crash-dumps
+[TS] legacy runtime global startup skipped; compatibility routes are lazy
+[Main] Renderer finished loading: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/AppData/Local/Temp/ola-upgrade-104-to-107/resources/app.asar/out/renderer/index.html?layoutWindowScope=primary',
+  title: 'Ola',
+  isVisible: false,
+  processId: 4
+}
+[TsRuntime] isolated runtime ready (pid 49960)
+[TsRuntime] desktop host ready
+[TS] TypeScript runtime is authoritative; legacy executable startup is removed
+[CronScheduler] Loaded 0/0 persisted cron jobs
+[Pet] Installed built-in pet files: aniya (+13)
+[Pet] Installed built-in pet files: penguin (+13)
+Update for version 1.0.7 is not available (latest version: 1.0.7, downgrade is disallowed).
+[Updater] No update available (latest: 1.0.7)
+
+
+DevTools listening on ws://127.0.0.1:9406/devtools/browser/ace3aaf6-cb9c-43eb-ae26-41a5c7361cfa
+(electron) 'console-message' arguments are deprecated and will be removed. Please use Event<WebContentsConsoleMessageEventParams> object instead.
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/AppData/Local/Temp/ola-upgrade-104-to-107/resources/app.asar/out/renderer/index.html?layoutWindowScope=primary',
+  title: 'Ola',
+  isVisible: false,
+  processId: 4,
+  level: 1,
+  message: '🌐 i18next is maintained with support from Locize — consider powering your project with managed localization (AI, CDN, integrations): https://locize.com 💙',
+  line: 1,
+  sourceId: 'file:///C:/Users/80663/AppData/Local/Temp/ola-upgrade-104-to-107/resources/app.asar/out/renderer/assets/index-CP6mNwIM.js'
+}
+[Main] Renderer console message: {
+  windowId: 1,
+  webContentsId: 1,
+  url: 'file:///C:/Users/80663/AppData/Local/Temp/ola-upgrade-104-to-107/resources/app.asar/out/renderer/index.html?layoutWindowScope=primary',
+  title: 'Ola',
+  isVisible: true,
+  processId: 4,
+  level: 1,
+  message: '[PluginAutoReply] Listener initialized',
+  line: 1392,
+  sourceId: 'file:///C:/Users/80663/AppData/Local/Temp/ola-upgrade-104-to-107/resources/app.asar/out/renderer/assets/App-D7Ww4lB0.js'
+}

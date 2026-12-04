@@ -1,8 +1,4 @@
-import type { AgentStreamEvent, ToolCallStateWire } from '../../../../shared/agent-stream-protocol'
 import type { ToolCallState } from './types'
-import type { ToolUseBlock } from '../api/types'
-import { agentBridge } from '../ipc/agent-bridge'
-import { agentStream } from '../ipc/agent-stream-receiver'
 import { useAgentStore } from '../../stores/agent-store'
 import { useChatStore } from '../../stores/chat-store'
 import { useRuntimeProjectionStore } from '../../stores/runtime-projection-store'
@@ -13,164 +9,269 @@ import {
   appendRuntimeThinkingDelta,
   appendRuntimeToolUse,
   completeRuntimeThinking,
-  mergeRuntimeMessageUsage,
-  updateRuntimeMessage,
-  setRuntimeThinkingEncryptedContent,
-  updateRuntimeToolUseInput
+  mergeRuntimeMessageUsage
 } from './session-runtime-router'
-import { sessionSidecarRunIds } from './session-run-registry'
-import {
-  hasCompleteAgentRunJournal,
-  resolveAgentRunAttachSequence
-} from '../../../../shared/agent-runtime-recovery'
 import type { FinalOutcomeStatus } from '../api/types'
 
-const attachedRuns = new Map<string, () => void>()
+import {
+  getTsRuntimeRunSnapshot,
+  listTsRuntimeRuns,
+  respondTsRuntimeInteraction
+} from '../ipc/ts-runtime-bridge'
+import { normalizeRuntimeApprovalRequest } from '../ipc/runtime-approval-protocol'
+import { resolveTsRuntimeBrowserInteraction } from '../ipc/browser-runtime-interaction'
+import { isToolCallRememberedApproved } from '../../hooks/use-runtime-approval'
+import { useSettingsStore } from '../../stores/settings-store'
+import { ensureWindowWorkspaceRegistered } from '../window-workspace-registration'
+import {
+  createTsRuntimeProjectionState,
+  isTerminalTsRuntimeStatus,
+  projectTsRuntimeEvents,
+  type TsRuntimeProjectedEvent
+} from '../ipc/ts-runtime-projection'
 
-function toToolCallState(toolCall: ToolCallStateWire, sessionId: string): ToolCallState {
-  return { ...(toolCall as unknown as ToolCallState), sessionId }
-}
-
-function finishRun(runId: string, sessionId: string, status: FinalOutcomeStatus): void {
-  attachedRuns.get(runId)?.()
-  attachedRuns.delete(runId)
-  if (sessionSidecarRunIds.get(sessionId) === runId) sessionSidecarRunIds.delete(sessionId)
+function finishRun(_runId: string, sessionId: string, status: FinalOutcomeStatus): void {
   useChatStore.getState().setStreamingMessageId(sessionId, null)
   useRuntimeProjectionStore.getState().finish(sessionId, status)
   useAgentStore.getState().setSessionStatus(sessionId, status)
 }
 
-function terminalStatusForReason(
-  reason: Extract<AgentStreamEvent, { type: 'loop_end' }>['reason']
-): FinalOutcomeStatus {
-  if (reason === 'aborted') return 'canceled'
-  if (reason === 'max_iterations') return 'partial'
-  if (reason === 'error') return 'failed'
-  return 'completed'
-}
+// TS runtime events are persisted by the scheduler, so a new window can replay
+// them without asking the model to run again. Keep this projection beside the
+// reattach path; both write through the same session-runtime router.
+const attachedTsRunIds = new Set<string>()
 
-function applyEvent(
+function applyTsReattachEvent(
   runId: string,
   sessionId: string,
   messageId: string,
-  event: AgentStreamEvent
+  event: TsRuntimeProjectedEvent,
+  reattachedResults: Map<string, { toolUseId: string; content: string; isError?: boolean }>
 ): void {
-  switch (event.type) {
-    case 'thinking_delta':
-      useRuntimeProjectionStore.getState().setPhase(sessionId, 'thinking')
-      appendRuntimeThinkingDelta(sessionId, messageId, event.thinking)
-      break
-    case 'thinking_encrypted':
-      setRuntimeThinkingEncryptedContent(sessionId, messageId, event.content, event.provider)
-      break
-    case 'text_delta':
-      completeRuntimeThinking(sessionId, messageId)
-      appendRuntimeTextDelta(sessionId, messageId, event.text)
-      break
-    case 'tool_use_generated':
-      useRuntimeProjectionStore.getState().setPhase(sessionId, 'executing')
-      appendRuntimeToolUse(sessionId, messageId, {
-        type: 'tool_use',
+  if (event.type === 'thinking_delta' && typeof event.thinking === 'string') {
+    useRuntimeProjectionStore.getState().setPhase(sessionId, 'thinking')
+    appendRuntimeThinkingDelta(sessionId, messageId, event.thinking)
+  } else if (event.type === 'text_delta' && typeof event.text === 'string') {
+    completeRuntimeThinking(sessionId, messageId)
+    appendRuntimeTextDelta(sessionId, messageId, event.text)
+  } else if (event.type === 'tool_use_generated') {
+    useRuntimeProjectionStore.getState().setPhase(sessionId, 'executing')
+    appendRuntimeToolUse(sessionId, messageId, { type: 'tool_use', ...event.toolUseBlock })
+    useAgentStore.getState().addToolCall(
+      {
         id: event.toolUseBlock.id,
         name: event.toolUseBlock.name,
         input: event.toolUseBlock.input,
-        ...(event.toolUseBlock.extraContent
-          ? { extraContent: event.toolUseBlock.extraContent as ToolUseBlock['extraContent'] }
-          : {})
-      })
-      break
-    case 'tool_use_args_delta':
-      updateRuntimeToolUseInput(sessionId, messageId, event.toolCallId, event.partialInput)
-      break
-    case 'tool_call_start':
-      useRuntimeProjectionStore.getState().setPhase(sessionId, 'executing')
-      useAgentStore.getState().addToolCall(toToolCallState(event.toolCall, sessionId), sessionId)
-      break
-    case 'tool_call_approval_needed':
-      useRuntimeProjectionStore.getState().setPhase(sessionId, 'waiting_user')
-      useAgentStore.getState().addToolCall(toToolCallState(event.toolCall, sessionId), sessionId)
-      break
-    case 'tool_call_update':
-    case 'tool_call_result':
-      useAgentStore
-        .getState()
-        .updateToolCall(event.toolCall.id, toToolCallState(event.toolCall, sessionId), sessionId)
-      break
-    case 'message_end':
-      if (event.usage) mergeRuntimeMessageUsage(sessionId, messageId, event.usage)
-      break
-    case 'image_generated':
-      appendRuntimeContentBlock(sessionId, messageId, event.imageBlock)
-      break
-    case 'error':
-      appendRuntimeContentBlock(sessionId, messageId, {
-        type: 'agent_error',
-        code: 'runtime_error',
-        message: event.message,
-        ...(event.errorType ? { errorType: event.errorType } : {}),
-        ...(event.details ? { details: event.details } : {})
-      })
-      finishRun(runId, sessionId, 'failed')
-      break
-    case 'loop_end':
-      finishRun(runId, sessionId, terminalStatusForReason(event.reason))
-      break
+        status: 'running',
+        requiresApproval: false,
+        startedAt: Date.now()
+      },
+      sessionId
+    )
+  } else if (event.type === 'tool_call_result') {
+    useAgentStore
+      .getState()
+      .updateToolCall(
+        event.toolCall.id,
+        { ...event.toolCall, sessionId } as ToolCallState,
+        sessionId
+      )
+    reattachedResults.set(event.toolCall.id, {
+      toolUseId: event.toolCall.id,
+      content: event.toolCall.output ?? event.toolCall.error ?? '',
+      ...(event.toolCall.status === 'error' ? { isError: true } : {})
+    })
+  } else if (event.type === 'message_end' && event.usage) {
+    mergeRuntimeMessageUsage(sessionId, messageId, event.usage)
+  } else if (event.type === 'error') {
+    const error = event.error
+    appendRuntimeContentBlock(sessionId, messageId, {
+      type: 'agent_error',
+      code: 'runtime_error',
+      message: error?.message ?? 'TS runtime execution failed.',
+      ...(error?.type ? { errorType: error.type } : {})
+    })
+    finishRun(runId, sessionId, error?.type === 'RUN_CANCELLED' ? 'canceled' : 'failed')
+  } else if (event.type === 'loop_end') {
+    finishRun(runId, sessionId, 'completed')
   }
 }
 
-async function attachRun(run: {
+async function resolveTsReattachInteraction(
+  interaction: import('../../../../shared/runtime/contracts').PendingRuntimeInteraction,
+  sessionId: string
+): Promise<void> {
+  if (interaction.kind === 'browser-tool') {
+    await resolveTsRuntimeBrowserInteraction(interaction, sessionId)
+    return
+  }
+  // Interactions survive the renderer that created the run. Recreate the same
+  // approval request here so reopening a window cannot leave a persisted run
+  // waiting forever for a response that only the previous window could send.
+  if (interaction.kind !== 'tool-approval') {
+    await respondTsRuntimeInteraction({
+      workspaceId: interaction.workspaceId,
+      runId: interaction.runId,
+      interactionId: interaction.interactionId,
+      response: {
+        approved: false,
+        reason: `Unsupported TS runtime interaction: ${interaction.kind}`
+      }
+    })
+    return
+  }
+  const request = normalizeRuntimeApprovalRequest({
+    runId: interaction.runId,
+    sessionId,
+    toolCall: interaction.payload
+  })
+  if (!request) {
+    await respondTsRuntimeInteraction({
+      workspaceId: interaction.workspaceId,
+      runId: interaction.runId,
+      interactionId: interaction.interactionId,
+      response: { approved: false, reason: 'Invalid TS runtime tool approval request' }
+    })
+    return
+  }
+  useRuntimeProjectionStore.getState().setPhase(sessionId, 'waiting_user')
+  const agentStore = useAgentStore.getState()
+  const autoApprove =
+    useSettingsStore.getState().autoApprove ||
+    isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames)
+  if (!autoApprove) agentStore.addToolCall(request.toolCall, sessionId)
+  const approved = autoApprove ? true : await agentStore.requestApproval(request.toolCall.id)
+  await respondTsRuntimeInteraction({
+    workspaceId: interaction.workspaceId,
+    runId: interaction.runId,
+    interactionId: interaction.interactionId,
+    response: approved ? { approved: true } : { approved: false, reason: 'User denied permission' }
+  })
+}
+
+function terminalTsOutcome(
+  status: import('../../../../shared/runtime/contracts').RunStatus
+): FinalOutcomeStatus {
+  if (status === 'cancelled') return 'canceled'
+  return status === 'completed' ? 'completed' : 'failed'
+}
+
+async function attachTsRuntimeRun(run: {
   runId: string
   sessionId: string
   assistantMessageId: string
-  firstSeq: number
-  lastSeq: number
+  workspaceId: string
 }): Promise<void> {
-  if (attachedRuns.has(run.runId)) return
+  if (attachedTsRunIds.has(run.runId)) return
+  attachedTsRunIds.add(run.runId)
   await useChatStore
     .getState()
     .loadRecentSessionMessages(run.sessionId, true)
     .catch(() => {})
-
-  const messages = useChatStore.getState().getSessionMessages(run.sessionId)
-  if (!messages.some((message) => message.id === run.assistantMessageId)) {
+  if (
+    !useChatStore
+      .getState()
+      .getSessionMessages(run.sessionId)
+      .some((m) => m.id === run.assistantMessageId)
+  ) {
     addRuntimeMessage(run.sessionId, {
       id: run.assistantMessageId,
       role: 'assistant',
       content: [],
       createdAt: Date.now()
     })
-  } else if (hasCompleteAgentRunJournal(run.firstSeq)) {
-    updateRuntimeMessage(run.sessionId, run.assistantMessageId, {
-      content: [],
-      usage: undefined
-    })
   }
-  sessionSidecarRunIds.set(run.sessionId, run.runId)
   useRuntimeProjectionStore.getState().begin(run.sessionId, run.runId, run.assistantMessageId)
   useChatStore.getState().setStreamingMessageId(run.sessionId, run.assistantMessageId)
   useAgentStore.getState().setSessionStatus(run.sessionId, 'running')
-
-  const unsubscribe = agentStream.subscribe(run.runId, (event) => {
-    applyEvent(run.runId, run.sessionId, run.assistantMessageId, event)
-  })
-  attachedRuns.set(run.runId, unsubscribe)
-
-  const response = await agentBridge.attachAgentRun(
-    run.runId,
-    resolveAgentRunAttachSequence({
-      firstSeq: run.firstSeq,
-      lastSeq: run.lastSeq,
-      receiverLastSeq: agentStream.getLastSeq(run.runId)
+  const projection = createTsRuntimeProjectionState()
+  const reattachedResults = new Map<
+    string,
+    { toolUseId: string; content: string; isError?: boolean }
+  >()
+  let afterSeq = 0
+  const resolvedInteractions = new Set<string>()
+  for (;;) {
+    const snapshot = await getTsRuntimeRunSnapshot({
+      workspaceId: run.workspaceId,
+      runId: run.runId,
+      afterSeq
     })
-  )
-  if (!response.attached) {
-    finishRun(run.runId, run.sessionId, 'failed')
-    return
+    if (!snapshot) break
+    for (const item of snapshot.events) {
+      afterSeq = Math.max(afterSeq, item.seq)
+      for (const event of projectTsRuntimeEvents([item], projection))
+        applyTsReattachEvent(
+          run.runId,
+          run.sessionId,
+          run.assistantMessageId,
+          event,
+          reattachedResults
+        )
+    }
+    for (const interaction of snapshot.pendingInteractions) {
+      const key = `${interaction.runId}:${interaction.interactionId}`
+      if (resolvedInteractions.has(key)) continue
+      resolvedInteractions.add(key)
+      await resolveTsReattachInteraction(interaction, run.sessionId)
+    }
+    if (isTerminalTsRuntimeStatus(snapshot.run.status)) {
+      if (reattachedResults.size > 0) {
+        const existingMessages = useChatStore.getState().getSessionMessages(run.sessionId)
+        const alreadyPersisted = new Set<string>()
+        for (const msg of existingMessages) {
+          if (!Array.isArray(msg.content)) continue
+          for (const block of msg.content) {
+            if (block.type === 'tool_result' && typeof block.toolUseId === 'string') {
+              alreadyPersisted.add(block.toolUseId)
+            }
+          }
+        }
+        const missing = [...reattachedResults.values()].filter(
+          (entry) => !alreadyPersisted.has(entry.toolUseId)
+        )
+        if (missing.length > 0) {
+          addRuntimeMessage(run.sessionId, {
+            id: crypto.randomUUID(),
+            role: 'user',
+            content: missing.map((tr) => ({
+              type: 'tool_result' as const,
+              toolUseId: tr.toolUseId,
+              content: tr.content,
+              ...(tr.isError ? { isError: true } : {})
+            })),
+            createdAt: Date.now()
+          })
+        }
+      }
+      if (snapshot.run.status !== 'completed')
+        finishRun(run.runId, run.sessionId, terminalTsOutcome(snapshot.run.status))
+      break
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 100))
   }
-  agentStream.ingest(response.frames)
+  attachedTsRunIds.delete(run.runId)
 }
 
-export async function reattachActiveAgentRuns(): Promise<void> {
-  const state = await agentBridge.getAgentRuntimeState()
-  await Promise.all(state.runs.map((run) => attachRun(run)))
+/** Replays active TS runs owned by the currently visible workspace without resubmitting them. */
+export async function reattachActiveTsRuntimeRuns(workspaceId: string): Promise<void> {
+  await ensureWindowWorkspaceRegistered(workspaceId)
+  const runs = await listTsRuntimeRuns(workspaceId)
+  await Promise.all(
+    runs
+      .filter(
+        (run) =>
+          !isTerminalTsRuntimeStatus(run.status) &&
+          typeof run.assistantMessageId === 'string' &&
+          run.assistantMessageId.trim()
+      )
+      .map((run) =>
+        attachTsRuntimeRun({
+          runId: run.runId,
+          sessionId: run.sessionId,
+          assistantMessageId: run.assistantMessageId!,
+          workspaceId: run.workspaceId
+        })
+      )
+  )
 }

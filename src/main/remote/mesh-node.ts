@@ -1,3 +1,5 @@
+import { canPersistSecrets } from '../credentials/secure-storage-policy'
+import { waitForSafeStorageKeyPersistence } from '../credentials/safe-storage-key-persistence'
 import { app, safeStorage } from 'electron'
 import { mkdir, readFile, rename, writeFile } from 'fs/promises'
 import { createHash, generateKeyPairSync, randomUUID } from 'crypto'
@@ -25,12 +27,13 @@ export function desktopMeshPlatform(): MeshNodePlatform {
 }
 
 export function desktopMeshCapabilities(): MeshCapability[] {
+  // The remote workspace owns the authenticated event inbox while it is open.
+  // task.execute lets a peer enqueue an Agent task for this desktop; it is not
+  // permission to run one. Every dispatch still goes through the attended
+  // confirmation or the unattended auto-approval quota before anything executes.
   return [
     { id: 'mesh.event.receive', risk: 'low', version: '1' },
-    { id: 'task.execute', risk: 'high', version: '1' },
-    { id: 'terminal.execute', risk: 'high', version: '1' },
-    { id: 'file.read', risk: 'medium', version: '1' },
-    { id: 'file.write', risk: 'high', version: '1' }
+    { id: 'task.execute', risk: 'high', version: '1' }
   ]
 }
 
@@ -55,7 +58,7 @@ function validateIdentity(value: StoredMeshIdentity): DesktopMeshIdentity {
 }
 
 export async function loadDesktopMeshIdentity(): Promise<DesktopMeshIdentity> {
-  if (!safeStorage.isEncryptionAvailable()) {
+  if (!canPersistSecrets(safeStorage)) {
     throw new Error('OS secure storage is required for Mesh node identity')
   }
   try {
@@ -73,6 +76,7 @@ export async function loadDesktopMeshIdentity(): Promise<DesktopMeshIdentity> {
   }
   await mkdir(app.getPath('userData'), { recursive: true })
   const encrypted = safeStorage.encryptString(JSON.stringify(identity))
+  await waitForSafeStorageKeyPersistence()
   const target = identityPath()
   const temporary = `${target}.${randomUUID()}.tmp`
   await writeFile(temporary, encrypted, { mode: 0o600 })

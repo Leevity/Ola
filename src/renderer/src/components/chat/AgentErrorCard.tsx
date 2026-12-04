@@ -14,6 +14,9 @@ import {
   Wrench
 } from 'lucide-react'
 import type { AgentErrorCode } from '@renderer/lib/api/types'
+import { Button } from '@renderer/components/ui/button'
+import { useUIStore } from '@renderer/stores/ui-store'
+import { explainUserFacingError } from '@renderer/lib/user-facing-error'
 
 interface AgentErrorCardProps {
   code: AgentErrorCode
@@ -21,6 +24,7 @@ interface AgentErrorCardProps {
   errorType?: string
   details?: string
   stackTrace?: string
+  onRetry?: () => void
 }
 
 type Category =
@@ -117,7 +121,7 @@ function classify(code: AgentErrorCode, message: string, errorType?: string): Ca
   const httpMatch = haystack.match(/\b([45]\d{2})\b/)
   const status = httpMatch ? Number(httpMatch[1]) : undefined
 
-  if (/sidecar|native worker|native runtime|local agent runtime/.test(haystack)) {
+  if (/ts-runtime|typescript runtime|local agent runtime/.test(haystack)) {
     return 'runtimeUnavailable'
   }
   if (/abort|cancel/.test(haystack)) return 'aborted'
@@ -146,15 +150,22 @@ export function AgentErrorCard({
   message,
   errorType,
   details,
-  stackTrace
+  stackTrace,
+  onRetry
 }: AgentErrorCardProps): React.JSX.Element {
   const { t } = useTranslation('chat')
+  const openSettingsPage = useUIStore((state) => state.openSettingsPage)
   const [copied, setCopied] = useState(false)
 
   const category = useMemo(() => classify(code, message, errorType), [code, message, errorType])
   const view = CATEGORY_VIEW[category]
   const Icon = view.icon
+  const explanation = useMemo(
+    () => explainUserFacingError(errorType, message),
+    [errorType, message]
+  )
   const displayMessage = useMemo(() => {
+    if (explanation.messageKey) return t(explanation.messageKey)
     if (errorType !== 'transport_circuit_open') return message
 
     const seconds = message.match(/\b(\d+)s\b/i)?.[1]
@@ -166,7 +177,7 @@ export function AgentErrorCard({
     return lastError
       ? `${base} ${t('assistantMessage.agentError.lastErrorLabel')}: ${lastError}`
       : base
-  }, [errorType, message, t])
+  }, [errorType, explanation.messageKey, message, t])
 
   const hasDetails = Boolean(errorType || details || stackTrace)
 
@@ -215,6 +226,49 @@ export function AgentErrorCard({
               {displayMessage}
             </p>
           ) : null}
+          {(() => {
+            const resolvedAction =
+              explanation.action ??
+              (category === 'auth' || category === 'quota' ? 'openProvider' : undefined)
+            const canRetry =
+              Boolean(onRetry) &&
+              (category === 'network' ||
+                category === 'timeout' ||
+                category === 'rateLimit' ||
+                category === 'server' ||
+                category === 'temporaryPause')
+            if (!resolvedAction && !canRetry) return null
+            return (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {canRetry && (
+                  <Button size="sm" variant="default" onClick={onRetry}>
+                    {t('assistantMessage.agentError.action.retry', { defaultValue: 'Retry' })}
+                  </Button>
+                )}
+                {resolvedAction && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      if (resolvedAction === 'refreshStatus') {
+                        window.location.reload()
+                        return
+                      }
+                      openSettingsPage(
+                        resolvedAction === 'openProvider'
+                          ? 'provider'
+                          : resolvedAction === 'openModel'
+                            ? 'model'
+                            : 'system'
+                      )
+                    }}
+                  >
+                    {t(`assistantMessage.agentError.action.${resolvedAction}`)}
+                  </Button>
+                )}
+              </div>
+            )
+          })()}
           {hasDetails ? (
             <details className="mt-2 group">
               <summary className="cursor-pointer select-none text-xs text-muted-foreground/80 hover:text-foreground">

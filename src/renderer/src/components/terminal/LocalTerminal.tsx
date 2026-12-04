@@ -9,6 +9,7 @@ import { useTheme } from 'next-themes'
 import { useTranslation } from 'react-i18next'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
+import { scanSynchronizedOutputControls } from '@renderer/lib/terminal-sync-output'
 import { getTerminalTheme, resolveAppThemeMode } from '@renderer/lib/theme-presets'
 import {
   ContextMenu,
@@ -18,6 +19,7 @@ import {
   ContextMenuTrigger
 } from '@renderer/components/ui/context-menu'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useUIStore } from '@renderer/stores/ui-store'
 import { Clipboard, Copy } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -113,6 +115,8 @@ export function LocalTerminal({
 
     let disposed = false
     let snapshotLoaded = false
+    let synchronizedOutputTimer: ReturnType<typeof setTimeout> | undefined
+    let synchronizedOutputTail = ''
     const pendingChunks: Array<{ seq: number; data: string }> = []
 
     const writeChunk = (chunk: TerminalOutputChunk): void => {
@@ -120,6 +124,20 @@ export function LocalTerminal({
       const seq = typeof chunk.seq === 'number' ? chunk.seq : lastSeqRef.current + 1
       if (seq <= lastSeqRef.current) return
       lastSeqRef.current = seq
+      const scan = scanSynchronizedOutputControls(synchronizedOutputTail, chunk.data)
+      synchronizedOutputTail = scan.trailingPrefix
+      for (const control of scan.controls) {
+        if (control === 'begin') {
+          if (synchronizedOutputTimer) clearTimeout(synchronizedOutputTimer)
+          synchronizedOutputTimer = setTimeout(() => {
+            synchronizedOutputTimer = undefined
+            term.write('\x1b[?2026l')
+          }, 150)
+        } else if (synchronizedOutputTimer) {
+          clearTimeout(synchronizedOutputTimer)
+          synchronizedOutputTimer = undefined
+        }
+      }
       term.write(chunk.data)
     }
 
@@ -135,6 +153,52 @@ export function LocalTerminal({
 
     const resizeDisposable = term.onResize(({ cols, rows }) => {
       void ipcClient.invoke(IPC.TERMINAL_RESIZE, { id: terminalId, cols, rows })
+    })
+
+    const linkDisposable = term.registerLinkProvider({
+      provideLinks: (bufferLineNumber, callback) => {
+        const line = term.buffer.active.getLine(bufferLineNumber - 1)?.translateToString(true) ?? ''
+        const links: import('@xterm/xterm').ILink[] = []
+        const pattern = /(?:\.?\/|[\w.-]+\/)[\w./-]+(?::\d+(?::\d+)?)?/g
+        for (const match of line.matchAll(pattern)) {
+          const text = match[0]
+          const start = match.index ?? 0
+          if (/https?:\/\//i.test(line.slice(Math.max(0, start - 8), start + text.length))) continue
+          links.push({
+            range: {
+              start: { x: start + 1, y: bufferLineNumber },
+              end: { x: start + text.length, y: bufferLineNumber }
+            },
+            text,
+            activate: (_event, linkText) => {
+              void ipcClient
+                .invoke(IPC.TERMINAL_RESOLVE_LINK, { id: terminalId, link: linkText })
+                .then((result) => {
+                  const resolved = result as {
+                    success?: boolean
+                    path?: string
+                    line?: number
+                    column?: number
+                  }
+                  if (resolved.success && resolved.path) {
+                    useUIStore
+                      .getState()
+                      .openFilePreview(
+                        resolved.path,
+                        'code',
+                        undefined,
+                        undefined,
+                        resolved.line,
+                        resolved.column
+                      )
+                  }
+                })
+                .catch(() => undefined)
+            }
+          })
+        }
+        callback(links.length ? links : undefined)
+      }
     })
 
     const outputCleanup = ipcClient.on(IPC.TERMINAL_OUTPUT, (payload) => {
@@ -217,9 +281,11 @@ export function LocalTerminal({
 
     return () => {
       disposed = true
+      if (synchronizedOutputTimer) clearTimeout(synchronizedOutputTimer)
       selectionDisposable.dispose()
       dataDisposable.dispose()
       resizeDisposable.dispose()
+      linkDisposable.dispose()
       outputCleanup()
       window.removeEventListener('resize', handleWindowResize)
       visualViewport?.removeEventListener('resize', handleViewportResize)

@@ -3,19 +3,25 @@ productName: Ola
 # Pin to a 4-segment version so the Windows resource compiler accepts
 # FileVersion. Use a literal value (not ${version}) so electron-builder
 # does not concatenate the placeholder as a raw string into rcedit args.
-buildVersion: 1.0.4.0
+buildVersion: 1.0.9.0
 directories:
   buildResources: build
 afterPack: build/after-sign-mac.cjs
+# Built-in notarization is disabled on signed releases at packaging time and replaced
+# by build/notarize-mac.cjs, which bounds Apple's `--wait` with a timeout and retries.
+afterSign: build/notarize-mac.cjs
 files:
+  # The TypeScript runtime is authoritative. Ignored build outputs can leave
+  # old Native Worker binaries under resources/, so never package that tree.
+  - '!resources/native-worker/**'
   - '!**/.vscode/*'
   - '!src/*'
+  - '!{tools,tests,scripts,docs}/**'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{biome.json,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   # Exclude renderer-only / build-only node_modules (already bundled by Vite)
-  - '!node_modules/monaco-editor/**'
   - '!node_modules/gpt-tokenizer/**'
   - '!node_modules/@lobehub/**'
   - '!node_modules/lucide-react/**'
@@ -25,7 +31,6 @@ files:
   - '!node_modules/tailwind-merge/**'
   - '!node_modules/tw-animate-css/**'
   - '!node_modules/@babel/**'
-  - '!node_modules/rehype-highlight/**'
   - '!node_modules/highlight.js/**'
   - '!node_modules/framer-motion/**'
   - '!node_modules/motion/**'
@@ -62,7 +67,6 @@ files:
   - '!node_modules/mdast*/**'
   - '!node_modules/micromark*/**'
   - '!node_modules/vfile*/**'
-  - '!node_modules/@monaco-editor/**'
   - '!node_modules/@vitejs/**'
   - '!node_modules/@types/**'
   - '!node_modules/marked/**'
@@ -70,7 +74,6 @@ files:
   - '!node_modules/jiti/**'
   - '!node_modules/source-map/**'
   - '!node_modules/scheduler/**'
-  - '!node_modules/ast-types/**'
   - '!node_modules/tslib/**'
   - '!node_modules/csstype/**'
   - '!node_modules/style-to-object/**'
@@ -96,12 +99,31 @@ files:
   - '!node_modules/**/CHANGELOG.md'
   - '!node_modules/**/*.ts'
   - '!node_modules/**/*.map'
+  - '!out/runtime/*.map'
 asarUnpack:
+  # The desktop TS runtime opens this sibling Worker from Main.
+  - out/main/journal-worker.mjs
+  - out/main/journal-schema.mjs
+  # The P8 handover repository uses the same dynamic Main-worker loading path.
+  - out/main/business-worker.mjs
+  - out/main/business-schema.mjs
+  # The TS CodeGraph SQLite worker is loaded by a Node Worker URL from Main.
+  - out/main/graph-store-worker.mjs
+  # DesktopRuntime's service lease Worker resolves from out/main/../storage.
+  - out/storage/lease-worker.mjs
+  # The isolated runtime is a utilityProcess entry, and a Node Worker cannot be
+  # loaded from inside an asar archive, so its own siblings must be unpacked too.
+  - out/runtime/isolated.mjs
+  - out/runtime/journal-worker.mjs
+  - out/runtime/journal-schema.mjs
   - resources/**
   - node_modules/ssh2/**
   - node_modules/cpu-features/**
   - node_modules/@jitsi/robotjs/**
   - node_modules/node-gyp-build/**
+  # Tree-sitter loads these WASM binaries by absolute file path at runtime.
+  - node_modules/web-tree-sitter/**
+  - node_modules/tree-sitter-wasms/**
 win:
   executableName: ola
   icon: build/icon.ico
@@ -118,6 +140,8 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   hardenedRuntime: true
+  signIgnore:
+    - '\.(?:pak|dat|bin|nib|icns|asar|png|ico|wasm|jpg|jpeg|gif|svg|webp|ttf|otf|woff|woff2|eot|mp3|wav|ogg|mp4|webm|pdf|zip|tar|gz|tgz|db|sqlite|DS_Store)$'
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
     - NSMicrophoneUsageDescription: Application requests access to the device's microphone.

@@ -1,6 +1,9 @@
 import { nanoid } from 'nanoid'
 import type { ProviderConfig, UnifiedMessage } from '../api/types'
-import { streamSidecarProviderTurn } from '../ipc/agent-bridge'
+import { streamTsProviderTurn } from '../ipc/agent-bridge'
+import { isTsRuntimeAvailable, streamTsRuntimeTextTurn } from '../ipc/ts-runtime-bridge'
+import { resolveTsRuntimeModelBinding } from '../ipc/ts-runtime-model-binding'
+import { resolveAuxiliaryRunSessionId } from '../ipc/auxiliary-run-session'
 import type { RiskItem } from '@renderer/stores/skills-store'
 
 /**
@@ -52,21 +55,46 @@ Be thorough but avoid false positives. Network calls and subprocess usage are wa
     const messages: UnifiedMessage[] = [userMessage]
     let fullResponse = ''
 
-    // Stream the response
-    for await (const event of streamSidecarProviderTurn({
-      messages,
-      tools: [],
-      provider: { ...providerConfig, systemPrompt },
-      signal
-    })) {
-      if (signal.aborted) break
+    const binding = resolveTsRuntimeModelBinding(providerConfig)
+    if (binding && (await isTsRuntimeAvailable())) {
+      const sessionId = await resolveAuxiliaryRunSessionId(
+        binding.workspaceId,
+        providerConfig.sessionId
+      )
+      if (!sessionId) throw new Error('TS_RUNTIME_TEXT_SESSION_REQUIRED')
+      for await (const event of streamTsRuntimeTextTurn({
+        workspaceId: binding.workspaceId,
+        sessionId,
+        modelSource: binding.modelSource,
+        modelOptions: { systemPrompt, thinking: { type: 'disabled' } },
+        prompt: userMessage.content as string,
+        signal
+      })) {
+        if (signal.aborted) break
+        if (event.type === 'text_delta' && event.text) {
+          fullResponse += event.text
+          onProgress?.(fullResponse)
+        } else if (event.type === 'error') {
+          console.error('[Skill Reviewer] Stream error:', event.error)
+          break
+        }
+      }
+    } else {
+      for await (const event of streamTsProviderTurn({
+        messages,
+        tools: [],
+        provider: { ...providerConfig, systemPrompt },
+        signal
+      })) {
+        if (signal.aborted) break
 
-      if (event.type === 'text_delta' && event.text) {
-        fullResponse += event.text
-        onProgress?.(fullResponse)
-      } else if (event.type === 'error') {
-        console.error('[Skill Reviewer] Stream error:', event.error)
-        break
+        if (event.type === 'text_delta' && event.text) {
+          fullResponse += event.text
+          onProgress?.(fullResponse)
+        } else if (event.type === 'error') {
+          console.error('[Skill Reviewer] Stream error:', event.error)
+          break
+        }
       }
     }
 

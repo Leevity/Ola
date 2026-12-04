@@ -1,10 +1,18 @@
 import { app, ipcMain, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
-import { Client, type ConnectConfig, type ClientChannel } from 'ssh2'
+import { isTrustedRendererIpcEvent } from '../renderer-security'
+import { Client, type ConnectConfig, type ClientChannel, type SFTPWrapper, type Stats } from 'ssh2'
 import * as fs from 'fs'
 import * as path from 'path'
+import { SftpWorkspaceActivity } from '../ssh/sftp-workspace-activity'
+import { resolveSshScenarioPath } from '../ssh/ssh-scenario-scope'
+import { SshWorkspaceSwitchGate } from '../ssh/ssh-workspace-switch-gate'
+import { revokeUnavailableWorkspaceResources } from '../ssh/ssh-workspace-revocation'
 import {
   startSshConfigWatcher,
   initializeSshConfigCache,
+  withSshWorkspace,
+  currentSshWorkspaceId,
+  forgetUnavailableSshConfigCaches,
   onSshConfigChange,
   listSshGroups,
   createSshGroup,
@@ -20,6 +28,50 @@ import {
   type SshConfigConnection,
   type OpenSshHostConfig
 } from '../ssh/ssh-config'
+import { loadOfflineWorkspaceIds } from '../remote/account-client'
+import { onRemoteAccountCleared, onWorkspaceDirectoryChanged } from '../remote/account-lifecycle'
+import { authorizeSshWorkspace } from '../ssh/ssh-workspace-authorization'
+import { sshSessionsForConnection } from '../ssh/ssh-session-scope'
+import { forgetRemoteForwards, stopAllRemoteForwards } from '../ssh/remote-forward'
+import { stopAllLocalForwardsForClient } from '../ssh/local-forward'
+import { stopAllDynamicForwardsForClient } from '../ssh/dynamic-forward'
+import { registerSshForwardHandlers } from './ssh-forward-handlers'
+import {
+  copySftpPath,
+  downloadSftpPath,
+  formatSshTextFileLines,
+  scanSftpPath,
+  sftpDeleteFile,
+  sftpGlob,
+  sftpMakeDirectory,
+  sftpMoveFile,
+  sftpReadDirectory,
+  sftpReadFile,
+  sftpReadRange,
+  sftpRealPath,
+  sftpStat,
+  type SftpTransferScanEntry,
+  sftpWriteFile,
+  uploadSftpPath
+} from '../ssh/sftp-ops'
+
+export {
+  copySftpPath,
+  downloadSftpPath,
+  formatSshTextFileLines,
+  scanSftpPath,
+  sftpDeleteFile,
+  sftpGlob,
+  sftpMakeDirectory,
+  sftpMoveFile,
+  sftpReadFile,
+  sftpReadRange,
+  sftpRealPath,
+  sftpStat,
+  type SftpTransferScanEntry,
+  sftpWriteFile,
+  uploadSftpPath
+}
 import {
   applySshImport,
   exportSshConfig,
@@ -35,7 +87,6 @@ import {
   type FileSnapshot
 } from './agent-change-handlers'
 import { safeSendMessagePackToAllWindows, safeSendMessagePackToWindow } from '../window-ipc'
-import { getNativeWorker } from '../lib/native-worker'
 import {
   decodeMessagePackPayload,
   encodeMessagePackPayload,
@@ -47,6 +98,7 @@ import {
 interface SshSession {
   id: string
   connectionId: string
+  workspaceId: string
   ownerWindowId: number
   client: Client
   shell: ClientChannel | null
@@ -74,9 +126,8 @@ interface LayeredSshError {
 }
 
 const sshSessions = new Map<string, SshSession>()
-;(
-  globalThis as typeof globalThis & { __openCoworkSshSessions?: typeof sshSessions }
-).__openCoworkSshSessions = sshSessions
+;(globalThis as typeof globalThis & { __olaSshSessions?: typeof sshSessions }).__olaSshSessions =
+  sshSessions
 let nextSessionId = 1
 const MAX_OUTPUT_BUFFER_BYTES = 1024 * 1024
 const MAX_SSH_DIAGNOSTIC_ENTRIES = 500
@@ -85,6 +136,7 @@ const sshDiagnostics: Array<{
   id: number
   sessionId: string
   connectionId: string
+  workspaceId: string
   ownerWindowId: number
   stage: 'dial' | 'handshake' | 'auth' | 'shell' | 'reconnect'
   level: 'info' | 'error'
@@ -119,13 +171,13 @@ const TEXT_READ_BLOCKED_EXTENSIONS = new Set([
   '.tar'
 ])
 let sshConfigWatcherAttached = false
-let nativeSshEventsRegistered = false
+let accountRevocationSubscribed = false
 
 type SshClientSession = {
   connectionId: string
 }
 
-export interface NativeSshExecResult {
+export interface SshExecResult {
   success: boolean
   exitCode: number
   stdout: string
@@ -137,107 +189,6 @@ export interface NativeSshExecResult {
     timedOut: boolean
     engine: string
   }
-}
-
-interface NativeSshConnectionTestResult {
-  success: boolean
-  error?: string | null
-}
-
-interface NativeSshFileTransferResult {
-  success: boolean
-  error?: string | null
-  path?: string | null
-  bytes?: number | null
-}
-
-interface NativeSshUploadProgressEvent {
-  taskId: string
-  connectionId: string
-  stage: UploadStage
-  progress?: UploadProgress | null
-  message?: string | null
-}
-
-interface NativeSshTransferProgressEvent {
-  taskId: string
-  type: TransferTaskType
-  stage: TransferStage
-  sourceConnectionId?: string | null
-  targetConnectionId?: string | null
-  progress?: TransferProgress | null
-  message?: string | null
-  currentItem?: string | null
-  conflictPolicy?: SshConflictPolicy | null
-}
-
-interface NativeSshFileMutationResult {
-  success: boolean
-  error?: string | null
-  op?: 'create' | 'modify' | null
-}
-
-interface NativeSshFileHomeResult {
-  success: boolean
-  path?: string | null
-  error?: string | null
-}
-
-interface NativeSshFilePathResult {
-  success: boolean
-  path?: string | null
-  error?: string | null
-}
-
-interface NativeSshFileTextResult {
-  success: boolean
-  content?: string | null
-  name?: string | null
-  path?: string | null
-  lineCount?: number | null
-  maxLines?: number | null
-  truncated?: boolean | null
-  error?: string | null
-}
-
-interface NativeSshFileBinaryResult {
-  success: boolean
-  data?: string | null
-  error?: string | null
-}
-
-interface NativeSshFileStatResult {
-  success: boolean
-  exists: boolean
-  type?: 'file' | 'directory' | 'symlink' | 'other' | null
-  size?: number | null
-  mtimeMs?: number | null
-  error?: string | null
-}
-
-interface NativeSshFileListResult {
-  success: boolean
-  entries?: SshFileListEntry[] | null
-  hasMore?: boolean | null
-  nextCursor?: string | null
-  error?: string | null
-}
-
-type SshFileListEntry = {
-  name: string
-  path: string
-  type: 'file' | 'directory' | 'symlink'
-  size: number
-  modifyTime: number
-}
-
-interface ReadTextFileLinesResult {
-  content: string
-  name: string
-  path: string
-  lineCount: number
-  maxLines: number
-  truncated: boolean
 }
 
 function clampTextLineReadLimit(maxLines?: number): number {
@@ -266,8 +217,10 @@ type UploadEvent = {
 type UploadTaskState = {
   taskId: string
   connectionId: string
+  workspaceId: string
   ownerWindowId: number
   canceled: boolean
+  started: boolean
   cancel: (reason?: string) => Promise<void>
 }
 
@@ -300,10 +253,12 @@ type TransferEvent = {
 type TransferTaskState = {
   taskId: string
   type: TransferTaskType
+  workspaceId: string
   ownerWindowId: number
   sourceConnectionId?: string | null
   targetConnectionId?: string | null
   canceled: boolean
+  started: boolean
   cancel: (reason?: string) => Promise<void>
 }
 
@@ -357,6 +312,74 @@ type SshGrepResult = {
 
 const uploadTasks = new Map<string, UploadTaskState>()
 const transferTasks = new Map<string, TransferTaskState>()
+const sftpWorkspaceActivity = new SftpWorkspaceActivity()
+const sshWorkspaceSwitchGate = new SshWorkspaceSwitchGate()
+
+export function beginMainSshWorkspaceSwitch(): () => void {
+  return sshWorkspaceSwitchGate.beginSwitch(hasActiveMainSshWorkspaceActivity)
+}
+
+export function hasActiveMainSshWorkspaceActivity(): boolean {
+  return (
+    [...sshSessions.values()].some((session) =>
+      ['connecting', 'connected', 'reconnecting'].includes(session.status)
+    ) ||
+    uploadTasks.size > 0 ||
+    transferTasks.size > 0 ||
+    sftpWorkspaceActivity.hasActivity((windowId) => {
+      const window = BrowserWindow.fromId(windowId)
+      return window !== null && !window.isDestroyed()
+    })
+  )
+}
+
+/** Disconnect account-owned SSH activity before another account can use the process. */
+export async function revokeManagedSshWorkspaceActivity(): Promise<void> {
+  await revokeUnavailableSshWorkspaceActivity(new Set())
+}
+
+async function revokeUnavailableSshWorkspaceActivity(
+  availableIds: ReadonlySet<string>
+): Promise<void> {
+  forgetUnavailableSshConfigCaches(availableIds)
+  const outcomes = await Promise.allSettled([
+    revokeUnavailableWorkspaceResources(sshSessions, availableIds, (session, sessionId) => {
+      session.userInitiatedDisconnect = true
+      session.status = 'disconnected'
+      if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
+      const closeErrors: unknown[] = []
+      for (const transport of [session.shell, session.client, session.jumpClient]) {
+        if (!transport) continue
+        try {
+          transport.destroy()
+        } catch (error) {
+          closeErrors.push(error)
+        }
+      }
+      sendSshSessionMessage(session, 'ssh:status', {
+        sessionId,
+        connectionId: session.connectionId,
+        status: 'disconnected'
+      })
+      if (closeErrors.length) throw new AggregateError(closeErrors, 'SSH session close failed')
+    }),
+    revokeUnavailableWorkspaceResources(uploadTasks, availableIds, (task) =>
+      task.cancel('Account changed')
+    ),
+    revokeUnavailableWorkspaceResources(transferTasks, availableIds, (task) =>
+      task.cancel('Account changed')
+    )
+  ])
+  sftpWorkspaceActivity.forgetUnavailableWorkspaces(availableIds)
+  const remainingDiagnostics = sshDiagnostics.filter(
+    (entry) => entry.workspaceId === 'local-personal' || availableIds.has(entry.workspaceId)
+  )
+  sshDiagnostics.splice(0, sshDiagnostics.length, ...remainingDiagnostics)
+  const errors = outcomes.flatMap((outcome) =>
+    outcome.status === 'rejected' ? [outcome.reason] : []
+  )
+  if (errors.length) throw new AggregateError(errors, 'SSH workspace revocation incomplete')
+}
 
 function logSshDebug(message: string, details: Record<string, unknown>): void {
   if (!isSshDebugEnabled()) return
@@ -389,55 +412,6 @@ function sendTransferEvent(evt: TransferEvent): void {
 
 function isSshTaskOwnedBy(event: IpcMainInvokeEvent, ownerWindowId: number): boolean {
   return BrowserWindow.fromWebContents(event.sender)?.id === ownerWindowId
-}
-
-function isNativeSshUploadProgressEvent(value: unknown): value is NativeSshUploadProgressEvent {
-  if (typeof value !== 'object' || value === null) return false
-  const event = value as NativeSshUploadProgressEvent
-  return (
-    typeof event.taskId === 'string' &&
-    typeof event.connectionId === 'string' &&
-    typeof event.stage === 'string'
-  )
-}
-
-function isNativeSshTransferProgressEvent(value: unknown): value is NativeSshTransferProgressEvent {
-  if (typeof value !== 'object' || value === null) return false
-  const event = value as NativeSshTransferProgressEvent
-  return (
-    typeof event.taskId === 'string' &&
-    typeof event.type === 'string' &&
-    typeof event.stage === 'string'
-  )
-}
-
-function ensureNativeSshEventBridge(): void {
-  if (nativeSshEventsRegistered) return
-  nativeSshEventsRegistered = true
-  getNativeWorker().onEvent('ssh/upload-progress', (params) => {
-    if (!isNativeSshUploadProgressEvent(params)) return
-    sendUploadEvent({
-      taskId: params.taskId,
-      connectionId: params.connectionId,
-      stage: params.stage,
-      progress: params.progress ?? undefined,
-      message: params.message ?? undefined
-    })
-  })
-  getNativeWorker().onEvent('ssh/transfer-progress', (params) => {
-    if (!isNativeSshTransferProgressEvent(params)) return
-    sendTransferEvent({
-      taskId: params.taskId,
-      type: params.type,
-      stage: params.stage,
-      sourceConnectionId: params.sourceConnectionId ?? null,
-      targetConnectionId: params.targetConnectionId ?? null,
-      progress: params.progress ?? undefined,
-      message: params.message ?? undefined,
-      currentItem: params.currentItem ?? undefined,
-      conflictPolicy: params.conflictPolicy ?? undefined
-    })
-  })
 }
 
 function nowStamp(): string {
@@ -493,10 +467,19 @@ function sendSshSessionMessage(session: SshSession, channel: string, data: unkno
   }
 }
 
-function isSshSessionOwnedBy(event: IpcMainInvokeEvent | IpcMainEvent, sessionId: string): boolean {
+function isSshSessionOwnedBy(
+  event: IpcMainInvokeEvent | IpcMainEvent,
+  sessionId: string,
+  workspaceId = currentSshWorkspaceId()
+): boolean {
   const session = sshSessions.get(sessionId)
   const ownerWindow = BrowserWindow.fromWebContents(event.sender)
-  return Boolean(session && ownerWindow && session.ownerWindowId === ownerWindow.id)
+  return Boolean(
+    session &&
+      ownerWindow &&
+      session.ownerWindowId === ownerWindow.id &&
+      session.workspaceId === workspaceId
+  )
 }
 
 function ensureSshConfigWatcher(): void {
@@ -732,7 +715,7 @@ async function resolveProxyJumpTarget(
   }
 }
 
-function formatNativeProxyJumpConnection(connection: SshConfigConnection): string {
+function formatProxyJumpConnection(connection: SshConfigConnection): string {
   const host = connection.host.includes(':') ? `[${connection.host}]` : connection.host
   const prefix = connection.username ? `${connection.username}@` : ''
   return connection.port && connection.port !== 22
@@ -746,12 +729,12 @@ function resolveNativeProxyJump(target: SshConfigConnection): string | null {
 
   const saved = getSshConnection(raw)
   if (saved) {
-    return formatNativeProxyJumpConnection(createDerivedConnection(saved, { proxyJump: null }))
+    return formatProxyJumpConnection(createDerivedConnection(saved, { proxyJump: null }))
   }
 
   const parsed = parseOpenSshJumpString(raw)
   if (!parsed || (!raw.includes('@') && !raw.includes(':'))) return raw
-  return formatNativeProxyJumpConnection(
+  return formatProxyJumpConnection(
     createDerivedConnection(target, {
       id: `jump:${raw}`,
       name: raw,
@@ -763,7 +746,7 @@ function resolveNativeProxyJump(target: SshConfigConnection): string | null {
   )
 }
 
-function toNativeSshConnection(connection: SshConfigConnection): Record<string, unknown> {
+function toSshConnectionPayload(connection: SshConfigConnection): Record<string, unknown> {
   const authFields: Record<string, unknown> = {}
   if (connection.authType === 'password') {
     authFields.password = connection.password
@@ -783,18 +766,16 @@ function toNativeSshConnection(connection: SshConfigConnection): Record<string, 
   }
 }
 
-export function getNativeSshConnectionPayload(
-  connectionId: string
-): Record<string, unknown> | null {
+export function getSshConnectionPayload(connectionId: string): Record<string, unknown> | null {
   const connection = getSshConnection(connectionId)
-  return connection ? toNativeSshConnection(connection) : null
+  return connection ? toSshConnectionPayload(connection) : null
 }
 
-export async function execNativeSshCommand(
+export async function execSshCommand(
   connectionId: string,
   command: string,
   timeout = 60_000
-): Promise<NativeSshExecResult> {
+): Promise<SshExecResult> {
   const connection = getSshConnection(connectionId)
   if (!connection) {
     return {
@@ -806,83 +787,101 @@ export async function execNativeSshCommand(
     }
   }
 
-  return await getNativeWorker().request<NativeSshExecResult>(
-    'ssh/exec',
-    {
-      connection: toNativeSshConnection(connection),
-      command,
-      timeoutMs: timeout
-    },
-    timeout + 30_000
-  )
+  const startedAt = Date.now()
+  let client: Client | undefined
+  let jumpClient: Client | undefined
+  let timer: NodeJS.Timeout | undefined
+  try {
+    const connected = await withSshWorkspace(currentSshWorkspaceId(), () =>
+      connectWithProxyJump(connection)
+    )
+    client = connected.client
+    jumpClient = connected.jumpClient
+    const result = await new Promise<SshExecResult>((resolve, reject) => {
+      let stdout = ''
+      let stderr = ''
+      let settled = false
+      const finish = (value: SshExecResult): void => {
+        if (settled) return
+        settled = true
+        if (timer) clearTimeout(timer)
+        resolve(value)
+      }
+      client?.exec(command, (error, stream) => {
+        if (error) {
+          reject(error)
+          return
+        }
+        stream.setEncoding('utf8')
+        stream.on('data', (chunk: string) => {
+          stdout += chunk
+        })
+        stream.stderr?.setEncoding('utf8')
+        stream.stderr?.on('data', (chunk: string) => {
+          stderr += chunk
+        })
+        stream.once('close', (code: number | null) => {
+          finish({
+            success: (code ?? 1) === 0,
+            exitCode: code ?? 1,
+            stdout,
+            stderr,
+            timing: {
+              totalMs: Date.now() - startedAt,
+              spawnMs: Date.now() - startedAt,
+              timedOut: false,
+              engine: 'ssh2'
+            }
+          })
+        })
+        timer = setTimeout(() => {
+          stream.destroy()
+          finish({
+            success: false,
+            exitCode: 124,
+            stdout,
+            stderr: `${stderr}${stderr ? '\n' : ''}Command timed out`,
+            error: 'SSH command timed out',
+            timing: {
+              totalMs: Date.now() - startedAt,
+              spawnMs: Date.now() - startedAt,
+              timedOut: true,
+              engine: 'ssh2'
+            }
+          })
+        }, timeout)
+        timer.unref?.()
+      })
+    })
+    return result
+  } catch (error) {
+    return {
+      success: false,
+      exitCode: 1,
+      stdout: '',
+      stderr: error instanceof Error ? error.message : String(error),
+      error: error instanceof Error ? error.message : String(error),
+      timing: {
+        totalMs: Date.now() - startedAt,
+        spawnMs: Date.now() - startedAt,
+        timedOut: false,
+        engine: 'ssh2'
+      }
+    }
+  } finally {
+    if (timer) clearTimeout(timer)
+    client?.end()
+    jumpClient?.end()
+  }
 }
 
-async function nativeSshFsRequest<T>(
-  method: string,
-  connectionId: string,
-  params: Record<string, unknown> = {},
-  timeout = 60_000
-): Promise<T> {
-  const connection = getSshConnection(connectionId)
-  if (!connection) {
-    throw new Error('Connection not found')
-  }
-
-  return await getNativeWorker().request<T>(
-    method,
-    {
-      connection: toNativeSshConnection(connection),
-      ...params
-    },
-    timeout + 30_000
-  )
-}
-
-async function nativeSshRemoteCopyRequest<T>(
-  method: string,
-  sourceConnectionId: string,
-  targetConnectionId: string,
-  params: Record<string, unknown> = {},
-  timeout = 60_000
-): Promise<T> {
-  const sourceConnection = getSshConnection(sourceConnectionId)
-  if (!sourceConnection) {
-    throw new Error('Source connection not found')
-  }
-  const targetConnection = getSshConnection(targetConnectionId)
-  if (!targetConnection) {
-    throw new Error('Target connection not found')
-  }
-
-  return await getNativeWorker().request<T>(
-    method,
-    {
-      sourceConnection: toNativeSshConnection(sourceConnection),
-      targetConnection: toNativeSshConnection(targetConnection),
-      sourceConnectionId,
-      targetConnectionId,
-      ...params
-    },
-    timeout + 30_000
-  )
-}
-
-async function resolveNativeSshPath(connectionId: string, inputPath: string): Promise<string> {
-  const result = await nativeSshFsRequest<NativeSshFilePathResult>(
-    'ssh/fs-resolve-path',
+async function resolveSshPath(connectionId: string, inputPath: string): Promise<string> {
+  const resolvedPath = await withSftp(
     connectionId,
-    { path: inputPath },
-    30_000
+    async (sftp) => await sftpRealPath(sftp, inputPath)
   )
-  if (!result.success || !result.path) {
-    throw new Error(result.error ?? 'Failed to resolve remote path')
-  }
-  logSshDebug('remote path resolved', {
-    connectionId,
-    inputPath,
-    resolvedPath: result.path
-  })
-  return result.path
+  logSshDebug('remote path resolved', { connectionId, inputPath, resolvedPath })
+  return resolvedPath
 }
 
 async function connectClient(client: Client, config: ConnectConfig): Promise<void> {
@@ -939,6 +938,68 @@ async function connectWithProxyJump(
   }
 }
 
+async function withSftp<T>(
+  connectionId: string,
+  operation: (sftp: SFTPWrapper) => Promise<T>
+): Promise<T> {
+  const connection = getSshConnection(connectionId)
+  if (!connection) throw new Error('Connection not found')
+  const connected = await withSshWorkspace(currentSshWorkspaceId(), () =>
+    connectWithProxyJump(connection)
+  )
+  try {
+    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
+      connected.client.sftp((error, value) => (error ? reject(error) : resolve(value)))
+    })
+    return await operation(sftp)
+  } finally {
+    connected.client.end()
+    connected.jumpClient?.end()
+  }
+}
+
+async function uploadLocalPath(
+  connectionId: string,
+  localPath: string,
+  remoteDir: string,
+  resume = false
+): Promise<number> {
+  return await withSftp(
+    connectionId,
+    async (sftp) => await uploadSftpPath(sftp, localPath, remoteDir, resume)
+  )
+}
+
+async function downloadRemotePath(
+  connectionId: string,
+  remotePath: string,
+  localDir: string,
+  resume = false
+): Promise<number> {
+  return await withSftp(
+    connectionId,
+    async (sftp) => await downloadSftpPath(sftp, remotePath, localDir, resume)
+  )
+}
+
+async function copyRemotePath(
+  sourceConnectionId: string,
+  targetConnectionId: string,
+  sourcePath: string,
+  targetDir: string,
+  resume = false
+): Promise<number> {
+  return await withSftp(
+    sourceConnectionId,
+    async (sourceSftp) =>
+      await withSftp(
+        targetConnectionId,
+        async (targetSftp) =>
+          await copySftpPath(sourceSftp, targetSftp, sourcePath, targetDir, resume)
+      )
+  )
+}
+
 function recordOutput(session: SshSession, data: Buffer): void {
   session.outputSeq += 1
   const seq = session.outputSeq
@@ -977,6 +1038,7 @@ function recordSshDiagnostic(
     id: nextSshDiagnosticId++,
     sessionId: session.id,
     connectionId: session.connectionId,
+    workspaceId: session.workspaceId,
     ownerWindowId: session.ownerWindowId,
     stage,
     level,
@@ -1018,7 +1080,20 @@ function scheduleSshReconnect(session: SshSession, connection: SshConfigConnecti
       session.reconnectTimer = undefined
       void (async () => {
         try {
-          const connected = await connectWithProxyJump(connection)
+          if (
+            session.workspaceId !== 'local-personal' &&
+            !(await loadOfflineWorkspaceIds()).has(session.workspaceId)
+          ) {
+            session.userInitiatedDisconnect = true
+            session.status = 'disconnected'
+            session.client.end()
+            session.jumpClient?.end()
+            sshSessions.delete(session.id)
+            return
+          }
+          const connected = await withSshWorkspace(session.workspaceId, () =>
+            connectWithProxyJump(connection)
+          )
           if (session.userInitiatedDisconnect) {
             connected.client.end()
             connected.jumpClient?.end()
@@ -1102,7 +1177,8 @@ function isTrustedSshIpcSender(event: IpcMainInvokeEvent | IpcMainEvent): boolea
     ownerWindow !== null &&
     !ownerWindow.isDestroyed() &&
     ownerWindow.webContents === event.sender &&
-    event.senderFrame === event.sender.mainFrame
+    event.senderFrame === event.sender.mainFrame &&
+    isTrustedRendererIpcEvent(event)
   )
 }
 
@@ -1114,8 +1190,30 @@ function registerSshMessagePackHandler<TArgs>(
     if (!isTrustedSshIpcSender(event)) {
       return encodeMessagePackPayload({ error: 'Unauthorized SSH IPC sender' })
     }
-    const args = decodeMessagePackPayload<TArgs>(bytes)
-    return encodeMessagePackPayload(await handler(args, event))
+    let releaseRequest: (() => void) | undefined
+    try {
+      releaseRequest = sshWorkspaceSwitchGate.beginRequest()
+      const args = decodeMessagePackPayload<TArgs>(bytes)
+      const rawWorkspaceId = (args as { workspaceId?: unknown } | null)?.workspaceId
+      let workspaceId: string
+      try {
+        workspaceId = await authorizeSshWorkspace(rawWorkspaceId, loadOfflineWorkspaceIds)
+      } catch {
+        return encodeMessagePackPayload({ error: 'SSH_WORKSPACE_UNAVAILABLE' })
+      }
+      return encodeMessagePackPayload(
+        await withSshWorkspace(workspaceId, async () => {
+          await initializeSshConfigCache()
+          return handler(args, event)
+        })
+      )
+    } catch (error) {
+      if (error instanceof Error && error.message === 'WORKSPACE_BUSY_SSH')
+        return encodeMessagePackPayload({ error: 'WORKSPACE_BUSY_SSH' })
+      throw error
+    } finally {
+      releaseRequest?.()
+    }
   })
 }
 
@@ -1141,13 +1239,7 @@ async function handleSshOutputBuffer(
 
 async function handleSshReadFile(args: SshReadFileArgs): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileTextResult>(
-      'ssh/fs-read-file',
-      args.connectionId,
-      { path: args.path }
-    )
-    if (!result.success) return { error: result.error ?? 'SSH read-file failed' }
-    const content = result.content ?? ''
+    const content = await readSshRuntimeText(args.connectionId, args.path)
 
     // Default to raw; only format with line numbers when raw is explicitly false.
     if (args.raw !== false) {
@@ -1175,20 +1267,8 @@ async function handleSshReadTextFileLines(args: SshReadTextFileLinesArgs): Promi
     if (TEXT_READ_BLOCKED_EXTENSIONS.has(path.extname(args.path).toLowerCase())) {
       return { error: 'This file type cannot be read as plain text' }
     }
-    const result = await nativeSshFsRequest<NativeSshFileTextResult>(
-      'ssh/fs-read-text-file-lines',
-      args.connectionId,
-      { path: args.path, maxLines }
-    )
-    if (!result.success) return { error: result.error ?? 'SSH read-text-file-lines failed' }
-    return {
-      content: result.content ?? '',
-      name: result.name ?? path.basename(args.path),
-      path: result.path ?? args.path,
-      lineCount: result.lineCount ?? 0,
-      maxLines: result.maxLines ?? maxLines,
-      truncated: result.truncated === true
-    } satisfies ReadTextFileLinesResult
+    const content = await readSshRuntimeText(args.connectionId, args.path)
+    return formatSshTextFileLines(content, args.path, maxLines)
   } catch (err) {
     return { error: String(err) }
   }
@@ -1196,21 +1276,36 @@ async function handleSshReadTextFileLines(args: SshReadTextFileLinesArgs): Promi
 
 async function handleSshStatPath(args: { connectionId: string; path: string }): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileStatResult>(
-      'ssh/fs-stat-path',
-      args.connectionId,
-      { path: args.path }
-    )
-    if (!result.success) return { error: result.error ?? 'SSH stat failed' }
-    return {
-      exists: result.exists,
-      type: result.type ?? null,
-      size: result.size ?? null,
-      mtimeMs: result.mtimeMs ?? null
-    }
+    return await withSftp(args.connectionId, async (sftp) => {
+      try {
+        const stats = await new Promise<Stats>((resolve, reject) => {
+          sftp.stat(args.path, (error, value) => (error ? reject(error) : resolve(value)))
+        })
+        return {
+          exists: true,
+          type: stats.isDirectory() ? 'directory' : stats.isSymbolicLink() ? 'symlink' : 'file',
+          size: stats.size,
+          mtimeMs: stats.mtime * 1000
+        }
+      } catch {
+        return { exists: false, type: null, size: null, mtimeMs: null }
+      }
+    })
   } catch (err) {
     return { error: String(err) }
   }
+}
+
+/** Main-owned remote stat primitive for workspace-authorized runtime artifact indexing. */
+export async function statSshRuntimePath(
+  workspaceId: string,
+  connectionId: string,
+  filePath: string
+): Promise<unknown> {
+  const authorizedWorkspace = await authorizeSshWorkspace(workspaceId, loadOfflineWorkspaceIds)
+  return await withSshWorkspace(authorizedWorkspace, () =>
+    handleSshStatPath({ connectionId, path: filePath })
+  )
 }
 
 async function handleSshWriteFile(args: SshWriteFileArgs): Promise<unknown> {
@@ -1224,12 +1319,7 @@ async function handleSshWriteFile(args: SshWriteFileArgs): Promise<unknown> {
         'File changed since it was read. Read the file again before editing or writing.'
       )
     }
-    const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-      'ssh/fs-write-file',
-      args.connectionId,
-      { path: args.path, content: args.content }
-    )
-    if (!result.success) return { error: result.error ?? 'SSH write-file failed' }
+    await writeSshTextFile(args.connectionId, args.path, args.content)
     await recordSshTextWriteChange({
       meta: args.changeMeta,
       connectionId: args.connectionId,
@@ -1237,7 +1327,7 @@ async function handleSshWriteFile(args: SshWriteFileArgs): Promise<unknown> {
       before,
       afterText: args.content
     })
-    return { success: true, op: result.op ?? (before.exists ? 'modify' : 'create') }
+    return { success: true, op: before.exists ? 'modify' : 'create' }
   } catch (err) {
     return { error: String(err) }
   }
@@ -1245,15 +1335,11 @@ async function handleSshWriteFile(args: SshWriteFileArgs): Promise<unknown> {
 
 async function handleSshReadFileBinary(args: SshReadFileBinaryArgs): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileBinaryResult>(
-      'ssh/fs-read-file-binary',
+    const data = await withSftp(
       args.connectionId,
-      { path: args.path },
-      120_000
+      async (sftp) => await sftpReadFile(sftp, args.path)
     )
-    return result.success
-      ? { data: result.data ?? '' }
-      : { error: result.error ?? 'SSH read binary failed' }
+    return { data: data.toString('base64') }
   } catch (err) {
     return { error: String(err) }
   }
@@ -1261,13 +1347,11 @@ async function handleSshReadFileBinary(args: SshReadFileBinaryArgs): Promise<unk
 
 async function handleSshWriteFileBinary(args: SshWriteFileBinaryArgs): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-      'ssh/fs-write-file-binary',
+    await withSftp(
       args.connectionId,
-      { path: args.path, data: args.data },
-      120_000
+      async (sftp) => await sftpWriteFile(sftp, args.path, Buffer.from(args.data, 'base64'))
     )
-    return result.success ? { success: true } : { error: result.error ?? 'SSH write binary failed' }
+    return { success: true }
   } catch (err) {
     return { error: String(err) }
   }
@@ -1275,20 +1359,11 @@ async function handleSshWriteFileBinary(args: SshWriteFileBinaryArgs): Promise<u
 
 async function handleSshListDir(args: SshListDirArgs): Promise<unknown> {
   try {
-    if (args.cursor) return { error: 'Cursor pagination is not available for native SSH list-dir' }
-    const result = await nativeSshFsRequest<NativeSshFileListResult>(
-      'ssh/fs-list-dir',
-      args.connectionId,
-      { path: args.path, limit: args.limit ?? 1000 }
-    )
-    if (!result.success) return { error: result.error ?? 'SSH list-dir failed' }
+    if (args.cursor) return { error: 'Cursor pagination is not available for SFTP list-dir' }
+    const entries = await listSshRuntimeDirectory(args.connectionId, args.path)
     return args.limit
-      ? {
-          entries: result.entries ?? [],
-          hasMore: result.hasMore === true,
-          ...(result.nextCursor ? { nextCursor: result.nextCursor } : {})
-        }
-      : (result.entries ?? [])
+      ? { entries: entries.slice(0, args.limit), hasMore: entries.length > args.limit }
+      : entries
   } catch (err) {
     return { error: String(err) }
   }
@@ -1296,35 +1371,51 @@ async function handleSshListDir(args: SshListDirArgs): Promise<unknown> {
 
 async function handleSshHomeDir(args: { connectionId: string }): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileHomeResult>(
-      'ssh/fs-home-dir',
-      args.connectionId
-    )
-    return result.success && result.path
-      ? { path: result.path }
-      : { error: result.error ?? 'Failed to resolve home dir' }
+    const home = await withSftp(args.connectionId, async (sftp) => await sftpRealPath(sftp, '.'))
+    return { path: home }
   } catch (err) {
     return { error: String(err) }
   }
 }
 
-async function handleSshFsConnect(args: { connectionId: string }): Promise<unknown> {
+async function handleSshFsConnect(
+  args: { connectionId: string },
+  event: IpcMainInvokeEvent
+): Promise<unknown> {
+  const ownerWindow = BrowserWindow.fromWebContents(event.sender)
+  if (!ownerWindow || ownerWindow.isDestroyed()) return { error: 'SSH window is unavailable' }
+  const ticket = sftpWorkspaceActivity.beginConnect(
+    ownerWindow.id,
+    args.connectionId,
+    currentSshWorkspaceId()
+  )
   try {
-    const result = await nativeSshFsRequest<NativeSshFileHomeResult>(
-      'ssh/fs-home-dir',
-      args.connectionId
-    )
-    return result.success
-      ? { success: true, homeDir: result.path ?? null }
-      : { error: result.error }
+    const result = await handleSshHomeDir(args)
+    if (
+      currentSshWorkspaceId() !== 'local-personal' &&
+      !(await loadOfflineWorkspaceIds()).has(currentSshWorkspaceId())
+    ) {
+      sftpWorkspaceActivity.finishConnect(ticket, false)
+      return { error: 'SSH_WORKSPACE_UNAVAILABLE' }
+    }
+    const success = !('error' in (result as Record<string, unknown>))
+    sftpWorkspaceActivity.finishConnect(ticket, success)
+    return success ? { success: true, homeDir: (result as { path?: string }).path ?? null } : result
   } catch (err) {
+    sftpWorkspaceActivity.finishConnect(ticket, false)
     return { error: String(err) }
   }
 }
 
-async function handleSshFsDisconnect(args: { connectionId: string }): Promise<unknown> {
+async function handleSshFsDisconnect(
+  args: { connectionId: string },
+  event: IpcMainInvokeEvent
+): Promise<unknown> {
   try {
-    logSshDebug('native fs disconnect requested', { connectionId: args.connectionId })
+    const ownerWindow = BrowserWindow.fromWebContents(event.sender)
+    if (!ownerWindow || ownerWindow.isDestroyed()) return { error: 'SSH window is unavailable' }
+    sftpWorkspaceActivity.disconnect(ownerWindow.id, args.connectionId, currentSshWorkspaceId())
+    logSshDebug('SFTP disconnect requested', { connectionId: args.connectionId })
     return { success: true }
   } catch (err) {
     return { error: String(err) }
@@ -1333,12 +1424,8 @@ async function handleSshFsDisconnect(args: { connectionId: string }): Promise<un
 
 async function handleSshMkdir(args: { connectionId: string; path: string }): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-      'ssh/fs-mkdir',
-      args.connectionId,
-      { path: args.path }
-    )
-    return result.success ? { success: true } : { error: result.error ?? 'SSH mkdir failed' }
+    await withSftp(args.connectionId, async (sftp) => await sftpMakeDirectory(sftp, args.path))
+    return { success: true }
   } catch (err) {
     return { error: String(err) }
   }
@@ -1346,12 +1433,8 @@ async function handleSshMkdir(args: { connectionId: string; path: string }): Pro
 
 async function handleSshDelete(args: { connectionId: string; path: string }): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-      'ssh/fs-delete',
-      args.connectionId,
-      { path: args.path }
-    )
-    return result.success ? { success: true } : { error: result.error ?? 'SSH delete failed' }
+    await deleteSshFile(args.connectionId, args.path)
+    return { success: true }
   } catch (err) {
     return { error: String(err) }
   }
@@ -1363,12 +1446,8 @@ async function handleSshMove(args: {
   to: string
 }): Promise<unknown> {
   try {
-    const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-      'ssh/fs-move',
-      args.connectionId,
-      { from: args.from, to: args.to }
-    )
-    return result.success ? { success: true } : { error: result.error ?? 'SSH move failed' }
+    await withSftp(args.connectionId, async (sftp) => await sftpMoveFile(sftp, args.from, args.to))
+    return { success: true }
   } catch (err) {
     return { error: String(err) }
   }
@@ -1376,7 +1455,7 @@ async function handleSshMove(args: {
 
 async function handleSshExec(args: SshExecArgs): Promise<unknown> {
   try {
-    const result = await execNativeSshCommand(args.connectionId, args.command, args.timeout)
+    const result = await execSshCommand(args.connectionId, args.command, args.timeout)
     return {
       exitCode: result.exitCode,
       stdout: result.stdout,
@@ -1389,11 +1468,7 @@ async function handleSshExec(args: SshExecArgs): Promise<unknown> {
 
 async function handleSshGlob(args: SshGlobArgs): Promise<unknown> {
   try {
-    return await nativeSshFsRequest<SshGlobResult>('ssh/fs-glob', args.connectionId, {
-      path: args.path || '.',
-      pattern: args.pattern,
-      limit: args.limit
-    })
+    return await globSshRuntimeFiles(args.connectionId, args.pattern, args.path || '.')
   } catch (err) {
     return { error: String(err) }
   }
@@ -1402,16 +1477,18 @@ async function handleSshGlob(args: SshGlobArgs): Promise<unknown> {
 async function handleSshGrep(args: SshGrepArgs): Promise<unknown> {
   try {
     const { connectionId, ...params } = args
-    return await nativeSshFsRequest<SshGrepResult>('ssh/fs-grep', connectionId, {
-      ...params,
-      path: args.path || '.'
-    })
+    return await grepSshRuntimeFiles(connectionId, { ...params, path: args.path || '.' })
   } catch (err) {
     return { error: String(err) }
   }
 }
 
 export async function registerSshHandlers(): Promise<void> {
+  if (!accountRevocationSubscribed) {
+    accountRevocationSubscribed = true
+    onRemoteAccountCleared(revokeManagedSshWorkspaceActivity)
+    onWorkspaceDirectoryChanged(revokeUnavailableSshWorkspaceActivity)
+  }
   registerSshChangeAdapter({
     readSnapshot: readSshTextSnapshot,
     writeText: writeSshTextFile,
@@ -1419,7 +1496,6 @@ export async function registerSshHandlers(): Promise<void> {
   })
   await initializeSshConfigCache()
   ensureSshConfigWatcher()
-  ensureNativeSshEventBridge()
 
   // ── Group CRUD ──
 
@@ -1482,7 +1558,7 @@ export async function registerSshHandlers(): Promise<void> {
     async (args) => {
       try {
         const sshSession: SshClientSession = { connectionId: args.connectionId }
-        const resolvedDir = await resolveNativeSshPath(args.connectionId, args.dirPath)
+        const resolvedDir = await resolveSshPath(args.connectionId, args.dirPath)
         const parent = path.posix.dirname(resolvedDir)
         const base = path.posix.basename(resolvedDir)
         const outName = `${base}-${nowStamp()}-${Math.random().toString(36).slice(2, 6)}.zip`
@@ -1521,6 +1597,11 @@ export async function registerSshHandlers(): Promise<void> {
     const taskId = `ssh-upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     try {
       const localStat = await fs.promises.stat(args.localPath)
+      if (
+        currentSshWorkspaceId() !== 'local-personal' &&
+        !(await loadOfflineWorkspaceIds()).has(currentSshWorkspaceId())
+      )
+        return { error: 'SSH_WORKSPACE_UNAVAILABLE' }
       const kind: 'file' | 'folder' = args.kind
         ? args.kind
         : localStat.isDirectory()
@@ -1530,14 +1611,13 @@ export async function registerSshHandlers(): Promise<void> {
       const task: UploadTaskState = {
         taskId,
         connectionId: args.connectionId,
+        workspaceId: currentSshWorkspaceId(),
         ownerWindowId: ownerWindow.id,
         canceled: false,
+        started: false,
         cancel: async (): Promise<void> => {
           if (task.canceled) return
           task.canceled = true
-          await getNativeWorker()
-            .request<NativeSshFileMutationResult>('ssh/fs-upload-abort', { taskId }, 10_000)
-            .catch((error) => console.warn('[SSH] Native upload abort failed:', error))
           sendUploadEvent({
             taskId,
             connectionId: args.connectionId,
@@ -1551,6 +1631,7 @@ export async function registerSshHandlers(): Promise<void> {
       if (kind === 'file') {
         void (async () => {
           try {
+            if (task.canceled) return
             sendUploadEvent({
               taskId,
               connectionId: args.connectionId,
@@ -1559,27 +1640,15 @@ export async function registerSshHandlers(): Promise<void> {
               message: 'Uploading...'
             })
 
-            const result = await nativeSshFsRequest<NativeSshFileTransferResult>(
-              'ssh/fs-upload-file',
-              args.connectionId,
-              {
-                taskId,
-                connectionId: args.connectionId,
-                localPath: args.localPath,
-                remoteDir: args.remoteDir
-              },
-              30 * 60_000
-            )
+            task.started = true
+            const bytes = await uploadLocalPath(args.connectionId, args.localPath, args.remoteDir)
             if (task.canceled) return
-            if (!result.success) {
-              throw new Error(result.error ?? 'SSH upload failed')
-            }
             sendUploadEvent({
               taskId,
               connectionId: args.connectionId,
               stage: 'done',
               progress: {
-                current: result.bytes ?? localStat.size,
+                current: bytes,
                 total: localStat.size,
                 percent: 100
               },
@@ -1602,6 +1671,7 @@ export async function registerSshHandlers(): Promise<void> {
 
       void (async () => {
         try {
+          if (task.canceled) return
           sendUploadEvent({
             taskId,
             connectionId: args.connectionId,
@@ -1609,23 +1679,9 @@ export async function registerSshHandlers(): Promise<void> {
             message: 'Preparing upload...'
           })
 
-          const result = await nativeSshFsRequest<NativeSshFileTransferResult>(
-            'ssh/fs-upload-directory',
-            args.connectionId,
-            {
-              taskId,
-              connectionId: args.connectionId,
-              localPath: args.localPath,
-              remoteDir: args.remoteDir
-            },
-            2 * 60 * 60_000
-          )
+          task.started = true
+          const bytes = await uploadLocalPath(args.connectionId, args.localPath, args.remoteDir)
           if (task.canceled) return
-          if (!result.success) {
-            throw new Error(result.error ?? 'SSH directory upload failed')
-          }
-
-          const bytes = result.bytes ?? 0
           sendUploadEvent({
             taskId,
             connectionId: args.connectionId,
@@ -1661,6 +1717,45 @@ export async function registerSshHandlers(): Promise<void> {
     try {
       await task.cancel('Canceled by user')
       return { success: true }
+    } catch (err) {
+      return { error: String(err) }
+    }
+  })
+
+  // Compatibility aliases for the former Worker-specific abort entrypoints. All
+  // transfer cancellation is decided by the shared TS task registry.
+  for (const channel of [
+    'ssh:fs:upload:abort',
+    'ssh:fs:download:abort',
+    'ssh:fs:remote-copy:abort'
+  ]) {
+    registerSshMessagePackHandler<{ taskId: string }>(channel, async (args, event) => {
+      const task = transferTasks.get(args.taskId) ?? uploadTasks.get(args.taskId)
+      if (!task) return { error: 'Task not found' }
+      if (!isSshTaskOwnedBy(event, task.ownerWindowId)) {
+        return { error: 'SSH task is owned by another window' }
+      }
+      try {
+        await task.cancel('Canceled by user')
+        return { success: true }
+      } catch (err) {
+        return { error: String(err) }
+      }
+    })
+  }
+
+  registerSshMessagePackHandler<{
+    connectionId: string
+    remotePaths: string[]
+  }>('ssh:fs:transfer:scan', async (args) => {
+    try {
+      const scans = await withSftp(args.connectionId, async (sftp) =>
+        Promise.all(args.remotePaths.map((remotePath) => scanSftpPath(sftp, remotePath)))
+      )
+      return {
+        entries: scans.flatMap((scan) => scan.entries),
+        bytes: scans.reduce((total, scan) => total + scan.bytes, 0)
+      }
     } catch (err) {
       return { error: String(err) }
     }
@@ -1722,6 +1817,7 @@ export async function registerSshHandlers(): Promise<void> {
       const task: TransferTaskState = {
         taskId,
         type: args.type,
+        workspaceId: currentSshWorkspaceId(),
         ownerWindowId: ownerWindow.id,
         sourceConnectionId:
           args.type === 'remote-copy' ? args.sourceConnectionId : args.connectionId,
@@ -1732,7 +1828,9 @@ export async function registerSshHandlers(): Promise<void> {
               ? args.targetConnectionId
               : null,
         canceled: false,
+        started: false,
         cancel: async () => {
+          if (task.canceled) return
           task.canceled = true
           sendTransferEvent({
             taskId,
@@ -1750,145 +1848,91 @@ export async function registerSshHandlers(): Promise<void> {
 
       void (async () => {
         try {
+          if (task.canceled) return
           if (args.type === 'upload') {
             if (!Array.isArray(args.localPaths) || args.localPaths.length === 0) {
               throw new Error('No local paths selected for upload')
             }
 
-            task.cancel = async (): Promise<void> => {
+            task.started = true
+            for (const localPath of args.localPaths) {
+              await uploadLocalPath(
+                args.connectionId,
+                localPath,
+                args.remoteDir,
+                args.resume === true
+              )
               if (task.canceled) return
-              task.canceled = true
-              await getNativeWorker()
-                .request<NativeSshFileMutationResult>(
-                  'ssh/fs-upload-abort',
-                  { taskId: task.taskId },
-                  10_000
-                )
-                .catch((error) => console.warn('[SSH] Native transfer upload abort failed:', error))
-              sendTransferEvent({
-                taskId,
-                type: task.type,
-                stage: 'canceled',
-                sourceConnectionId: task.sourceConnectionId ?? null,
-                targetConnectionId: task.targetConnectionId ?? null,
-                message: 'Canceled by user',
-                conflictPolicy
-              })
             }
-
-            const result = await nativeSshFsRequest<NativeSshFileTransferResult>(
-              'ssh/fs-transfer-upload',
-              args.connectionId,
-              {
-                taskId,
-                connectionId: args.connectionId,
-                localPaths: args.localPaths,
-                remoteDir: args.remoteDir,
-                conflictPolicy,
-                resume: args.resume === true
-              },
-              2 * 60 * 60_000
-            )
             if (task.canceled) {
               return
             }
-            if (!result.success) {
-              throw new Error(result.error ?? 'SSH transfer upload failed')
-            }
+            sendTransferEvent({
+              taskId,
+              type: task.type,
+              stage: 'done',
+              sourceConnectionId: task.sourceConnectionId ?? null,
+              targetConnectionId: task.targetConnectionId ?? null,
+              message: 'Upload complete',
+              conflictPolicy
+            })
             return
           } else if (args.type === 'download') {
             if (!Array.isArray(args.remotePaths) || args.remotePaths.length === 0) {
               throw new Error('No remote paths selected for download')
             }
 
-            task.cancel = async (): Promise<void> => {
+            task.started = true
+            for (const remotePath of args.remotePaths) {
+              await downloadRemotePath(
+                args.connectionId,
+                remotePath,
+                args.localDir,
+                args.resume === true
+              )
               if (task.canceled) return
-              task.canceled = true
-              await getNativeWorker()
-                .request<NativeSshFileMutationResult>(
-                  'ssh/fs-download-abort',
-                  { taskId: task.taskId },
-                  10_000
-                )
-                .catch((error) =>
-                  console.warn('[SSH] Native transfer download abort failed:', error)
-                )
-              sendTransferEvent({
-                taskId,
-                type: task.type,
-                stage: 'canceled',
-                sourceConnectionId: task.sourceConnectionId ?? null,
-                targetConnectionId: task.targetConnectionId ?? null,
-                message: 'Canceled by user',
-                conflictPolicy
-              })
             }
-
-            const result = await nativeSshFsRequest<NativeSshFileTransferResult>(
-              'ssh/fs-transfer-download',
-              args.connectionId,
-              {
-                taskId,
-                connectionId: args.connectionId,
-                remotePaths: args.remotePaths,
-                localDir: args.localDir,
-                conflictPolicy,
-                resume: args.resume === true
-              },
-              2 * 60 * 60_000
-            )
             if (task.canceled) {
               return
             }
-            if (!result.success) {
-              throw new Error(result.error ?? 'SSH transfer download failed')
-            }
+            sendTransferEvent({
+              taskId,
+              type: task.type,
+              stage: 'done',
+              sourceConnectionId: task.sourceConnectionId ?? null,
+              targetConnectionId: task.targetConnectionId ?? null,
+              message: 'Download complete',
+              conflictPolicy
+            })
             return
           } else {
             if (!Array.isArray(args.sourcePaths) || args.sourcePaths.length === 0) {
               throw new Error('No remote paths selected for copy')
             }
 
-            task.cancel = async (): Promise<void> => {
+            task.started = true
+            for (const sourcePath of args.sourcePaths) {
+              await copyRemotePath(
+                args.sourceConnectionId,
+                args.targetConnectionId,
+                sourcePath,
+                args.targetDir,
+                args.resume === true
+              )
               if (task.canceled) return
-              task.canceled = true
-              await getNativeWorker()
-                .request<NativeSshFileMutationResult>(
-                  'ssh/fs-remote-copy-abort',
-                  { taskId: task.taskId },
-                  10_000
-                )
-                .catch((error) => console.warn('[SSH] Native remote-copy abort failed:', error))
-              sendTransferEvent({
-                taskId,
-                type: task.type,
-                stage: 'canceled',
-                sourceConnectionId: task.sourceConnectionId ?? null,
-                targetConnectionId: task.targetConnectionId ?? null,
-                message: 'Canceled by user',
-                conflictPolicy
-              })
             }
-
-            const result = await nativeSshRemoteCopyRequest<NativeSshFileTransferResult>(
-              'ssh/fs-transfer-remote-copy',
-              args.sourceConnectionId,
-              args.targetConnectionId,
-              {
-                taskId,
-                sourcePaths: args.sourcePaths,
-                targetDir: args.targetDir,
-                conflictPolicy,
-                resume: args.resume === true
-              },
-              2 * 60 * 60_000
-            )
             if (task.canceled) {
               return
             }
-            if (!result.success) {
-              throw new Error(result.error ?? 'SSH remote copy failed')
-            }
+            sendTransferEvent({
+              taskId,
+              type: task.type,
+              stage: 'done',
+              sourceConnectionId: task.sourceConnectionId ?? null,
+              targetConnectionId: task.targetConnectionId ?? null,
+              message: 'Remote copy complete',
+              conflictPolicy
+            })
             return
           }
         } catch (err) {
@@ -2062,16 +2106,22 @@ export async function registerSshHandlers(): Promise<void> {
 
   registerSshMessagePackHandler<{ id: string }>('ssh:connection:delete', async (args) => {
     try {
-      // Disconnect any active sessions for this connection
-      for (const [sessionId, session] of sshSessions) {
-        if (session.connectionId === args.id) {
-          session.userInitiatedDisconnect = true
-          if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
-          session.client.end()
-          sshSessions.delete(sessionId)
-        }
-      }
       await deleteSshConnection(args.id)
+      // A connection ID can also exist in another workspace; only its own sessions are removed.
+      for (const [sessionId, session] of sshSessionsForConnection(
+        sshSessions,
+        args.id,
+        currentSshWorkspaceId()
+      )) {
+        session.userInitiatedDisconnect = true
+        session.status = 'disconnected'
+        if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
+        session.shell?.end()
+        session.client.end()
+        session.jumpClient?.end()
+        sshSessions.delete(sessionId)
+      }
+      sftpWorkspaceActivity.forgetConnection(args.id, currentSshWorkspaceId())
       return { success: true }
     } catch (err) {
       return { error: String(err) }
@@ -2082,15 +2132,12 @@ export async function registerSshHandlers(): Promise<void> {
 
   registerSshMessagePackHandler<{ id: string }>('ssh:connection:test', async (args) => {
     try {
-      const result = await nativeSshFsRequest<NativeSshConnectionTestResult>(
-        'ssh/test-connection',
-        args.id,
-        {},
-        30_000
-      )
-      return result.success
-        ? { success: true }
-        : { success: false, error: result.error ?? 'Connection test failed' }
+      await withSftp(args.id, async (sftp) => {
+        await new Promise<void>((resolve, reject) => {
+          sftp.realpath('.', (error) => (error ? reject(error) : resolve()))
+        })
+      })
+      return { success: true }
     } catch (err) {
       return { success: false, error: String(err) }
     }
@@ -2145,6 +2192,7 @@ export async function registerSshHandlers(): Promise<void> {
       const session: SshSession = {
         id: sessionId,
         connectionId: args.connectionId,
+        workspaceId: currentSshWorkspaceId(),
         ownerWindowId: ownerWindow.id,
         client: new Client(),
         shell: null,
@@ -2169,6 +2217,7 @@ export async function registerSshHandlers(): Promise<void> {
           session.status = 'error'
           session.error = 'Connection timeout (30s)'
           session.client.end()
+          forgetRemoteForwards(session.client)
           sshSessions.delete(sessionId)
           sendSshSessionMessage(session, 'ssh:status', {
             sessionId,
@@ -2183,6 +2232,18 @@ export async function registerSshHandlers(): Promise<void> {
           try {
             const connected = await connectWithProxyJump(connection)
             clearTimeout(connectTimeout)
+            if (
+              session.userInitiatedDisconnect ||
+              !sshSessions.has(sessionId) ||
+              (session.workspaceId !== 'local-personal' &&
+                !(await loadOfflineWorkspaceIds()).has(session.workspaceId))
+            ) {
+              connected.client.end()
+              connected.jumpClient?.end()
+              sshSessions.delete(sessionId)
+              resolve({ error: 'SSH_WORKSPACE_UNAVAILABLE' })
+              return
+            }
             session.client = connected.client
             session.jumpClient = connected.jumpClient
             session.status = 'connected'
@@ -2195,6 +2256,7 @@ export async function registerSshHandlers(): Promise<void> {
             })
 
             session.client.on('close', () => {
+              forgetRemoteForwards(session.client)
               session.jumpClient?.end()
               scheduleSshReconnect(session, connection)
             })
@@ -2295,8 +2357,12 @@ export async function registerSshHandlers(): Promise<void> {
 
   ipcMain.on(toMessagePackChannel('ssh:data'), (event, bytes: Uint8Array) => {
     if (!isTrustedSshIpcSender(event)) return
-    const args = decodeMessagePackPayload<{ sessionId: string; data: string }>(bytes)
-    if (!isSshSessionOwnedBy(event, args.sessionId)) return
+    const args = decodeMessagePackPayload<{
+      sessionId: string
+      data: string
+      workspaceId?: string
+    }>(bytes)
+    if (!isSshSessionOwnedBy(event, args.sessionId, args.workspaceId ?? 'local-personal')) return
     handleSshData(args)
   })
 
@@ -2311,8 +2377,13 @@ export async function registerSshHandlers(): Promise<void> {
 
   ipcMain.on(toMessagePackChannel('ssh:resize'), (event, bytes: Uint8Array) => {
     if (!isTrustedSshIpcSender(event)) return
-    const args = decodeMessagePackPayload<{ sessionId: string; cols: number; rows: number }>(bytes)
-    if (!isSshSessionOwnedBy(event, args.sessionId)) return
+    const args = decodeMessagePackPayload<{
+      sessionId: string
+      cols: number
+      rows: number
+      workspaceId?: string
+    }>(bytes)
+    if (!isSshSessionOwnedBy(event, args.sessionId, args.workspaceId ?? 'local-personal')) return
     handleSshResize(args)
   })
 
@@ -2327,6 +2398,12 @@ export async function registerSshHandlers(): Promise<void> {
 
     session.userInitiatedDisconnect = true
     session.status = 'disconnected'
+    await Promise.allSettled([
+      stopAllRemoteForwards(session.client),
+      stopAllLocalForwardsForClient(session.client),
+      stopAllDynamicForwardsForClient(session.client)
+    ])
+    forgetRemoteForwards(session.client)
     if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
     if (session.shell) session.shell.end()
     session.client.end()
@@ -2341,6 +2418,12 @@ export async function registerSshHandlers(): Promise<void> {
     return { success: true }
   })
 
+  registerSshForwardHandlers({
+    registerHandler: registerSshMessagePackHandler,
+    getSession: (sessionId) => sshSessions.get(sessionId),
+    isSessionOwnedBy: isSshSessionOwnedBy
+  })
+
   // ── Terminal Session: List active sessions ──
 
   registerSshMessagePackHandler<void>('ssh:session:list', async (_args, event) => {
@@ -2348,7 +2431,11 @@ export async function registerSshHandlers(): Promise<void> {
     if (!ownerWindow) return []
     const list: { id: string; connectionId: string; status: string; error?: string }[] = []
     for (const session of sshSessions.values()) {
-      if (session.ownerWindowId !== ownerWindow.id) continue
+      if (
+        session.ownerWindowId !== ownerWindow.id ||
+        session.workspaceId !== currentSshWorkspaceId()
+      )
+        continue
       list.push({
         id: session.id,
         connectionId: session.connectionId,
@@ -2359,6 +2446,10 @@ export async function registerSshHandlers(): Promise<void> {
     return list
   })
 
+  registerSshMessagePackHandler<void>('ssh:workspace-activity', async () => ({
+    busy: hasActiveMainSshWorkspaceActivity()
+  }))
+
   registerSshMessagePackHandler<{ connectionId?: string }>(
     'ssh:diagnostics:list',
     async (args, event) => {
@@ -2368,6 +2459,7 @@ export async function registerSshHandlers(): Promise<void> {
         entries: sshDiagnostics.filter(
           (entry) =>
             entry.ownerWindowId === ownerWindow.id &&
+            entry.workspaceId === currentSshWorkspaceId() &&
             (!args?.connectionId || entry.connectionId === args.connectionId)
         )
       }
@@ -2422,18 +2514,12 @@ export async function registerSshHandlers(): Promise<void> {
     'ssh:fs:download',
     async (args) => {
       try {
-        const result = await nativeSshFsRequest<NativeSshFileTransferResult>(
-          'ssh/fs-download',
+        const data = await withSftp(
           args.connectionId,
-          {
-            remotePath: args.remotePath,
-            localPath: args.localPath
-          },
-          30 * 60_000
+          async (sftp) => await sftpReadFile(sftp, args.remotePath)
         )
-        return result.success
-          ? { success: true, path: result.path ?? args.localPath, bytes: result.bytes ?? 0 }
-          : { error: result.error ?? 'SSH download failed' }
+        await fs.promises.writeFile(args.localPath, data)
+        return { success: true, path: args.localPath, bytes: data.byteLength }
       } catch (err) {
         return { error: String(err) }
       }
@@ -2481,7 +2567,7 @@ function sshExec(
   command: string,
   timeout = 60000
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return execNativeSshCommand(session.connectionId, command, timeout).then((result) => ({
+  return execSshCommand(session.connectionId, command, timeout).then((result) => ({
     exitCode: result.exitCode,
     stdout: result.stdout,
     stderr: result.stderr || result.error || ''
@@ -2493,16 +2579,19 @@ function shellEscape(str: string): string {
 }
 
 async function readSshTextSnapshot(connectionId: string, filePath: string): Promise<FileSnapshot> {
-  const stat = await nativeSshFsRequest<NativeSshFileStatResult>('ssh/fs-stat-path', connectionId, {
-    path: filePath
+  return await withSftp(connectionId, async (sftp) => {
+    let stats
+    try {
+      stats = await new Promise<Stats>((resolve, reject) => {
+        sftp.stat(filePath, (error, value) => (error ? reject(error) : resolve(value)))
+      })
+    } catch {
+      return buildFileSnapshot(false)
+    }
+    if (stats.isDirectory()) return buildOpaqueExistingSnapshot()
+    const content = await sftpReadFile(sftp, filePath)
+    return buildFileSnapshot(true, content.toString('utf8'))
   })
-  if (!stat.success || !stat.exists) return buildFileSnapshot(false)
-  if (stat.type !== 'file') return buildOpaqueExistingSnapshot()
-  const text = await nativeSshFsRequest<NativeSshFileTextResult>('ssh/fs-read-file', connectionId, {
-    path: filePath
-  })
-  if (!text.success) return buildOpaqueExistingSnapshot()
-  return buildFileSnapshot(true, text.content ?? '')
 }
 
 async function writeSshTextFile(
@@ -2510,21 +2599,193 @@ async function writeSshTextFile(
   filePath: string,
   content: string
 ): Promise<void> {
-  const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-    'ssh/fs-write-file',
-    connectionId,
-    { path: filePath, content }
-  )
-  if (!result.success) throw new Error(result.error ?? 'SSH write-file failed')
+  await withSftp(connectionId, async (sftp) => await sftpWriteFile(sftp, filePath, content))
 }
 
 async function deleteSshFile(connectionId: string, filePath: string): Promise<void> {
-  const result = await nativeSshFsRequest<NativeSshFileMutationResult>(
-    'ssh/fs-delete',
-    connectionId,
-    { path: filePath }
-  )
-  if (!result.success) throw new Error(result.error ?? 'SSH delete failed')
+  await withSftp(connectionId, async (sftp) => await sftpDeleteFile(sftp, filePath))
+}
+
+/** Narrow Main-owned SSH filesystem primitives used by the TS agent runtime. */
+export async function readSshRuntimeFile(
+  connectionId: string,
+  filePath: string,
+  offset = 1,
+  limit = 2000,
+  scenarioRoot?: string
+): Promise<string> {
+  const content = await withSftp(connectionId, async (sftp) => {
+    const safePath = scenarioRoot
+      ? await resolveSshScenarioPath((input) => sftpRealPath(sftp, input), scenarioRoot, filePath)
+      : filePath
+    return await sftpReadFile(sftp, safePath)
+  })
+  const lines = content.toString('utf8').replace(/\r\n/g, '\n').split('\n')
+  const start = Math.max(0, offset - 1)
+  const end = Math.min(lines.length, start + Math.max(1, Math.min(limit, 2000)))
+  return lines
+    .slice(start, end)
+    .map((line, index) => `${String(start + index + 1).padStart(6)}\t${line}`)
+    .join('\n')
+}
+
+export async function readSshRuntimeText(connectionId: string, filePath: string): Promise<string> {
+  const content = await withSftp(connectionId, async (sftp) => await sftpReadFile(sftp, filePath))
+  return content.toString('utf8')
+}
+
+export async function writeSshRuntimeFile(
+  connectionId: string,
+  filePath: string,
+  content: string
+): Promise<void> {
+  await withSftp(connectionId, async (sftp) => await sftpWriteFile(sftp, filePath, content))
+}
+
+export async function listSshRuntimeDirectory(
+  connectionId: string,
+  filePath: string,
+  scenarioRoot?: string
+): Promise<unknown[]> {
+  return await withSftp(connectionId, async (sftp) => {
+    const safePath = scenarioRoot
+      ? await resolveSshScenarioPath((input) => sftpRealPath(sftp, input), scenarioRoot, filePath)
+      : filePath
+    const entries = await sftpReadDirectory(sftp, safePath)
+    return entries.slice(0, 1000)
+  })
+}
+
+export async function globSshRuntimeFiles(
+  connectionId: string,
+  pattern: string,
+  filePath = '.',
+  scenarioRoot?: string
+): Promise<unknown> {
+  return await withSftp(connectionId, async (sftp) => {
+    const searchRoot = scenarioRoot
+      ? await resolveSshScenarioPath((input) => sftpRealPath(sftp, input), scenarioRoot, filePath)
+      : filePath
+    const matches = await sftpGlob(sftp, searchRoot, pattern, Boolean(scenarioRoot))
+    return {
+      kind: 'glob',
+      matches,
+      meta: {
+        backend: 'ssh',
+        engine: 'ssh2-sftp',
+        searchRoot,
+        pathStyle: 'absolute',
+        truncated: matches.length >= 1000,
+        timedOut: false,
+        limitReason: matches.length >= 1000 ? 'max_results' : null,
+        pattern,
+        hiddenIncluded: true,
+        ignoredDefaultsApplied: false
+      }
+    } satisfies SshGlobResult
+  })
+}
+
+export async function grepSshRuntimeFiles(
+  connectionId: string,
+  input: Record<string, unknown>,
+  scenarioRoot?: string
+): Promise<unknown> {
+  const pattern = typeof input.pattern === 'string' ? input.pattern : ''
+  if (!pattern.trim()) throw new Error('Grep pattern is required')
+  const searchRoot = typeof input.path === 'string' && input.path.trim() ? input.path : '.'
+  const maxResults =
+    typeof input.maxResults === 'number' && Number.isSafeInteger(input.maxResults)
+      ? Math.max(1, Math.min(input.maxResults, 1000))
+      : 1000
+  const flags = input.caseSensitive === false ? 'i' : ''
+  let matcher: RegExp
+  try {
+    matcher = new RegExp(pattern, flags)
+  } catch {
+    matcher = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags)
+  }
+  const outputMode =
+    input.outputMode === 'files_with_matches' ||
+    input.outputMode === 'files_without_matches' ||
+    input.outputMode === 'count'
+      ? input.outputMode
+      : 'matches'
+
+  return await withSftp(connectionId, async (sftp) => {
+    const safeSearchRoot = scenarioRoot
+      ? await resolveSshScenarioPath((path) => sftpRealPath(sftp, path), scenarioRoot, searchRoot)
+      : searchRoot
+    const candidates = (await sftpGlob(sftp, safeSearchRoot, '**/*', Boolean(scenarioRoot))).filter(
+      (entry) => entry.type === 'file'
+    )
+    const matches: SshGrepResult['matches'] = []
+    const matchingFiles = new Set<string>()
+    const maxBytes = 256 * 1024
+    for (const candidate of candidates) {
+      if (matches.length >= maxResults) break
+      let text: string
+      try {
+        const bytes = await sftpReadFile(sftp, candidate.path)
+        if (bytes.byteLength > maxBytes) continue
+        text = bytes.toString('utf8')
+      } catch {
+        continue
+      }
+      const lines = text.replace(/\r\n/g, '\n').split('\n')
+      const fileMatches = lines.flatMap((line, index) => {
+        matcher.lastIndex = 0
+        return matcher.test(line)
+          ? [{ path: candidate.path, line: index + 1, text: line, kind: 'match' as const }]
+          : []
+      })
+      if (fileMatches.length > 0) matchingFiles.add(candidate.path)
+      if (outputMode === 'matches')
+        matches.push(...fileMatches.slice(0, maxResults - matches.length))
+    }
+    const resultMatches =
+      outputMode === 'matches'
+        ? matches
+        : [...matchingFiles].slice(0, maxResults).map((path) => ({ path }))
+    if (outputMode === 'files_without_matches') {
+      const matched = new Set(matchingFiles)
+      resultMatches.splice(
+        0,
+        resultMatches.length,
+        ...candidates
+          .filter((candidate) => !matched.has(candidate.path))
+          .slice(0, maxResults)
+          .map((candidate) => ({ path: candidate.path }))
+      )
+    }
+    if (outputMode === 'count') {
+      resultMatches.splice(
+        0,
+        resultMatches.length,
+        ...[...matchingFiles]
+          .slice(0, maxResults)
+          .map((path) => ({ path, count: matches.filter((match) => match.path === path).length }))
+      )
+    }
+    return {
+      kind: 'grep',
+      matches: resultMatches,
+      meta: {
+        backend: 'ssh',
+        engine: 'ssh2-sftp',
+        searchRoot: safeSearchRoot,
+        pathStyle: 'absolute',
+        truncated: candidates.length > maxResults || matches.length >= maxResults,
+        timedOut: false,
+        limitReason:
+          candidates.length > maxResults || matches.length >= maxResults ? 'max_results' : null,
+        pattern,
+        hiddenIncluded: true,
+        ignoredDefaultsApplied: false,
+        outputMode
+      }
+    } satisfies SshGrepResult
+  })
 }
 
 // ── Cleanup ──
@@ -2533,6 +2794,10 @@ export function closeAllSshSessions(): void {
   for (const session of sshSessions.values()) {
     try {
       session.userInitiatedDisconnect = true
+      void stopAllRemoteForwards(session.client)
+      void stopAllLocalForwardsForClient(session.client)
+      void stopAllDynamicForwardsForClient(session.client)
+      forgetRemoteForwards(session.client)
       if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
       if (session.shell) session.shell.end()
       session.client.end()

@@ -1,4 +1,21 @@
-﻿{
+{
+  "providerHealth": {
+    "title": "模型服务健康",
+    "description": "记录临时请求成功率，不读取或展示请求凭据。",
+    "lastChecked": "最近检查：{{time}}",
+    "notChecked": "尚未检查服务状态",
+    "loadFailed": "状态检查失败",
+    "retryHint": "无法读取服务状态。可手动刷新重试；失败不会显示为健康。",
+    "refresh": "刷新服务状态",
+    "requestCounts": "成功请求数 / 总请求数",
+    "reset": "重置 {{provider}} 的健康统计",
+    "empty": "尚无请求记录，当前不能判断服务是否健康。",
+    "status": {
+      "healthy": "健康",
+      "degraded": "不稳定",
+      "down": "不可用"
+    }
+  },
   "wiki": {
     "title": "项目 Wiki",
     "subtitle": "构建增量本地项目地图",
@@ -11,7 +28,55 @@
   },
   "desktopAutomation": {
     "title": "桌面自动化",
-    "subtitle": "录制并重放经过审批的桌面流程"
+    "subtitle": "录制并安全重放本地桌面工作流。",
+    "defaultFlowName": "桌面流程",
+    "safetyNotice": "不会保存键入文本。每次高风险重放均需要单独的原生确认。",
+    "recording": {
+      "title": "录制流程",
+      "description": "将桌面操作录制为本地工作流。"
+    },
+    "flowName": "流程名称",
+    "flowNameDescription": "使用清晰的名称，方便之后查找和识别。",
+    "start": "开始录制",
+    "stopAndSave": "停止并保存",
+    "status": {
+      "recording": "正在录制 · {{count}} 个步骤",
+      "idle": "空闲 · {{count}} 个步骤"
+    },
+    "replay": {
+      "success": "重放完成 · {{count}} 个步骤改变了屏幕内容。",
+      "failed": "重放已停止：{{error}}"
+    },
+    "unknownError": "未知错误",
+    "current": {
+      "title": "当前流程",
+      "description": "当前保存在内存中的录制流程。"
+    },
+    "saveCurrent": "保存当前流程",
+    "saved": {
+      "title": "已保存流程",
+      "description": "运行或删除之前保存的桌面工作流。",
+      "empty": "暂未保存桌面流程。"
+    },
+    "cancelReplay": "取消重放",
+    "flowSummary": "{{name}} · {{count}} 个步骤",
+    "run": "运行",
+    "delete": "删除 {{name}}",
+    "errors": {
+      "workspaceUnavailable": "当前工作区暂不可用，无法读取桌面流程。",
+      "loadFailed": "读取桌面流程失败，请重试。",
+      "retry": "重试读取",
+      "startFailed": "开始录制失败，请检查桌面录制权限后重试。",
+      "stopFailed": "停止或保存录制失败，请检查当前录制状态。",
+      "saveFailed": "保存桌面流程失败。",
+      "replayFailed": "重放失败，请检查流程和运行记录。",
+      "cancelFailed": "取消重放失败。",
+      "deleteFailed": "删除桌面流程失败。"
+    },
+    "reviewRequired": "输入类步骤无法重放，请重新录制且不要输入内容。",
+    "runs": {
+      "title": "最近运行"
+    }
   },
   "hooks": {
     "title": "自动化 Hook",
@@ -20,7 +85,10 @@
     "securityNotice": "Hook 会执行本地命令。信任前请核对解析后的路径和哈希；任何文件变化都会要求重新授权。",
     "configured": "已配置的 Hook",
     "empty": "用户级和当前项目均未发现 Hook。",
-    "source": { "user": "用户级", "project": "项目级" },
+    "source": {
+      "user": "用户级",
+      "project": "项目级"
+    },
     "configHash": "配置",
     "revoke": "撤销信任",
     "reviewAndTrust": "审查并信任",
@@ -82,6 +150,8 @@
     "globalScope": "全局",
     "saving": "正在保存…",
     "saved": "已保存",
+    "failed": "保存失败",
+    "retrySave": "重试保存设置",
     "poweredBy": "Powered by Ola",
     "groups": {
       "general": "通用",
@@ -91,7 +161,10 @@
       "personalization": "个性化",
       "dataUsage": "数据与使用",
       "about": "关于"
-    }
+    },
+    "back": "返回",
+    "hideAdvancedNav": "收起高级与扩展",
+    "showAdvancedNav": "更多与高级设置"
   },
   "profile": {
     "title": "个人资料",
@@ -123,7 +196,7 @@
       "subtitle": "最近一年每天的 Token 使用量。",
       "window": "最近 {{count}} 天",
       "cellTitle": "{{date}}：{{tokens}} Token，{{requests}} 次请求，{{cost}}",
-      "totalTokensValue": "{{tokens}} Token",
+      "totalTokensValue": "{{tokens}} 个 Token",
       "detailLine": "总计 {{tokens}} Token · {{requests}} 次请求",
       "tooltip": {
         "cost": "消费",
@@ -170,6 +243,10 @@
       "remoteHint": "远控",
       "current": "使用中",
       "presets": {
+        "connected": {
+          "label": "Ola 协同工作区",
+          "desc": "三端统一的蓝紫工作台，清晰呈现账户、设备与任务。"
+        },
         "mulberry": {
           "label": "黑曜灰",
           "desc": "黑白灰高对比配色，主机库清爽，终端保持克制和清晰。"
@@ -211,8 +288,22 @@
     },
     "language": "语言",
     "languageDesc": "设置界面显示语言",
-    "animations": "启用动画",
-    "animationsDesc": "默认开启。关闭后将尽可能禁用界面过渡、动效与平滑滚动。",
+    "motionLevel": "动效",
+    "motionLevelDesc": "选择界面动效的强度。若系统要求减少动效，将始终以系统设置为准。",
+    "motionLevels": {
+      "full": {
+        "label": "完整",
+        "desc": "全部过渡与动效。"
+      },
+      "reduced": {
+        "label": "减弱",
+        "desc": "仅保留淡入淡出，不做滑动、缩放或高度变化。"
+      },
+      "off": {
+        "label": "关闭",
+        "desc": "不使用过渡、动效与平滑滚动。"
+      }
+    },
     "liveOutputAnimation": {
       "title": "AI 实时输出动画",
       "desc": "设置 AI 流式输出回答时的动态风格。",
@@ -244,8 +335,8 @@
     "chinese": "中文",
     "english": "English",
     "systemPromptPlaceholder": "添加自定义指令...",
-    "teamTools": "Team Tools",
-    "teamToolsDesc": "启用 Agent Team 协作功能，允许 AI 创建和管理并行团队",
+    "teamTools": "团队工具",
+    "teamToolsDesc": "启用 Agent 团队协作，允许 AI 创建和管理并行团队",
     "teamToolsEnabled": "已启用：AI 可使用 TeamCreate、Task(run_in_background) 等工具进行多智能体协作",
     "builtinBrowser": "内置浏览器",
     "builtinBrowserDesc": "启用内置浏览器面板和浏览器自动化工具，允许 Agent 浏览网页、提取内容、截图、点击元素和填写表单",
@@ -337,11 +428,21 @@
       "clearConfirm": "确定删除全部 {{count}} 个会话？该操作不可撤销。",
       "cleared": "已删除 {{count}} 个会话",
       "noSessions": "没有可用的会话"
-    }
+    },
+    "advancedToggle": "高级设置（上下文压缩、并发上限、实验开关）"
   },
   "sync": {
     "title": "同步",
     "subtitle": "通过 WebDAV 进行 Ola 数据记录级同步。",
+    "workspaceUnavailable": {
+      "title": "此工作空间暂不支持同步",
+      "description": "旧版 WebDAV 同步无法隔离工作空间，仅在没有活动托管工作空间时用于本地个人数据。个人与团队工作空间的空间化同步仍在迁移中。",
+      "conflicts": "同步已暂停，有 {{count}} 个冲突。",
+      "result": "工作区同步完成：上传 {{uploaded}} 项，应用 {{downloaded}} 项。",
+      "v2Description": "此工作区使用隔离的 v2 WebDAV 同步，只有在本设备启用 TS 业务接管后才会运行。",
+      "running": "正在同步工作区…",
+      "action": "立即同步工作区"
+    },
     "loading": "正在加载同步设置...",
     "provider": {
       "title": "同步提供商",
@@ -367,6 +468,13 @@
     },
     "status": {
       "title": "状态",
+      "state": {
+        "idle": "空闲",
+        "running": "同步中",
+        "success": "已同步",
+        "conflict": "待处理冲突",
+        "error": "同步失败"
+      },
       "device": "设备：{{deviceId}}",
       "lastRun": "最近同步",
       "remoteUpdated": "远端更新时间",
@@ -631,21 +739,22 @@
     "clearConfirmDescription": "将永久删除 {{date}} 之前的所有日志记录，共 {{count}} 条。此操作不可撤销。",
     "clearSuccess": "已清理 {{count}} 条日志",
     "clearFailed": "清理日志失败",
-    "clearEmpty": "暂无 7 天前的日志可清理"
+    "clearEmpty": "暂无 7 天前的日志可清理",
+    "billableInputTokens": "计费输入 Token"
   },
   "model": {
     "title": "模型配置",
     "subtitle": "选择 AI 服务商和模型，调整生成参数",
-    "noProviders": "暂无可用 AI 服务商",
-    "noProvidersHint": "请先前往「AI 服务商」页面启用服务商并完成鉴权配置",
+    "noProviders": "暂无已启用且完成鉴权的 AI 服务商",
+    "noProvidersHint": "请前往「AI 服务商」页面启用服务商，并配置 API 密钥或登录鉴权。仅打开启用开关还不能选择模型。",
     "provider": "AI 服务商",
     "providerDesc": "选择已启用的服务商",
     "mainModel": "主模型",
-    "mainModelDesc": "用于主对话与 Agent 主循环；可设为 Auto 或手动固定模型",
+    "mainModelDesc": "用于主对话与 Agent 主循环；可设为自动模式或手动固定模型",
     "selectMainModelMode": "选择主模型模式",
-    "autoMode": "Auto",
+    "autoMode": "自动",
     "manualMode": "手动",
-    "autoModeDesc": "Auto 会先用快速模型识别本次最新输入的任务类型，再在主模型 / 快速模型之间选择；轻量改写、总结、翻译、格式化更容易命中快速模型，失败时回退主模型。",
+    "autoModeDesc": "自动模式会先用快速模型识别本次最新输入的任务类型，再在主模型 / 快速模型之间选择；轻量改写、总结、翻译、格式化更容易命中快速模型，失败时回退主模型。",
     "manualModeDesc": "手动模式始终使用下方指定的主模型。",
     "autoMainCandidate": "主模型候选",
     "manualMainCandidate": "手动主模型",
@@ -660,14 +769,12 @@
     "promptRecommendationModes": {
       "chat": "Chat 模式",
       "clarify": "Clarify 模式",
-      "execute": "Execute 模式",
-      "acp": "ACP 模式"
+      "execute": "Execute 模式"
     },
     "promptRecommendationModesDesc": {
       "chat": "用于通用对话与下一问推荐",
       "clarify": "用于需求澄清与追问建议",
-      "execute": "用于实现、研究、运维、调试与任务拆解建议",
-      "acp": "用于 ACP 主控场景下的目标澄清、架构设计与任务分派建议"
+      "execute": "用于实现、研究、运维、调试与任务拆解建议"
     },
     "selectRecommendationModel": "选择推荐模型",
     "useFastModelRecommendation": "使用快速模型（默认）",
@@ -690,14 +797,15 @@
       "placeholder": "选择默认模型",
       "followGlobalActiveModel": "跟随当前活动模型"
     },
-    "temperature": "Temperature",
+    "temperature": "温度",
     "temperatureDesc": "控制生成文本的随机性",
     "precise": "精确",
     "balanced": "平衡",
     "creative": "创意",
     "random": "随机",
     "maxTokens": "最大 Token 数",
-    "maxTokensDesc": "单次响应的最大 Token 限制"
+    "maxTokensDesc": "单次响应的最大 Token 限制",
+    "selectProvider": "选择提供方"
   },
   "aiCoding": {
     "title": "AI Coding",
@@ -733,8 +841,68 @@
     }
   },
   "capabilityCenter": {
+    "refreshFailed": "部分能力检查失败，请查看对应状态，并打开其设置进行修复。",
     "title": "能力中心",
-    "description": "在一个入口统一管理已安装能力、自定义 Extension、MCP、Skills、消息渠道、作用域、权限与健康状态。",
+    "description": "在一个入口统一管理已安装能力、自定义扩展、MCP 服务器、技能、消息渠道、作用域、权限与健康状态。",
+    "healthTitle": "能力连接与安装状态",
+    "healthDescription": "汇总当前已读取到的状态。未检查、无请求记录和加载失败会单独显示，不会推断为健康。",
+    "refreshHealth": "刷新状态",
+    "openSettings": "设置",
+    "diagnostics": {
+      "export": "导出脱敏诊断",
+      "exportSuccess": "脱敏诊断文件已保存。",
+      "exportFailed": "诊断文件导出失败。",
+      "privacyHint": "仅导出聚合状态、计数和时间；不包含名称、标识、路径、配置、凭据、消息或原始错误。"
+    },
+    "health": {
+      "providers": "模型服务",
+      "skills": "技能",
+      "extensions": "自定义扩展",
+      "builtinPlugins": "内置插件配置",
+      "mcp": "MCP 服务",
+      "channels": "当前工作区消息渠道"
+    },
+    "healthTone": {
+      "healthy": "正常",
+      "attention": "需关注",
+      "unknown": "未确认",
+      "inventory": "已盘点"
+    },
+    "healthDetail": {
+      "loadFailed": "读取状态失败，请到对应设置页重试。",
+      "notChecked": "尚未读取状态。",
+      "noProviderRequests": "尚无请求记录，无法判断服务状态。",
+      "providerCounts": "{{healthy}} / {{total}} 个服务近期请求正常；读取于 {{checkedAt}}",
+      "skillCount": "已安装 {{count}} 个技能；安装情况不代表每个技能均适用于当前任务。",
+      "extensionCounts": "已安装 {{installed}} 个，已启用 {{enabled}} 个；启用状态不代表扩展运行正常。",
+      "builtinPluginCounts": "已启用 {{enabled}} / {{total}} 个；有 {{needsSetup}} 个需要补齐必要配置（检查范围含图像模型配置）。",
+      "mcpCounts": "已启用 {{enabled}} 个，已连接 {{connected}} 个，连接中 {{connecting}} 个，未连接 {{disconnected}} 个，错误 {{failed}} 个；检查于 {{checkedAt}}",
+      "mcpAuthorizationCount": "{{count}} 个需要浏览器授权",
+      "channelCounts": "已启用 {{enabled}} 个，运行中 {{running}} 个，已停止 {{stopped}} 个，错误 {{failed}} 个；检查于 {{checkedAt}}",
+      "noneEnabled": "当前没有启用项。",
+      "statusCheckFailed": "无法读取一个或多个渠道的运行状态。请在消息渠道设置中重试。"
+    },
+    "lifecycleTitle": "能力交付状态",
+    "lifecycleDescription": "按实际交付阶段标记能力，确保展示状态与可用范围一致。",
+    "lifecyclePolicy": "交付状态",
+    "status": {
+      "prototype": "原型",
+      "internal": "内部使用",
+      "beta": "测试中",
+      "ga": "正式可用",
+      "deprecated": "已弃用"
+    },
+    "capabilities": {
+      "local-agent-workspace": "本地 Agent 工作区",
+      "remote-ssh-operations": "远程 SSH 操作",
+      "channel-automation": "消息渠道自动化",
+      "browser-cookie-import": "浏览器 Cookie 导入",
+      "media-generation": "媒体生成",
+      "unified-execution-audit": "统一执行审计",
+      "draw-canvas": "Draw 画布",
+      "pet-companion": "桌宠伙伴",
+      "novnc-remote-desktop": "NoVNC 远程桌面"
+    },
     "installed": "已安装能力",
     "extensions": "Extension",
     "mcp": "MCP Server",
@@ -830,14 +998,22 @@
       "allowedDomains": "允许访问域名",
       "allowedDomainsDesc": "留空表示允许所有域名；填写后仅允许匹配域名打开。",
       "domainPlaceholder": "example.com\nsub.example.org",
-      "domainRuleHint": "每行一个域名，也可以用逗号分隔。禁止名单优先于允许名单；子域名会自动匹配。"
+      "domainRuleHint": "每行一个域名，也可以用逗号分隔。禁止名单优先于允许名单；子域名会自动匹配。",
+      "exportCookies": "导出加密 Cookie",
+      "exportingCookies": "导出中...",
+      "cookieExportComplete": "已将 {{exported}} 条 Cookie 导出到加密归档",
+      "cookieExportErrors": {
+        "secure_storage_unavailable": "系统安全存储不可用，已禁用加密 Cookie 导出",
+        "write_failed": "导出加密浏览器 Cookie 失败",
+        "unknown": "浏览器 Cookie 导出失败"
+      }
     },
     "items": {
       "image": {
         "title": "图片插件",
         "description": "为 Agent 提供专用图片生成 Tool。",
         "promptTitle": "Tool 使用约束",
-        "promptDesc": "仅当你希望 Agent 直接生成图片时再启用。Tool 只接受 `prompt` 和 `count`，并使用当前配置的图片模型执行生成。"
+        "promptDesc": "使用当前配置的图片模型生成图片。必填参数为 prompt；可选参数包括 count、reference_images、size 和 quality，实际支持情况取决于模型服务。"
       },
       "browser": {
         "title": "浏览器插件",
@@ -852,10 +1028,10 @@
         "promptDesc": "这些工具可以读取并操作整个桌面。建议保持审批开启，先截图再操作，仅在确实需要桌面自动化时启用。若当前模型启用了 Computer Use，将优先通过 OpenAI Computer Use 协调这些桌面能力。"
       },
       "product-design": {
-        "title": "Product Design",
+        "title": "产品设计",
         "description": "探索设计方向、构建原型、审查流程并检查视觉还原度。",
         "promptTitle": "工作流约束",
-        "promptDesc": "Product Design 会先确认 brief；构建前必须有视觉目标；没有目标时先生成三个方向；原型交付前必须通过设计 QA。"
+        "promptDesc": "产品设计工作流会先确认需求，构建前确定视觉目标；没有目标时先生成三个方向，原型交付前进行设计质量检查。"
       },
       "codegraph": {
         "title": "项目智能",
@@ -909,7 +1085,9 @@
       "analytics": "图谱健康度",
       "circularDependencies": "循环依赖：{{count}}",
       "deadCode": "可能未使用的符号：{{count}}",
-      "fileDetails": "{{language}} · {{symbols}} 个符号 · {{size}}"
+      "fileDetails": "{{language}} · {{symbols}} 个符号 · {{size}}",
+      "advancedDiagnostics": "高级诊断",
+      "noSourceFiles": "索引已完成，但没有找到可索引的源文件。"
     },
     "productDesign": {
       "workflowTitle": "工作流插件",
@@ -948,11 +1126,34 @@
         "share": "分享目标",
         "shareDesc": "可选，从已连接的托管或部署 MCP 工具中检测。"
       }
-    }
+    },
+    "defaultPlugins": "默认插件",
+    "customPlugins": "自定义扩展"
   },
   "migration": {
     "title": "迁移中心",
     "subtitle": "预览并迁移 OpenCode 配置到 Ola",
+    "businessHandoverTitle": "业务数据切换到 TypeScript 运行时",
+    "businessHandoverDescription": "先创建可回退的数据库快照，停止旧写入端，再由离线优先的 TypeScript 运行时接管业务数据。",
+    "businessHandoverActive": "已由 TypeScript 接管",
+    "businessHandoverPending": "尚未切换",
+    "businessHandoverAction": "切换到 TypeScript",
+    "businessHandoverRunning": "准备中…",
+    "businessHandoverDone": "已完成",
+    "businessHandoverUnavailable": "运行时未就绪或安全开关未启用，当前无法切换。",
+    "businessHandoverPreflight": "切换前检查：{{reason}}",
+    "businessHandoverWarning": "切换期间，现有项目 Wiki 记录会保存在 TypeScript 管理的归档中。",
+    "businessHandoverBackup": "回退快照",
+    "businessHandoverManifest": "切换记录",
+    "businessHandoverConfirm": "现在创建回退快照，并将业务数据写入切换到 TypeScript 运行时吗？",
+    "businessHandoverSuccess": "业务数据已由 TypeScript 运行时接管。",
+    "businessHandoverIncomplete": "切换未完成，请查看状态后重试。",
+    "businessHandoverFailed": "业务数据切换失败：{{error}}",
+    "businessHandoverSchemaUnsupported": "旧数据库缺少必要的业务字段。",
+    "businessHandoverBackupSpace": "可用空间不足，无法创建回退快照。",
+    "businessHandoverBackupDirectory": "回退目录不可用或不安全。",
+    "businessHandoverSourceUnavailable": "旧业务数据库尚不可用。",
+    "businessHandoverPreflightUnknown": "切换前检查未完成：{{reason}}",
     "sourceTitle": "OpenCode 迁移源",
     "sourceDesc": "当前仅支持读取 ~/.config/opencode/opencode.json，并迁移 provider、模型选择、commands、agents、MCP 和 instructions。",
     "reloadAction": "重新预览",
@@ -1023,30 +1224,26 @@
     "description": "Ola 是一个开源的 AI 协作平台，支持多种大语言模型提供商。",
     "github": "GitHub",
     "heroTagline": "AI 协作工作台",
-    "heroDescription": "将多模型工作流、MCP 服务器、Skills 与自定义聊天频道统一在一个桌面体验里，你可以在 Chat / Clarify / Cowork / Code / ACP 模式间自由切换，并保持对所有数据的本地掌控。",
-    "workflowLabel": "WORKFLOW",
-    "workflowTitle": "工作模式",
-    "workflowDescription": "根据任务类型选择最合适的模式，所有数据始终留在本地。",
+    "heroDescription": "Ola 是本地优先的 AI 工作台，将项目、团队空间、模型、工具和自动化整合到一个桌面应用中。你可以通过自然语言处理编码、研究、内容创作和跨应用任务，并在工作台中审阅过程与结果。",
+    "workflowLabel": "功能概览",
+    "workflowTitle": "核心功能",
+    "workflowDescription": "围绕项目工作区、智能体协作、自动化与集成能力组织日常工作。",
     "workflowCta": "查看发布历史",
     "featureCards": {
       "chat": {
-        "title": "Chat 模式",
-        "desc": "通用对话模式，适合问答、头脑风暴、内容创作等日常交互。"
+        "title": "项目工作台",
+        "desc": "管理项目和会话，在同一工作区查看文件、终端、Git 变更、预览与执行结果。"
       },
       "clarify": {
-        "title": "Clarify 模式",
-        "desc": "需求澄清模式：在开始任务前，Agent 会先提问并确认你的意图，适合复杂或模糊的需求。"
+        "title": "AI 智能体",
+        "desc": "连接不同模型，让智能体按权限使用文件、终端、浏览器和其他工具，并审阅执行过程。"
       },
       "execute": {
-        "title": "Execute 模式",
-        "desc": "统一完成编码、研究、文档、DevOps 与跨应用操作，并保留可审计的工具调用和验证记录。"
-      },
-      "acp": {
-        "title": "ACP 模式",
-        "desc": "多 Agent 协作模式（Agent Collaboration Protocol）：自动拆解目标、分配子任务给专业 Agent 团队，适合大型工程或跨领域项目。"
+        "title": "账户与团队工作区",
+        "desc": "登录 Ola 后查看所属工作区、设备和已授权的团队模型；也可使用本机自定义模型。资源和操作范围以当前账户权限为准。"
       }
     },
-    "summary": "四种模式覆盖从日常问答到多 Agent 协作的完整工作流，所有数据始终留在本地。"
+    "summary": "此外，Ola 还支持 SSH 与远程桌面工作区、浏览器自动化、记忆、凭据管理、桌面宠物、多语言界面和跨窗口工作台。应用数据优先保存在本机，并通过权限控制管理智能体对工作区和工具的访问。"
   },
   "dialog": {
     "title": "快速设置",
@@ -1056,15 +1253,19 @@
     "model": "模型",
     "noModels": "暂无可用模型",
     "fastModel": "快速模型",
-    "fastModelDesc": "用于 Auto 路由分类、轻量主对话请求、标题生成和子代理任务",
+    "fastModelDesc": "用于自动路由分类、轻量主对话请求、标题生成和子代理任务",
     "noProvidersEnabled": "暂无可用 AI 服务商",
     "configureProviders": "配置服务商",
-    "temperature": "Temperature",
+    "temperature": "温度",
     "maxTokens": "最大 Token 数",
     "theme": "主题",
     "openFullSettings": "打开完整设置"
   },
   "provider": {
+    "credentialVaultUnavailable": {
+      "title": "服务商凭据暂时无法读取",
+      "description": "加密存储不可用。已暂停此页编辑，避免覆盖已保存的账户。请正常退出并重新打开 Ola；若问题持续，请保留本机数据并查看日志。"
+    },
     "accounts": {
       "title": "OAuth 账户",
       "addAccount": "新增账户",
@@ -1103,6 +1304,7 @@
         "importFailed": "导入失败：{{error}}",
         "fileApiMissing": "文件选择 API 不可用",
         "exportCopied": "账户 JSON 已复制到剪贴板",
+        "clipboardUnavailable": "剪贴板不可用",
         "exportFailed": "导出失败：{{error}}",
         "refreshSuccess": "令牌已刷新",
         "refreshFailed": "刷新失败：{{error}}",
@@ -1421,11 +1623,64 @@
     "channelUserRefreshFailed": "刷新用户信息失败",
     "channelDisconnect": "断开",
     "channelDisconnected": "已断开渠道登录",
-    "channelRequired": "请先完成渠道商验证"
+    "channelRequired": "请先完成渠道商验证",
+    "setAsMainModelDone": "已将 {{model}} 设为默认主模型",
+    "currentMainModel": "当前主模型",
+    "setAsMainModel": "设为主模型",
+    "setAsFastModelDone": "已将 {{model}} 设为快速模型",
+    "currentFastModel": "当前快速",
+    "setAsFastModel": "设为快速",
+    "catalogSyncFailed": "同步 models.dev 目录失败：{{error}}",
+    "catalogSyncSuccess": "已同步 models.dev（共 {{total}} 条目录，自动补齐 {{updated}} 个模型参数）",
+    "activeMainSummary": "主模型：",
+    "activeFastSummary": "快速模型：",
+    "notConfigured": "未配置",
+    "syncModelsDev": "同步 models.dev",
+    "openModelRouting": "路由与辅助模型",
+    "advancedSettings": "高级设置（计费、图标、能力开关）",
+    "advancedConnectionSettings": "高级设置（Base URL、User-Agent、协议）",
+    "advancedBodyParams": "高级请求 JSON 参数"
   },
   "channel": {
     "title": "频道",
     "subtitle": "配置和管理聊天频道",
+    "narrowPaneLabel": "频道视图",
+    "narrowList": "频道列表",
+    "narrowConfig": "频道配置",
+    "builtin": {
+      "feishu-bot": {
+        "name": "飞书机器人",
+        "description": "通过内置 WebSocket 接入飞书消息。"
+      },
+      "dingtalk-bot": {
+        "name": "钉钉机器人",
+        "description": "通过 Stream API 接入钉钉消息。"
+      },
+      "wecom-bot": {
+        "name": "企业微信机器人",
+        "description": "接入企业微信消息。"
+      },
+      "qq-bot": {
+        "name": "QQ 机器人",
+        "description": "通过官方 Gateway WebSocket 接入 QQ 消息。"
+      },
+      "weixin-official": {
+        "name": "微信官方频道",
+        "description": "通过扫码登录和长轮询接入微信消息。"
+      },
+      "telegram-bot": {
+        "name": "Telegram 机器人",
+        "description": "接入 Telegram 消息，需要 WebSocket 中继。"
+      },
+      "discord-bot": {
+        "name": "Discord 机器人",
+        "description": "通过内置 Gateway WebSocket 接入 Discord 消息。"
+      },
+      "whatsapp-bot": {
+        "name": "WhatsApp 机器人",
+        "description": "通过 Cloud API 接入 WhatsApp 消息，需要 WebSocket 中继。"
+      }
+    },
     "search": "搜索频道...",
     "addChannel": "添加频道",
     "addChannelDesc": "选择要添加的频道提供商。",
@@ -1456,7 +1711,7 @@
     "disabled": "已禁用",
     "conversations": "对话记录",
     "conversationsDesc": "频道的对话记录将显示在此处。",
-    "messagesCleared": "消息已清空",
+    "messagesCleared": "对话和任务已清空",
     "sessionDeleted": "对话已删除",
     "clearMessages": "清空消息",
     "deleteSession": "删除对话",
@@ -1567,7 +1822,9 @@
     "bound": "已绑定",
     "boundCurrentProject": "已绑定到当前项目",
     "unboundProject": "未绑定项目",
-    "noProjectChannels": "当前项目没有可配置的频道"
+    "noProjectChannels": "当前项目没有可配置的频道",
+    "olaTeamModels": "Ola 团队模型",
+    "olaPersonalModels": "Ola 个人模型"
   },
   "mcp": {
     "title": "MCP 服务器",
@@ -1585,6 +1842,8 @@
     "importJsonFailed": "JSON 导入失败",
     "importJsonInvalid": "未识别到有效的 MCP 服务器配置",
     "serverAdded": "已添加 MCP 服务器 \"{{name}}\"",
+    "saveFailed": "无法保存 MCP 服务器配置",
+    "capabilitiesTruncated": "能力发现已在分页上限处停止，因此这里只列出服务器宣告的一部分。",
     "serverRemoved": "已移除 MCP 服务器",
     "noServers": "未配置 MCP 服务器",
     "selectToConfig": "选择一个服务器进行配置",
@@ -1625,7 +1884,51 @@
     "deleteConfirm": "确定删除 MCP 服务器 \"{{name}}\"？",
     "noTools": "没有可用的工具",
     "noResources": "没有可用的资源",
-    "noPrompts": "没有可用的提示词"
+    "noPrompts": "没有可用的提示词",
+    "authorize": "授权",
+    "authorizeDesc": "在浏览器中授权此服务器",
+    "signOut": "退出登录",
+    "signOutDesc": "删除此服务器已保存的授权",
+    "oauthRequired": "该服务器需要先完成浏览器授权才能使用。",
+    "oauthWaiting": "正在等待浏览器授权完成。",
+    "signedOut": "已删除授权",
+    "status": {
+      "disconnected": "未连接",
+      "connecting": "连接中",
+      "connected": "已连接",
+      "authorization-required": "需要授权",
+      "error": "错误"
+    },
+    "toolExposure": "对外暴露的工具",
+    "exposureCounter": "已暴露 {{exposed}}/{{advertised}} 个工具（每个服务器最多 {{max}} 个）",
+    "exposureUnfilteredWarning": "未设置白名单：全部 {{total}} 个工具都会被暴露，已超过 {{max}} 个上限。请勾选需要的工具。",
+    "presets": "预设",
+    "presetNone": "全部",
+    "filterToolsPlaceholder": "筛选工具…",
+    "notExposable": "无法暴露（{{total}}）",
+    "excludedByAllowlist": "已被白名单排除（{{total}}）",
+    "exposeReasons": {
+      "INVALID_ALIAS": "服务器工具别名无效，无法生成外部名称。",
+      "EMPTY_TOOL_NAME": "服务器宣告的工具名称为空。",
+      "TOO_LONG": "外部工具名过长，或与另一个工具重名。"
+    },
+    "preflightBlocked": "预检已阻止此服务器：{{code}}",
+    "preflightRecheck": "重新检查",
+    "preflightIgnore": "忽略预检",
+    "preflightIgnoredNote": "已忽略预检",
+    "preflightPassed": "预检通过",
+    "preflightFailed": "预检失败",
+    "diagnosticCodes": {
+      "NODE_VERSION_UNSUPPORTED": "Node 版本不受支持",
+      "COMMAND_MISSING": "缺少必需的命令",
+      "ENGINE_MISSING": "缺少运行引擎",
+      "TOOL_NOT_EXPOSABLE": "部分工具无法暴露"
+    },
+    "runtimeLimits": "运行时限制",
+    "runtimeLimitsHint": "可选：单次调用超时（毫秒）与单次结果字节上限（内联文本、总计上限）。",
+    "timeoutMsPlaceholder": "超时（毫秒）",
+    "inlineBytesPlaceholder": "内联字节",
+    "maxResultBytesPlaceholder": "最大结果字节"
   },
   "skillsmarket": {
     "title": "技能市场",
@@ -1651,7 +1954,23 @@
     "testSuccess": "连接成功！共找到 {{count}} 个技能。",
     "testFailed": "连接失败：{{error}}",
     "configSummary": "配置摘要",
-    "notSet": "未设置"
+    "notSet": "未设置",
+    "marketTab": "技能市场",
+    "installedTab": "已安装",
+    "installedTitle": "已安装的 Skill",
+    "installedDescription": "这里展示当前已安装并可被 Ola 动态加载的 Skill。",
+    "refreshInstalled": "刷新",
+    "loadingInstalled": "正在加载已安装 Skill…",
+    "emptyInstalled": "暂无已安装 Skill",
+    "emptyInstalledDescription": "可以从技能页面安装 Skill，安装后会自动显示在这里。",
+    "installedBadge": "已安装",
+    "noDescription": "暂无描述",
+    "openFolder": "打开目录",
+    "delete": "删除",
+    "deleteTitle": "删除 {{name}}",
+    "deleteDescription": "删除后将从 Ola 的已安装 Skill 目录中移除。",
+    "deleteSuccess": "已删除 {{name}}",
+    "deleteFailed": "删除 {{name}} 失败"
   },
   "soulmarket": {
     "title": "SOUL 市场",
@@ -1690,7 +2009,8 @@
     "disabledError": "联网搜索已禁用。请在设置中启用。",
     "apiKeyRequired": "此提供商需要 API 密钥。",
     "testSuccess": "联网搜索测试成功！找到 {{count}} 条结果。",
-    "testFailed": "联网搜索测试失败：{{error}}"
+    "testFailed": "联网搜索测试失败：{{error}}",
+    "apiKeySaved": "API 密钥已安全保存"
   },
   "extension": {
     "title": "自定义插件",
@@ -1700,6 +2020,9 @@
     "tools": "工具",
     "renderers": "渲染器",
     "components": "组件",
+    "workbenchViews": "工作台视图",
+    "workbenchCommands": "工作台命令",
+    "workbenchCommandsHint": "启用的命令可在命令面板中使用。",
     "hostRendered": "宿主渲染",
     "network": "网络",
     "noNetwork": "无网络权限",
@@ -1746,8 +2069,12 @@
     "toggleRightPanel": "切换右侧面板",
     "commandPalette": "命令面板",
     "prevNextSession": "上一个/下一个会话",
-    "switchMode": "切换模式（对话/协作/编程）",
+    "previousSession": "切换到上一个会话",
+    "nextSession": "切换到下一个会话",
+    "switchMode": "切换模式（对话/澄清/执行）",
     "scrollTopBottom": "滚动到顶部/底部",
+    "scrollTop": "滚动到对话顶部",
+    "scrollBottom": "滚动到对话底部",
     "cycleRightTab": "切换右侧面板标签",
     "sendMessage": "发送消息",
     "sendMessageAlt": "发送消息（备选）",
@@ -1763,8 +2090,8 @@
   "workModes": {
     "title": "工作方式",
     "subtitle": "选择新对话优先处理日常工作还是代码项目。",
-    "work": "Work",
-    "code": "Code",
+    "work": "日常工作",
+    "code": "代码项目",
     "sharedLabel": "通用",
     "autoSummarize": "生成结构化结果",
     "autoSummarizeDesc": "工具执行后总结完成内容、验证结果和剩余事项。",
@@ -1786,10 +2113,121 @@
       "securityDesc": "权限、审批、凭据、MCP、Extension 和桌面自动化由两种画像共同使用。",
       "defaultTitle": "默认画像",
       "defaultDesc": "新对话从该画像开始，发送第一条消息前仍可以临时覆盖。"
-    }
+    },
+    "shellType": "Shell 类型",
+    "shellDefault": "系统默认",
+    "gitPolicy": "Git 策略",
+    "gitInspect": "仅查看",
+    "gitAsk": "写入前询问",
+    "gitApproval": "经批准后允许",
+    "verificationPolicy": "验证策略",
+    "verifyNone": "不自动验证",
+    "verifyStatic": "运行 lint 和类型检查",
+    "verifyFull": "运行测试和构建",
+    "diffStyle": "差异展示方式",
+    "diffInline": "在对话中内联展示",
+    "diffSidePanel": "在侧边栏打开",
+    "fileApproval": "文件操作批准",
+    "approvalAlways": "始终询问",
+    "approvalRisk": "仅风险操作询问",
+    "approvalGlobal": "使用全局策略",
+    "useTeams": "优先使用团队委派",
+    "useTeamsDesc": "对于较大的工程任务，建议使用子 Agent 和 Team 工作流。",
+    "defaultsDescription": "默认{{mode}}。画像变更仅应用于新对话。",
+    "defaultsChat": "从对话开始",
+    "defaultsExecution": "从执行开始"
   },
   "credentials": {
     "title": "凭据管理",
     "subtitle": "管理 Agent 可用于站点登录的凭据"
+  },
+  "architecture": {
+    "groups": {
+      "common": "常用",
+      "models": "模型与账户",
+      "execution": "执行与安全",
+      "integrations": "扩展与集成",
+      "personalization": "数据与个性化",
+      "advanced": "高级"
+    },
+    "pages": {
+      "modelManagement": {
+        "description": "管理可用模型及其能力。"
+      },
+      "model": {
+        "description": "选择默认模型和任务专用模型行为。"
+      },
+      "projectIntelligence": {
+        "title": "项目智能",
+        "description": "管理项目 Wiki 与 CodeGraph 索引。"
+      },
+      "advanced": {
+        "title": "高级",
+        "description": "上下文、并发、开发者与实验性控制。"
+      },
+      "olaAccount": {
+        "title": "Ola 账户",
+        "description": "管理当前账户、工作区与已授权的模型。",
+        "localProviderNotice": "本机自定义模型可在不同工作区使用；调用网络模型仍需联网。当前 Ola 托管模型的 API Key 保存在服务端。",
+        "connection": {
+          "title": "账户连接",
+          "description": "账户身份、当前设备和工作区资源分别展示。",
+          "signIn": "登录 Ola",
+          "signOut": "退出登录",
+          "manage": "前往 Ola 管理",
+          "notSignedIn": "尚未登录",
+          "notSignedInDescription": "登录后加载账户有权访问的工作区与模型。"
+        },
+        "spaces": {
+          "title": "工作区",
+          "description": "选择新任务使用的资源范围；已有对话保留原来的工作区和模型绑定。",
+          "local": "使用本机配置的模型与内容",
+          "personal": "个人工作区",
+          "team": "团队工作区",
+          "localModels": "本机自定义模型",
+          "resourceCount": "{{count}} 个托管模型",
+          "localName": "本机工作区",
+          "current": "当前工作区",
+          "switchFailed": "工作区切换失败，请重试。"
+        },
+        "resources": {
+          "title": "工作区模型",
+          "description": "终端仅保存资源元数据，API Key 不会离开 Ola 主站。",
+          "refresh": "刷新",
+          "available": "可用",
+          "unavailable": "不可用",
+          "empty": "当前工作区尚未分配 Ola 托管模型。请在 Ola 控制台查看配置，或联系工作区管理员。",
+          "workspace": "当前工作区：{{name}}",
+          "loading": "正在同步",
+          "notVerified": "状态待确认",
+          "localDescription": "本机自定义模型在“AI 服务商”中配置。登录并切换到团队工作区后，可查看该团队授权的模型。",
+          "localAction": "管理本机自定义模型"
+        },
+        "syncUnavailable": "暂时无法同步工作区与模型，请检查服务连接后重试。此时不能确认模型资源是否可用。",
+        "deviceRegistered": "已注册设备：{{name}}",
+        "lastSynced": "上次刷新：{{time}}",
+        "defaultModel": "默认模型"
+      }
+    },
+    "usage": {
+      "title": "用量与成本",
+      "description": "查看本地模型用量、成本与性能。"
+    },
+    "petStudio": {
+      "title": "宠物工作室",
+      "description": "在系统设置之外管理桌面伙伴。"
+    }
+  },
+  "projectIntelligence": {
+    "title": "项目智能",
+    "description": "通过项目 Wiki 与 CodeGraph 理解当前项目。",
+    "activeProject": "当前项目：{{path}}",
+    "noProject": "请选择包含工作目录的项目，以使用这两项能力。",
+    "wikiTitle": "项目 Wiki",
+    "codeGraphTitle": "CodeGraph"
+  },
+  "common": {
+    "save": "保存",
+    "delete": "删除"
   }
 }

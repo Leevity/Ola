@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
 import {
   ChevronDown,
   ChevronRight,
@@ -69,6 +70,7 @@ import { useGitPanelSplit } from '@renderer/hooks/use-git-panel-split'
 import { generateCommitMessageFromStagedDiff } from '@renderer/lib/git/generate-commit-message'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { normalizeLanguageCode } from '@renderer/lib/i18n-language'
+import { GitWorktreePanel } from './GitWorktreePanel'
 
 type ScmFileSection = 'staged' | 'unstaged' | 'untracked' | 'conflicted'
 
@@ -471,10 +473,10 @@ export function GitPage(): React.JSX.Element {
 
   const viewingHistoryDiff = Boolean(
     selectedRow &&
-    selectedRow.section !== 'untracked' &&
-    historyPick &&
-    historyPick.path === selectedRow.path &&
-    selectedRepoPath
+      selectedRow.section !== 'untracked' &&
+      historyPick &&
+      historyPick.path === selectedRow.path &&
+      selectedRepoPath
   )
 
   const historyDiffCommitHash = viewingHistoryDiff && historyPick ? historyPick.hash : null
@@ -960,7 +962,7 @@ export function GitPage(): React.JSX.Element {
                             placeholder={t('newBranchPlaceholder')}
                             className="h-8 flex-1 text-xs"
                             onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
+                              if (event.key === 'Enter' && !isImeCommitKey(event)) {
                                 event.preventDefault()
                                 void handleCreateBranch(selectedRepo.fullPath)
                               }
@@ -1213,6 +1215,12 @@ export function GitPage(): React.JSX.Element {
                     {t('commitButton')}
                   </Button>
                 </div>
+                {!selectedRepo.sshConnectionId ? (
+                  <GitWorktreePanel
+                    repoPath={selectedRepo.fullPath}
+                    defaultRef={details?.currentBranch || selectedRepo.branch || 'HEAD'}
+                  />
+                ) : null}
               </>
             )}
           </div>
@@ -1410,7 +1418,7 @@ export function GitPage(): React.JSX.Element {
             placeholder={t('newBranchPlaceholder')}
             className="h-9 text-sm"
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !isImeCommitKey(e)) {
                 e.preventDefault()
                 void handleBranchDialogConfirm()
               }

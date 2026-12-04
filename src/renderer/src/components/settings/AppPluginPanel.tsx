@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useWorkspaceProviders, useWorkspaceModelRoute } from '@renderer/hooks/use-workspace-models'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   CheckCircle2,
@@ -33,6 +34,7 @@ import { useChatStore } from '@renderer/stores/chat-store'
 import { resolvePluginsForProject, useAppPluginStore } from '@renderer/stores/app-plugin-store'
 import { resolveEffectiveActiveMcpIds, useMcpStore } from '@renderer/stores/mcp-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
@@ -200,7 +202,7 @@ function ProductDesignDependencyRow({
         <p className="text-sm font-medium">{label}</p>
         <p className="mt-1 text-xs text-muted-foreground">{description}</p>
       </div>
-      <Badge variant={ready ? 'secondary' : 'outline'} className="shrink-0 text-[10px]">
+      <Badge variant={ready ? 'secondary' : 'outline'} className="shrink-0 text-xs">
         {ready
           ? t('plugin.productDesign.ready')
           : optional
@@ -211,10 +213,17 @@ function ProductDesignDependencyRow({
   )
 }
 
-export function AppPluginPanel(): React.JSX.Element {
+export function AppPluginPanel({ embedded = false }: { embedded?: boolean }): React.JSX.Element {
   const { t } = useTranslation('settings')
   const [selectedPluginId, setSelectedPluginId] = useState<AppPluginId>(IMAGE_PLUGIN_ID)
+  const pluginTabRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const pluginContentRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    // Each plugin starts at its own heading instead of inheriting the previous form's position.
+    pluginContentRef.current?.scrollTo({ top: 0, behavior: 'instant' })
+  }, [selectedPluginId])
   const [clearingCookies, setClearingCookies] = useState(false)
+  const [exportingCookies, setExportingCookies] = useState(false)
   const [cookieProfiles, setCookieProfiles] = useState<BrowserCookieProfile[]>([])
   const [selectedCookieProfileId, setSelectedCookieProfileId] = useState('')
   const [cookiePrivacyConfirmed, setCookiePrivacyConfirmed] = useState(false)
@@ -235,9 +244,10 @@ export function AppPluginPanel(): React.JSX.Element {
   const browserUserDataSource = useSettingsStore((state) => state.browserUserDataSource)
   const webSearchEnabled = useSettingsStore((state) => state.webSearchEnabled)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
-  const providers = useProviderStore((state) => state.providers)
-  const activeImageProviderId = useProviderStore((state) => state.activeImageProviderId)
-  const activeImageModelId = useProviderStore((state) => state.activeImageModelId)
+  const providers = useWorkspaceProviders()
+  const imageRoute = useWorkspaceModelRoute('image')
+  const activeImageProviderId = imageRoute.providerId
+  const activeImageModelId = imageRoute.modelId
   const mcpServers = useMcpStore((state) => state.servers)
   const mcpStatuses = useMcpStore((state) => state.serverStatuses)
   const activeMcpIdsByProject = useMcpStore((state) => state.activeMcpIdsByProject)
@@ -323,6 +333,7 @@ export function AppPluginPanel(): React.JSX.Element {
     'userContext'
   ]
   const productDesignPromptLabels = ['getStarted', 'threeDirections', 'cloneUrl']
+  const workspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
 
   useEffect(() => {
     let cancelled = false
@@ -365,7 +376,7 @@ export function AppPluginPanel(): React.JSX.Element {
   const handleClearBrowserCookies = async (): Promise<void> => {
     setClearingCookies(true)
     try {
-      const result = (await ipcClient.invoke(IPC.BROWSER_CLEAR_COOKIES)) as
+      const result = (await ipcClient.invoke(IPC.BROWSER_CLEAR_COOKIES, { workspaceId })) as
         | { success: true }
         | { success: false; error?: string }
       if (result.success) {
@@ -381,12 +392,35 @@ export function AppPluginPanel(): React.JSX.Element {
     }
   }
 
+  const handleExportBrowserCookies = async (): Promise<void> => {
+    setExportingCookies(true)
+    try {
+      const result = (await ipcClient.invoke(IPC.BROWSER_EXPORT_COOKIES, { workspaceId })) as
+        | { success: true; exported: number }
+        | { success: false; exported?: number; errorKind?: string; error?: string }
+      if (result.success) {
+        toast.success(t('plugin.browser.cookieExportComplete', { exported: result.exported }))
+      } else if (result.errorKind !== 'cancelled') {
+        toast.error(t(`plugin.browser.cookieExportErrors.${result.errorKind ?? 'unknown'}`), {
+          description: result.error
+        })
+      }
+    } catch (error) {
+      toast.error(t('plugin.browser.cookieExportErrors.unknown'), {
+        description: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setExportingCookies(false)
+    }
+  }
+
   const handleImportBrowserCookies = async (): Promise<void> => {
     if (!selectedCookieProfileId || !cookiePrivacyConfirmed) return
     setImportingCookies(true)
     try {
       const result = (await ipcClient.invoke(IPC.BROWSER_IMPORT_COOKIES, {
         profileId: selectedCookieProfileId,
+        workspaceId,
         privacyConfirmed: true
       })) as {
         success: boolean
@@ -444,17 +478,19 @@ export function AppPluginPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
-      <div>
-        <h2 className="text-lg font-semibold">{t('plugin.title')}</h2>
-        <p className="mt-1 text-sm text-muted-foreground">{t('plugin.subtitle')}</p>
-      </div>
+    <div className="app-plugin-panel flex h-full min-h-0 flex-col gap-4">
+      {!embedded ? (
+        <div>
+          <h2 className="text-lg font-semibold">{t('plugin.title')}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t('plugin.subtitle')}</p>
+        </div>
+      ) : null}
       <div
-        className="flex min-h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60"
+        className="app-plugin-tab-list flex min-h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60"
         role="tablist"
         aria-label={t('plugin.title')}
       >
-        {visibleDescriptors.map((descriptor) => {
+        {visibleDescriptors.map((descriptor, index) => {
           const plugin =
             projectPlugins.find((item) => item.id === descriptor.id) ??
             createFallbackPlugin(descriptor.id)
@@ -464,17 +500,35 @@ export function AppPluginPanel(): React.JSX.Element {
               key={descriptor.id}
               type="button"
               role="tab"
+              id={`app-plugin-tab-${descriptor.id}`}
+              aria-controls="app-plugin-panel-content"
               aria-selected={selected}
+              tabIndex={selected ? 0 : -1}
+              ref={(element) => {
+                pluginTabRefs.current[index] = element
+              }}
+              onKeyDown={(event) => {
+                let nextIndex = index
+                if (event.key === 'ArrowRight') nextIndex = (index + 1) % visibleDescriptors.length
+                else if (event.key === 'ArrowLeft')
+                  nextIndex = (index + visibleDescriptors.length - 1) % visibleDescriptors.length
+                else if (event.key === 'Home') nextIndex = 0
+                else if (event.key === 'End') nextIndex = visibleDescriptors.length - 1
+                else return
+                event.preventDefault()
+                setSelectedPluginId(visibleDescriptors[nextIndex].id)
+                pluginTabRefs.current[nextIndex]?.focus()
+              }}
               onClick={() => setSelectedPluginId(descriptor.id)}
-              className={`flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-left text-sm transition-colors ${
+              className={`flex min-w-0 shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-left text-sm transition-colors ${
                 selected
                   ? 'border-primary font-medium text-foreground'
                   : 'border-transparent text-muted-foreground hover:text-foreground'
               }`}
             >
-              <span className="text-muted-foreground">{getPluginIcon(descriptor.id)}</span>
-              <span className="whitespace-nowrap">{t(`plugin.items.${descriptor.id}.title`)}</span>
-              <span className="text-[10px] text-muted-foreground">
+              <span className="shrink-0 text-muted-foreground">{getPluginIcon(descriptor.id)}</span>
+              <span className="min-w-0 truncate">{t(`plugin.items.${descriptor.id}.title`)}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
                 {plugin?.enabled ? t('plugin.enabled') : t('plugin.disabled')}
               </span>
             </button>
@@ -482,7 +536,14 @@ export function AppPluginPanel(): React.JSX.Element {
         })}
       </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto rounded-xl border border-border/60 bg-background p-6">
+      <div
+        id="app-plugin-panel-content"
+        ref={pluginContentRef}
+        role="tabpanel"
+        aria-labelledby={`app-plugin-tab-${selectedPluginId}`}
+        tabIndex={0}
+        className="app-plugin-content min-h-0 min-w-0 flex-1 overflow-y-auto rounded-xl border border-border/60 bg-background p-6"
+      >
         {selectedPlugin && selectedDescriptor ? (
           <div className="space-y-6">
             <div className="space-y-1">
@@ -508,6 +569,7 @@ export function AppPluginPanel(): React.JSX.Element {
                   <p className="text-xs text-muted-foreground">{t('plugin.enableDesc')}</p>
                 </div>
                 <Switch
+                  aria-label={t('plugin.enable')}
                   checked={selectedPlugin.enabled}
                   onCheckedChange={(checked) => void handlePluginEnabledChange(checked)}
                 />
@@ -525,7 +587,7 @@ export function AppPluginPanel(): React.JSX.Element {
 
                 <div className="flex flex-wrap gap-2">
                   {productDesignWorkflowLabels.map((label) => (
-                    <Badge key={label} variant="outline" className="text-[11px]">
+                    <Badge key={label} variant="outline" className="text-xs">
                       {t(`plugin.productDesign.workflows.${label}`)}
                     </Badge>
                   ))}
@@ -611,7 +673,10 @@ export function AppPluginPanel(): React.JSX.Element {
                     })
                   }}
                 >
-                  <SelectTrigger className="w-80 text-xs">
+                  <SelectTrigger
+                    aria-label={t('plugin.modelSource')}
+                    className="w-full max-w-80 text-xs"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -670,7 +735,10 @@ export function AppPluginPanel(): React.JSX.Element {
                           })
                         }}
                       >
-                        <SelectTrigger className="mt-1 w-80 text-xs">
+                        <SelectTrigger
+                          aria-label={t('plugin.provider')}
+                          className="mt-1 w-full max-w-80 text-xs"
+                        >
                           <SelectValue placeholder={t('plugin.selectProvider')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -694,7 +762,10 @@ export function AppPluginPanel(): React.JSX.Element {
                           updatePlugin(selectedPlugin.id, { modelId: value })
                         }
                       >
-                        <SelectTrigger className="mt-1 w-80 text-xs">
+                        <SelectTrigger
+                          aria-label={t('plugin.model')}
+                          className="mt-1 w-full max-w-80 text-xs"
+                        >
                           <SelectValue placeholder={t('plugin.selectModel')} />
                         </SelectTrigger>
                         <SelectContent>
@@ -726,18 +797,32 @@ export function AppPluginPanel(): React.JSX.Element {
                     <p className="text-sm font-medium">{t('plugin.browser.title')}</p>
                     <p className="text-xs text-muted-foreground">{t('plugin.browser.desc')}</p>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0 gap-2"
-                    onClick={() => void handleClearBrowserCookies()}
-                    disabled={clearingCookies}
-                  >
-                    <Trash2 className="size-3.5" />
-                    {clearingCookies
-                      ? t('plugin.browser.clearingCookies')
-                      : t('plugin.browser.clearCookies')}
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-2"
+                      onClick={() => void handleExportBrowserCookies()}
+                      disabled={exportingCookies}
+                    >
+                      <Download className="size-3.5" />
+                      {exportingCookies
+                        ? t('plugin.browser.exportingCookies')
+                        : t('plugin.browser.exportCookies')}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="gap-2"
+                      onClick={() => void handleClearBrowserCookies()}
+                      disabled={clearingCookies}
+                    >
+                      <Trash2 className="size-3.5" />
+                      {clearingCookies
+                        ? t('plugin.browser.clearingCookies')
+                        : t('plugin.browser.clearCookies')}
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="rounded-lg border bg-muted/10 p-3">
@@ -920,7 +1005,7 @@ export function AppPluginPanel(): React.JSX.Element {
                       <p className="mt-2 text-xs text-muted-foreground">
                         {t(`plugin.toolArgsMap.${toolName}`)}
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                      <div className="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
                         {TOOL_ARG_LABELS[toolName].map((label) => (
                           <span key={label} className="rounded-full bg-muted px-2 py-0.5">
                             {label}

@@ -1,7 +1,13 @@
 import { shell } from 'electron'
 import { registerMessagePackHandler } from './messagepack-handler'
-import type { ExtensionInstance } from '../../shared/extension-types'
-import { nativeExtensionRequest } from './extension-native-bridge'
+import type { ExtensionCapabilityKind, ExtensionInstance } from '../../shared/extension-types'
+import {
+  getExtensionManager,
+  getExtensionPackageManager,
+  getExtensionService,
+  getExtensionStorage
+} from '../extensions/extension-runtime'
+import { readExtensionAsset } from '../extensions/extension-assets'
 
 type MutationResult = {
   success: boolean
@@ -30,82 +36,196 @@ type ExtensionStorageSetArgs = ExtensionStorageGetArgs & {
   value: unknown
 }
 
-type ExtensionPathResult = MutationResult & {
-  path?: string
-}
-
 function getExtensionId(args: string | { id?: string }): string {
   return typeof args === 'string' ? args : (args.id ?? '')
 }
 
 export function registerExtensionHandlers(): void {
   registerMessagePackHandler<undefined, ExtensionInstance[]>('extension:list', async () => {
-    return await nativeExtensionRequest<ExtensionInstance[]>('extension/list')
+    return await getExtensionService().list()
   })
 
   registerMessagePackHandler<{ sourcePath: string }, MutationResult>(
     'extension:install-from-folder',
     async (args) => {
-      return await nativeExtensionRequest<MutationResult>('extension/install-from-folder', args)
+      try {
+        const id = await getExtensionPackageManager().installFromFolder(args.sourcePath)
+        // A fresh folder install has no prior approval → never lands in pending-approval. A
+        // re-install over an existing approval baseline still compares against it, because the
+        // baseline lives outside the per-install state.
+        await getExtensionManager().checkEscalation(id, { firstInstall: true })
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 
   registerMessagePackHandler<ExtensionUpdateArgs, MutationResult>(
     'extension:update',
     async (args) => {
-      return await nativeExtensionRequest<MutationResult>('extension/update', args)
+      try {
+        await getExtensionService().update(args.id, args.patch)
+        // Upgrade escalation gate: if required capabilities widened, the extension waits for
+        // re-approval and must not run until then. Purely informational for the UI here; the
+        // gate itself is enforced at call time by the manager (IPC直调也无法绕过).
+        await getExtensionManager().checkEscalation(args.id)
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 
   registerMessagePackHandler<string | { id?: string }, MutationResult>(
     'extension:remove',
     async (args) => {
-      return await nativeExtensionRequest<MutationResult>('extension/remove', {
-        id: getExtensionId(args)
-      })
+      try {
+        await getExtensionPackageManager().remove(getExtensionId(args))
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 
   registerMessagePackHandler<string | { id?: string }, MutationResult>(
     'extension:open-folder',
     async (args) => {
-      const result = await nativeExtensionRequest<ExtensionPathResult>('extension/resolve-path', {
-        id: getExtensionId(args)
-      })
-      if (!result.success || !result.path) {
-        return { success: false, error: result.error ?? 'Extension path not found' }
+      try {
+        const id = getExtensionId(args)
+        await getExtensionService().getManifest(id)
+        const error = await shell.openPath(getExtensionService().getPath(id))
+        return error ? { success: false, error } : { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
       }
+    }
+  )
 
-      const error = await shell.openPath(result.path)
-      return error ? { success: false, error } : { success: true }
+  registerMessagePackHandler<string | { id?: string }, MutationResult & { path?: string }>(
+    'extension:resolve-path',
+    async (args) => {
+      try {
+        const id = getExtensionId(args)
+        await getExtensionService().getManifest(id)
+        return { success: true, path: getExtensionService().getPath(id) }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 
   registerMessagePackHandler<ExtensionAssetArgs, { content: string } | { error: string }>(
     'extension:read-asset',
     async (args) => {
-      return await nativeExtensionRequest<{ content: string } | { error: string }>(
-        'extension/read-asset',
-        args
-      )
+      try {
+        await getExtensionService().getManifest(args.id)
+        return {
+          content: await readExtensionAsset(getExtensionService().getPath(args.id), args.path)
+        }
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+  )
+
+  registerMessagePackHandler<
+    { id: string; toolName: string; input?: Record<string, unknown> },
+    unknown
+  >('extension:execute-tool', async (args) => {
+    const admission = await getExtensionManager().handleCall(args.id, 'http.request', {
+      toolName: args.toolName,
+      input: args.input
+    })
+    if (admission.decision === 'deny') {
+      return { error: `Extension call denied: ${admission.reason}` }
+    }
+    try {
+      return await admission.run()
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
+  registerMessagePackHandler<string | { id?: string }>(
+    'extension:capabilities-describe',
+    async (args) => {
+      try {
+        const id = getExtensionId(args)
+        return await getExtensionManager().describe(id)
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+  )
+
+  registerMessagePackHandler<{ id: string; kinds: ExtensionCapabilityKind[] }>(
+    'extension:capability-grant',
+    async (args) => {
+      try {
+        return await getExtensionManager().grantCapability(args.id, args.kinds)
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+  )
+
+  registerMessagePackHandler<{ id: string; kinds: ExtensionCapabilityKind[] }>(
+    'extension:capability-revoke',
+    async (args) => {
+      try {
+        return { granted: await getExtensionManager().revokeCapability(args.id, args.kinds) }
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+  )
+
+  registerMessagePackHandler<string | { id?: string }, MutationResult>(
+    'extension:capability-approve',
+    async (args) => {
+      try {
+        await getExtensionManager().approveRequiredCapabilities(getExtensionId(args))
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 
   registerMessagePackHandler<ExtensionStorageGetArgs>('extension:storage-get', async (args) => {
-    return await nativeExtensionRequest<unknown>('extension/storage-get', args)
+    try {
+      await getExtensionService().getManifest(args.extensionId)
+      return await getExtensionStorage().get(args.extensionId, args.key)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
   })
 
   registerMessagePackHandler<ExtensionStorageSetArgs, MutationResult>(
     'extension:storage-set',
     async (args) => {
-      return await nativeExtensionRequest<MutationResult>('extension/storage-set', args)
+      try {
+        await getExtensionService().getManifest(args.extensionId)
+        await getExtensionStorage().set(args.extensionId, args.key, args.value)
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 
   registerMessagePackHandler<ExtensionStorageGetArgs, MutationResult>(
     'extension:storage-delete',
     async (args) => {
-      return await nativeExtensionRequest<MutationResult>('extension/storage-delete', args)
+      try {
+        await getExtensionService().getManifest(args.extensionId)
+        await getExtensionStorage().delete(args.extensionId, args.key)
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
     }
   )
 }

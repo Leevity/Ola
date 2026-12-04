@@ -1,9 +1,88 @@
-﻿{
+{
+  "firstSuccess": {
+    "configureProject": "Select or create a project folder",
+    "configureSsh": "Manage SSH connections",
+    "recheckProject": "Check folder again",
+    "title": "Start with a task you can complete",
+    "subtitle": "Configure a scenario, check its requirements, then review the prompt before sending.",
+    "projectReviewTitle": "Read-only project review",
+    "projectReviewDescription": "Inspect a local project and report risks and evidence without changing files.",
+    "projectReviewPermission": "Project read tools only; current session approvals still apply",
+    "projectReviewExpectedResult": "Prioritized findings with evidence and next steps",
+    "projectReviewPrompt": "Perform a READ-ONLY project review in {{folder}}. Scope: {{scope}}. Inspect relevant files and run only read-only checks. Do not edit, create, delete, install, commit, or execute commands that change state. Separate observed facts from hypotheses, cite file paths and line numbers where possible, and report blockers and recommended next steps. If a requested check would modify state, stop and ask first.",
+    "materialsReportTitle": "Organize materials into a report",
+    "materialsReportDescription": "Turn supplied notes into a structured report and keep source facts traceable.",
+    "materialsReportPermission": "Uses only pasted materials; no local file access or writes",
+    "materialsReportExpectedResult": "Summary, structured report, source facts, and open questions",
+    "materialsReportPrompt": "Organize the following supplied materials into a clear report. Topic and scope: {{scope}}. Preserve the original facts, do not invent missing details, call out conflicts and gaps, and distinguish source facts from analysis. Include a concise summary, structured sections, and a list of open questions. Return the report in this conversation; do not create or modify files.\n\nMaterials:\n{{materials}}",
+    "sshReviewTitle": "Read-only SSH inspection",
+    "sshReviewDescription": "Inspect a selected SSH workspace using read-only commands and report evidence.",
+    "sshReviewPermission": "Remote file read tools only; current session approvals still apply",
+    "sshReviewExpectedResult": "Inspection evidence, uncertainty, and safe next steps",
+    "templateVersion": "Template version",
+    "permissionLevel": "Permission boundary",
+    "defaultOutput": "Default output",
+    "outputInChat": "Current conversation; no file is created automatically",
+    "expectedResult": "Expected result",
+    "sshReviewPrompt": "Perform a READ-ONLY inspection of the currently selected SSH workspace. Scope: {{scope}}. Explain each command before running it. Use only read-only commands; do not use sudo, write files, install packages, restart services, change permissions, or expose credentials. Summarize observed evidence, uncertainty, and safe next steps. Ask for approval before any action that changes remote state.",
+    "configureTemplate": "Configure scenario",
+    "openTasks": "Open task center",
+    "taskCenterHint": "Scheduled jobs and run history are managed in the task center.",
+    "materialsLabel": "Source materials",
+    "materialsPlaceholder": "Paste the notes or source text to organize. Avoid adding passwords or API keys.",
+    "scopeLabel": "Scope or focus",
+    "scopePlaceholder": "For example: focus on deployment risks and configuration consistency",
+    "saveScopeHint": "Only the scope text is stored on this device; source materials are never saved here.",
+    "scopeSaved": "Saved for this workspace.",
+    "scopeSaveFailed": "Could not save on this device.",
+    "saveScope": "Save scope",
+    "removeSavedScope": "Remove saved scope",
+    "defaultScope": "Review the selected workspace and report the most relevant findings.",
+    "preflightTitle": "Before you start",
+    "providerObservation": "Recent provider response observed",
+    "providerHealth": {
+      "loading": "Loading",
+      "notObserved": "No response recorded in this app session",
+      "unavailable": "Could not read provider response history",
+      "healthy": "Last observed response succeeded",
+      "degraded": "Last observed response failed",
+      "down": "Recent responses are failing"
+    },
+    "modelReady": "A usable chat model is configured",
+    "localProjectRequired": "A local project folder is selected",
+    "projectCheck": {
+      "idle": "Local project folder has not been checked",
+      "checking": "Checking that the folder exists and is accessible…",
+      "ready": "Local project folder exists and is accessible",
+      "failed": "Local project folder is unavailable",
+      "failedHint": "Choose an existing, accessible local project folder and try again."
+    },
+    "sshProjectRequired": "An SSH project folder is selected",
+    "sshConnection": "SSH connection and authentication",
+    "sshCheck": {
+      "idle": "Not checked",
+      "checking": "Checking…",
+      "ready": "Connected",
+      "failed": "Connection failed",
+      "action": "Test connection",
+      "testing": "Testing…"
+    },
+    "materialsReady": "Source materials are provided",
+    "openModelSettings": "Open model settings",
+    "chooseLocalProject": "Close this dialog and choose a local project in the selector below the composer.",
+    "chooseSshProject": "Close this dialog and choose an SSH project in the selector below the composer.",
+    "reviewBeforeSend": "This only prepares a draft in the composer. Review it and press Send when ready.",
+    "ready": "Ready",
+    "missing": "Missing",
+    "cancel": "Cancel",
+    "usePrompt": "Review in composer"
+  },
   "workspaceHome": {
     "projectNavigation": "Project navigation",
     "overview": "Overview",
     "wiki": "Wiki",
     "codegraph": "CodeGraph & index",
+    "results": "Results",
     "wikiTitle": "Project Wiki",
     "wikiDescription": "Generate and export a human-readable guide from the active project.",
     "codegraphTitle": "CodeGraph and index status",
@@ -11,11 +90,13 @@
   },
   "input": {
     "sendFailedDraftRetained": "Send failed. Your draft was kept.",
+    "visionUnsupportedTitle": "This model does not support image input",
+    "visionUnsupportedDescription": "{{model}} does not support image input. Switch to a vision-capable model and try again.",
+    "openModelSettings": "Open model settings",
     "draftRestored": "Your unsent draft was restored.",
     "placeholder": "Type a message...",
     "placeholderClarify": "Describe your idea and I will keep probing until the requirements are clear...",
     "placeholderExecute": "Describe what you want Ola to build, research, operate, or verify...",
-    "placeholderAcp": "Describe the goal, context, constraints, and acceptance criteria. I will design and delegate first instead of coding directly...",
     "placeholderPlanReview": "Enter revision feedback for this plan, or click the card above to implement it...",
     "placeholderPendingGoal": "Describe the goal to pursue...",
     "pendingGoalBanner": "Goal pursuit is ready. Your next text message will be used as the goal and sent normally.",
@@ -73,11 +154,17 @@
     "defaultProjectDirectoryFallback": "Fallback: system Documents directory",
     "systemDefaultLocation": "System default",
     "clearConversation": "Clear conversation",
-    "clearConfirmTitle": "Clear all messages?",
-    "clearConfirmDesc": "This will remove all messages in this conversation. This action cannot be undone.",
+    "clearConversationFailed": "Could not clear this conversation. Please retry.",
+    "clearConversationRunning": "Stop this conversation before clearing it.",
+    "clearConfirmTitle": "Clear this conversation?",
+    "clearConfirmDesc": "This will remove all messages and tasks in this conversation. This action cannot be undone.",
     "compressionBudget": "Compression Budget",
-    "remaining": "remaining",
-    "compressionBudget": "Compression Budget",
+    "clickCompressContext": "Click to compress context",
+    "compressingContext": "Compressing context…",
+    "contextCompressed": "Context compressed",
+    "contextCompressionSkipped": "No compression needed",
+    "contextCompressionBlocked": "Compression temporarily unavailable",
+    "contextCompressionFailed": "Compression failed",
     "remaining": "remaining",
     "runtimeMetrics": {
       "input": "Uncached input",
@@ -141,9 +228,10 @@
     "queuePausedHint": "Paused — click to resume",
     "queueRunningHint": "Sent in order after the current turn completes",
     "queueResume": "Resume",
+    "queueRetry": "Retry",
+    "queueNeedsReview": "Check before retry",
     "queueEditing": "Edit queued message",
     "queueQuote": "Quote",
-    "queueQuoted": "Inserted into conversation",
     "queueQuoted": "Inserted into conversation",
     "queueImageCount": "{{count}} images",
     "queueImageOnly": "[Images only]",
@@ -153,16 +241,36 @@
     "queueCleared": "Queued messages cleared",
     "queueClearConfirmTitle": "Clear queued messages?",
     "queueClearConfirmDesc": "This will remove {{count}} queued messages in the current session.",
-    "clearConfirmDescWithQueue": "This will remove all messages in this conversation and clear {{count}} queued messages in the current session. This action cannot be undone.",
+    "clearConfirmDescWithQueue": "This will remove all messages and tasks in this conversation and clear {{count}} queued messages in the current session. This action cannot be undone.",
     "recommendationDefaultChat": "Predict the most natural next thing I would type in this chat.",
     "recommendationDefaultClarify": "Predict the next sharp question I would ask to fully pin down the request.",
     "recommendationDefaultExecute": "Predict the next concrete execution request I would naturally type.",
-    "recommendationDefaultAcp": "Predict the next ACP scoping or design question I would naturally type.",
     "recommendationInitWorkspace": "No AGENTS.md found in the current working folder. Predict the natural next step, likely /init to initialize the project context.",
-    "startAcp": "Start an ACP session",
-    "startAcpDesc": "First clarify the goal, background, constraints, and acceptance criteria. Then design the architecture and delegate tasks before writing code.",
-    "homeTitleAcp": "ACP mode",
-    "homeDescAcp": "In ACP mode, begin by clarifying goals, background, constraints, and acceptance criteria. Then propose an architecture and task breakdown before implementation."
+    "noProvider": "No AI provider available",
+    "noProviderDescription": "Configure or enable an AI provider in Settings.",
+    "noModel": "No AI model available",
+    "noModelDescription": "Enable a model in Settings.",
+    "optimizationFailed": "Prompt optimization failed",
+    "optimizationFailedDescription": "Check the provider connection and try again.",
+    "terminalCreateFailed": "Could not create terminal",
+    "terminalCloseFailed": "Could not close terminal",
+    "fileReadFailed": "Could not read file",
+    "translationAuthenticationRequired": "Provider authentication required",
+    "translationAuthenticationDescription": "Complete provider login in Settings and try again.",
+    "translationApiKeyRequired": "Provider API key required",
+    "translationApiKeyDescription": "Configure an AI provider in Settings and try again.",
+    "translationFailed": "Translation failed",
+    "imageDownloaded": "Image downloaded",
+    "imageDownloadFailed": "Could not download the image. Check the source and try again.",
+    "imageCopied": "Image copied to clipboard",
+    "imageCopyFailed": "Could not copy the image. Try downloading it instead.",
+    "modelResolving": "Model pending",
+    "readOnlyModelWithProvider": "Sub-agent model: {{model}} · {{provider}}",
+    "readOnlyModel": "Sub-agent model: {{model}}",
+    "sendTooltipWhileRunning": "Send after current run",
+    "fileSuggestions": "File suggestions",
+    "loadingFiles": "Searching files...",
+    "noFilesFound": "No matching files"
   },
   "planReview": {
     "awaitingReview": "Awaiting Review",
@@ -179,7 +287,11 @@
     "runningHint": "This session is implementing the plan now.",
     "runningInSession": "This plan is running in session \"{{title}}\".",
     "openExecutionSession": "Open Execution Session",
-    "approvedHint": "This plan has already been approved."
+    "approvedHint": "This plan has already been approved.",
+    "copyPlan": "Copy Markdown",
+    "downloadPlan": "Download Markdown",
+    "openPlanFile": "Open plan file",
+    "executionModel": "Execution model"
   },
   "guide": {
     "title": "Conversation Onboarding",
@@ -205,10 +317,6 @@
         "title": "This is Execute mode",
         "description": "Use it for hands-on work across code, research, documents, DevOps, files, and connected applications. Tool actions remain visible and auditable."
       },
-      "modeAcp": {
-        "title": "This is ACP mode",
-        "description": "Use it as the control tower for complex work: clarify boundaries and acceptance first, then design the architecture, break down tasks, and delegate execution while the main agent stays out of direct coding."
-      },
       "leftSidebar": {
         "title": "This is the project and session area",
         "description": "Your work is organized here as projects and sessions. Use it to switch projects, revisit old sessions, and search earlier context."
@@ -232,7 +340,8 @@
       "rightPanel": {
         "title": "This is the execution panel",
         "description": "Use it to monitor progress and context: Steps shows what is running, Files shows the tree, Artifacts shows changed files, and Context shows folder, model, tokens, and background commands."
-      }
+      },
+      "rightPanelDescCurrent": "Review changes, execution details, file previews, sub-agents, terminals, and browser views in the right panel."
     },
     "sections": {
       "leftSidebar": {
@@ -432,11 +541,11 @@
     "whitelistAddedRule": "Rule added: {{pattern}}",
     "mode": {
       "label": "Permission mode",
-      "default": "Ask each time",
+      "default": "Ask on commands",
       "whitelist": "Whitelist",
       "fullAccess": "Full access",
       "fullAccessConfirmTitle": "Enable full access?",
-      "fullAccessConfirmDescription": "Tool calls will be approved without a prompt. Command deny rules remain enforced by the Worker.",
+      "fullAccessConfirmDescription": "Tool calls will be approved without a prompt. Command deny rules remain enforced by the runtime.",
       "fullAccessConfirmAction": "Enable full access",
       "manageWhitelist": "Manage whitelist rules"
     },
@@ -454,7 +563,10 @@
       "TaskList": "List Tasks",
       "Delete": "Delete",
       "Skill": "Skill"
-    }
+    },
+    "envLocal": "Local",
+    "allowForSession": "Allow for this session",
+    "allowOnce": "Allow once"
   },
   "toolCall": {
     "output": "Output",
@@ -692,7 +804,9 @@
     "toolCalls": "Tool Calls",
     "summaryEmpty": "No summary yet",
     "openInRunsRunning": "View live progress in the right-side execution list",
-    "openInRunsDone": "View the full record in the right-side execution list"
+    "openInRunsDone": "View the full record in the right-side execution list",
+    "failureUnknown": "Sub-Agent execution failed",
+    "cancel": "Cancel sub-agent"
   },
   "teamEvent": {
     "teamCreated": "Team Created",
@@ -716,7 +830,8 @@
     "deepThinking": "Thinking deeply",
     "deepThought": "Thought deeply",
     "thinkingEllipsis": "Thinking…",
-    "thoughts": "Thoughts"
+    "thoughts": "Thoughts",
+    "elapsedSeconds": "{{seconds}}s"
   },
   "messageList": {
     "startConversation": "Start a conversation",
@@ -733,13 +848,10 @@
     "homeTitleClarify": "Clarify the task first",
     "homeTitleCowork": "Work inside the project",
     "homeTitleCode": "Start coding",
-    "homeTitleAcp": "Start ACP collaboration",
-    "homeDescAcp": "Start ACP mode for architecture confirmation, constraint clarification, and execution breakdown.",
     "homeDescAutoChat": "After you send, it picks a better model automatically based on task complexity.",
     "homeDescAutoClarify": "After you send, it picks a model better suited for questioning and narrowing the plan.",
     "homeDescAutoCowork": "After you send, it picks a model better suited for project work, file edits, and tools.",
     "homeDescAutoCode": "After you send, it picks a model better suited for coding, refactoring, and analysis.",
-    "homeDescAutoAcp": "After you send, it picks a model better suited for architecture confirmation, constraint clarification, and execution breakdown.",
     "homeDescChatGeneral": "Good for everyday chat, writing, and lightweight questions.",
     "homeDescChatVision": "Good for chat and can also respond quickly with image context.",
     "homeDescClarifyGeneral": "Good for follow-up questions, goal shaping, and filling in constraints.",
@@ -868,7 +980,8 @@
         "title": "Daily Memory",
         "description": "Record today's project temporary context, can be organized into MEMORY.md later."
       }
-    }
+    },
+    "teamMemoryHint": "Team memory is stored in a workspace-specific folder. AGENTS.md remains shared by this project."
   },
   "skills": {
     "addActions": "Add actions",
@@ -940,7 +1053,9 @@
     "selectedFileReadSkipped": "Path reference",
     "selectedFileReadSkippedPdf": "PDF path reference; file was not read directly",
     "selectedFileReadSkippedNonText": "Path reference; binary or document file was not read directly",
-    "selectedFileReadFailed": "Read failed"
+    "selectedFileReadFailed": "Read failed",
+    "hideCommand": "Collapse commands",
+    "showCommand": "Expand commands"
   },
   "assistantMessage": {
     "extensionContent": "Extended content · {{kind}}",
@@ -1017,7 +1132,7 @@
       "titleUnknown": "Execution error",
       "descTool": "The tool call failed. You can retry or inspect the details below.",
       "descRuntime": "The agent runtime raised an exception. You can try regenerating.",
-      "descRuntimeUnavailable": "Ola could not reach the local Native Worker. It has already tried to restart it; retry the message or rebuild the native worker if this repeats.",
+      "descRuntimeUnavailable": "Ola could not reach the local TypeScript runtime. Retry the message or restart Ola if this repeats.",
       "descAuth": "Check your API key, organization, or permission settings.",
       "descRateLimit": "You have been rate limited. Retry later or reduce concurrency.",
       "descQuota": "Your account quota or balance is insufficient. Review billing.",
@@ -1030,14 +1145,38 @@
       "descUnknown": "An unknown error occurred. See details below.",
       "details": "View technical details",
       "errorType": "Error type",
-      "sidecarUnavailableMessage": "The local agent runtime is temporarily unavailable. Ola tried to restart it; retry this message. If it keeps happening in development, run `npm run native:publish` and restart Ola.",
+      "sidecarUnavailableMessage": "The local agent runtime is temporarily unavailable. Retry this message or restart Ola.",
       "circuitOpenWithSeconds": "Repeated upstream failures temporarily paused retries. Requests should recover automatically in about {{seconds}} seconds.",
       "circuitOpenWithoutSeconds": "Repeated upstream failures temporarily paused retries. Requests should recover automatically soon.",
       "lastErrorLabel": "Last error",
       "stackTrace": "Stack trace",
       "copy": "Copy",
-      "copied": "Copied"
-    }
+      "copied": "Copied",
+      "messageStreamRecovery": "The connection to this task was interrupted. The task may still be running; refresh the status before sending it again.",
+      "messageRuntimeUnavailable": "The local runtime is unavailable. Open terminal and network settings to check its connection.",
+      "messageAuthentication": "The provider rejected authentication. Check the selected provider account or API key.",
+      "messageProviderMissing": "No available AI provider is configured. Add or enable a provider to continue.",
+      "messageModelMissing": "No available model is enabled. Enable a model to continue.",
+      "messageNetwork": "Ola cannot reach the service. Check the network, proxy, and provider address.",
+      "action": {
+        "openProvider": "Open provider settings",
+        "openModel": "Open model settings",
+        "openSystem": "Open terminal and network settings",
+        "refreshStatus": "Refresh task status",
+        "retry": "Retry"
+      },
+      "messageBalance": "The provider account has no available balance or quota. Check the account and billing before trying again.",
+      "messageRateLimit": "The provider is temporarily rate limiting requests. Wait briefly before trying again.",
+      "messageTimeout": "The request timed out. Refresh the task status before deciding whether to send it again.",
+      "messageUpstream": "The provider service is temporarily unavailable. Wait and try again later.",
+      "messageRequestInvalid": "The request was rejected because its configuration or parameters are invalid. Check the selected model settings.",
+      "messageToolFailed": "A tool could not complete its operation. Review its technical details and correct the reported issue.",
+      "messageOlaUnavailable": "This Ola model is unavailable. Sign in and refresh your workspace, or select a local model. This conversation will not switch models automatically."
+    },
+    "editImage": "Edit image",
+    "maskEditImage": "Mask edit",
+    "maskBrush": "Brush",
+    "imageEditPrompt": "Describe the change"
   },
   "messageActions": {
     "fork": "Fork",
@@ -1202,7 +1341,26 @@
     }
   },
   "error": {
-    "label": "Error"
+    "label": "Error",
+    "cannotContinueSafely": "Cannot continue safely",
+    "cannotContinueSafelyDesc": "Review the pending action and its context before continuing.",
+    "continueExecutionFailed": "Could not continue execution. Try again.",
+    "commandUnavailable": "This command is unavailable in the current environment.",
+    "messageQueueFull": "Message queue is full",
+    "messageQueueFullDesc": "Wait for a queued message to finish before adding another.",
+    "apiKeyRequired": "API key required",
+    "apiKeyRequiredDesc": "Add an API key for this provider in settings to continue.",
+    "openSettings": "Open settings",
+    "authHintOAuth": "Reconnect your account to refresh authorization.",
+    "authHintChannel": "Check the connected channel authorization.",
+    "authHintApiKey": "Check that the provider API key is valid.",
+    "authRequired": "Authorization required",
+    "imageEditUnavailable": "Image editing is unavailable for the selected model.",
+    "imageEditResponsesOnly": "Image editing requires a model that supports image responses.",
+    "imageEditSourceRequired": "Select an image to edit first.",
+    "agentError": "The agent encountered an error.",
+    "agentFailed": "The agent failed to complete the request.",
+    "chatError": "Something went wrong in this conversation."
   },
   "extensionResult": {
     "title": "Extension result",
@@ -1285,8 +1443,43 @@
     "aiCommitFailed": "Generation failed. Check API / model settings and try again",
     "taskProfile": {
       "ariaLabel": "Task type",
-      "work": { "label": "Work", "desc": "Daily work" },
-      "code": { "label": "Code", "desc": "Projects and programming" }
+      "work": {
+        "label": "Work",
+        "desc": "Daily work"
+      },
+      "code": {
+        "label": "Code",
+        "desc": "Projects and programming"
+      }
     }
+  },
+  "extensionToolResult": {
+    "originalPrice": "Was {{price}}"
+  },
+  "home": {
+    "recentTitle": "Continue a conversation",
+    "recentDescription": "Jump back into your latest work.",
+    "hideTemplatesAndRecent": "Hide templates and recent conversations",
+    "showTemplatesAndRecent": "Show templates and recent conversations"
+  },
+  "diffViewer": {
+    "inline": "Inline",
+    "sideBySide": "Split",
+    "before": "Before",
+    "after": "After",
+    "unchangedLines": "Show {{count}} unchanged lines"
+  },
+  "pickRepo": "Select a project to inspect repositories and changes.",
+  "pendingQueue": {
+    "persistFailed": "Queued messages could not be saved. Keep Ola open and try again.",
+    "restoreFailed": "Queued messages could not be restored."
+  },
+  "runCapability": {
+    "notice": "Not available in this run",
+    "detail": "This run left out {{tools}}; the TS runtime has no tool for it yet.",
+    "canvas": "Canvas drawing",
+    "video": "Video generation",
+    "codegraph": "CodeGraph search",
+    "desktop": "Desktop control"
   }
 }

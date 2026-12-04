@@ -1,10 +1,16 @@
-﻿{
+{
   "sidebar": {
-    "openCowork": "Ola",
+    "ola": "Ola",
     "taskProfileSwitcher": "切换工作方式",
     "taskProfile": {
-      "work": { "title": "工作", "desc": "日常工作、研究和办公" },
-      "code": { "title": "编程", "desc": "项目、代码、终端和 Git" }
+      "work": {
+        "title": "工作",
+        "desc": "日常工作、研究和办公"
+      },
+      "code": {
+        "title": "编程",
+        "desc": "项目、代码、终端和 Git"
+      }
     },
     "conversations": "会话列表",
     "newConversation": "新建会话 (Ctrl+N)",
@@ -81,8 +87,7 @@
       "chat": "对话",
       "clarify": "澄清",
       "cowork": "协作",
-      "code": "编程",
-      "acp": "ACP"
+      "code": "编程"
     },
     "deleteAllSessions": "删除所有会话",
     "deleteAllConfirm": "删除全部 {{count}} 个会话？此操作不可撤销。",
@@ -117,19 +122,107 @@
     "noChats": "暂无对话",
     "smartRename": "智能重命名",
     "smartRenaming": "智能命名中",
-    "extensionsLabel": "扩展功能"
+    "workspaceSwitcher": "切换工作空间",
+    "localWorkspace": "本地个人空间",
+    "workspaceBusy": "请等待当前任务完成或先停止任务，再切换工作空间。",
+    "localModelSource": "本地",
+    "accountMenu": {
+      "signedIn": "Ola 账户",
+      "signedOut": "未登录",
+      "user": "Ola 用户",
+      "signInHint": "登录后访问账户、团队和设备",
+      "center": "账户中心",
+      "signIn": "登录 Ola",
+      "signOut": "退出登录"
+    },
+    "editProjectModel": "修改项目默认模型",
+    "waitingApproval": "待确认",
+    "pendingInbox": "待处理审批",
+    "switchProfile": "工作 / 代码",
+    "advancedRuntime": "高级运行时",
+    "collapse": "收起侧边栏",
+    "deleteProject": "删除项目",
+    "renameProject": "重命名项目"
   },
   "layout": {
-    "copyResultReport": "复制结果报告",
-    "resultReportCopied": "结果报告已复制"
+    "newModeSession": "新建 {{mode}} 会话",
+    "clearConfirm": "清空当前对话及其任务？",
+    "clearConversation": "清空会话",
+    "conversationCleared": "对话已清除",
+    "openFolder": "打开文件夹",
+    "copyAll": "复制会话",
+    "exportImage": "复制为图片",
+    "useFullWidth": "使用全宽显示",
+    "useStandardWidth": "使用标准宽度",
+    "imageCopied": "图片已复制到剪贴板",
+    "exportImageFailed": "复制图片失败",
+    "deleteConversation": "删除会话",
+    "moreActions": "会话操作",
+    "sessionDuplicated": "会话已复制",
+    "pinned": "已置顶",
+    "unpinned": "已取消置顶",
+    "conversationCopied": "对话已复制到剪贴板",
+    "autoApproveConfirm": "启用自动批准？所有工具调用将自动执行，无需确认。",
+    "autoApproveOff": "自动批准 已关闭",
+    "autoApproveOn": "自动批准 已开启（危险）",
+    "deleteAllConfirm": "删除全部 {{count}} 个会话？此操作不可撤销。",
+    "deleteConfirm": "确定要删除「{{title}}」吗？",
+    "deletedSessions": "已删除 {{count}} 个会话",
+    "importedSessions": "已导入 {{count}} 个会话",
+    "noNewSessions": "没有新会话可导入（全部已存在）",
+    "importFailed": "导入失败：{{error}}",
+    "noSessionsToBackup": "没有会话可备份",
+    "backedUpSessions": "已备份 {{count}} 个会话",
+    "exportedConversation": "对话已导出",
+    "theme": "主题",
+    "somethingWentWrong": "出了点问题",
+    "unexpectedError": "发生了意外错误。",
+    "tryAgain": "重试",
+    "reloadApp": "重新加载",
+    "copyError": "复制错误",
+    "errorDetails": "错误详情",
+    "modeTooltip": {
+      "solvesTitle": "适合解决",
+      "current": "当前模式",
+      "switchHint": "按 {{shortcut}} 可切换到{{mode}}模式",
+      "clarify": {
+        "summary": "适合需求还不够清晰的时候。它会更偏向先澄清目标、补齐上下文、提出关键追问，再决定怎么做。",
+        "solves": [
+          "需求模糊、上下文不足、存在多种理解路径的情况",
+          "把一个模糊想法整理成明确任务、规格或验收标准",
+          "希望 Agent 先帮你校准问题，而不是立刻开始改代码"
+        ]
+      },
+      "execute": {
+        "summary": "Agent 统一执行编码、研究、文档、DevOps 和跨应用任务；当前动作保持可见，结束后收拢为可审计调用链。",
+        "solves": [
+          "混合调研、文件改动、终端命令和外部工具的多步骤工作流",
+          "功能实现、问题排查、项目搭建、文档、DevOps 和分析任务",
+          "需要明确审批、实时进度、结果验证和结构化结论的工作"
+        ]
+      }
+    },
+    "createdAt": "开始时间",
+    "updatedAt": "结束时间",
+    "splitConversation": "分屏对话",
+    "closeSplitConversation": "关闭分屏对话",
+    "resultReportCopied": "结果报告已复制",
+    "copyResultReport": "复制结果报告"
   },
   "sidebar_toast": {
     "sessionDeleted": "会话已删除",
+    "deleteFailed": "删除会话失败，请重试。",
+    "projectDeleteFailed": "删除项目失败，请重试。",
+    "projectCreateFailed": "创建项目失败，请重试。",
+    "projectRenameFailed": "重命名项目失败，请重试。",
+    "projectDirectoryUpdateFailed": "更新项目工作目录失败，请重试。",
+    "projectPinUpdateFailed": "更新项目置顶状态失败，请重试。",
+    "projectRenamed": "项目已重命名",
     "exported": "已导出所有会话",
     "exportedOne": "已导出会话",
     "exportedAsJson": "已导出为 JSON",
     "sessionDuplicated": "会话已复制",
-    "messagesCleared": "消息已清空",
+    "messagesCleared": "对话和任务已清空",
     "unpinned": "已取消置顶",
     "pinnedMsg": "已置顶",
     "projectPinned": "项目已置顶",
@@ -149,7 +242,11 @@
     "noProjectSessionsCleared": "没有可清空的项目会话",
     "smartRenameNoContent": "会话里还没有可用于重命名的内容",
     "smartRenameFailed": "智能重命名失败",
-    "smartRenameSuccess": "已智能重命名会话"
+    "smartRenameSuccess": "已智能重命名会话",
+    "switchedProfile": "已切换至 {{profile}}",
+    "sessionRenamed": "会话已重命名",
+    "sessionUnpinned": "已取消置顶会话",
+    "sessionPinned": "已置顶会话"
   },
   "topbar": {
     "togglePanel": "切换面板",
@@ -159,7 +256,6 @@
     "clarifyPlanModeAutoSwitchTooltip": "澄清进入计划模式后自动切换目标模式",
     "clarifyPlanModeAutoSwitchOff": "不跳转",
     "clarifyPlanModeAutoSwitchCode": "转编程",
-    "clarifyPlanModeAutoSwitchAcp": "转 ACP",
     "autoApproveOn": "自动批准已开启 — 所有工具调用无需确认",
     "autoApproveOff": "自动批准已关闭 — 工具调用需要确认",
     "pendingCount": "{{count}} 个待处理",
@@ -251,6 +347,7 @@
   },
   "runtimeStatus": {
     "contextTitle": "环境信息",
+    "close": "关闭环境信息",
     "progressTitle": "进度",
     "changes": "变更",
     "target": "目标",
@@ -307,9 +404,163 @@
     "failedToOpen": "打开待处理项失败",
     "tryAgainLater": "请稍后重试"
   },
+  "executionCenter": {
+    "title": "运行与待处理",
+    "back": "返回排期",
+    "allRuns": "最近运行",
+    "loadedCount": "当前空间已加载 {{count}} 条运行",
+    "loadMore": "加载更多运行",
+    "loadedAttentionCount": "需要处理（已加载 {{count}} 条）",
+    "needsAttention": "需要处理",
+    "refresh": "刷新运行记录",
+    "loading": "正在加载运行记录…",
+    "loadFailed": "运行记录加载失败",
+    "retry": "重试",
+    "empty": "当前空间还没有运行记录",
+    "noAttention": "当前没有待处理的运行",
+    "selectRun": "选择一条运行查看详情",
+    "sourceLabel": "来源",
+    "project": "项目",
+    "businessTask": "关联任务",
+    "openTask": "打开任务看板",
+    "started": "开始时间",
+    "duration": "耗时",
+    "tools": "工具调用",
+    "approval": "审批",
+    "openSession": "打开来源会话",
+    "reviewApproval": "在会话中处理审批",
+    "prepareRetryDraft": "准备重试草稿",
+    "retryDraftReady": "原请求已复制到来源会话草稿，请检查后再发送。",
+    "retryDraftPreserved": "已有会话草稿已保留。请先检查，避免覆盖未发送内容。",
+    "retryDraftSessionMissing": "当前工作区中已找不到来源会话。",
+    "retryDraftFailed": "准备重试草稿失败。",
+    "retryDraftWarning": "此操作只准备文本草稿，不会启动新运行。原运行中的图片不会复制，请重新添加；发送前还要检查已有文件变更和外部操作，避免重复副作用。",
+    "cancel": "取消运行",
+    "cancelRequested": "已请求取消运行",
+    "fileChanges": "文件变更",
+    "artifacts": "产物",
+    "confirmedArtifacts": "本次产物",
+    "noConfirmedArtifacts": "本次运行暂无已确认文件",
+    "artifactLoadFailed": "读取本次产物失败",
+    "steps": "执行步骤",
+    "loadingDetail": "正在加载详情…",
+    "pendingInteraction": "等待处理",
+    "noDetail": "详细事件暂不可用，仍可查看运行摘要。",
+    "pendingApproval": "等待你的回复",
+    "reviewNeeded": "请先检查结果，再决定是否重试",
+    "deliveryTitle": "投递状态",
+    "deliveryInterrupted": "应用关闭前未能确认结果；重试前请先检查目标位置",
+    "deliveryVerifyBeforeReconcile": "请先检查目标位置，再按核对结果更新记录。",
+    "deliveryConfirmSent": "确认已送达",
+    "deliveryConfirmFailed": "确认未送达",
+    "deliveryManuallyConfirmed": "已人工核对",
+    "deliveryReconciled": "投递记录已更新",
+    "deliveryRetry": "重试消息投递",
+    "deliveryRetryContent": "本次投递的消息内容",
+    "deliveryRetryOnly": "此操作会将编辑后的文本发送到原目标，不会重新执行定时任务。",
+    "deliveryRetryCancel": "取消",
+    "deliveryRetrying": "正在发送…",
+    "deliveryRetrySent": "消息投递成功",
+    "deliveryRetryFailed": "渠道返回投递失败",
+    "deliveryRetryUnknown": "重试结果不确定；再次尝试前请先检查目标位置",
+    "deliveryRetryUnavailable": "本次运行没有保存目标快照，无法安全重试。",
+    "deliveryAttempt": "第 {{count}} 次尝试",
+    "deliveryKind": {
+      "desktop": "桌面通知",
+      "channel": "消息渠道",
+      "session": "会话"
+    },
+    "deliveryStatus": {
+      "pending": "投递中",
+      "sent": "已送达",
+      "failed": "投递失败",
+      "unknown": "待核对"
+    },
+    "source": {
+      "chat": "会话",
+      "channel": "渠道",
+      "team": "团队",
+      "cron": "定时任务"
+    },
+    "approvalStatus": {
+      "not_required": "无需审批",
+      "approved": "已批准",
+      "rejected": "已拒绝",
+      "pending": "待处理"
+    },
+    "status": {
+      "pending": "待执行",
+      "queued": "排队中",
+      "running": "执行中",
+      "waiting_interaction": "等待输入",
+      "waiting_capability": "等待能力",
+      "cancelling": "取消中",
+      "completed": "已完成",
+      "failed": "失败",
+      "cancelled": "已取消",
+      "interrupted": "中断待确认",
+      "skipped": "已跳过"
+    }
+  },
+  "executionResults": {
+    "remoteConnectionMismatch": "来源会话的连接与结果不一致，请恢复原连接后再复用。",
+    "title": "结果",
+    "fileType": "文件",
+    "imageType": "图片",
+    "mediaType": "音频/视频",
+    "linkType": "链接",
+    "back": "返回",
+    "refresh": "刷新结果",
+    "searchPlaceholder": "搜索结果名称、路径或链接",
+    "typeFilter": "按文件类型筛选",
+    "allTypes": "全部类型",
+    "documentType": "文档",
+    "dataType": "数据文件",
+    "otherType": "其他文件",
+    "dateFilter": "按时间筛选",
+    "anyTime": "不限时间",
+    "lastDay": "最近 24 小时",
+    "lastWeek": "最近 7 天",
+    "lastMonth": "最近 30 天",
+    "projectFilter": "按项目筛选",
+    "allProjects": "全部项目",
+    "noProject": "未关联项目",
+    "present": "文件可用",
+    "missing": "已移动或删除",
+    "preview": "预览",
+    "copyPath": "复制路径",
+    "copyLink": "复制链接",
+    "openLink": "打开链接",
+    "copied": "已复制",
+    "copyFailed": "复制失败",
+    "openSession": "打开来源会话",
+    "removeIndex": "从结果中移除",
+    "removeConfirmTitle": "从结果中移除这条记录？",
+    "removeConfirmDescription": "只移除结果索引，不会删除磁盘上的文件。",
+    "removedFromIndex": "已从结果中移除，文件仍保留在磁盘上",
+    "reuseAsInput": "用作下一次输入",
+    "reuseReady": "已添加到来源会话的输入框",
+    "alreadyAttached": "该结果已在输入框中",
+    "fileUnavailable": "文件已移动或删除，请刷新结果",
+    "workspaceChanged": "工作空间已切换，请重新打开结果",
+    "sessionUnavailable": "来源会话已不可用",
+    "loading": "正在加载结果…",
+    "loadFailed": "结果加载失败",
+    "retry": "重试",
+    "empty": "当前没有符合条件的已确认结果",
+    "loadMore": "加载更多",
+    "mediaCancelUnavailable": "当前空间或任务状态不支持取消，请刷新后确认。"
+  },
   "tasksPage": {
     "calendarTitle": "任务日历",
     "calendarSubtitle": "按天查看计划与执行记录",
+    "boardButton": "任务看板",
+    "previousMonth": "上个月",
+    "nextMonth": "下个月",
+    "calendarDayLabel": "{{date}}，{{count}} 项任务",
+    "statusFilterLabel": "按任务状态筛选",
+    "sessionFilterLabel": "按会话筛选任务",
+    "workingDirectoryFilterLabel": "按工作目录筛选任务",
     "newButton": "新建",
     "localTimeHint": "默认显示本地时间",
     "allStatuses": "全部状态",
@@ -367,6 +618,10 @@
     "fieldIntervalMinutes": "间隔（分钟）",
     "fieldCronExpression": "Cron 表达式",
     "fieldTimezone": "时区",
+    "scheduleOnceTimezoneAndMissed": "按本机时区 {{timezone}} 执行。若到期时 Ola 未运行，重新启动后会跳过这次任务。",
+    "scheduleIntervalMissed": "间隔按经过时长计算。Ola 退出或设备休眠期间错过的周期不会补跑。",
+    "scheduleCronTimezoneAndMissed": "按所选 IANA 时区执行。错过的触发时间不会补跑，Ola 会等待下一次匹配时间。",
+    "scheduleDisabledAndRunNow": "停用会阻止后续自动执行。“立即运行”是独立的手动操作，停用后仍可使用。",
     "fieldWorkingDirectory": "工作目录",
     "fieldDeliveryMode": "投递方式",
     "deliveryModeDesktop": "桌面通知",
@@ -381,6 +636,9 @@
     "toastTaskUpdated": "任务已更新",
     "toastSaveFailed": "保存任务失败",
     "toastRunNowTriggered": "已触发立即执行",
+    "trialRun": "试运行",
+    "trialRunDescription": "仅使用只读工具，不会修改文件，也不会发送通知或消息。",
+    "toastTrialRunTriggered": "已开始只读试运行，不会投递结果或修改工作区。",
     "toastRunAborted": "已中止运行",
     "toastPlanDeleted": "计划已删除，历史记录已保留",
     "dayToday": "今天",
@@ -406,12 +664,17 @@
     "weekdayWed": "三",
     "weekdayThu": "四",
     "weekdayFri": "五",
-    "weekdaySat": "六"
+    "weekdaySat": "六",
+    "statusSkipped": "已跳过"
   },
   "commandPalette": {
+    "title": "命令面板",
+    "description": "搜索命令、操作和会话",
     "placeholder": "输入命令或搜索会话...",
     "noResults": "未找到结果",
     "actions": "操作",
+    "extensions": "扩展命令",
+    "openTasks": "打开任务日历和看板",
     "newChat": "新建对话",
     "openSettings": "打开设置",
     "keyboardShortcuts": "快捷键",
@@ -420,11 +683,13 @@
     "toggleRightPanel": "切换右侧面板",
     "importSessions": "从 JSON 导入会话",
     "switchModel": "切换模型",
+    "noAvailableModels": "暂无可用模型，请先在设置中配置服务商",
+    "modelSelected": "已切换到 {{model}}",
+    "switchProfile": "切换工作方式",
     "switchMode": "切换模式",
     "switchToChat": "切换到对话模式",
     "switchToClarify": "切换到澄清模式",
     "switchToExecute": "切换到执行模式",
-    "switchToAcp": "切换到 ACP 模式",
     "currentSession": "当前会话",
     "exportCurrentChat": "导出当前对话",
     "copiedConversation": "已复制对话到剪贴板",
@@ -438,7 +703,19 @@
     "writeTests": "编写测试",
     "refactor": "重构代码",
     "addTypes": "添加类型",
-    "sessionsGroup": "会话"
+    "quickPromptText": {
+      "explainCode": "详细解释以下代码的作用和实现方式：\n\n",
+      "findBugs": "检查以下代码中的错误、边界情况和潜在问题：\n\n",
+      "addErrorHandling": "为以下代码补充完整的错误处理：\n\n",
+      "writeTests": "为以下代码编写充分的单元测试：\n\n",
+      "refactor": "重构以下代码，提高可读性和可维护性：\n\n",
+      "addTypes": "为以下代码补充合适的 TypeScript 类型和接口：\n\n"
+    },
+    "messageCount": "{{count}} 条消息",
+    "sessionsGroup": "会话",
+    "messageCount_one": "{{count}} 条消息",
+    "messageCount_other": "{{count}} 条消息",
+    "toggleTerminal": "终端"
   },
   "sectionExecution": "执行",
   "sectionResources": "资源",
@@ -496,28 +773,12 @@
     "orchestrationToolCalls": "工具调用",
     "orchestrationToolCallsEmpty": "当前成员还没有可展示的工具调用",
     "orchestrationToolCallCount": "{{count}} 次调用",
-    "acp": "ACP",
-    "acpTitle": "ACP · Architecture Control Planning",
-    "acpDesc": "适合复杂实现前的架构控制场景。主 Agent 负责澄清需求、定义边界、制定方案、拆解任务与汇总结果；具体实现交由子 Agent 执行。",
-    "acpRuleNoCode": "主 Agent 不直接写实现代码或修改文件，必须先澄清目标、约束、风险与验收标准。",
-    "acpRuleDelegate": "实现类任务必须通过 Task / SubAgent / teammate 分派给合适的子 Agent 执行。",
-    "acpRuleReport": "每个子任务完成后应返回结构化 Markdown 总结，用于主 Agent 汇总、复核和继续推进。",
-    "acpCurrentPhase": "当前阶段",
-    "acpNextAction": "建议下一步",
-    "acpPhaseClarify": "需求澄清",
-    "acpPhasePlan": "规划中",
-    "acpPhaseReview": "方案评审",
-    "acpPhaseApproved": "待执行",
-    "acpPhaseExecute": "分派执行",
-    "acpNextActionClarify": "先补齐目标、约束、边界与验收标准，再进入计划。",
-    "acpNextActionPlan": "继续完善实施计划，保存后退出 Plan Mode。",
-    "acpNextActionExecute": "继续把已批准计划拆成任务，分派子代理执行，并汇总结果。",
-    "acpInProgressCount_one": "{{count}} 进行中",
-    "acpInProgressCount_other": "{{count}} 进行中",
     "skills": "工具",
     "cron": "定时",
     "expand": "展开",
-    "collapse": "收起"
+    "collapse": "收起",
+    "execution": "执行记录",
+    "previewEmpty": "暂无预览内容"
   },
   "agentFiles": {
     "files": "文件",
@@ -653,72 +914,6 @@
     "reportRetrying": "正在补生成总结报告…",
     "reportEmpty": "暂无总结报告"
   },
-  "layout": {
-    "newModeSession": "新建 {{mode}} 会话",
-    "clearConfirm": "清除 {{count}} 条消息？",
-    "clearConversation": "清空会话",
-    "conversationCleared": "对话已清除",
-    "openFolder": "打开文件夹",
-    "copyAll": "复制会话",
-    "exportImage": "复制为图片",
-    "useFullWidth": "使用全宽显示",
-    "useStandardWidth": "使用标准宽度",
-    "imageCopied": "图片已复制到剪贴板",
-    "exportImageFailed": "复制图片失败",
-    "deleteConversation": "删除会话",
-    "sessionDuplicated": "会话已复制",
-    "pinned": "已置顶",
-    "unpinned": "已取消置顶",
-    "conversationCopied": "对话已复制到剪贴板",
-    "autoApproveConfirm": "启用自动批准？所有工具调用将自动执行，无需确认。",
-    "autoApproveOff": "自动批准 已关闭",
-    "autoApproveOn": "自动批准 已开启（危险）",
-    "deleteAllConfirm": "删除全部 {{count}} 个会话？此操作不可撤销。",
-    "deleteConfirm": "确定要删除「{{title}}」吗？",
-    "deletedSessions": "已删除 {{count}} 个会话",
-    "importedSessions": "已导入 {{count}} 个会话",
-    "noNewSessions": "没有新会话可导入（全部已存在）",
-    "importFailed": "导入失败：{{error}}",
-    "noSessionsToBackup": "没有会话可备份",
-    "backedUpSessions": "已备份 {{count}} 个会话",
-    "exportedConversation": "对话已导出",
-    "theme": "主题",
-    "somethingWentWrong": "出了点问题",
-    "unexpectedError": "发生了意外错误。",
-    "tryAgain": "重试",
-    "reloadApp": "重新加载",
-    "copyError": "复制错误",
-    "errorDetails": "错误详情",
-    "modeTooltip": {
-      "solvesTitle": "适合解决",
-      "current": "当前模式",
-      "switchHint": "按 {{shortcut}} 可切换到{{mode}}模式",
-      "clarify": {
-        "summary": "适合需求还不够清晰的时候。它会更偏向先澄清目标、补齐上下文、提出关键追问，再决定怎么做。",
-        "solves": [
-          "需求模糊、上下文不足、存在多种理解路径的情况",
-          "把一个模糊想法整理成明确任务、规格或验收标准",
-          "希望 Agent 先帮你校准问题，而不是立刻开始改代码"
-        ]
-      },
-      "execute": {
-        "summary": "Agent 统一执行编码、研究、文档、DevOps 和跨应用任务；当前动作保持可见，结束后收拢为可审计调用链。",
-        "solves": [
-          "混合调研、文件改动、终端命令和外部工具的多步骤工作流",
-          "功能实现、问题排查、项目搭建、文档、DevOps 和分析任务",
-          "需要明确审批、实时进度、结果验证和结构化结论的工作"
-        ]
-      },
-      "acp": {
-        "summary": "Architecture Control Planning 适合复杂实现前的主控场景：先澄清目标与边界，再做架构设计、任务拆解和执行分派，主 Agent 不直接编码。",
-        "solves": [
-          "需要先明确背景、范围、约束、依赖与验收标准，再进入实现的复杂任务",
-          "希望主 Agent 专注架构设计、任务编排和过程控制，而不是直接下场写代码",
-          "希望子任务并行执行，并以结构化 Markdown 总结回收结果以便持续推进"
-        ]
-      }
-    }
-  },
   "navRail": {
     "primaryNavigation": "主导航",
     "newTask": "新建任务",
@@ -739,12 +934,16 @@
   },
   "resourcesPage": {
     "title": "资源",
-    "subtitle": "统一管理 SubAgents 与 Commands",
+    "subtitle": "统一管理子智能体、命令和工作区模板",
+    "back": "返回",
     "searchPlaceholder": "搜索名称、摘要或路径",
     "count_one": "{{count}} 项",
     "count_other": "{{count}} 项",
     "listTitle": "资源列表",
     "loadingList": "加载列表中...",
+    "loadFailed": "资源加载失败",
+    "detailLoadFailed": "资源内容加载失败",
+    "retry": "重试",
     "empty": "没有可用资源",
     "emptyDesc": "试试切换类型或修改搜索词",
     "noDescription": "暂无摘要",
@@ -752,12 +951,17 @@
     "readonlyNotice": "这是内置资源，当前版本只支持预览，不支持直接编辑。",
     "loadingDetail": "加载内容中...",
     "saved": "已保存",
+    "preview": "预览资源",
+    "save": "保存资源",
+    "edit": "编辑资源",
+    "editor": "资源内容",
     "saveFailed": "保存失败",
     "addCommand": "新增命令",
     "addCommandDesc": "请输入 kebab-case 命令名，创建后会写入用户命令目录并进入编辑状态。",
     "commandName": "命令名",
     "commandNamePlaceholder": "例如：project-review",
     "commandNameHint": "仅允许小写字母、数字和连字符，例如 release-note。",
+    "invalidCommandName": "命令名只能包含小写字母、数字和连字符。",
     "create": "创建",
     "cancel": "取消",
     "commandCreated": "命令已创建",
@@ -765,13 +969,13 @@
     "selectTitle": "选择一个资源",
     "selectDesc": "左侧可切换资源类型，并在列表中选择具体条目。",
     "recommended": "当前模式推荐",
-    "work": "Work 工作",
-    "code": "Code 编程",
+    "work": "工作",
+    "code": "编程",
     "all": "全部",
     "currentProfile": "当前模式：{{profile}}",
     "kind": {
-      "agents": "SubAgents",
-      "commands": "Commands",
+      "agents": "子智能体",
+      "commands": "命令",
       "templates": "模板"
     },
     "source": {
@@ -780,9 +984,9 @@
       "overridden": "已覆盖"
     },
     "profile": {
-      "work": "Work 工作",
-      "code": "Code 编程",
-      "both": "Work + Code"
+      "work": "工作",
+      "code": "编程",
+      "both": "工作 + 编程"
     },
     "items": {
       "agents": {
@@ -798,7 +1002,10 @@
           "name": "代码审查专家",
           "description": "审查代码质量、安全风险、可维护性和潜在缺陷。"
         },
-        "debugger": { "name": "调试专家", "description": "定位问题根因，设计修复方案并验证结果。" },
+        "debugger": {
+          "name": "调试专家",
+          "description": "定位问题根因，设计修复方案并验证结果。"
+        },
         "frontend-developer": {
           "name": "前端开发工程师",
           "description": "实现界面、交互、组件和前端体验优化。"
@@ -873,35 +1080,74 @@
         }
       },
       "commands": {
-        "agents": { "name": "管理 Agent", "description": "创建、查看和管理可供任务调用的 Agent。" },
+        "agents": {
+          "name": "管理 Agent",
+          "description": "创建、查看和管理可供任务调用的 Agent。"
+        },
         "analyze-project": {
           "name": "分析项目",
           "description": "扫描项目结构、关键模块和技术边界。"
         },
-        "build": { "name": "构建项目", "description": "执行项目构建并整理构建结果和错误。" },
+        "build": {
+          "name": "构建项目",
+          "description": "执行项目构建并整理构建结果和错误。"
+        },
         "codegraph": {
           "name": "查看 CodeGraph",
           "description": "分析项目文件、符号和代码关系图。"
         },
-        "commit": { "name": "提交代码", "description": "生成提交计划，确认后创建 Git 提交。" },
-        "debug": { "name": "调试问题", "description": "定位 Bug、实施修复并进行验证。" },
+        "commit": {
+          "name": "提交代码",
+          "description": "生成提交计划，确认后创建 Git 提交。"
+        },
+        "debug": {
+          "name": "调试问题",
+          "description": "定位 Bug、实施修复并进行验证。"
+        },
         "devops": {
           "name": "DevOps 操作",
           "description": "处理环境、流水线、部署和运行维护任务。"
         },
-        "init": { "name": "初始化项目", "description": "分析项目并初始化工作区规则和上下文。" },
-        "plan": { "name": "制定计划", "description": "澄清目标、拆分步骤并形成可执行计划。" },
-        "release-check": { "name": "发布检查", "description": "检查测试、构建、版本和发布风险。" },
-        "report": { "name": "生成报告", "description": "把资料和结论整理成结构化报告。" },
-        "research": { "name": "资料研究", "description": "搜索和综合资料，输出有依据的研究结论。" },
-        "review": { "name": "代码审查", "description": "检查代码缺陷、风险和可维护性问题。" },
+        "init": {
+          "name": "初始化项目",
+          "description": "分析项目并初始化工作区规则和上下文。"
+        },
+        "plan": {
+          "name": "制定计划",
+          "description": "澄清目标、拆分步骤并形成可执行计划。"
+        },
+        "release-check": {
+          "name": "发布检查",
+          "description": "检查测试、构建、版本和发布风险。"
+        },
+        "report": {
+          "name": "生成报告",
+          "description": "把资料和结论整理成结构化报告。"
+        },
+        "research": {
+          "name": "资料研究",
+          "description": "搜索和综合资料，输出有依据的研究结论。"
+        },
+        "review": {
+          "name": "代码审查",
+          "description": "检查代码缺陷、风险和可维护性问题。"
+        },
         "security-review": {
           "name": "安全审查",
           "description": "检查代码和配置中的安全漏洞与风险。"
         },
-        "summarize": { "name": "内容总结", "description": "提炼长文本、记录或对话中的重点信息。" },
-        "test": { "name": "运行测试", "description": "执行测试并整理失败原因和验证结果。" },
-        "wiki": { "name": "生成项目 Wiki", "description": "生成人类可读的项目说明和结构化文档。" }
+        "summarize": {
+          "name": "内容总结",
+          "description": "提炼长文本、记录或对话中的重点信息。"
+        },
+        "test": {
+          "name": "运行测试",
+          "description": "执行测试并整理失败原因和验证结果。"
+        },
+        "wiki": {
+          "name": "生成项目 Wiki",
+          "description": "生成人类可读的项目说明和结构化文档。"
+        }
       }
     },
     "templates": {
@@ -914,10 +1160,18 @@
         "global-project": "全局 / 项目级"
       },
       "items": {
-        "AGENTS.md": { "description": "项目规则、技术约束、工作方式和验收要求。" },
-        "SOUL.md": { "description": "定义助手的长期人格、沟通风格和行为边界。" },
-        "USER.md": { "description": "记录用户偏好、目标和协作方式。" },
-        "MEMORY.md": { "description": "保存长期记忆、重要决策和持续上下文。" }
+        "AGENTS.md": {
+          "description": "项目规则、技术约束、工作方式和验收要求。"
+        },
+        "SOUL.md": {
+          "description": "定义助手的长期人格、沟通风格和行为边界。"
+        },
+        "USER.md": {
+          "description": "记录用户偏好、目标和协作方式。"
+        },
+        "MEMORY.md": {
+          "description": "保存长期记忆、重要决策和持续上下文。"
+        }
       }
     }
   },
@@ -961,7 +1215,25 @@
         "video": "描述视频任务",
         "text": "输入文本",
         "config": "输入配置"
-      }
+      },
+      "imageProviderRequired": "请先配置并启用一个图片生成模型。",
+      "imageProviderAuthRequired": "需要完成图片模型提供商认证。",
+      "multiAngle": "生成多视角图像",
+      "selectAsset": "选择图片资产",
+      "maskAttached": "已附加可编辑蒙版",
+      "retry": "重试",
+      "cancel": "取消",
+      "generate": "生成",
+      "generateCount": "生成 {{count}} 张",
+      "angleInstructions": "可选：补充一致性或背景说明",
+      "angleCostHint": "每个选中的视角都会单独发起一次模型请求。",
+      "noAssets": "暂无已保存的资产。",
+      "maskHint": "涂抹需要下次图片编辑重新生成的区域。",
+      "clear": "清空",
+      "saveMask": "保存蒙版",
+      "searchPrompts": "搜索提示词",
+      "promptEditableHint": "预设仅作可编辑起点，你的修改会直接用于画布生成。",
+      "usePrompt": "使用此提示词"
     },
     "title": "AI 绘图",
     "subtitle": "聚合所有服务商的图片模型，支持 Gemini 官方图像生成",
@@ -1175,7 +1447,10 @@
     "unsavedChangesDesc": "{{fileName}} 有未保存的更改，你想怎么做？",
     "discard": "丢弃",
     "openInSystem": "系统打开",
-    "docxCompatibilityHint": "当前为转换后的网页预览，版式可能与 WPS 不完全一致。"
+    "docxCompatibilityHint": "当前为转换后的网页预览，版式可能与 WPS 不完全一致。",
+    "openFile": "打开文件",
+    "diffSplit": "并排",
+    "diffInline": "行内"
   },
   "skillsPage": {
     "title": "技能",
@@ -1225,6 +1500,17 @@
     "saved": "技能已保存",
     "saveFailed": "保存技能失败",
     "marketDescription": "发现并安装技能以扩展代理的能力",
+    "loading": "正在加载...",
+    "loadMore": "加载更多（{{loaded}}/{{total}}）",
+    "marketErrorTitle": "技能市场暂不可用",
+    "marketError": {
+      "network": "连接技能市场失败，请检查网络或代理设置后重试。",
+      "auth": "技能市场拒绝了请求，请检查右上角设置中的 API 密钥。",
+      "server": "技能市场服务暂时不可用，请稍后重试。",
+      "unknown": "加载技能市场失败，请重试。"
+    },
+    "offlineFallback": "技能市场暂不可达，以下显示本机已安装的技能，可继续正常使用。",
+    "retry": "重试",
     "skillFiles": "技能文件",
     "noFiles": "暂无文件",
     "cancel": "取消",
@@ -1273,11 +1559,49 @@
     "cancel": "取消"
   },
   "remote": {
+    "meshTaskTitle": "远程任务请求",
+    "meshTaskFrom": "来自 {{node}}",
+    "meshTaskAccept": "执行任务",
+    "meshTaskReject": "拒绝",
+    "meshTaskRunning": "远程任务执行中：{{running}}",
+    "meshTaskAttendedNote": "未经你批准不会执行任何操作。",
+    "meshTaskReason": {
+      "unknown-task": "该请求已不可用。",
+      "already-decided": "该请求已被处理。",
+      "user-rejected": "已拒绝该请求。",
+      "access-disabled": "远程访问已关闭。",
+      "session-busy": "另一个远程会话正在进行。",
+      "confirmation-required": "此设备需要人工确认。",
+      "quota-exhausted": "无人值守审批额度已用尽。"
+    },
+    "controlInputHint": "点击远程画面即可控制。失去焦点后鼠标与键盘输入会停止。",
     "accountRequired": "请输入邮箱和密码。",
     "accountReady": "远控账号已就绪。",
     "deviceRegistered": "当前设备已注册。",
     "allowControlEnabled": "本次会话已允许远程控制。",
     "allowControlDisabled": "远程控制已关闭。",
+    "controlPermissionEnabled": "屏幕共享期间已允许远端键盘和指针输入。",
+    "controlPermissionDisabled": "已禁止远端键盘和指针输入。",
+    "controlPermissionRequiresCapture": "请先开启屏幕共享，远控才能生效。",
+    "controlPermissionUpdating": "正在更新远控权限…",
+    "enableControl": "允许远程控制",
+    "disableControl": "关闭远程控制",
+    "accessModeTitle": "本机远控许可",
+    "accessModeNone": "已关闭",
+    "accessModeAttended": "我在时允许",
+    "accessModeUnattended": "无人值守",
+    "accessModeNoneHint": "任何设备都无法连接到这台机器。",
+    "accessModeAttendedHint": "本机 Ola 运行且屏幕共享开启时允许连接。停止共享或退出即失效。",
+    "accessModeUnattendedHint": "无人值守也允许连接。远端会话中的工具审批将自动通过，并记入审计日志。",
+    "accessModeUnsupported": "当前控制面还不支持三态许可，请先升级服务端再在此修改远控设置。",
+    "unattendedConsent": "无人值守会让远端会话无需询问即可批准工具调用。请输入本机设备名以确认。",
+    "unattendedConfirm": "开启无人值守",
+    "unattendedCancel": "取消",
+    "bannerAttended": "远控许可：我在时允许",
+    "bannerAttendedDetail": "只有屏幕共享保持开启时，远端会话才能操作这台机器。",
+    "bannerUnattended": "远控许可：无人值守",
+    "bannerUnattendedDetail": "该账户下任何已登录设备都可操作本机。12 小时内已自动批准 {{used}}/{{limit}} 次。",
+    "bannerRevoke": "立即关闭",
     "pairingRefreshed": "配对码已刷新。",
     "pairingCodeRequired": "请输入配对码。",
     "pairingResolved": "配对码解析成功。",
@@ -1404,10 +1728,9 @@
     "websockify": "websockify",
     "embeddedNoVnc": "内嵌 noVNC",
     "noVncSecurityFailure": "VNC 服务器拒绝了安全握手。",
-    "noVncSecurityFailureMac": "无法连接到 macOS VNC 服务器。请在“系统设置 → 通用 → 共享 → 屏幕共享”中启用屏幕共享并允许 VNC 观看，确认主机端口（默认 5900）。macOS 自带屏幕共享仅支持 RFB over TCP，不支持 WebSocket；请通过 SSH 隧道 + websockify 桥接，或使用外部 VNC 客户端。",
+    "noVncSecurityFailureMac": "无法连接 macOS VNC 服务器。请在「系统设置 → 通用 → 共享」中打开「屏幕共享」，允许 VNC 查看器访问，并确认端口（默认 5900）。macOS 屏幕共享只支持 RFB over TCP，不支持 noVNC 所需的 WebSocket 协议，请改用 SSH 隧道 + websockify 桥接，或直接使用外部 VNC 客户端。",
     "noVncMacUnreachable": "无法访问 macOS VNC 桥接。请在“系统设置 → 通用 → 共享 → 屏幕共享”中启用屏幕共享并确认主机端口（默认 5900）。macOS 自带屏幕共享仅支持 RFB over TCP，不支持 WebSocket；请通过 SSH 隧道 + websockify 桥接，或使用外部 VNC 客户端。",
     "noVncMacRefused": "macOS VNC 服务器拒绝了连接。请在“系统设置 → 通用 → 共享”中启用屏幕共享并允许 VNC 观看，同时确认防火墙已放行入站 TCP 5900。",
-    "noVncSecurityFailureMac": "无法连接 macOS VNC 服务器。请在「系统设置 → 通用 → 共享」中打开「屏幕共享」，允许 VNC 查看器访问，并确认端口（默认 5900）。macOS 屏幕共享只支持 RFB over TCP，不支持 noVNC 所需的 WebSocket 协议，请改用 SSH 隧道 + websockify 桥接，或直接使用外部 VNC 客户端。",
     "noVncCredentialsRequired": "此 VNC 服务器需要凭据。嵌入式 noVNC 无法安全地拿到已保存的密码，请改用外部查看器。",
     "bytes": "字节",
     "statusIdle": "空闲",
@@ -1448,12 +1771,12 @@
     "errorDataChannelFailed": "远程 DataChannel 发生故障。",
     "errorPeerFailed": "远程对等连接失败。",
     "errorCaptureRequired": "接受远控前必须先启用屏幕捕获。",
-    "workspaceSubtitle": "在一个工作台管理 SSH、协议直连、Ola 远程设备和手机远控。",
+    "workspaceSubtitle": "在一个工作台管理 SSH、协议直连、Ola 远程设备和移动 Mesh 节点。",
     "connectionModes": "远控连接方式",
     "sshWorkspace": "SSH",
     "directConnection": "协议直连",
     "managedDevices": "Ola 远程设备",
-    "mobileControl": "手机远控",
+    "mobileControl": "移动节点",
     "openSshWindow": "弹出 SSH 窗口",
     "enterFullscreen": "全屏显示",
     "exitFullscreen": "退出全屏",
@@ -1513,13 +1836,35 @@
     "managedPointThree": "连接记录编辑、移除、审计与权限管理",
     "configureServiceLater": "配置远端服务",
     "crossPlatform": "跨平台控制",
-    "mobileTitle": "从手机访问同一套 Ola 远程设备",
-    "mobileDescription": "手机端将复用 Ola 账号、设备目录、授权和中继服务，与桌面端保持一致的连接体验。",
-    "mobilePointOne": "iOS 与 Android 设备登录及可信设备管理",
-    "mobilePointTwo": "触控手势映射为远程鼠标和键盘输入",
-    "mobilePointThree": "移动网络下通过安全中继建立会话",
-    "mobileAppLater": "接入手机端",
-    "plannedFeature": "已纳入后续远端服务阶段",
+    "mobileTitle": "向 Ola Mobile 节点发送任务",
+    "mobileDescription": "选择一台在线的 Android 或 iOS 节点。任务由 Ola 服务签名并排队，目标手机按本机 Mesh 策略自动执行或等待人工批准。",
+    "refreshMobileNodes": "刷新节点",
+    "mobileRefreshFailed": "无法刷新 Ola Mobile 节点。",
+    "mobileLoginRequired": "请先登录 Ola 账户，再向移动节点发送任务。",
+    "noMobileNodes": "没有可用的移动节点",
+    "noMobileNodesHint": "请在另一台设备登录 Ola Mobile 并注册为 Mesh 节点，同时保持应用在线且启用任务执行能力。",
+    "mobileTarget": "目标手机",
+    "mobileNodeMustBeOnline": "手机必须保持在线并轮询 Mesh 收件箱才能收到任务。",
+    "mobileTaskPrompt": "任务内容",
+    "mobileTaskPlaceholder": "描述要交给手机 Agent 的任务；手机会按该节点的 Mesh 执行策略处理。",
+    "mobileTaskApprovalNote": "执行前是否需要人工批准，由目标手机上的 Mesh 策略决定",
+    "sendMobileTask": "发送任务",
+    "mobileTaskSending": "发送中…",
+    "mobileTaskSent": "任务请求已发送到移动节点。",
+    "mobileTaskSendFailed": "无法发送任务请求。",
+    "mobileTaskQueued": "Ola 服务已接收任务请求。目标手机将按本机 Mesh 策略自动执行或等待人工批准。",
+    "mobileReceipt": {
+      "task": {
+        "accepted": "手机已接受任务。",
+        "rejected": "手机已拒绝任务。",
+        "started": "手机已开始执行任务。",
+        "progress": "手机正在执行任务。",
+        "completed": "手机已完成任务。",
+        "failed": "手机执行任务失败。",
+        "cancelled": "手机上的任务已取消。",
+        "expired": "任务已过期，未能执行。"
+      }
+    },
     "connectionFailed": "连接失败",
     "technicalDetails": "技术详情",
     "rdpConnectingStage": "正在{{stage}}",
@@ -1539,7 +1884,26 @@
       "bridge": "连接安全协议桥",
       "authentication": "验证 Windows 账号",
       "desktop": "加载远程桌面"
-    }
+    },
+    "connectionStatus": "当前连接状态：{{status}}",
+    "screenSharingStatus": "屏幕共享：{{status}}",
+    "screenSharingEnabled": "已开启；被控时将共享当前屏幕",
+    "screenSharingRequesting": "正在请求权限…",
+    "screenSharingDisabled": "未开启",
+    "stopScreenSharing": "停止共享",
+    "startScreenSharing": "开启屏幕共享",
+    "sameAccountDevices": "同账户设备",
+    "online": "在线",
+    "offline": "离线",
+    "connecting": "连接中…",
+    "connectWithoutPassword": "免密连接",
+    "disconnectSession": "断开连接",
+    "serviceEndpoint": "API 服务地址",
+    "cancel": "取消",
+    "noVncConnectionTimeout": "远程桌面未在规定时间内完成 noVNC 握手，请检查主机、桥接端口与网络后重试。",
+    "noVncMacFailure": "无法打开 macOS VNC 会话。请开启屏幕共享并核对主机端口后重试。",
+    "restoreWorkspace": "还原工作区大小",
+    "maximizeWorkspace": "最大化工作区"
   },
   "terminalDock": {
     "sshContext": "SSH 工作区",
@@ -1556,13 +1920,24 @@
     },
     "closeTerminal": "关闭当前终端",
     "collapse": "收起终端",
+    "rightDockNeedsSpace": "请扩大工作区后再将终端移到右侧。",
     "empty": "当前还没有打开终端。",
     "connecting": "正在连接终端...",
     "terminalExited": "终端会话已结束",
     "terminalExitedWithError": "终端会话已退出",
-    "exitCode": "退出码：{{code}}"
+    "exitCode": "退出码：{{code}}",
+    "moveRight": "将终端移至右侧",
+    "moveBottom": "将终端移至底部"
   },
   "accountAuth": {
+    "workspaceEyebrow": "你的 AI 协同工作区",
+    "workspaceHeading": "把想法交给 Ola，一起完成更多。",
+    "workspaceDescription": "一个账户，连接你的模型、设备和团队。在 Ola 桌面端和移动端之间接续工作。",
+    "passwordDescription": "此兼容入口会将邮箱和密码发送至配置的 Ola 服务端。注册和账户恢复请使用浏览器登录。",
+    "missingCredentials": "请输入邮箱和密码。",
+    "otherSignIn": "其他登录方式",
+    "backToBrowser": "返回浏览器登录",
+    "retryBrowser": "重新打开浏览器",
     "login": "登录",
     "loginTitle": "登录 Ola 账户",
     "registerTitle": "注册 Ola 账户",
@@ -1583,5 +1958,117 @@
     "callbackHint": "完成授权后，浏览器会自动返回 Ola。",
     "serverLabel": "认证站点",
     "waitingForCallback": "等待授权返回 Ola..."
+  },
+  "extensionView": {
+    "title": "扩展视图",
+    "loading": "正在加载扩展视图…",
+    "loadFailed": "无法加载此扩展视图。请确认扩展已启用且视图文件可用。"
+  },
+  "taskBoard": {
+    "status": {
+      "pending": "待处理",
+      "in_progress": "进行中",
+      "in_review": "待审核",
+      "blocked": "已阻塞",
+      "completed": "已完成",
+      "failed": "失败",
+      "cancelled": "已取消"
+    },
+    "priority": {
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "urgent": "紧急"
+    },
+    "views": {
+      "dashboard": "概览",
+      "kanban": "看板",
+      "list": "列表",
+      "gantt": "排期"
+    },
+    "due": "截止",
+    "totalTasks": "任务总数",
+    "dueSoon": "未来 7 天截止",
+    "noDeadlines": "近期没有截止任务。",
+    "moveTask": "移动任务 {{subject}}",
+    "task": "任务",
+    "statusLabel": "状态",
+    "priorityLabel": "优先级",
+    "dueDate": "截止日期",
+    "startDate": "开始日期",
+    "tags": "标签（用逗号分隔）",
+    "threeWeekSchedule": "三周排期（在任务详情中调整日期）",
+    "noSchedule": "在任务详情中设置开始或截止日期后，此处显示排期。",
+    "schedule": "日程",
+    "refresh": "刷新任务看板",
+    "createTask": "新建任务",
+    "createHint": "选择关联会话并填写任务标题。",
+    "deleteTask": "删除任务",
+    "session": "关联会话",
+    "noSession": "请先在当前工作区创建会话。",
+    "taskTitle": "任务标题",
+    "description": "任务说明",
+    "createFailed": "创建任务失败，输入内容仍保留在此处。",
+    "deleteConfirm": "确定删除这项任务吗？此操作无法撤销。",
+    "deleteFailed": "删除任务失败，请重试。",
+    "cancel": "取消",
+    "loadFailed": "加载任务失败，请重试。",
+    "saveFailed": "保存任务失败，请重试。",
+    "detailSaveFailed": "保存失败，修改内容仍保留在此处；准备好后可以重试。",
+    "saveChanges": "保存修改",
+    "saving": "正在保存…",
+    "retrySave": "重试保存",
+    "conflictReloaded": "该任务已在其他窗口修改，已加载最新版本。",
+    "retry": "重试",
+    "details": "任务详情",
+    "closeDetails": "关闭任务详情",
+    "sessionLinked": "关联会话的任务",
+    "runTask": "在会话中执行",
+    "runPrompt": "请处理这项任务：{{subject}}\n\n{{description}}"
+  },
+  "firstRun": {
+    "title": "欢迎来到 Ola",
+    "description": "选择登录账户连接你的工作区，或先在这台设备上开始工作。",
+    "accountTitle": "一个账户，接续你的工作",
+    "accountDescription": "通过浏览器安全登录，访问有权使用的模型、团队与设备。",
+    "signIn": "登录或创建账户",
+    "local": "暂不登录，本机使用",
+    "localDescription": "本机模式的数据保留在此设备。调用外部模型服务仍需要网络与模型配置。"
+  },
+  "workspaceTabs": {
+    "label": "打开的会话",
+    "home": "首页",
+    "untitled": "未命名会话",
+    "close": "关闭 {{title}} 标签页",
+    "busy": "工作区正忙",
+    "workspaces": "工作区",
+    "personal": "个人"
+  },
+  "profile": {
+    "code": "编程",
+    "work": "工作"
+  },
+  "toolCall": {
+    "videoGeneration": {
+      "title": "视频生成",
+      "cancel": "取消任务"
+    }
+  },
+  "execution": {
+    "loading": "正在加载执行历史…",
+    "loadFailed": "无法加载执行历史",
+    "empty": "当前工作区暂无执行记录",
+    "emptyHint": "对话与定时任务的运行记录将显示在这里。",
+    "started": "开始时间",
+    "finished": "结束时间",
+    "session": "会话",
+    "ssh": "SSH",
+    "local": "本地",
+    "fileChanges": "文件变更",
+    "artifacts": "产物",
+    "openSession": "打开会话"
+  },
+  "rightPanelAction": {
+    "closePanel": "关闭面板"
   }
 }

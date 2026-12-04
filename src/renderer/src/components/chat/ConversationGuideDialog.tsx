@@ -46,38 +46,6 @@ export function ConversationGuideDialog({
   const steps = React.useMemo<TourStep[]>(
     () => [
       {
-        key: 'modeClarify',
-        selector: '[data-tour="mode-clarify"]',
-        title: t('guide.steps.modeClarify.title'),
-        description: t('guide.steps.modeClarify.description')
-      },
-      {
-        key: 'modeExecute',
-        selector: '[data-tour="mode-switch"]',
-        title: t('guide.steps.modeExecute.title'),
-        description: t('guide.steps.modeExecute.description')
-      },
-      {
-        key: 'modeAcp',
-        selector: '[data-tour="mode-acp"]',
-        title: t('guide.steps.modeAcp.title'),
-        description: t('guide.steps.modeAcp.description')
-      },
-      {
-        key: 'leftSidebar',
-        selector: '[data-tour="left-sidebar"]',
-        title: t('guide.steps.leftSidebar.title'),
-        description: t('guide.steps.leftSidebar.description'),
-        ensureVisible: () => useUIStore.getState().setLeftSidebarOpen(true)
-      },
-      {
-        key: 'sessionActions',
-        selector: '[data-tour="session-actions"]',
-        title: t('guide.steps.sessionActions.title'),
-        description: t('guide.steps.sessionActions.description'),
-        ensureVisible: () => useUIStore.getState().setLeftSidebarOpen(true)
-      },
-      {
         key: 'composer',
         selector: '[data-tour="composer"]',
         title: t('guide.steps.composer.title'),
@@ -90,16 +58,13 @@ export function ConversationGuideDialog({
         description: t('guide.steps.mentions.description')
       },
       {
-        key: 'commands',
-        selector: '[data-tour="composer-plus"]',
-        title: t('guide.steps.commands.title'),
-        description: t('guide.steps.commands.description')
-      },
-      {
         key: 'rightPanel',
         selector: '[data-tour="right-panel"]',
         title: t('guide.steps.rightPanel.title'),
-        description: t('guide.steps.rightPanel.description'),
+        description: t('guide.steps.rightPanelDescCurrent', {
+          defaultValue:
+            'Inspect live reviews, execution details, previews, subagents, terminal, and browser views in the right panel.'
+        }),
         ensureVisible: () => useUIStore.getState().setRightPanelOpen(true)
       }
     ],

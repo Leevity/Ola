@@ -2,41 +2,12 @@
 
 // --- Token Usage ---
 
-export interface RequestTiming {
-  /** Total request duration in milliseconds (request start → message_end). */
-  totalMs: number
-  /** Time to first token in milliseconds (request start → first streamed content). */
-  ttftMs?: number
-  /** Output tokens per second, calculated from streamed output. */
-  tps?: number
-}
+import type { RuntimeRequestTiming, RuntimeTokenUsage } from '../../../../shared/runtime/usage'
 
-export interface TokenUsage {
-  inputTokens: number
-  outputTokens: number
-  /** Normalized non-cached input tokens used for pricing/display when available. */
-  billableInputTokens?: number
-  /** Anthropic prompt caching: tokens written to cache */
-  cacheCreationTokens?: number
-  /** Anthropic prompt caching: tokens written to 5m cache */
-  cacheCreation5mTokens?: number
-  /** Anthropic prompt caching: tokens written to 1h cache */
-  cacheCreation1hTokens?: number
-  /** Anthropic prompt caching: tokens read from cache */
-  cacheReadTokens?: number
-  /** cacheReadTokens / inputTokens for the normalized request usage. */
-  cacheReadRatio?: number
-  /** Reasoning model (o3/o4-mini etc.) internal thinking tokens */
-  reasoningTokens?: number
-  /** Last API call's input tokens — represents current context window usage (not accumulated) */
-  contextTokens?: number
-  /** Effective context limit used for compression/runtime budgeting on this request */
-  contextLength?: number
-  /** Total wall time for the full agent run (including tools), in ms. */
-  totalDurationMs?: number
-  /** Per-request timing metrics for each API call in the loop. */
-  requestTimings?: RequestTiming[]
-}
+// One definition shared with the runtime host and the goal tracker, so usage
+// accounting cannot drift across the process boundary.
+export type RequestTiming = RuntimeRequestTiming
+export type TokenUsage = RuntimeTokenUsage
 
 // --- Content Blocks ---
 
@@ -91,7 +62,7 @@ export interface RequestDebugInfo {
   providerId?: string
   providerBuiltinId?: string
   model?: string
-  executionPath?: 'sidecar'
+  executionPath?: 'ts-runtime' | 'unavailable'
   transport?: 'http' | 'websocket'
   fallbackReason?: string
   reusedConnection?: boolean
@@ -236,6 +207,11 @@ export interface RunOutcomeMeta {
   outcome: FinalOutcome
 }
 
+export interface RunCapabilityNoticeMeta {
+  /** Renderer tool names the TS runtime has no Main-owned equivalent for. */
+  toolNames: string[]
+}
+
 export interface MessageMeta {
   compactBoundary?: CompactBoundaryMeta
   compactSummary?: CompactSummaryMeta
@@ -247,6 +223,8 @@ export interface MessageMeta {
   requestModel?: MessageRequestModelMeta
   /** Structured terminal state and result for a tool-backed conversation turn. */
   runOutcome?: RunOutcomeMeta
+  /** Enabled capabilities the runtime left out of this run, named so the gap is not silent. */
+  capabilityNotice?: RunCapabilityNoticeMeta
 }
 
 export interface UnifiedMessage {

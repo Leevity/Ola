@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { useTranslation } from 'react-i18next'
 import { Layout } from './components/layout/Layout'
 import { DetachedSessionPage } from './components/layout/DetachedSessionPage'
-import { RemotePage } from './components/remote/RemotePage'
+import { FirstRunAccessPage } from './components/onboarding/FirstRunAccessPage'
 import { OnboardingPage } from './components/onboarding/OnboardingPage'
 import { Toaster } from './components/ui/sonner'
 import { Button } from './components/ui/button'
@@ -30,8 +30,10 @@ import { usePlanStore } from './stores/plan-store'
 import { installGoalSyncListener, useGoalStore } from './stores/goal-store'
 import { useSshStore } from './stores/ssh-store'
 import { useTaskStore } from './stores/task-store'
+import { useTaskBoardStore } from './stores/task-board-store'
 import { useTeamStore } from './stores/team-store'
 import { useUIStore } from './stores/ui-store'
+import { useWorkspaceStore } from './stores/workspace-store'
 import {
   registerAllTools,
   updateCanvasToolRegistration,
@@ -40,6 +42,7 @@ import {
 } from './lib/tools'
 import { updateAppPluginToolRegistration } from './lib/app-plugin'
 import { refreshExtensionTools } from './lib/extensions/extension-tools'
+import { refreshExtensionWorkbenchContributions } from './lib/extensions/extension-workbench'
 import { registerAllViewers } from './lib/preview/register-viewers'
 import {
   createMarkdownComponents,
@@ -52,11 +55,15 @@ import { toast } from 'sonner'
 import i18n from './locales'
 import { cronEvents } from './lib/tools/cron-events'
 import { useCronStore, type CronAgentLogEntry } from './stores/cron-store'
+import { isCronWorkspaceEventFor } from './lib/cron-workspace-event'
 import { ipcClient } from './lib/ipc/ipc-client'
+import { waitForSettingsWriteIdle } from './lib/ipc/ipc-storage'
 import { IPC } from './lib/ipc/channels'
-import { attachRendererToolBridge } from './lib/ipc/renderer-tool-bridge'
-import { agentStream } from './lib/ipc/agent-stream-receiver'
-import { reattachActiveAgentRuns } from './lib/agent/runtime-reattach'
+import { reattachActiveTsRuntimeRuns } from './lib/agent/runtime-reattach'
+import {
+  ensureWindowWorkspaceRegistered,
+  invalidateWindowWorkspaceRegistration
+} from './lib/window-workspace-registration'
 import { nanoid } from 'nanoid'
 import type { UnifiedMessage } from './lib/api/types'
 import { NotifyToastContainer } from './components/notify/NotifyWindow'
@@ -68,6 +75,8 @@ import {
 } from './lib/agent-runtime-sync'
 import { installSessionRuntimeSyncListener } from './lib/session-runtime-sync'
 import { installRendererMemoryMonitor } from './lib/renderer-memory-monitor'
+import { installAcpEventListener } from './stores/acp-store'
+import { AcpSessionsDialog } from './components/chat/AcpSessionsDialog'
 import {
   getGlobalMemorySnapshot,
   loadGlobalMemorySnapshot,
@@ -75,12 +84,17 @@ import {
   type GlobalMemorySnapshot
 } from './lib/agent/memory-files'
 
+// Only the SSH/remote window renders this, and it carries the RDP WASM and noVNC
+// clients. Keeping it static put both on every window's first paint.
+const RemotePage = lazy(async () => {
+  const mod = await import('./components/remote/RemotePage')
+  return { default: mod.RemotePage }
+})
+
 // Register synchronous viewers immediately at startup
 registerAllViewers()
 initProviderStore()
 initAppPluginStore()
-attachRendererToolBridge()
-agentStream.attach()
 
 // Register tools (async because SubAgents are loaded from .md files via IPC)
 initExtensionStore()
@@ -210,13 +224,63 @@ function App(): React.JSX.Element {
   const cronLogBufferRef = useRef<CronAgentLogEntry[]>([])
   const cronLogFlushTimerRef = useRef<number | null>(null)
   const onboardingCompleted = useSettingsStore((s) => s.onboardingCompleted)
+  const onboardingAccessMode = useSettingsStore((s) => s.onboardingAccessMode)
   const videoGenerationEnabled = useSettingsStore((s) => s.videoGenerationEnabled)
   const [settingsHydrated, setSettingsHydrated] = useState(() =>
     useSettingsStore.persist.hasHydrated()
   )
+  const [settingsHydrationError, setSettingsHydrationError] = useState<string | null>(null)
 
   useEffect(() => {
     void useRemoteAccountStore.getState().hydrate()
+  }, [])
+
+  useEffect(() => {
+    let registerSeq = 0
+    const register = (workspaceId: string, refresh = false, reloadSessions = false): void => {
+      const seq = ++registerSeq
+      if (refresh) invalidateWindowWorkspaceRegistration()
+      void ensureWindowWorkspaceRegistered(workspaceId)
+        .then(async () => {
+          if (seq !== registerSeq || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return
+          if (reloadSessions) await useChatStore.getState().loadFromDb()
+          if (seq !== registerSeq || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return
+          await ipcClient.invoke('media:settings-update', {
+            videoGenerationEnabled: useSettingsStore.getState().videoGenerationEnabled
+          })
+          if (seq !== registerSeq || useWorkspaceStore.getState().activeWorkspaceId !== workspaceId)
+            return
+          void useCronStore.getState().loadJobs()
+          void useCronStore.getState().loadRuns()
+        })
+        .catch((error) => {
+          const message = error instanceof Error ? error.message : String(error)
+          if (seq !== registerSeq && /Media workspace changed/.test(message)) return
+          console.warn('[App] Failed to register window workspace', error)
+        })
+    }
+    register(useWorkspaceStore.getState().activeWorkspaceId)
+    return useWorkspaceStore.subscribe((state, previous) => {
+      if (state.activeWorkspaceId !== previous.activeWorkspaceId) {
+        useCronStore.getState().clearWorkspace()
+        cronLogBufferRef.current = []
+        if (cronLogFlushTimerRef.current !== null) {
+          window.clearTimeout(cronLogFlushTimerRef.current)
+          cronLogFlushTimerRef.current = null
+        }
+      }
+      if (
+        state.activeWorkspaceId !== previous.activeWorkspaceId ||
+        state.olaWorkspaces !== previous.olaWorkspaces
+      )
+        register(
+          state.activeWorkspaceId,
+          state.activeWorkspaceId === previous.activeWorkspaceId,
+          state.activeWorkspaceId !== previous.activeWorkspaceId
+        )
+    })
   }, [])
 
   useEffect(() => {
@@ -224,58 +288,34 @@ function App(): React.JSX.Element {
       const state = useRemoteAccountStore.getState()
       if (state.account && state.device) {
         void state.heartbeatDevice().catch(() => undefined)
-        void state
-          .syncModelConfig()
-          .then((result) => {
-            const model = result.model as
-              | { provider?: string; model?: string; baseUrl?: string; enabled?: boolean }
-              | undefined
-            if (!result.configured || !model?.model || model.enabled === false || !state.token)
-              return
-
-            const providerId = 'ola-account-gateway'
-            const provider = useProviderStore
-              .getState()
-              .providers.find((item) => item.id === providerId)
-            const syncedProvider = {
-              name: 'Ola 云端模型',
-              type: 'openai-chat' as const,
-              apiKey: state.token,
-              baseUrl: model.baseUrl?.trim() || `${state.apiBaseUrl}/v1`,
-              enabled: true,
-              requiresApiKey: true,
-              models: [
-                { id: model.model, name: model.model, enabled: true, category: 'chat' as const }
-              ],
-              defaultModel: model.model,
-              createdAt: provider?.createdAt ?? Date.now()
-            }
-            if (provider) {
-              useProviderStore.getState().updateProvider(providerId, syncedProvider)
-            } else {
-              useProviderStore.getState().addProvider({ id: providerId, ...syncedProvider })
-            }
-            useProviderStore.getState().setActiveProvider(providerId)
-            useProviderStore.getState().setActiveModel(model.model)
-          })
-          .catch(() => undefined)
+        void state.syncWorkspaces().catch(() => undefined)
       }
     }, 30_000)
     return () => window.clearInterval(timer)
   }, [])
 
   useEffect(() => {
-    void reattachActiveAgentRuns().catch((error) => {
-      console.warn(
-        '[App] Failed to recover active agent runs',
-        error instanceof Error ? error.message : String(error)
-      )
-    })
+    void reattachActiveTsRuntimeRuns(useWorkspaceStore.getState().activeWorkspaceId).catch(
+      (error) => {
+        const message = error instanceof Error ? error.message : String(error)
+        // Startup race: the runtime socket is not connected yet, and a fresh data directory has
+        // no active runs to reattach. This is a no-op, not a user-facing failure.
+        if (/RUNTIME_DISCONNECTED/.test(message)) {
+          console.debug('[App] No TS runtime runs to recover yet')
+          return
+        }
+        console.warn('[App] Failed to recover active TS runtime runs', message)
+      }
+    )
   }, [])
 
   useEffect(() => {
-    void ipcClient
-      .invoke('media:settings-update', { videoGenerationEnabled })
+    const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
+    void ensureWindowWorkspaceRegistered(workspaceId)
+      .then(() => {
+        if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+        return ipcClient.invoke('media:settings-update', { videoGenerationEnabled })
+      })
       .catch((error) =>
         console.warn(
           '[App] Failed to update media capability state',
@@ -293,17 +333,37 @@ function App(): React.JSX.Element {
       return
     }
 
-    return useSettingsStore.persist.onFinishHydration(() => {
+    let settled = false
+    const timeout = window.setTimeout(() => {
+      if (settled) return
+      setSettingsHydrationError(
+        t('app.errors.settingsHydrationTimeout', {
+          defaultValue: 'Settings could not be loaded from the desktop process.'
+        })
+      )
+    }, 12_000)
+    const unsubscribe = useSettingsStore.persist.onFinishHydration(() => {
+      settled = true
+      window.clearTimeout(timeout)
+      setSettingsHydrationError(null)
       setSettingsHydrated(true)
     })
-  }, [])
+    return () => {
+      settled = true
+      window.clearTimeout(timeout)
+      unsubscribe()
+    }
+  }, [t])
 
   // Load sessions and plans from SQLite on startup
   useEffect(() => {
     void (async () => {
       // The window always opens on the default home view (a fresh new-session
       // compose screen) rather than restoring the previously opened route.
-      await useChatStore.getState().loadFromDb()
+      const initialWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId
+      await ensureWindowWorkspaceRegistered(initialWorkspaceId)
+      if (useWorkspaceStore.getState().activeWorkspaceId === initialWorkspaceId)
+        await useChatStore.getState().loadFromDb()
       // Plans/goals full-table loads only feed downstream panels, not the
       // homepage first paint — load them concurrently off the critical path.
       void Promise.all([
@@ -319,7 +379,7 @@ function App(): React.JSX.Element {
           useUIStore.getState().navigateToSession(detachedSessionId)
         }
       } else {
-        useUIStore.getState().applyRouteFromLocation()
+        useUIStore.getState().applyRouteFromLocation({ deferred: true })
       }
 
       const activeSessionId = useChatStore.getState().activeSessionId
@@ -330,7 +390,7 @@ function App(): React.JSX.Element {
 
       if (rendererOomRecoveryRef.current) {
         const recoverySessionId = useChatStore.getState().activeSessionId
-        useSettingsStore.getState().updateSettings({ animationsEnabled: false })
+        useSettingsStore.getState().updateSettings({ motionLevel: 'off' })
         useUIStore.setState({
           detailPanelOpen: false,
           detailPanelContent: null,
@@ -375,6 +435,7 @@ function App(): React.JSX.Element {
   }, [sessionWindowView])
 
   useEffect(() => installSessionRuntimeSyncListener(), [])
+  useEffect(() => installAcpEventListener(), [])
   useEffect(() => installRendererMemoryMonitor(), [])
   useEffect(() => installGoalSyncListener(), [])
 
@@ -398,15 +459,19 @@ function App(): React.JSX.Element {
               return
             case 'task_add':
               useTaskStore.getState().applySyncedTaskAdd(event.task)
+              useTaskBoardStore.getState().requestRefresh()
               return
             case 'task_update':
               useTaskStore.getState().applySyncedTaskUpdate(event.id, event.patch)
+              useTaskBoardStore.getState().requestRefresh()
               return
             case 'task_delete':
               useTaskStore.getState().applySyncedTaskDelete(event.id)
+              useTaskBoardStore.getState().requestRefresh()
               return
             case 'task_delete_session':
               useTaskStore.getState().applySyncedDeleteSessionTasks(event.sessionId)
+              useTaskBoardStore.getState().requestRefresh()
               return
             case 'team_event':
               useTeamStore.getState().handleTeamEvent(event.event, event.sessionId ?? undefined)
@@ -442,12 +507,54 @@ function App(): React.JSX.Element {
     if (sessionWindowView || sshWindowView) return
     return ipcClient.on('pet:sync-event', (payload) => {
       if ((payload as { kind?: string } | null)?.kind === 'open-studio') {
-        useUIStore.getState().openSettingsPage('pet')
+        useUIStore.getState().openPetStudioPage()
       }
     })
   }, [sessionWindowView, sshWindowView])
 
   useEffect(() => {
+    let active = true
+    let refresh = Promise.resolve()
+    const unsubscribe = ipcClient.on(IPC.SETTINGS_CHANGED, (payload) => {
+      const key = (payload as { key?: string | null } | null)?.key
+      if (key !== null && key !== 'ola-settings') return
+      refresh = refresh
+        .catch(() => undefined)
+        .then(async () => {
+          await waitForSettingsWriteIdle()
+          if (active) await useSettingsStore.persist.rehydrate()
+        })
+    })
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    const offProjectUpdated = ipcClient.on(IPC.CHAT_PROJECT_UPDATED, (data: unknown) => {
+      const payload = data as {
+        workspaceId?: string
+        project?: Parameters<ReturnType<typeof useChatStore.getState>['upsertProjectFromSync']>[0]
+      }
+      if (
+        !payload?.project?.id ||
+        payload.workspaceId !== useWorkspaceStore.getState().activeWorkspaceId
+      )
+        return
+      useChatStore.getState().upsertProjectFromSync(payload.project)
+    })
+
+    const offProjectDeleted = ipcClient.on(IPC.CHAT_PROJECT_DELETED, (data: unknown) => {
+      const payload = data as { workspaceId?: string; projectId?: string }
+      if (
+        !payload?.projectId ||
+        payload.workspaceId !== useWorkspaceStore.getState().activeWorkspaceId
+      )
+        return
+      useChatStore.getState().removeProjectFromSync(payload.projectId)
+    })
+
     const offSessionUpdated = ipcClient.on(IPC.CHAT_SESSION_UPDATED, (data: unknown) => {
       const payload = data as {
         reason?: string
@@ -492,8 +599,8 @@ function App(): React.JSX.Element {
         existingSession?.messageCount ?? existingSession?.messages.length ?? 0
       const hasResidentMessages = Boolean(
         existingSession &&
-        (existingSession.messages.length > 0 ||
-          (existingSession.messagesLoaded && existingSession.messageCount > 0))
+          (existingSession.messages.length > 0 ||
+            (existingSession.messagesLoaded && existingSession.messageCount > 0))
       )
       const isAppendReason = reason === 'message-added' || reason === 'session-created-with-message'
       const isReplaceReason = reason === 'messages-replaced' || reason === 'messages-truncated'
@@ -520,6 +627,8 @@ function App(): React.JSX.Element {
     })
 
     return () => {
+      offProjectUpdated()
+      offProjectDeleted()
       offSessionUpdated()
       offSessionDeleted()
     }
@@ -532,7 +641,7 @@ function App(): React.JSX.Element {
     let baselineVersion = 0
 
     const init = async (): Promise<void> => {
-      await loadGlobalMemorySnapshot(ipcClient)
+      await loadGlobalMemorySnapshot(ipcClient, useWorkspaceStore.getState().activeWorkspaceId)
       const snapshot = getGlobalMemorySnapshot()
       baselineVersion = snapshot.version
       ready = true
@@ -560,15 +669,10 @@ function App(): React.JSX.Element {
     }
   }, [])
 
-  // Cron data is global: load once on mount.
-  useEffect(() => {
-    void useCronStore.getState().loadJobs()
-    void useCronStore.getState().loadRuns()
-  }, [])
-
   // Forward cron:fired IPC events to the renderer-side event bus
   useEffect(() => {
     const offFired = ipcClient.on('cron:fired', (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
       const d = data as {
         jobId: string
         sessionId?: string | null
@@ -591,6 +695,7 @@ function App(): React.JSX.Element {
     })
 
     const offRemoved = ipcClient.on('cron:job-removed', (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
       const d = data as { jobId: string; reason: string }
       cronEvents.emit({
         type: 'job_removed',
@@ -601,11 +706,13 @@ function App(): React.JSX.Element {
     })
 
     const offRunStarted = ipcClient.on('cron:run-started', (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
       const d = data as { jobId: string; runId: string }
       useCronStore.getState().setExecutionStarted(d.jobId)
     })
 
     const offRunProgress = ipcClient.on('cron:run-progress', (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
       const d = data as {
         jobId: string
         runId: string
@@ -641,6 +748,7 @@ function App(): React.JSX.Element {
     }
 
     const offRunLog = ipcClient.on('cron:run-log-appended', (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
       const d = data as {
         jobId: string
         timestamp: number
@@ -652,6 +760,7 @@ function App(): React.JSX.Element {
     })
 
     const offRunFinishedIpc = ipcClient.on('cron:run-finished', (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
       flushCronLogBuffer()
       const d = data as {
         jobId: string
@@ -694,50 +803,14 @@ function App(): React.JSX.Element {
           useChatStore.getState().addMessage(d.sessionId, msg)
         })
 
-    // Subscribe to cron run_finished events for session delivery
-    const offRunFinished = sessionWindowView
-      ? () => {}
-      : cronEvents.on((event) => {
-          if (event.type !== 'run_finished') return
-          if (event.deliveryMode !== 'session') return
-
-          const targetSessionId =
-            event.deliveryTarget || event.sessionId || useChatStore.getState().activeSessionId
-          if (!targetSessionId) return
-          const sessions = useChatStore.getState().sessions
-          if (!sessions.some((s) => s.id === targetSessionId)) return
-
-          const statusLabel =
-            event.status === 'success'
-              ? t('app.cron.status.success')
-              : event.status === 'error'
-                ? t('app.cron.status.error')
-                : event.status === 'skipped'
-                  ? t('app.cron.status.skipped', { defaultValue: 'Skipped' })
-                  : t('app.cron.status.stopped')
-          const toolCallLabel = t('app.cron.toolCallCount', { count: event.toolCallCount ?? 0 })
-          const content = [
-            `<system-reminder>`,
-            t('app.cron.runFinished', {
-              jobName: event.jobName || event.jobId,
-              statusLabel,
-              toolCallLabel
-            }),
-            `</system-reminder>`,
-            '',
-            event.error
-              ? t('app.cron.errorDetail', { message: event.error })
-              : event.outputSummary || t('app.cron.noOutput')
-          ].join('\n')
-
-          const msg: UnifiedMessage = {
-            id: nanoid(),
-            role: 'user',
-            content,
-            createdAt: Date.now()
-          }
-          useChatStore.getState().addMessage(targetSessionId, msg)
-        })
+    // Main persists the delivery once; every visible window may refresh its read model.
+    const offSessionDelivered = ipcClient.on(IPC.CRON_SESSION_DELIVERED, (data: unknown) => {
+      if (!isCronWorkspaceEventFor(data, useWorkspaceStore.getState().activeWorkspaceId)) return
+      const sessionId = (data as { sessionId?: string }).sessionId
+      if (!sessionId) return
+      if (!useChatStore.getState().sessions.some((session) => session.id === sessionId)) return
+      void useChatStore.getState().loadSessionMessages(sessionId, true)
+    })
 
     return () => {
       offFired()
@@ -747,7 +820,7 @@ function App(): React.JSX.Element {
       offRunLog()
       offRunFinishedIpc()
       offNotify()
-      offRunFinished()
+      offSessionDelivered()
       flushCronLogBuffer()
     }
   }, [sessionWindowView, t])
@@ -932,9 +1005,14 @@ function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
+    void refreshExtensionTools()
+  }, [])
+
+  useEffect(() => {
     const unsubscribeChat = useChatStore.subscribe((state, previousState) => {
       if (state.activeProjectId !== previousState.activeProjectId) {
         void refreshExtensionTools()
+        void refreshExtensionWorkbenchContributions()
       }
     })
 
@@ -960,7 +1038,15 @@ function App(): React.JSX.Element {
       <ErrorBoundary>
         <ThemeProvider defaultTheme={theme}>
           <ThemeRuntimeSync />
-          <RemotePage standalone />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            }
+          >
+            <RemotePage standalone />
+          </Suspense>
           <Toaster position="bottom-left" theme="system" richColors />
           <ConfirmDialogProvider />
           <NotifyToastContainer />
@@ -988,8 +1074,43 @@ function App(): React.JSX.Element {
       <ErrorBoundary>
         <ThemeProvider defaultTheme={theme}>
           <ThemeRuntimeSync />
-          <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
-            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          <div className="flex min-h-screen items-center justify-center bg-background px-6 text-foreground">
+            <div className="flex max-w-md flex-col items-center gap-4 text-center">
+              {settingsHydrationError ? (
+                <>
+                  <div>
+                    <h1 className="text-sm font-medium">
+                      {t('app.errors.settingsHydrationTitle', {
+                        defaultValue: 'Ola is taking too long to start'
+                      })}
+                    </h1>
+                    <p className="mt-2 text-sm text-muted-foreground">{settingsHydrationError}</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => {
+                        setSettingsHydrationError(null)
+                        void Promise.resolve(useSettingsStore.persist.rehydrate()).catch(
+                          (error) => {
+                            setSettingsHydrationError(
+                              error instanceof Error ? error.message : String(error)
+                            )
+                          }
+                        )
+                      }}
+                    >
+                      {t('app.errors.settingsHydrationRetry', { defaultValue: 'Retry' })}
+                    </Button>
+                    <Button onClick={() => window.location.reload()}>
+                      {t('app.errors.settingsHydrationReload', { defaultValue: 'Reload window' })}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              )}
+            </div>
           </div>
         </ThemeProvider>
       </ErrorBoundary>
@@ -1001,7 +1122,7 @@ function App(): React.JSX.Element {
       <ErrorBoundary>
         <ThemeProvider defaultTheme={theme}>
           <ThemeRuntimeSync />
-          <OnboardingPage />
+          {onboardingAccessMode ? <OnboardingPage /> : <FirstRunAccessPage />}
           <Toaster position="bottom-left" theme="system" richColors />
         </ThemeProvider>
       </ErrorBoundary>
@@ -1025,6 +1146,7 @@ function App(): React.JSX.Element {
           }
           onOpenUpdateDialog={() => setUpdateDialogOpen(true)}
         />
+        <AcpSessionsDialog />
 
         <Dialog
           open={!!(availableUpdate || downloadedUpdateVersion) && updateDialogOpen}

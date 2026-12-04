@@ -1,3 +1,5 @@
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
+import { workspaceModelProviders } from '@renderer/lib/workspace-models'
 import * as React from 'react'
 import { useState as useLocalState } from 'react'
 import { toast } from 'sonner'
@@ -19,22 +21,12 @@ import {
   Command,
   Target,
   Puzzle,
-  Activity,
-  Brain,
-  CheckCircle2,
-  CircleHelp,
-  Clock,
-  ImageIcon,
-  RefreshCcw,
   ShieldAlert,
   ShieldCheck,
-  Check,
-  Shapes,
-  Users,
-  Wrench,
-  type LucideIcon
+  Check
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
+import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,42 +37,29 @@ import {
 import { Textarea } from '@renderer/components/ui/textarea'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
-import { useProviderStore, modelSupportsVision } from '@renderer/stores/provider-store'
+import {
+  modelExplicitlyRejectsVision,
+  modelSupportsVision,
+  useProviderStore
+} from '@renderer/stores/provider-store'
 import type {
   AIModelConfig,
   MessageRequestModelMeta,
-  RequestTiming,
-  SelectedFileReference,
-  TokenUsage,
-  UnifiedMessage
+  SelectedFileReference
 } from '@renderer/lib/api/types'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { updateWebSearchToolRegistration } from '@renderer/lib/tools'
 import { useUIStore, type AppMode } from '@renderer/stores/ui-store'
-import {
-  calculateCost,
-  calculateCostBreakdown,
-  estimateTokens,
-  formatCacheHitRate,
-  formatCost,
-  formatTokens,
-  getBillableInputTokens,
-  getCacheCreationTokens,
-  getCacheHitRate
-} from '@renderer/lib/format-tokens'
-import { formatDurationMs } from '@renderer/lib/format-duration'
+import { formatTokens } from '@renderer/lib/format-tokens'
 import {
   getEffectiveContextWindow,
   resolveCompressionContextLength,
   resolveCompressionReservedOutputBudget,
   resolveCompressionThreshold
 } from '@renderer/lib/agent/context-compression'
-import { useDebouncedTokens } from '@renderer/hooks/use-estimated-tokens'
 import { usePromptRecommendation } from '@renderer/hooks/use-prompt-recommendation'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
-import { useAgentStore } from '@renderer/stores/agent-store'
 import {
   getHomeInputDraftKey,
   getProjectInputDraftKey,
@@ -97,6 +76,7 @@ import {
   cloneImageAttachments,
   fileToImageAttachment,
   hasEditableDraftContent,
+  isVisionInputUnsupportedError,
   type EditableUserMessageDraft,
   type ImageAttachment
 } from '@renderer/lib/image-attachments'
@@ -123,13 +103,7 @@ import { SkillsMenu } from './SkillsMenu'
 import { ModelSwitcher } from './ModelSwitcher'
 import { ModelIcon } from '@renderer/components/settings/provider-icons'
 import { FileAwareEditor, type FileAwareEditorHandle } from './FileAwareEditor'
-import { TokenCounter } from './TokenCounter'
 import { listCommands, type CommandCatalogItem } from '@renderer/lib/commands/command-loader'
-import { resolveEffectiveActiveMcpIds, useMcpStore } from '@renderer/stores/mcp-store'
-import {
-  resolveEffectiveActiveExtensionIds,
-  useExtensionStore
-} from '@renderer/stores/extension-store'
 import { usePlanStore } from '@renderer/stores/plan-store'
 import { useGoalStore } from '@renderer/stores/goal-store'
 import { useSkillsStore } from '@renderer/stores/skills-store'
@@ -147,6 +121,7 @@ import {
   clearPendingSessionMessages,
   dispatchNextQueuedMessageForSession,
   getPendingSessionMessages,
+  hydratePendingSessionQueue,
   isPendingSessionDispatchPaused,
   quotePendingSessionMessageIntoConversation,
   removePendingSessionMessage,
@@ -203,19 +178,23 @@ function ContextRing({
   const mainModelSelectionMode = useSettingsStore((s) => s.mainModelSelectionMode)
   const contextCompressionThreshold = useSettingsStore((s) => s.contextCompressionThreshold)
   const channels = useChannelStore((s) => s.channels)
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
   const autoSelection = useUIStore((s) =>
     activeSession ? (s.autoModelSelectionsBySession[activeSession.id] ?? null) : null
   )
 
   const activeModelCfg = useProviderStore((s) => {
+    const workspaceState = useWorkspaceStore.getState()
+    const scopedProviders = [...s.providers, ...workspaceModelProviders(workspaceState)]
+    const workspaceSelection = workspaceState.getModelSelection(activeWorkspaceId)
     const activeChannel = activeSession?.pluginId
       ? (channels.find((item) => item.id === activeSession.pluginId) ?? null)
       : null
     const selection = resolveSessionModelSelection({
       session: activeSession,
-      providers: s.providers,
-      activeProviderId: s.activeProviderId,
-      activeModelId: s.activeModelId,
+      providers: scopedProviders,
+      activeProviderId: workspaceSelection?.providerId ?? s.activeProviderId,
+      activeModelId: workspaceSelection?.modelId ?? s.activeModelId,
       globalMode: mainModelSelectionMode,
       channelProviderId: activeChannel?.providerId,
       channelModelId: activeChannel?.model
@@ -229,7 +208,7 @@ function ContextRing({
         ? autoSelection.modelId
         : selection.modelId
     if (!providerId || !modelId) return null
-    const provider = s.providers.find((p) => p.id === providerId)
+    const provider = scopedProviders.find((p) => p.id === providerId)
     return provider?.models.find((m) => m.id === modelId) ?? null
   }) as AIModelConfig | null
   const compressionConfig = activeModelCfg
@@ -272,22 +251,20 @@ function ContextRing({
   const ctxLimit = ctxLimitRaw ?? compressionConfig?.contextLength ?? null
   const ctxGaugeLimit = compressionConfig ? getEffectiveContextWindow(compressionConfig) : ctxLimit
 
-  if (!ctxGaugeLimit) return null
+  if (!ctxGaugeLimit || ctxUsed <= 0) return null
 
   const pct = Math.min((ctxUsed / ctxGaugeLimit) * 100, 100)
   const remaining = Math.max(ctxGaugeLimit - ctxUsed, 0)
   const strokeColor =
     pct > 80 ? 'stroke-red-500' : pct > 50 ? 'stroke-amber-500' : 'stroke-emerald-500'
   const canCompress = Boolean(onCompressContext) && !isCompressing
-  const handleDoubleClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    event.preventDefault()
-    event.stopPropagation()
+  const handleClick = (): void => {
     if (!canCompress) return
     onCompressContext?.()
   }
 
   // SVG circular progress
-  const size = 26
+  const size = 32
   const strokeWidth = 2.5
   const radius = (size - strokeWidth) / 2
   const circumference = 2 * Math.PI * radius
@@ -299,20 +276,18 @@ function ContextRing({
         <button
           type="button"
           aria-disabled={!canCompress}
-          aria-label={t('input.doubleClickCompressContext', {
-            defaultValue: 'Double-click to compress context'
-          })}
+          aria-label={t('input.clickCompressContext')}
           className={cn(
             'flex items-center justify-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring',
             canCompress ? 'cursor-pointer' : 'cursor-default',
             isCompressing && 'opacity-70'
           )}
-          onDoubleClick={handleDoubleClick}
+          onClick={handleClick}
           onMouseDown={(event) => {
             event.preventDefault()
           }}
         >
-          <div className="relative flex size-[26px] shrink-0 items-center justify-center">
+          <div className="relative flex size-8 shrink-0 items-center justify-center">
             <svg width={size} height={size} className="-rotate-90">
               <circle
                 cx={size / 2}
@@ -334,7 +309,7 @@ function ContextRing({
                 strokeLinecap="round"
               />
             </svg>
-            <span className="absolute text-[7px] font-medium text-muted-foreground tabular-nums select-none">
+            <span className="absolute text-[10px] font-medium text-muted-foreground tabular-nums select-none">
               {pct.toFixed(0)}%
             </span>
           </div>
@@ -359,9 +334,7 @@ function ContextRing({
             <p className="text-muted-foreground">
               {isCompressing
                 ? t('input.compressingContext', { defaultValue: 'Compressing context...' })
-                : t('input.doubleClickCompressContext', {
-                    defaultValue: 'Double-click to compress context'
-                  })}
+                : t('input.clickCompressContext')}
             </p>
           )}
         </div>
@@ -370,99 +343,16 @@ function ContextRing({
   )
 }
 
-function ActiveMcpsBadge({ projectId }: { projectId?: string | null }): React.JSX.Element | null {
-  const { t } = useTranslation('chat')
-  const activeMcpIdsByProject = useMcpStore((s) => s.activeMcpIdsByProject)
-  const servers = useMcpStore((s) => s.servers)
-  const serverStatuses = useMcpStore((s) => s.serverStatuses)
-  const serverTools = useMcpStore((s) => s.serverTools)
-  const activeMcpIds = React.useMemo(
-    () =>
-      resolveEffectiveActiveMcpIds({
-        projectId,
-        activeMcpIdsByProject,
-        servers,
-        serverStatuses
-      }),
-    [activeMcpIdsByProject, projectId, serverStatuses, servers]
-  )
-  if (activeMcpIds.length === 0) return null
-  const activeServers = servers.filter((s) => activeMcpIds.includes(s.id))
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <div className="composer-status-pill flex cursor-default items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px]">
-          <span className="size-1.5 rounded-full bg-current animate-pulse opacity-80" />
-          <span>{t('skills.mcpCount', { count: activeMcpIds.length })}</span>
-        </div>
-      </TooltipTrigger>
-      <TooltipContent side="top">
-        <p className="text-xs font-medium">{t('skills.activeMcpServers')}</p>
-        {activeServers.map((s) => (
-          <p key={s.id} className="text-xs text-muted-foreground">
-            {s.name} ({t('skills.mcpToolCount', { count: serverTools[s.id]?.length ?? 0 })})
-          </p>
-        ))}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
-function ActiveExtensionsBadge({
-  projectId
-}: {
-  projectId?: string | null
-}): React.JSX.Element | null {
-  const { t } = useTranslation('chat')
-  const activeExtensionIdsByProject = useExtensionStore((s) => s.activeExtensionIdsByProject)
-  const extensions = useExtensionStore((s) => s.extensions)
-  const activeExtensionIds = React.useMemo(
-    () =>
-      resolveEffectiveActiveExtensionIds({
-        projectId,
-        activeExtensionIdsByProject,
-        extensions
-      }),
-    [activeExtensionIdsByProject, extensions, projectId]
-  )
-  if (activeExtensionIds.length === 0) return null
-
-  const activeExtensions = extensions.filter((extension) =>
-    activeExtensionIds.includes(extension.id)
-  )
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <div className="composer-status-pill flex cursor-default items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px]">
-          <Shapes className="size-3" />
-          <span>{t('skills.extensionCount', { count: activeExtensionIds.length })}</span>
-        </div>
-      </TooltipTrigger>
-      <TooltipContent side="top">
-        <p className="text-xs font-medium">{t('skills.activeCustomExtensions')}</p>
-        {activeExtensions.map((extension) => (
-          <p key={extension.id} className="text-xs text-muted-foreground">
-            {extension.manifest.name} (
-            {t('skills.extensionToolCount', { count: extension.manifest.tools.length })})
-          </p>
-        ))}
-      </TooltipContent>
-    </Tooltip>
-  )
-}
-
 const placeholderKeys: Record<AppMode, string> = {
   chat: 'input.placeholder',
   clarify: 'input.placeholderClarify',
-  execute: 'input.placeholderExecute',
-  acp: 'input.placeholderAcp'
+  execute: 'input.placeholderExecute'
 }
 
 const defaultRecommendationKeys: Record<AppMode, string> = {
   chat: 'input.recommendationDefaultChat',
   clarify: 'input.recommendationDefaultClarify',
-  execute: 'input.recommendationDefaultExecute',
-  acp: 'input.recommendationDefaultAcp'
+  execute: 'input.recommendationDefaultExecute'
 }
 
 interface FileSearchItem {
@@ -503,813 +393,6 @@ const FALLBACK_MAX_VIEWPORT_RATIO = 0.6
 const MAX_SLASH_COMMAND_RESULTS = 8
 const BUILTIN_SLASH_COMMANDS: CommandCatalogItem[] = []
 type ContextCompressionStatus = 'idle' | 'compressing' | ManualCompressionResult
-
-interface RuntimeOutputSnapshot {
-  text: string
-  hasTextOutput: boolean
-  hasActiveThinking: boolean
-}
-
-type RuntimeMetricTone = 'input' | 'cacheHit' | 'cacheCreate' | 'output' | 'speed' | 'latency'
-
-interface RuntimeStatusView {
-  text: string
-  Icon: LucideIcon
-  className: string
-  spin?: boolean
-}
-
-interface RuntimeUsageTotals {
-  inputTokens: number
-  outputTokens: number
-  billableInputTokens: number
-  cacheReadTokens: number
-  cacheCreationTokens: number
-  inputCost: number | null
-  outputCost: number | null
-  cacheReadCost: number | null
-  cacheCreationCost: number | null
-  totalCost: number | null
-  latestRequestTiming: RequestTiming | null
-}
-
-function normalizeTokenCount(value: number | null | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
-  return Math.floor(value)
-}
-
-function toFinitePositiveNumber(value: number | null | undefined): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
-}
-
-function getLatestRequestTiming(usage: TokenUsage | undefined): RequestTiming | null {
-  const timings = usage?.requestTimings
-  if (!timings?.length) return null
-  for (let index = timings.length - 1; index >= 0; index -= 1) {
-    const timing = timings[index]
-    if (
-      toFinitePositiveNumber(timing?.ttftMs) !== null ||
-      toFinitePositiveNumber(timing?.tps) !== null
-    ) {
-      return timing
-    }
-  }
-  return null
-}
-
-function formatRuntimeThroughput(value: number): string {
-  if (!Number.isFinite(value)) return '0'
-  return value >= 100 ? value.toFixed(1) : value.toFixed(2)
-}
-
-function formatRuntimeTtft(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0s'
-  if (ms < 10_000) return `${(ms / 1000).toFixed(2)}s`
-  return formatDurationMs(ms)
-}
-
-function sumNullableCost(current: number | null, next: number | null): number | null {
-  if (next == null) return current
-  return (current ?? 0) + next
-}
-
-function createEmptyRuntimeUsageTotals(): RuntimeUsageTotals {
-  return {
-    inputTokens: 0,
-    outputTokens: 0,
-    billableInputTokens: 0,
-    cacheReadTokens: 0,
-    cacheCreationTokens: 0,
-    inputCost: null,
-    outputCost: null,
-    cacheReadCost: null,
-    cacheCreationCost: null,
-    totalCost: null,
-    latestRequestTiming: null
-  }
-}
-
-function getBillableInputForUsage(usage: TokenUsage): number {
-  return normalizeTokenCount(getBillableInputTokens(usage))
-}
-
-function addUsageToTotals(
-  totals: RuntimeUsageTotals,
-  usage: TokenUsage | undefined,
-  modelCfg: import('@renderer/lib/api/types').AIModelConfig | null | undefined
-): void {
-  if (!usage) return
-  totals.inputTokens += normalizeTokenCount(usage.inputTokens)
-  totals.outputTokens += normalizeTokenCount(usage.outputTokens)
-  totals.billableInputTokens += getBillableInputForUsage(usage)
-  totals.cacheReadTokens += normalizeTokenCount(usage.cacheReadTokens)
-  totals.cacheCreationTokens += normalizeTokenCount(getCacheCreationTokens(usage))
-  totals.latestRequestTiming = getLatestRequestTiming(usage) ?? totals.latestRequestTiming
-
-  const costBreakdown = calculateCostBreakdown(usage, modelCfg)
-  totals.inputCost = sumNullableCost(totals.inputCost, costBreakdown.inputCost)
-  totals.outputCost = sumNullableCost(totals.outputCost, costBreakdown.outputCost)
-  totals.cacheReadCost = sumNullableCost(totals.cacheReadCost, costBreakdown.cacheReadCost)
-  totals.cacheCreationCost = sumNullableCost(
-    totals.cacheCreationCost,
-    costBreakdown.cacheCreationCost
-  )
-
-  const msgCost = calculateCost(usage, modelCfg)
-  if (msgCost !== null) {
-    totals.totalCost = (totals.totalCost ?? 0) + msgCost
-  }
-}
-
-function collectRuntimeOutputSnapshot(
-  content: UnifiedMessage['content'] | undefined
-): RuntimeOutputSnapshot {
-  if (!content) {
-    return { text: '', hasTextOutput: false, hasActiveThinking: false }
-  }
-
-  if (typeof content === 'string') {
-    return {
-      text: content,
-      hasTextOutput: content.trim().length > 0,
-      hasActiveThinking: false
-    }
-  }
-
-  const parts: string[] = []
-  let hasTextOutput = false
-  let hasActiveThinking = false
-
-  for (const block of content) {
-    if (block.type === 'text') {
-      if (block.text) {
-        parts.push(block.text)
-        hasTextOutput = hasTextOutput || block.text.trim().length > 0
-      }
-      continue
-    }
-
-    if (block.type === 'thinking') {
-      if (block.thinking) {
-        parts.push(block.thinking)
-      }
-      if (!block.completedAt && block.thinking.trim().length > 0) {
-        hasActiveThinking = true
-      }
-    }
-  }
-
-  return {
-    text: parts.join('\n'),
-    hasTextOutput,
-    hasActiveThinking
-  }
-}
-
-function SmoothTokenNumber({
-  value,
-  animate = true,
-  duration = 650
-}: {
-  value: number
-  animate?: boolean
-  duration?: number
-}): React.JSX.Element {
-  const safeValue = normalizeTokenCount(value)
-  const previousValueRef = React.useRef(safeValue)
-  const startFrom =
-    animate && safeValue > previousValueRef.current ? previousValueRef.current : safeValue
-
-  React.useEffect(() => {
-    previousValueRef.current = safeValue
-  }, [safeValue])
-
-  return (
-    <TokenCounter
-      target={safeValue}
-      startFrom={startFrom}
-      duration={duration}
-      animate={animate && safeValue !== startFrom}
-    />
-  )
-}
-
-const metricToneClasses: Record<RuntimeMetricTone, string> = {
-  input: 'text-sky-500/85 dark:text-sky-300/85',
-  cacheHit: 'text-emerald-500/85 dark:text-emerald-300/85',
-  cacheCreate: 'text-amber-500/90 dark:text-amber-300/90',
-  output: 'text-violet-500/85 dark:text-violet-300/85',
-  speed: 'text-cyan-500/85 dark:text-cyan-300/85',
-  latency: 'text-rose-500/80 dark:text-rose-300/80'
-}
-
-function MetricHoverTip({
-  label,
-  children
-}: {
-  label?: string
-  children: React.ReactElement
-}): React.JSX.Element {
-  if (!label) return children
-  return (
-    <HoverCard openDelay={180} closeDelay={100}>
-      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent
-        side="top"
-        align="center"
-        sideOffset={6}
-        className="w-auto max-w-[260px] px-2.5 py-1.5 text-[11px] leading-snug"
-      >
-        {label}
-      </HoverCardContent>
-    </HoverCard>
-  )
-}
-
-function RuntimeMetric({
-  label,
-  value,
-  tone,
-  animate = true,
-  duration = 600,
-  suffix,
-  title
-}: {
-  label: string
-  value: number
-  tone: RuntimeMetricTone
-  animate?: boolean
-  duration?: number
-  suffix?: string
-  title?: string
-}): React.JSX.Element {
-  const body = (
-    <span className={cn('shrink-0', title && 'cursor-help')}>
-      <span className="text-muted-foreground/60">{label}</span>{' '}
-      <span className={cn('tabular-nums font-medium', metricToneClasses[tone])}>
-        <SmoothTokenNumber value={value} animate={animate} duration={duration} />
-      </span>
-      {suffix && <span className="ml-0.5 tabular-nums text-muted-foreground/50">{suffix}</span>}
-    </span>
-  )
-  return <MetricHoverTip label={title}>{body}</MetricHoverTip>
-}
-
-function RuntimeTextMetric({
-  label,
-  value,
-  tone,
-  suffix,
-  hint
-}: {
-  label: string
-  value: string
-  tone: RuntimeMetricTone
-  suffix?: string
-  hint?: string
-}): React.JSX.Element {
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1">
-      <span className="inline-flex items-center gap-1">
-        <span className="text-muted-foreground/60">{label}</span>{' '}
-        <span className={cn('tabular-nums font-medium', metricToneClasses[tone])}>{value}</span>
-      </span>
-      {suffix && <span className="ml-0.5 tabular-nums text-muted-foreground/50">{suffix}</span>}
-      {hint ? (
-        <MetricHoverTip label={hint}>
-          <span className="inline-flex items-center">
-            <CircleHelp
-              className="size-3 shrink-0 cursor-help text-muted-foreground/50 hover:text-muted-foreground"
-              aria-label={hint}
-            />
-          </span>
-        </MetricHoverTip>
-      ) : null}
-    </span>
-  )
-}
-
-interface ComposerRuntimeStatusProps {
-  sessionId: string
-  isStreaming: boolean
-  draftInputTokens: number
-  isOptimizing?: boolean
-  pendingImageReads?: number
-  contextCompressionStatus: ContextCompressionStatus
-  contextCompressionStatusLabel: string
-  model?: AIModelConfig | null
-  className?: string
-}
-
-function ComposerRuntimeStatus({
-  sessionId,
-  isStreaming,
-  draftInputTokens,
-  isOptimizing = false,
-  pendingImageReads = 0,
-  contextCompressionStatus,
-  contextCompressionStatusLabel,
-  model,
-  className
-}: ComposerRuntimeStatusProps): React.JSX.Element {
-  const { t } = useTranslation('chat')
-  const live = useChatStore(
-    useShallow((s) => {
-      const targetSessionId = sessionId
-      const streamingMessageId = s.streamingMessages[targetSessionId] ?? null
-      const idx = s.sessionsById[targetSessionId]
-      const totals = createEmptyRuntimeUsageTotals()
-      const message =
-        idx !== undefined && streamingMessageId
-          ? s.sessions[idx]?.messages.find((item) => item.id === streamingMessageId)
-          : undefined
-      const messages = idx !== undefined ? s.sessions[idx]?.messages : undefined
-      if (messages) {
-        const { providers } = useProviderStore.getState()
-        for (const item of messages) {
-          const reqModel = item.meta?.requestModel
-          const providerId = reqModel?.providerId ?? item.debugInfo?.providerId ?? null
-          const modelId = reqModel?.modelId ?? item.debugInfo?.model ?? model?.id ?? null
-          const provider = providerId ? (providers.find((p) => p.id === providerId) ?? null) : null
-          const msgModelCfg =
-            (provider && modelId
-              ? (provider.models.find((m) => m.id === modelId) ?? null)
-              : null) ??
-            (model && modelId === model.id ? model : null) ??
-            model ??
-            null
-          addUsageToTotals(totals, item.usage, msgModelCfg)
-        }
-      }
-      const messageIndex =
-        messages && streamingMessageId
-          ? messages.findIndex((item) => item.id === streamingMessageId)
-          : -1
-      let previousUserMessage: UnifiedMessage | undefined
-      if (messages && messageIndex > 0) {
-        for (let index = messageIndex - 1; index >= 0; index -= 1) {
-          if (messages[index]?.role === 'user') {
-            previousUserMessage = messages[index]
-            break
-          }
-        }
-      }
-
-      return {
-        targetSessionId,
-        streamingMessageId,
-        content: message?.content,
-        previousUserContent: previousUserMessage?.content,
-        revision: message?._revision ?? 0,
-        currentInputTokens: normalizeTokenCount(message?.usage?.inputTokens),
-        currentOutputTokens: normalizeTokenCount(message?.usage?.outputTokens),
-        currentContextTokens: normalizeTokenCount(message?.usage?.contextTokens),
-        cumulativeInputTokens: totals.inputTokens,
-        cumulativeOutputTokens: totals.outputTokens,
-        cumulativeBillableInputTokens: totals.billableInputTokens,
-        cumulativeCacheReadTokens: totals.cacheReadTokens,
-        cumulativeCacheCreationTokens: totals.cacheCreationTokens,
-        cumulativeInputCost: totals.inputCost,
-        cumulativeOutputCost: totals.outputCost,
-        cumulativeCacheReadCost: totals.cacheReadCost,
-        cumulativeCacheCreationCost: totals.cacheCreationCost,
-        cumulativeTotalCost: totals.totalCost,
-        latestRequestTiming: totals.latestRequestTiming,
-        isGeneratingImage: streamingMessageId
-          ? Boolean(s.generatingImageMessages[streamingMessageId])
-          : false
-      }
-    })
-  )
-  const targetSessionId = live.targetSessionId
-  const agentRuntime = useAgentStore(
-    useShallow((s) => {
-      const useLiveBuckets = targetSessionId === s.liveSessionId
-      const cache = targetSessionId ? s.sessionToolCallsCache[targetSessionId] : undefined
-      const subAgentCache = targetSessionId
-        ? s.sessionSubAgentLiveCache[targetSessionId]
-        : undefined
-      const pending = useLiveBuckets ? s.pendingToolCalls : (cache?.pending ?? [])
-      const executed = useLiveBuckets ? s.executedToolCalls : (cache?.executed ?? [])
-      const activeSubAgents = useLiveBuckets ? s.activeSubAgents : (subAgentCache?.active ?? {})
-      const allToolCalls = [...pending, ...executed]
-      const activeTool = [...allToolCalls]
-        .reverse()
-        .find((toolCall) => toolCall.status === 'streaming' || toolCall.status === 'running')
-      const pendingApprovalTool = pending.find((toolCall) => toolCall.status === 'pending_approval')
-      const activeSubAgentCount = Object.values(activeSubAgents).filter(
-        (subAgent) => subAgent.isRunning
-      ).length
-
-      return {
-        sessionStatus: targetSessionId ? (s.runningSessions[targetSessionId] ?? null) : null,
-        retryAttempt: targetSessionId
-          ? (s.sessionRequestRetryState[targetSessionId]?.attempt ?? null)
-          : null,
-        retryMaxAttempts: targetSessionId
-          ? (s.sessionRequestRetryState[targetSessionId]?.maxAttempts ?? null)
-          : null,
-        activeToolName: activeTool?.name ?? null,
-        pendingApprovalToolName: pendingApprovalTool?.name ?? null,
-        activeSubAgentCount
-      }
-    })
-  )
-  const outputSnapshot = collectRuntimeOutputSnapshot(live.content)
-  const estimatedOutputTokens = React.useMemo(
-    () => estimateTokens(outputSnapshot.text),
-    [outputSnapshot.text]
-  )
-  const previousUserInputSnapshot = collectRuntimeOutputSnapshot(live.previousUserContent)
-  const previousUserInputTokens = React.useMemo(
-    () => estimateTokens(previousUserInputSnapshot.text),
-    [previousUserInputSnapshot.text]
-  )
-  const currentEstimatedInputTokens = Math.max(
-    live.currentInputTokens,
-    live.currentContextTokens,
-    draftInputTokens,
-    previousUserInputTokens
-  )
-  const pendingInputTokens =
-    isStreaming && live.currentInputTokens === 0 ? currentEstimatedInputTokens : draftInputTokens
-  const inputTokens = live.cumulativeBillableInputTokens + pendingInputTokens
-  const outputTokens =
-    live.cumulativeOutputTokens +
-    (isStreaming ? Math.max(0, estimatedOutputTokens - live.currentOutputTokens) : 0)
-  const cacheReadTokens = live.cumulativeCacheReadTokens
-  const cacheCreationTokens = live.cumulativeCacheCreationTokens
-  const cacheHitRate = getCacheHitRate(inputTokens, cacheReadTokens, cacheCreationTokens)
-  const streamingExtraUsage = React.useMemo<TokenUsage | null>(() => {
-    if (!isStreaming || !model) return null
-    const estimatedBillableInputTokens =
-      live.currentInputTokens === 0 ? currentEstimatedInputTokens : 0
-    const estimatedOutputDelta = Math.max(0, estimatedOutputTokens - live.currentOutputTokens)
-    if (estimatedBillableInputTokens <= 0 && estimatedOutputDelta <= 0) return null
-    return {
-      inputTokens: estimatedBillableInputTokens,
-      billableInputTokens: estimatedBillableInputTokens,
-      outputTokens: estimatedOutputDelta,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0
-    }
-  }, [
-    currentEstimatedInputTokens,
-    estimatedOutputTokens,
-    isStreaming,
-    live.currentInputTokens,
-    live.currentOutputTokens,
-    model
-  ])
-  const streamingExtraCostBreakdown = React.useMemo(
-    () =>
-      streamingExtraUsage && model ? calculateCostBreakdown(streamingExtraUsage, model) : null,
-    [model, streamingExtraUsage]
-  )
-  const streamingExtraCost =
-    streamingExtraUsage && model ? calculateCost(streamingExtraUsage, model) : null
-  const totalInputCost = sumNullableCost(
-    live.cumulativeInputCost ?? null,
-    streamingExtraCostBreakdown?.inputCost ?? null
-  )
-  const totalOutputCost = sumNullableCost(
-    live.cumulativeOutputCost ?? null,
-    streamingExtraCostBreakdown?.outputCost ?? null
-  )
-  const totalCacheReadCost = sumNullableCost(
-    live.cumulativeCacheReadCost ?? null,
-    streamingExtraCostBreakdown?.cacheReadCost ?? null
-  )
-  const totalCacheCreationCost = sumNullableCost(
-    live.cumulativeCacheCreationCost ?? null,
-    streamingExtraCostBreakdown?.cacheCreationCost ?? null
-  )
-  const totalCost = sumNullableCost(live.cumulativeTotalCost ?? null, streamingExtraCost ?? null)
-  const metricPricing = React.useMemo(() => {
-    const inputPrice = model?.inputPrice ?? null
-    const outputPrice = model?.outputPrice ?? null
-    const cacheReadPrice = model?.cacheHitPrice ?? (inputPrice != null ? inputPrice * 0.1 : null)
-    const cacheCreatePrice =
-      model?.cacheCreationPrice ?? (inputPrice != null ? inputPrice * 1.25 : null)
-    return { inputPrice, outputPrice, cacheReadPrice, cacheCreatePrice }
-  }, [model])
-  const buildCostTitle = React.useCallback(
-    (label: string, tokens: number, pricePerMillion: number | null): string | undefined => {
-      if (pricePerMillion == null || !Number.isFinite(pricePerMillion) || tokens <= 0)
-        return undefined
-      return t('input.runtimeMetrics.cost', {
-        defaultValue: '{{label}}: {{cost}}',
-        label,
-        cost: formatCost((tokens * pricePerMillion) / 1_000_000)
-      })
-    },
-    [t]
-  )
-  const latestTps = toFinitePositiveNumber(live.latestRequestTiming?.tps)
-  const latestTtftMs = toFinitePositiveNumber(live.latestRequestTiming?.ttftMs)
-  const statusView = React.useMemo<RuntimeStatusView>(() => {
-    if (isOptimizing) {
-      return {
-        text: t('input.runtimeStatus.optimizing', { defaultValue: 'Optimizing' }),
-        Icon: Sparkles,
-        className: 'text-violet-500/80 dark:text-violet-300/80'
-      }
-    }
-    if (pendingImageReads > 0) {
-      return {
-        text: t('input.runtimeStatus.loadingMedia', { defaultValue: 'Loading media' }),
-        Icon: ImageIcon,
-        className: 'text-amber-500/85 dark:text-amber-300/85'
-      }
-    }
-    if (contextCompressionStatus !== 'idle' && contextCompressionStatusLabel) {
-      return {
-        text: contextCompressionStatusLabel,
-        Icon: contextCompressionStatus === 'compressed' ? CheckCircle2 : RefreshCcw,
-        className:
-          contextCompressionStatus === 'compressed'
-            ? 'text-emerald-500/80 dark:text-emerald-300/80'
-            : contextCompressionStatus === 'failed'
-              ? 'text-red-500/80 dark:text-red-300/80'
-              : 'text-amber-500/85 dark:text-amber-300/85',
-        spin: contextCompressionStatus === 'compressing'
-      }
-    }
-    if (agentRuntime.pendingApprovalToolName) {
-      return {
-        text: t('input.runtimeStatus.awaitingApproval', {
-          defaultValue: 'Awaiting approval: {{tool}}',
-          tool: agentRuntime.pendingApprovalToolName
-        }),
-        Icon: ShieldAlert,
-        className: 'text-amber-500/90 dark:text-amber-300/90'
-      }
-    }
-    if (agentRuntime.sessionStatus === 'retrying') {
-      const attempt =
-        agentRuntime.retryAttempt && agentRuntime.retryMaxAttempts
-          ? `${agentRuntime.retryAttempt}/${agentRuntime.retryMaxAttempts}`
-          : ''
-      return {
-        text: t('input.runtimeStatus.retrying', {
-          defaultValue: 'Retrying {{attempt}}',
-          attempt
-        }).trim(),
-        Icon: RefreshCcw,
-        className: 'text-amber-500/90 dark:text-amber-300/90',
-        spin: true
-      }
-    }
-    if (live.isGeneratingImage) {
-      return {
-        text: t('input.runtimeStatus.generatingImage', { defaultValue: 'Generating image' }),
-        Icon: ImageIcon,
-        className: 'text-violet-500/80 dark:text-violet-300/80'
-      }
-    }
-    if (agentRuntime.activeToolName) {
-      return {
-        text: t('input.runtimeStatus.runningTool', {
-          defaultValue: 'Running {{tool}}',
-          tool: agentRuntime.activeToolName
-        }),
-        Icon: Wrench,
-        className: 'text-sky-500/85 dark:text-sky-300/85'
-      }
-    }
-    if (agentRuntime.activeSubAgentCount > 0) {
-      return {
-        text: t('input.runtimeStatus.runningSubAgents', {
-          defaultValue: '{{count}} sub-agents running',
-          count: agentRuntime.activeSubAgentCount
-        }),
-        Icon: Users,
-        className: 'text-cyan-500/85 dark:text-cyan-300/85'
-      }
-    }
-    if (isStreaming && outputSnapshot.hasActiveThinking && !outputSnapshot.hasTextOutput) {
-      return {
-        text: t('input.runtimeStatus.thinking', { defaultValue: 'Thinking' }),
-        Icon: Brain,
-        className: 'text-violet-500/85 dark:text-violet-300/85'
-      }
-    }
-    if (isStreaming && (outputTokens > 0 || outputSnapshot.hasTextOutput)) {
-      return {
-        text: t('input.runtimeStatus.receiving', { defaultValue: 'Receiving' }),
-        Icon: Activity,
-        className: 'text-emerald-500/85 dark:text-emerald-300/85'
-      }
-    }
-    if (isStreaming) {
-      return {
-        text: t('input.runtimeStatus.waiting', { defaultValue: 'Waiting' }),
-        Icon: Clock,
-        className: 'text-sky-500/80 dark:text-sky-300/80'
-      }
-    }
-    return {
-      text: t('input.runtimeStatus.ready', { defaultValue: 'Ready' }),
-      Icon: CheckCircle2,
-      className: 'text-muted-foreground/55'
-    }
-  }, [
-    agentRuntime.activeSubAgentCount,
-    agentRuntime.activeToolName,
-    agentRuntime.pendingApprovalToolName,
-    agentRuntime.retryAttempt,
-    agentRuntime.retryMaxAttempts,
-    agentRuntime.sessionStatus,
-    contextCompressionStatus,
-    contextCompressionStatusLabel,
-    isOptimizing,
-    isStreaming,
-    live.isGeneratingImage,
-    outputSnapshot.hasActiveThinking,
-    outputSnapshot.hasTextOutput,
-    outputTokens,
-    pendingImageReads,
-    t
-  ])
-  const StatusIcon = statusView.Icon
-  const totalCostRows = React.useMemo(
-    () =>
-      [
-        {
-          key: 'input',
-          label: t('input.runtimeMetrics.input', { defaultValue: 'Uncached input' }),
-          color: '#38bdf8',
-          value: totalInputCost
-        },
-        {
-          key: 'cacheHit',
-          label: t('input.runtimeMetrics.cacheHit', { defaultValue: 'Cache hit' }),
-          color: '#84cc16',
-          value: totalCacheReadCost
-        },
-        {
-          key: 'cacheCreate',
-          label: t('input.runtimeMetrics.cacheCreate', { defaultValue: 'Cache write' }),
-          color: '#f59e0b',
-          value: totalCacheCreationCost
-        },
-        {
-          key: 'output',
-          label: t('input.runtimeMetrics.output', { defaultValue: 'Output' }),
-          color: '#a855f7',
-          value: totalOutputCost
-        }
-      ].filter(
-        (row): row is { key: string; label: string; color: string; value: number } =>
-          typeof row.value === 'number' && row.value > 0
-      ),
-    [t, totalCacheCreationCost, totalCacheReadCost, totalInputCost, totalOutputCost]
-  )
-
-  return (
-    <div
-      className={cn(
-        'flex min-h-4 min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-[10px] leading-4 text-muted-foreground/65',
-        className
-      )}
-      aria-live={isStreaming ? 'polite' : 'off'}
-    >
-      <RuntimeMetric
-        label={t('input.runtimeMetrics.input', { defaultValue: 'Uncached input' })}
-        value={inputTokens}
-        tone="input"
-        animate={isStreaming}
-        duration={520}
-        title={buildCostTitle(
-          t('input.runtimeMetrics.input', { defaultValue: 'Uncached input' }),
-          inputTokens,
-          metricPricing.inputPrice
-        )}
-      />
-      <span className="shrink-0 text-muted-foreground/35">/</span>
-      <RuntimeMetric
-        label={t('input.runtimeMetrics.cacheHit', { defaultValue: 'Cache hit' })}
-        value={cacheReadTokens}
-        tone="cacheHit"
-        animate={isStreaming}
-        duration={620}
-        suffix={formatCacheHitRate(cacheHitRate)}
-        title={buildCostTitle(
-          t('input.runtimeMetrics.cacheHit', { defaultValue: 'Cache hit' }),
-          cacheReadTokens,
-          metricPricing.cacheReadPrice
-        )}
-      />
-      <span className="shrink-0 text-muted-foreground/35">/</span>
-      <RuntimeMetric
-        label={t('input.runtimeMetrics.cacheCreate', { defaultValue: 'Cache write' })}
-        value={cacheCreationTokens}
-        tone="cacheCreate"
-        animate={isStreaming}
-        duration={620}
-        title={buildCostTitle(
-          t('input.runtimeMetrics.cacheCreate', { defaultValue: 'Cache write' }),
-          cacheCreationTokens,
-          metricPricing.cacheCreatePrice
-        )}
-      />
-      <span className="shrink-0 text-muted-foreground/35">/</span>
-      <RuntimeMetric
-        label={t('input.runtimeMetrics.output', { defaultValue: 'Output' })}
-        value={outputTokens}
-        tone="output"
-        animate
-        duration={760}
-        title={buildCostTitle(
-          t('input.runtimeMetrics.output', { defaultValue: 'Output' }),
-          outputTokens,
-          metricPricing.outputPrice
-        )}
-      />
-      {latestTps !== null && (
-        <>
-          <span className="shrink-0 text-muted-foreground/35">/</span>
-          <RuntimeTextMetric
-            label={t('input.runtimeMetrics.tps', { defaultValue: 'TPS' })}
-            value={formatRuntimeThroughput(latestTps)}
-            tone="speed"
-            hint={t('input.runtimeMetrics.tpsHint', {
-              defaultValue: 'Output tokens generated per second'
-            })}
-          />
-        </>
-      )}
-      {latestTtftMs !== null && (
-        <>
-          <span className="shrink-0 text-muted-foreground/35">/</span>
-          <RuntimeTextMetric
-            label={t('input.runtimeMetrics.ttft', { defaultValue: 'TTFT' })}
-            value={formatRuntimeTtft(latestTtftMs)}
-            tone="latency"
-            hint={t('input.runtimeMetrics.ttftHint', {
-              defaultValue: 'Time to first token'
-            })}
-          />
-        </>
-      )}
-      <span className="shrink-0 text-muted-foreground/35">/</span>
-      <span className={cn('inline-flex min-w-0 items-center gap-1 truncate', statusView.className)}>
-        <StatusIcon className={cn('size-3 shrink-0', statusView.spin && 'animate-spin')} />
-        <span className="min-w-0 truncate">{statusView.text}</span>
-      </span>
-      {totalCost !== null && totalCost > 0 && (
-        <>
-          <span className="shrink-0 text-muted-foreground/35">/</span>
-          <HoverCard openDelay={180} closeDelay={100}>
-            <HoverCardTrigger asChild>
-              <span className="shrink-0 cursor-help tabular-nums text-muted-foreground/60">
-                <span className="text-muted-foreground/60">
-                  {t('input.runtimeMetrics.totalCost', { defaultValue: 'Cost' })}
-                </span>{' '}
-                <span className="font-medium text-emerald-500/85 dark:text-emerald-300/85">
-                  {formatCost(totalCost)}
-                </span>
-              </span>
-            </HoverCardTrigger>
-            <HoverCardContent
-              side="top"
-              align="end"
-              sideOffset={6}
-              className="w-[280px] rounded-lg border-[#262626] bg-[#101010] p-3 text-zinc-100 shadow-2xl"
-            >
-              <div className="space-y-1">
-                {totalCostRows.map((row) => (
-                  <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
-                    <span className="flex min-w-0 items-center gap-1.5 text-zinc-400">
-                      <span
-                        className="size-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: row.color }}
-                      />
-                      <span className="truncate">{row.label}</span>
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums text-zinc-100">
-                      {formatCost(row.value)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2 border-t border-white/9 pt-2">
-                <div className="flex items-center justify-between gap-4 text-xs">
-                  <span className="truncate text-zinc-400">
-                    {t('input.runtimeMetrics.totalCost', { defaultValue: 'Cost' })}
-                  </span>
-                  <span className="shrink-0 font-semibold tabular-nums text-zinc-100">
-                    {formatCost(totalCost)}
-                  </span>
-                </div>
-              </div>
-            </HoverCardContent>
-          </HoverCard>
-        </>
-      )}
-    </div>
-  )
-}
 
 function getAppPluginPromptContent(pluginId: AppPluginId): string {
   if (pluginId === PRODUCT_DESIGN_PLUGIN_ID) {
@@ -1532,7 +615,6 @@ export function InputArea({
     () => serializeEditorDocument(documentNodes, selectedFiles),
     [documentNodes, selectedFiles]
   )
-  const debouncedTokens = useDebouncedTokens(finalSerializedText)
   const [selectedSkill, setSelectedSkill] = React.useState<string | null>(null)
   const [slashCommands, setSlashCommands] = React.useState<CommandCatalogItem[]>([])
   const [slashCommandsLoading, setSlashCommandsLoading] = React.useState(false)
@@ -1571,6 +653,7 @@ export function InputArea({
   const rootRef = React.useRef<HTMLDivElement>(null)
   const draftSaveTimerRef = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   const contextCompressionStatusTimerRef = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  const contextCompressionPendingRef = React.useRef(false)
   const [inputHeight, setInputHeight] = React.useState<number | null>(() =>
     isSessionComposer ? defaultSessionInputHeight : null
   )
@@ -1587,6 +670,7 @@ export function InputArea({
   const textRef = React.useRef(text)
   const documentRef = React.useRef(documentNodes)
   const selectedFilesRef = React.useRef(selectedFiles)
+  const compositionEndedAtRef = React.useRef(0)
   const isContextCompressing = contextCompressionStatus === 'compressing'
 
   latestDraftRef.current = {
@@ -1774,6 +858,17 @@ export function InputArea({
   const autoSelection = useUIStore((s) =>
     targetSession ? (s.autoModelSelectionsBySession[targetSession.id] ?? null) : null
   )
+  const workspaceDirectory = useWorkspaceStore(
+    useShallow((state) => ({
+      activeWorkspaceId: state.activeWorkspaceId,
+      olaWorkspaces: state.olaWorkspaces,
+      resourcesByWorkspace: state.resourcesByWorkspace
+    }))
+  )
+  const workspaceProviders = React.useMemo(
+    () => workspaceModelProviders({ ...useWorkspaceStore.getState(), ...workspaceDirectory }),
+    [workspaceDirectory]
+  )
   const activeProvider = useProviderStore(
     useShallow((s) => {
       const { providers, activeProviderId, activeModelId } = s
@@ -1808,7 +903,7 @@ export function InputArea({
             : selection.modelId
           : activeModelId)
       if (!providerId || !modelId) return null
-      const provider = providers.find((item) => item.id === providerId)
+      const provider = [...providers, ...workspaceProviders].find((item) => item.id === providerId)
       if (!provider) return null
       const model = provider.models.find((item) => item.id === modelId)
       if (!model) return null
@@ -1830,9 +925,37 @@ export function InputArea({
     if (!activeProvider) return null
     return activeProvider.models.find((m) => m.id === activeProvider.modelId) ?? null
   }, [activeProvider])
+  const shouldRejectSelectedModelVisionInput = React.useMemo(() => {
+    if (!activeProvider || modelRoute !== 'main') return false
+    const inheritsAutoRouting =
+      targetSession?.modelSelectionMode !== 'manual' && mainModelSelectionMode === 'auto'
+    if (targetSession?.modelSelectionMode === 'auto' || inheritsAutoRouting) return false
+    const model = activeProvider.models.find((item) => item.id === activeProvider.modelId)
+    return modelExplicitlyRejectsVision(model, activeProvider.type)
+  }, [activeProvider, mainModelSelectionMode, modelRoute, targetSession?.modelSelectionMode])
   const webSearchEnabled = useSettingsStore((s) => s.webSearchEnabled)
   const webSearchProvider = useSettingsStore((s) => s.webSearchProvider)
-  const webSearchApiKey = useSettingsStore((s) => s.webSearchApiKey)
+  const [webSearchSecretConfigured, setWebSearchSecretConfigured] = React.useState(false)
+  React.useEffect(() => {
+    let disposed = false
+    const refresh = (): void => {
+      void ipcClient
+        .invoke(IPC.WEB_SEARCH_SECRET_STATUS)
+        .then((status) => {
+          if (disposed || !status || typeof status !== 'object') return
+          setWebSearchSecretConfigured((status as { configured?: unknown }).configured === true)
+        })
+        .catch(() => {
+          if (!disposed) setWebSearchSecretConfigured(false)
+        })
+    }
+    refresh()
+    window.addEventListener('ola:web-search-secret-updated', refresh)
+    return () => {
+      disposed = true
+      window.removeEventListener('ola:web-search-secret-updated', refresh)
+    }
+  }, [])
   const webSearchRequiresApiKey = [
     'tavily',
     'searxng',
@@ -1841,7 +964,7 @@ export function InputArea({
     'bocha',
     'zhipu'
   ].includes(webSearchProvider)
-  const canToggleWebSearch = !webSearchRequiresApiKey || Boolean(webSearchApiKey)
+  const canToggleWebSearch = !webSearchRequiresApiKey || webSearchSecretConfigured
   const toggleWebSearch = React.useCallback(() => {
     const store = useSettingsStore.getState()
     const newEnabled = !store.webSearchEnabled
@@ -1912,7 +1035,7 @@ export function InputArea({
     : permissionPolicy.enabled
       ? 'whitelist'
       : 'default'
-  const showPermissionModeControl = mode === 'chat' || (projectScoped && mode === 'execute')
+  const showPermissionModeControl = true
   const handlePermissionModeChange = React.useCallback(
     (nextMode: 'default' | 'whitelist' | 'full-access'): void => {
       if (nextMode === 'full-access') {
@@ -1980,6 +1103,10 @@ export function InputArea({
     getQueuedMessagesSnapshot,
     () => EMPTY_QUEUED_MESSAGES
   )
+  React.useEffect(() => {
+    if (activeSessionId && targetSession?.id === activeSessionId)
+      void hydratePendingSessionQueue(activeSessionId)
+  }, [activeSessionId, targetSession?.id])
   const isQueueDispatchPaused = React.useSyncExternalStore(
     subscribePendingSessionMessages,
     () =>
@@ -2880,6 +2007,7 @@ export function InputArea({
     const needsPrefix =
       selection.start === selection.end &&
       selection.start > 0 &&
+      text.trim().length > 0 &&
       !/\s$/.test(text.slice(0, selection.start)) &&
       pendingPlainText.length > 0 &&
       !/^\s/.test(pendingPlainText)
@@ -3145,6 +2273,18 @@ export function InputArea({
     if (!promptText && attachedImages.length === 0) return
     if (disabled || needsWorkingFolder || pendingImageReads > 0) return
 
+    if (attachedImages.length > 0 && shouldRejectSelectedModelVisionInput) {
+      const modelName = composerModelCfg?.name?.trim() || activeProvider?.modelId || 'Model'
+      toast.error(t('input.visionUnsupportedTitle'), {
+        description: t('input.visionUnsupportedDescription', { model: modelName }),
+        action: {
+          label: t('input.openModelSettings'),
+          onClick: () => openSettingsPage('model')
+        }
+      })
+      return
+    }
+
     let goalObjective: string | undefined
     if (hasPendingGoalMode && promptText) {
       const validation = validateGoalObjective(promptText)
@@ -3195,15 +2335,19 @@ export function InputArea({
 
     void Promise.resolve(sendResult).catch(async (error) => {
       console.error('[InputDrafts] send failed; restoring draft:', error)
-      if (activeDraftKey && !hasInputDraftContent(latestDraftRef.current)) {
-        await setPersistedDraft(activeDraftKey, submittedDraft).catch((saveError) => {
-          console.warn('[InputDrafts] failed to restore rejected draft:', saveError)
-        })
+      if (!hasInputDraftContent(latestDraftRef.current)) {
+        if (activeDraftKey) {
+          await setPersistedDraft(activeDraftKey, submittedDraft).catch((saveError) => {
+            console.warn('[InputDrafts] failed to restore rejected draft:', saveError)
+          })
+        }
         applyEditorStateFromSerializedText(submittedDraft.text, submittedDraft.selectedFiles)
         setAttachedImages(cloneImageAttachments(submittedDraft.images))
         setSelectedSkill(submittedDraft.skill)
       }
-      toast.error(t('input.sendFailedDraftRetained'))
+      if (!isVisionInputUnsupportedError(error)) {
+        toast.error(t('input.sendFailedDraftRetained'))
+      }
     })
   }, [
     activeDraftKey,
@@ -3213,6 +2357,10 @@ export function InputArea({
     disabled,
     needsWorkingFolder,
     pendingImageReads,
+    shouldRejectSelectedModelVisionInput,
+    composerModelCfg?.name,
+    activeProvider?.modelId,
+    openSettingsPage,
     hasPendingGoalMode,
     cancelPromptRecommendation,
     selectedSkill,
@@ -3288,7 +2436,7 @@ export function InputArea({
 
   const handleKeyDown = React.useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>): void => {
-      if (e.nativeEvent.isComposing || isOptimizing) return
+      if (isImeCommitKey(e, compositionEndedAtRef.current) || isOptimizing) return
 
       if (fileMenuOpen) {
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowDown') {
@@ -3528,9 +2676,7 @@ export function InputArea({
 
       if (!fastProvider) {
         console.error('[Optimizer] No enabled provider found')
-        toast.error('No AI provider available', {
-          description: 'Please configure an AI provider in Settings'
-        })
+        toast.error(t('input.noProvider'), { description: t('input.noProviderDescription') })
         setIsOptimizing(false)
         return
       }
@@ -3544,7 +2690,7 @@ export function InputArea({
 
       if (!fastModel) {
         console.error('[Optimizer] No enabled model found')
-        toast.error('No AI model available', { description: 'Please enable a model in Settings' })
+        toast.error(t('input.noModel'), { description: t('input.noModelDescription') })
         setIsOptimizing(false)
         return
       }
@@ -3577,14 +2723,14 @@ export function InputArea({
       console.log('[Optimizer] Stream completed')
     } catch (error) {
       console.error('[Optimizer] Error:', error)
-      toast.error('Optimization failed', {
-        description: error instanceof Error ? error.message : String(error)
+      toast.error(t('input.optimizationFailed'), {
+        description: `${t('input.optimizationFailedDescription')} ${error instanceof Error ? error.message : String(error)}`
       })
     } finally {
       console.log('[Optimizer] Cleanup')
       setIsOptimizing(false)
     }
-  }, [text, isOptimizing, currentLanguage])
+  }, [text, isOptimizing, currentLanguage, t])
 
   const handleSelectOption = React.useCallback(
     (content: string) => {
@@ -3608,8 +2754,9 @@ export function InputArea({
   }, [])
 
   const handleCompressContext = React.useCallback(() => {
-    if (!onCompressContext || isContextCompressing) return
+    if (!onCompressContext || contextCompressionPendingRef.current) return
 
+    contextCompressionPendingRef.current = true
     clearTimeout(contextCompressionStatusTimerRef.current)
     setContextCompressionStatus('compressing')
     void Promise.resolve()
@@ -3622,30 +2769,12 @@ export function InputArea({
         setContextCompressionStatus('failed')
       })
       .finally(() => {
+        contextCompressionPendingRef.current = false
         contextCompressionStatusTimerRef.current = setTimeout(() => {
           setContextCompressionStatus('idle')
         }, 3200)
       })
-  }, [isContextCompressing, onCompressContext])
-
-  const contextCompressionStatusLabel = React.useMemo(() => {
-    switch (contextCompressionStatus) {
-      case 'compressing':
-        return t('input.compressingContext', { defaultValue: 'Compressing context...' })
-      case 'compressed':
-        return t('input.contextCompressed', { defaultValue: 'Context compressed' })
-      case 'skipped':
-        return t('input.contextCompressionSkipped', { defaultValue: 'No compression needed' })
-      case 'blocked':
-        return t('input.contextCompressionBlocked', {
-          defaultValue: 'Compression temporarily unavailable'
-        })
-      case 'failed':
-        return t('input.contextCompressionFailed', { defaultValue: 'Compression failed' })
-      default:
-        return ''
-    }
-  }, [contextCompressionStatus, t])
+  }, [onCompressContext])
 
   const composerVariant = 'session'
   const composerIconControlClass = 'composer-control rounded-xl'
@@ -3687,21 +2816,18 @@ export function InputArea({
       onAttachMedia={() => void handleAttachMedia()}
       disabled={disabled || isStreaming}
       projectId={activeProjectId}
-      showChannels={mode !== 'chat'}
+      showChannels
       triggerClassName={composerIconControlClass}
       menuClassName="composer-flyout"
       showModeToggles={!hideModeSwitch}
       planModeEnabled={planMode}
       goalModeEnabled={goalModeEnabled}
-      planModeDisabled={disabled || isStreaming || !projectScoped}
+      planModeDisabled={disabled || isStreaming || (!projectScoped && !workingFolder)}
       goalModeDisabled={disabled || isStreaming || isOptimizing || pendingImageReads > 0}
       onPlanModeChange={handlePlanModeChange}
       onGoalModeChange={handleGoalModeChange}
     />
   )
-
-  const activeMcpBadge = <ActiveMcpsBadge projectId={activeProjectId} />
-  const activeExtensionBadge = <ActiveExtensionsBadge projectId={activeProjectId} />
 
   const folderControl = onSelectFolder && !hideWorkingFolderPicker && (
     <Tooltip>
@@ -3797,7 +2923,7 @@ export function InputArea({
             'mb-2 overflow-hidden rounded-lg border border-border/50 bg-muted/20 shadow-sm backdrop-blur'
           )}
         >
-          <div className="max-h-40 overflow-y-auto py-1">
+          <div className="pending-session-queue-list max-h-40 overflow-y-auto py-1">
             {queuedMessages.map((msg, index) => {
               const isEditing = editingQueueItemId === msg.id
               const summaryText = summarizeQueuedMessage(msg.text)
@@ -3807,6 +2933,10 @@ export function InputArea({
                 commandLabel ||
                 t('input.queueImageOnly', { defaultValue: '[Images only]' })
               const quoteLabel = t('input.queueQuote', { defaultValue: 'Quote' })
+              const resumeLabel =
+                msg.recoveryState === 'needs_review'
+                  ? t('input.queueRetry', { defaultValue: 'Retry' })
+                  : t('input.queueResume', { defaultValue: 'Resume' })
 
               return (
                 <div
@@ -3912,6 +3042,11 @@ export function InputArea({
                     </div>
                   ) : (
                     <>
+                      {msg.recoveryState === 'needs_review' ? (
+                        <span className="shrink-0 rounded border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                          {t('input.queueNeedsReview', { defaultValue: 'Check before retry' })}
+                        </span>
+                      ) : null}
                       <CornerDownRight className="size-3 shrink-0 text-muted-foreground/65" />
                       <button
                         type="button"
@@ -3944,13 +3079,11 @@ export function InputArea({
                             size="sm"
                             className="h-7 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-muted/70 hover:text-foreground"
                             onClick={resumeQueuedMessages}
-                            title={t('input.queueResume', { defaultValue: 'Resume' })}
-                            aria-label={t('input.queueResume', { defaultValue: 'Resume' })}
+                            title={resumeLabel}
+                            aria-label={resumeLabel}
                           >
                             <Send className="size-3" />
-                            <span className="hidden sm:inline">
-                              {t('input.queueResume', { defaultValue: 'Resume' })}
-                            </span>
+                            <span className="hidden sm:inline">{resumeLabel}</span>
                           </Button>
                         ) : null}
                         <Button
@@ -3993,7 +3126,7 @@ export function InputArea({
                             {isQueueDispatchPaused ? (
                               <DropdownMenuItem onSelect={resumeQueuedMessages}>
                                 <Send className="size-3.5" />
-                                {t('input.queueResume', { defaultValue: 'Resume' })}
+                                {resumeLabel}
                               </DropdownMenuItem>
                             ) : null}
                             <DropdownMenuItem onSelect={() => quoteQueuedMessage(msg.id)}>
@@ -4055,7 +3188,10 @@ export function InputArea({
     <div
       ref={rootRef}
       data-tour="composer"
-      className={cn('px-4 py-3', attachedFooter ? 'pb-0' : 'pb-4')}
+      className={cn(
+        'pending-session-composer-root max-h-[50vh] shrink-0 overflow-y-auto px-4 py-3',
+        attachedFooter ? 'pb-0' : 'pb-4'
+      )}
     >
       {/* API key warning */}
       {!hasApiKey && (
@@ -4383,10 +3519,10 @@ export function InputArea({
                 suggestionText={suggestionText}
                 showSuggestion={Boolean(
                   suggestionText &&
-                  text.length > 0 &&
-                  !hasFileReferences &&
-                  !activeFileMention &&
-                  !slashMenuOpen
+                    text.length > 0 &&
+                    !hasFileReferences &&
+                    !activeFileMention &&
+                    !slashMenuOpen
                 )}
                 highlightedFileId={highlightedFileId}
                 onDocumentChange={handleEditorDocumentChange}
@@ -4395,8 +3531,12 @@ export function InputArea({
                 onBlur={handleRecommendationBlur}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
-                onCompositionStart={handleRecommendationCompositionStart}
+                onCompositionStart={() => {
+                  compositionEndedAtRef.current = Number.POSITIVE_INFINITY
+                  handleRecommendationCompositionStart()
+                }}
                 onCompositionEnd={() => {
+                  compositionEndedAtRef.current = performance.now()
                   handleRecommendationCompositionEnd()
                 }}
                 onReferencePreview={handlePreviewFile}
@@ -4681,8 +3821,6 @@ export function InputArea({
                 )}
                 {webSearchToggleControl}
                 {skillsMenuControl}
-                {activeMcpBadge}
-                {activeExtensionBadge}
                 {folderControl}
               </div>
 
@@ -4727,9 +3865,9 @@ export function InputArea({
                         <AlertDialogAction
                           variant="destructive"
                           size="sm"
-                          onClick={() => {
+                          onClick={async () => {
                             if (!activeSessionId) return
-                            clearSessionMessages(activeSessionId)
+                            if (!(await clearSessionMessages(activeSessionId))) return
                             clearPendingSessionMessages(activeSessionId)
                           }}
                         >
@@ -4747,20 +3885,6 @@ export function InputArea({
             </div>
           </div>
         </div>
-
-        {draftSessionId && (
-          <ComposerRuntimeStatus
-            sessionId={draftSessionId}
-            isStreaming={isStreaming}
-            draftInputTokens={debouncedTokens}
-            isOptimizing={isOptimizing}
-            pendingImageReads={pendingImageReads}
-            contextCompressionStatus={contextCompressionStatus}
-            contextCompressionStatusLabel={contextCompressionStatusLabel}
-            model={composerModelCfg}
-            className="mt-1.5 px-3"
-          />
-        )}
       </div>
     </div>
   )

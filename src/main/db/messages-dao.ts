@@ -1,4 +1,16 @@
-﻿import { getNativeWorker } from '../lib/native-worker'
+﻿import { getTsDatabaseRouteGuard } from './business-write-canary'
+import {
+  canaryListMessageLocatorRows,
+  canaryListMessageMarkers,
+  canaryListMessages,
+  canaryListMessagesPage,
+  canaryListUserMessages,
+  canaryGetMessageCount,
+  canaryGetMessagesRequestContext,
+  canaryGetMessagesWindowAround,
+  canarySearchMessageContent
+} from './legacy-read-canary'
+import { businessWriteCanary } from './business-write-canary'
 
 export interface MessageRow {
   id: string
@@ -24,6 +36,8 @@ export interface MessageLocatorRow {
 export interface MessageInput {
   id: string
   sessionId: string
+  /** Required ownership scope; the Worker must never infer this from UI state. */
+  workspaceId: string
   role: string
   content: string
   meta?: string | null
@@ -82,64 +96,155 @@ interface MessageDeleteLastResult {
 }
 
 async function requestMutation(method: string, params: object): Promise<MessageMutationResult> {
-  const result = await getNativeWorker().request<MessageMutationResult>(method, params, 120_000)
+  const result = await getTsDatabaseRouteGuard().request<MessageMutationResult>(
+    method,
+    params,
+    120_000
+  )
   if (!result.success) {
     throw new Error(result.error || `Native message mutation failed: ${method}`)
   }
   return result
 }
 
-export function getMessages(sessionId: string): Promise<MessageRow[]> {
-  return getNativeWorker().request<MessageRow[]>('db/messages-list', { sessionId }, 120_000)
+export async function getMessages(sessionId: string, workspaceId?: string): Promise<MessageRow[]> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messages<MessageRow>(sessionId, workspaceId)
+  }
+  const migrated = await canaryListMessages(sessionId, workspaceId)
+  if (migrated !== undefined) return migrated
+  return getTsDatabaseRouteGuard().request<MessageRow[]>('db/messages-list', { sessionId }, 120_000)
 }
 
-export function getUserMessages(sessionId: string): Promise<MessageRow[]> {
-  return getNativeWorker().request<MessageRow[]>('db/messages-list-user', { sessionId }, 120_000)
+export async function getUserMessages(
+  sessionId: string,
+  workspaceId?: string
+): Promise<MessageRow[]> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.userMessages<MessageRow>(sessionId, workspaceId)
+  }
+  const migrated = await canaryListUserMessages(sessionId, workspaceId)
+  if (migrated !== undefined) return migrated
+  return getTsDatabaseRouteGuard().request<MessageRow[]>(
+    'db/messages-list-user',
+    { sessionId },
+    120_000
+  )
 }
 
-export function getMessageMarkers(sessionId: string): Promise<MessageRow[]> {
-  return getNativeWorker().request<MessageRow[]>('db/messages-list-markers', { sessionId }, 120_000)
+export async function getMessageMarkers(
+  sessionId: string,
+  workspaceId?: string
+): Promise<MessageRow[]> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messageMarkers<MessageRow>(sessionId, workspaceId)
+  }
+  const migrated = await canaryListMessageMarkers(sessionId, workspaceId)
+  if (migrated !== undefined) return migrated
+  return getTsDatabaseRouteGuard().request<MessageRow[]>(
+    'db/messages-list-markers',
+    { sessionId },
+    120_000
+  )
 }
 
-export function getMessageLocatorRows(sessionId: string): Promise<MessageLocatorRow[]> {
-  return getNativeWorker().request<MessageLocatorRow[]>(
+export async function getMessageLocatorRows(
+  sessionId: string,
+  workspaceId?: string
+): Promise<MessageLocatorRow[]> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messageLocatorRows<MessageLocatorRow>(sessionId, workspaceId)
+  }
+  const migrated = await canaryListMessageLocatorRows(sessionId, workspaceId)
+  if (migrated !== undefined) return migrated
+  return getTsDatabaseRouteGuard().request<MessageLocatorRow[]>(
     'db/messages-list-locator',
     { sessionId },
     120_000
   )
 }
 
-export function getMessagesPage(
+export async function getMessagesPage(
   sessionId: string,
   limit: number,
-  offset: number
+  offset: number,
+  workspaceId?: string
 ): Promise<MessageRow[]> {
-  return getNativeWorker().request<MessageRow[]>(
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messagesPage<MessageRow>(sessionId, workspaceId, limit, offset)
+  }
+  const migrated = await canaryListMessagesPage(sessionId, workspaceId, limit, offset)
+  if (migrated !== undefined) return migrated
+  return getTsDatabaseRouteGuard().request<MessageRow[]>(
     'db/messages-list-page',
     { sessionId, limit, offset },
     120_000
   )
 }
 
-export function getMessagesRequestContext(args: {
+export async function getMessagesRequestContext(args: {
   sessionId: string
+  workspaceId?: string
   maxMessages: number
   headLimit?: number
 }): Promise<MessageRow[]> {
-  return getNativeWorker().request<MessageRow[]>('db/messages-request-context', args, 120_000)
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!args.workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messageRequestContext<MessageRow>(
+      args.sessionId,
+      args.workspaceId,
+      args.maxMessages,
+      args.headLimit
+    )
+  }
+  const migrated = await canaryGetMessagesRequestContext(args)
+  if (migrated !== undefined) return migrated
+  return await getTsDatabaseRouteGuard().request<MessageRow[]>(
+    'db/messages-request-context',
+    args,
+    120_000
+  )
 }
 
-export function getMessagesWindowAround(args: {
+export async function getMessagesWindowAround(args: {
   sessionId: string
+  workspaceId?: string
   messageId?: string | null
   sortOrder?: number | null
   limit: number
 }): Promise<MessageWindowResult> {
-  return getNativeWorker().request<MessageWindowResult>('db/messages-window-around', args, 120_000)
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!args.workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messageWindowAround<MessageRow>(args.sessionId, args.workspaceId, {
+      messageId: args.messageId,
+      sortOrder: args.sortOrder,
+      limit: args.limit
+    })
+  }
+  const migrated = await canaryGetMessagesWindowAround(args)
+  if (migrated !== undefined) return migrated
+  return await getTsDatabaseRouteGuard().request<MessageWindowResult>(
+    'db/messages-window-around',
+    args,
+    120_000
+  )
 }
 
 export async function insertMessageArtifacts(args: {
   sessionId: string
+  workspaceId?: string
   insertSortOrder: number
   insertBeforeMessageId?: string | null
   messages: Array<{
@@ -152,7 +257,18 @@ export async function insertMessageArtifacts(args: {
     sortOrder: number
   }>
 }): Promise<MessageInsertArtifactsResult> {
-  const result = await getNativeWorker().request<MessageInsertArtifactsResult>(
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!args.workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return writer.insertMessageArtifacts({
+      sessionId: args.sessionId,
+      workspaceId: args.workspaceId,
+      insertSortOrder: args.insertSortOrder,
+      insertBeforeMessageId: args.insertBeforeMessageId,
+      messages: args.messages
+    })
+  }
+  const result = await getTsDatabaseRouteGuard().request<MessageInsertArtifactsResult>(
     'db/messages-insert-artifacts',
     args,
     120_000
@@ -164,31 +280,77 @@ export async function insertMessageArtifacts(args: {
 }
 
 export async function addMessage(msg: MessageInput): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    await writer.addMessage(msg)
+    return
+  }
   await requestMutation('db/messages-add', msg)
 }
 
 export async function addMessages(msgs: MessageInput[]): Promise<void> {
   if (msgs.length === 0) return
+  const writer = businessWriteCanary()
+  if (writer) {
+    const workspaceId = msgs[0].workspaceId
+    if (msgs.some((message) => message.workspaceId !== workspaceId)) {
+      throw new Error('TS_BUSINESS_WORKSPACE_MISMATCH')
+    }
+    await writer.addMessages({ workspaceId, messages: msgs })
+    return
+  }
   await requestMutation('db/messages-add-batch', { messages: msgs })
 }
 
 export async function upsertMessage(msg: MessageInput): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    await writer.upsertMessage({ ...msg, updatedAt: Date.now() })
+    return
+  }
   await requestMutation('db/messages-upsert', msg)
 }
 
 export async function updateMessage(
   msgId: string,
-  patch: Partial<{ content: string; meta: string | null; usage: string | null }>
+  patch: Partial<{ content: string; meta: string | null; usage: string | null }>,
+  workspaceId?: string
 ): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.updateMessage({ id: msgId, workspaceId, patch })
+    return
+  }
   await requestMutation('db/messages-update', { id: msgId, patch })
 }
 
-export async function clearMessages(sessionId: string): Promise<void> {
+export async function clearMessages(
+  sessionId: string,
+  workspaceId?: string,
+  options: { clearTasks?: boolean; updatedAt?: number } = {}
+): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.clearMessages(sessionId, workspaceId, options)
+    return
+  }
+  if (options.clearTasks) throw new Error('BUSINESS_CONVERSATION_CLEAR_UNAVAILABLE')
   await requestMutation('db/messages-clear', { sessionId })
 }
 
-export async function deleteMessage(sessionId: string, messageId: string): Promise<boolean> {
-  const result = await getNativeWorker().request<MessageDeleteResult>(
+export async function deleteMessage(
+  sessionId: string,
+  messageId: string,
+  workspaceId?: string
+): Promise<boolean> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return writer.deleteMessage({ id: messageId, sessionId, workspaceId, updatedAt: Date.now() })
+  }
+  const result = await getTsDatabaseRouteGuard().request<MessageDeleteResult>(
     'db/messages-delete',
     { sessionId, messageId },
     120_000
@@ -209,23 +371,43 @@ export async function replaceMessages(
     createdAt: number
     usage?: string | null
     sortOrder: number
-  }>
+  }>,
+  workspaceId?: string
 ): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.replaceMessages({ sessionId, workspaceId, messages })
+    return
+  }
   await requestMutation('db/messages-replace', { sessionId, messages })
 }
 
 export async function truncateMessagesFrom(
   sessionId: string,
-  fromSortOrder: number
+  fromSortOrder: number,
+  workspaceId?: string
 ): Promise<void> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    await writer.truncateMessagesFrom({ sessionId, workspaceId, fromSortOrder })
+    return
+  }
   await requestMutation('db/messages-truncate-from', { sessionId, fromSortOrder })
 }
 
 export async function deleteLastMessage(
   sessionId: string,
-  role: string
+  role: string,
+  workspaceId?: string
 ): Promise<MessageRow | null> {
-  const result = await getNativeWorker().request<MessageDeleteLastResult>(
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return writer.deleteLastMessage<MessageRow>({ sessionId, workspaceId, role })
+  }
+  const result = await getTsDatabaseRouteGuard().request<MessageDeleteLastResult>(
     'db/messages-delete-last',
     { sessionId, role },
     120_000
@@ -236,8 +418,15 @@ export async function deleteLastMessage(
   return result.message ?? null
 }
 
-export async function getMessageCount(sessionId: string): Promise<number> {
-  const result = await getNativeWorker().request<MessageCountResult>(
+export async function getMessageCount(sessionId: string, workspaceId?: string): Promise<number> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.messageCount(sessionId, workspaceId)
+  }
+  const migrated = await canaryGetMessageCount(sessionId, workspaceId)
+  if (migrated !== undefined) return migrated
+  const result = await getTsDatabaseRouteGuard().request<MessageCountResult>(
     'db/messages-count',
     { sessionId },
     120_000
@@ -248,10 +437,21 @@ export async function getMessageCount(sessionId: string): Promise<number> {
   return result.count
 }
 
-export function searchMessageContent(query: string, limit = 50): Promise<MessageContentMatch[]> {
-  return getNativeWorker().request<MessageContentMatch[]>(
+export async function searchMessageContent(
+  query: string,
+  limit = 50,
+  workspaceId?: string
+): Promise<MessageContentMatch[]> {
+  const writer = businessWriteCanary()
+  if (writer) {
+    if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')
+    return await writer.searchMessageContent<MessageContentMatch>(query, workspaceId, limit)
+  }
+  const migrated = await canarySearchMessageContent(query, workspaceId, limit)
+  if (migrated !== undefined) return migrated
+  return await getTsDatabaseRouteGuard().request<MessageContentMatch[]>(
     'db/messages-search-content',
-    { query, limit },
+    { query, limit, workspaceId },
     120_000
   )
 }

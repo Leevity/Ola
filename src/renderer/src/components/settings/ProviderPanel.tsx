@@ -20,7 +20,9 @@ import {
   Sparkles,
   Copy,
   MonitorSmartphone,
-  Layers
+  Layers,
+  TriangleAlert,
+  ChevronDown
 } from 'lucide-react'
 import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
@@ -58,6 +60,7 @@ import {
   normalizeProviderBaseUrl,
   type ManagedModelConfig
 } from '@renderer/stores/provider-store'
+import { useUIStore } from '@renderer/stores/ui-store'
 import {
   useQuotaStore,
   type CodexQuota,
@@ -506,7 +509,7 @@ function AddProviderDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="settings-dialog max-w-md">
         <DialogHeader>
           <DialogTitle>{t('provider.addCustomProvider')}</DialogTitle>
           <DialogDescription>{t('provider.addCustomProviderDesc')}</DialogDescription>
@@ -616,6 +619,7 @@ function ModelFormDialog({
   )
   const [enableComputerUse, setEnableComputerUse] = useState(initial?.enableComputerUse ?? false)
   const [icon, setIcon] = useState(initial?.icon ?? '')
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [responseSummary, setResponseSummary] = useState<'auto' | 'concise' | 'detailed' | 'none'>(
     initial?.responseSummary ?? 'none'
   )
@@ -867,7 +871,7 @@ function ModelFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent className="settings-dialog max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? t('provider.editModel') : t('provider.addModelTitle')}
@@ -904,7 +908,7 @@ function ModelFormDialog({
             </div>
           </div>
           {reusableManagedModel && (
-            <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+            <p className="text-xs text-emerald-600 dark:text-emerald-400">
               {t('provider.modelManagementDefaultsApplied', {
                 name: reusableManagedModel.name
               })}
@@ -914,7 +918,7 @@ function ModelFormDialog({
           {/* Protocol type override */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium">{t('provider.modelTypeOverride')}</label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {providerType
                 ? t('provider.modelTypeOverrideHint', { type: providerType })
                 : t('provider.modelTypeOverrideGlobalHint')}
@@ -952,7 +956,7 @@ function ModelFormDialog({
           {/* Model category */}
           <div className="space-y-1.5">
             <label className="text-xs font-medium">{t('provider.modelCategory')}</label>
-            <p className="text-[11px] text-muted-foreground">{t('provider.modelCategoryHint')}</p>
+            <p className="text-xs text-muted-foreground">{t('provider.modelCategoryHint')}</p>
             <Select value={category} onValueChange={(v) => setCategory(v as ModelCategory)}>
               <SelectTrigger className="text-xs">
                 <SelectValue />
@@ -1005,7 +1009,7 @@ function ModelFormDialog({
             <label className="text-xs font-medium">
               {t('provider.contextCompressionThreshold')}
             </label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {t('provider.contextCompressionThresholdDesc', {
                 min: Math.round(MIN_CONTEXT_COMPRESSION_THRESHOLD * 100),
                 max: Math.round(MAX_CONTEXT_COMPRESSION_THRESHOLD * 100)
@@ -1024,7 +1028,7 @@ function ModelFormDialog({
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium">{t('provider.requestTimeoutSeconds')}</label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {t('provider.requestTimeoutSecondsDesc')}
             </p>
             <Input
@@ -1037,525 +1041,554 @@ function ModelFormDialog({
             />
           </div>
 
-          {/* Pricing */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium">
-              {t('provider.pricing')}{' '}
-              <span className="text-muted-foreground font-normal">
-                ({t('provider.pricingUnit')})
-              </span>
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground">{t('provider.inputPrice')}</p>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={inputPrice}
-                  onChange={(e) => setInputPrice(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground">{t('provider.outputPrice')}</p>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={outputPrice}
-                  onChange={(e) => setOutputPrice(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground">
-                  {t('provider.cacheCreationPrice')}
-                </p>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={cacheCreationPrice}
-                  onChange={(e) => setCacheCreationPrice(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground">{t('provider.cacheHitPrice')}</p>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="0.00"
-                  value={cacheHitPrice}
-                  onChange={(e) => setCacheHitPrice(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3 pt-2">
-              <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground">
-                  {t('provider.premiumRequestMultiplier')}
-                </p>
-                <Input
-                  type="number"
-                  step="0.01"
-                  placeholder="1"
-                  value={premiumRequestMultiplier}
-                  onChange={(e) => setPremiumRequestMultiplier(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <p className="text-[11px] text-muted-foreground">{t('provider.availablePlans')}</p>
-                <Input
-                  placeholder="pro, pro+, business"
-                  value={availablePlans}
-                  onChange={(e) => setAvailablePlans(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-          </div>
+          {/* Progressive disclosure for secondary model settings */}
+          <button
+            type="button"
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced((prev) => !prev)}
+            className="flex w-full items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+          >
+            <span>
+              {t('provider.advancedSettings', {
+                defaultValue: 'Advanced settings (pricing, icon, capabilities)'
+              })}
+            </span>
+            <ChevronDown
+              className={`size-3.5 transition-transform duration-150 ${showAdvanced ? 'rotate-180' : ''}`}
+            />
+          </button>
 
-          {/* Icon */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium">{t('provider.modelIcon')}</label>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setIcon('')}
-                className={`size-7 flex items-center justify-center rounded border transition-colors ${
-                  icon === ''
-                    ? 'border-primary bg-primary/10'
-                    : 'border-border hover:border-muted-foreground/50 hover:bg-muted/40'
-                }`}
-                title={t('provider.modelIconAuto')}
-              >
-                <span className="text-[10px] text-muted-foreground">auto</span>
-              </button>
-              {MODEL_ICON_OPTIONS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setIcon(key)}
-                  className={`size-7 flex items-center justify-center rounded border transition-colors ${
-                    icon === key
-                      ? 'border-primary bg-primary/10'
-                      : 'border-border hover:border-muted-foreground/50 hover:bg-muted/40'
-                  }`}
-                  title={key}
-                >
-                  <ModelIcon icon={key} size={16} />
-                </button>
-              ))}
-            </div>
-            {icon && (
-              <p className="text-[11px] text-muted-foreground">
-                {t('provider.modelIconSelected', { icon })}
-              </p>
-            )}
-          </div>
-
-          {/* Responses config */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium">{t('provider.responsesConfig')}</label>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {t('provider.responsesSummary')}
-                </span>
-                <Select
-                  value={responseSummary}
-                  onValueChange={(v) =>
-                    setResponseSummary(v as 'auto' | 'concise' | 'detailed' | 'none')
-                  }
-                >
-                  <SelectTrigger className="h-7 w-36 text-[11px]">
-                    <SelectValue placeholder={t('provider.responsesSummaryAuto')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none" className="text-[11px]">
-                      {t('provider.responsesSummaryNone')}
-                    </SelectItem>
-                    <SelectItem value="auto" className="text-[11px]">
-                      {t('provider.responsesSummaryAuto')}
-                    </SelectItem>
-                    <SelectItem value="concise" className="text-[11px]">
-                      {t('provider.responsesSummaryConcise')}
-                    </SelectItem>
-                    <SelectItem value="detailed" className="text-[11px]">
-                      {t('provider.responsesSummaryDetailed')}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {isResponsesModel && (
-                <>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground">
-                      {t('provider.responsesWebsocket')}
-                    </span>
-                    <Switch
-                      checked={websocketMode === 'auto'}
-                      onCheckedChange={(v) => setWebsocketMode(v ? 'auto' : 'disabled')}
+          {showAdvanced && (
+            <div className="space-y-4 border-l border-border/60 pl-3">
+              {/* Pricing */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">
+                  {t('provider.pricing')}{' '}
+                  <span className="text-muted-foreground font-normal">
+                    ({t('provider.pricingUnit')})
+                  </span>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">{t('provider.inputPrice')}</p>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={inputPrice}
+                      onChange={(e) => setInputPrice(e.target.value)}
+                      className="text-xs"
                     />
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground">
-                      {t('provider.responsesImageGeneration')}
-                    </span>
-                    <Switch
-                      checked={responsesImageGenerationEnabled}
-                      onCheckedChange={setResponsesImageGenerationEnabled}
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">{t('provider.outputPrice')}</p>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={outputPrice}
+                      onChange={(e) => setOutputPrice(e.target.value)}
+                      className="text-xs"
                     />
                   </div>
-                  {responsesImageGenerationEnabled && (
-                    <div className="space-y-2 rounded-md border border-border/60 p-2">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationAction')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationAction}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationAction(
-                                value as
-                                  | ResponsesImageGenerationAction
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
-                              >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_ACTIONS.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationBackground')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationBackground}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationBackground(
-                                value as
-                                  | ResponsesImageGenerationBackground
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
-                              >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_BACKGROUNDS.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">
+                      {t('provider.cacheCreationPrice')}
+                    </p>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={cacheCreationPrice}
+                      onChange={(e) => setCacheCreationPrice(e.target.value)}
+                      className="text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">{t('provider.cacheHitPrice')}</p>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={cacheHitPrice}
+                      onChange={(e) => setCacheHitPrice(e.target.value)}
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">
+                      {t('provider.premiumRequestMultiplier')}
+                    </p>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      placeholder="1"
+                      value={premiumRequestMultiplier}
+                      onChange={(e) => setPremiumRequestMultiplier(e.target.value)}
+                      className="text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-xs text-muted-foreground">{t('provider.availablePlans')}</p>
+                    <Input
+                      placeholder="pro, pro+, business"
+                      value={availablePlans}
+                      onChange={(e) => setAvailablePlans(e.target.value)}
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Icon */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">{t('provider.modelIcon')}</label>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIcon('')}
+                    className={`size-7 flex items-center justify-center rounded border transition-colors ${
+                      icon === ''
+                        ? 'border-primary bg-primary/10'
+                        : 'border-border hover:border-muted-foreground/50 hover:bg-muted/40'
+                    }`}
+                    title={t('provider.modelIconAuto')}
+                  >
+                    <span className="text-xs text-muted-foreground">auto</span>
+                  </button>
+                  {MODEL_ICON_OPTIONS.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setIcon(key)}
+                      className={`size-7 flex items-center justify-center rounded border transition-colors ${
+                        icon === key
+                          ? 'border-primary bg-primary/10'
+                          : 'border-border hover:border-muted-foreground/50 hover:bg-muted/40'
+                      }`}
+                      title={key}
+                    >
+                      <ModelIcon icon={key} size={16} />
+                    </button>
+                  ))}
+                </div>
+                {icon && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('provider.modelIconSelected', { icon })}
+                  </p>
+                )}
+              </div>
+
+              {/* Responses config */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium">{t('provider.responsesConfig')}</label>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {t('provider.responsesSummary')}
+                    </span>
+                    <Select
+                      value={responseSummary}
+                      onValueChange={(v) =>
+                        setResponseSummary(v as 'auto' | 'concise' | 'detailed' | 'none')
+                      }
+                    >
+                      <SelectTrigger className="h-7 w-36 text-xs">
+                        <SelectValue placeholder={t('provider.responsesSummaryAuto')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none" className="text-xs">
+                          {t('provider.responsesSummaryNone')}
+                        </SelectItem>
+                        <SelectItem value="auto" className="text-xs">
+                          {t('provider.responsesSummaryAuto')}
+                        </SelectItem>
+                        <SelectItem value="concise" className="text-xs">
+                          {t('provider.responsesSummaryConcise')}
+                        </SelectItem>
+                        <SelectItem value="detailed" className="text-xs">
+                          {t('provider.responsesSummaryDetailed')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {isResponsesModel && (
+                    <>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground">
+                          {t('provider.responsesWebsocket')}
+                        </span>
+                        <Switch
+                          checked={websocketMode === 'auto'}
+                          onCheckedChange={(v) => setWebsocketMode(v ? 'auto' : 'disabled')}
+                        />
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationQuality')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationQuality}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationQuality(
-                                value as
-                                  | ResponsesImageGenerationQuality
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
-                              >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_QUALITIES.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationSize')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationSize}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationSize(
-                                value as
-                                  | ResponsesImageGenerationSize
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
-                              >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_SIZES.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground">
+                          {t('provider.responsesImageGeneration')}
+                        </span>
+                        <Switch
+                          checked={responsesImageGenerationEnabled}
+                          onCheckedChange={setResponsesImageGenerationEnabled}
+                        />
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationOutputFormat')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationOutputFormat}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationOutputFormat(
-                                value as
-                                  | ResponsesImageGenerationOutputFormat
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
+                      {responsesImageGenerationEnabled && (
+                        <div className="space-y-2 rounded-md border border-border/60 p-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationAction')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationAction}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationAction(
+                                    value as
+                                      | ResponsesImageGenerationAction
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
                               >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_OUTPUT_FORMATS.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationModeration')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationModeration}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationModeration(
-                                value as
-                                  | ResponsesImageGenerationModeration
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_ACTIONS.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationBackground')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationBackground}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationBackground(
+                                    value as
+                                      | ResponsesImageGenerationBackground
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
                               >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_MODERATIONS.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationInputFidelity')}
-                          </span>
-                          <Select
-                            value={responsesImageGenerationInputFidelity}
-                            onValueChange={(value) =>
-                              setResponsesImageGenerationInputFidelity(
-                                value as
-                                  | ResponsesImageGenerationInputFidelity
-                                  | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
-                              )
-                            }
-                          >
-                            <SelectTrigger className="h-7 text-[11px]">
-                              <SelectValue
-                                placeholder={t('provider.responsesImageGenerationDefault')}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem
-                                value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
-                                className="text-[11px]"
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_BACKGROUNDS.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationQuality')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationQuality}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationQuality(
+                                    value as
+                                      | ResponsesImageGenerationQuality
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
                               >
-                                {t('provider.responsesImageGenerationDefault')}
-                              </SelectItem>
-                              {RESPONSES_IMAGE_GENERATION_INPUT_FIDELITIES.map((value) => (
-                                <SelectItem key={value} value={value} className="text-[11px]">
-                                  {t(`provider.responsesImageGenerationOption.${value}`)}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_QUALITIES.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationSize')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationSize}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationSize(
+                                    value as
+                                      | ResponsesImageGenerationSize
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
+                              >
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_SIZES.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationOutputFormat')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationOutputFormat}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationOutputFormat(
+                                    value as
+                                      | ResponsesImageGenerationOutputFormat
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
+                              >
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_OUTPUT_FORMATS.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationModeration')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationModeration}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationModeration(
+                                    value as
+                                      | ResponsesImageGenerationModeration
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
+                              >
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_MODERATIONS.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationInputFidelity')}
+                              </span>
+                              <Select
+                                value={responsesImageGenerationInputFidelity}
+                                onValueChange={(value) =>
+                                  setResponsesImageGenerationInputFidelity(
+                                    value as
+                                      | ResponsesImageGenerationInputFidelity
+                                      | typeof RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION
+                                  )
+                                }
+                              >
+                                <SelectTrigger className="h-7 text-xs">
+                                  <SelectValue
+                                    placeholder={t('provider.responsesImageGenerationDefault')}
+                                  />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem
+                                    value={RESPONSES_IMAGE_GENERATION_DEFAULT_OPTION}
+                                    className="text-xs"
+                                  >
+                                    {t('provider.responsesImageGenerationDefault')}
+                                  </SelectItem>
+                                  {RESPONSES_IMAGE_GENERATION_INPUT_FIDELITIES.map((value) => (
+                                    <SelectItem key={value} value={value} className="text-xs">
+                                      {t(`provider.responsesImageGenerationOption.${value}`)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationOutputCompression')}
+                              </span>
+                              <Input
+                                type="number"
+                                min={0}
+                                max={100}
+                                placeholder="0-100"
+                                value={responsesImageGenerationOutputCompression}
+                                onChange={(e) =>
+                                  setResponsesImageGenerationOutputCompression(e.target.value)
+                                }
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <span className="text-xs text-muted-foreground">
+                                {t('provider.responsesImageGenerationPartialImages')}
+                              </span>
+                              <Input
+                                type="number"
+                                min={0}
+                                placeholder={RESPONSES_IMAGE_GENERATION_DEFAULT_PARTIAL_IMAGES.toString()}
+                                value={responsesImageGenerationPartialImages}
+                                onChange={(e) =>
+                                  setResponsesImageGenerationPartialImages(e.target.value)
+                                }
+                                className="h-7 text-xs"
+                              />
+                            </div>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationOutputCompression')}
-                          </span>
-                          <Input
-                            type="number"
-                            min={0}
-                            max={100}
-                            placeholder="0-100"
-                            value={responsesImageGenerationOutputCompression}
-                            onChange={(e) =>
-                              setResponsesImageGenerationOutputCompression(e.target.value)
-                            }
-                            className="h-7 text-[11px]"
-                          />
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <span className="text-[11px] text-muted-foreground">
-                            {t('provider.responsesImageGenerationPartialImages')}
-                          </span>
-                          <Input
-                            type="number"
-                            min={0}
-                            placeholder={RESPONSES_IMAGE_GENERATION_DEFAULT_PARTIAL_IMAGES.toString()}
-                            value={responsesImageGenerationPartialImages}
-                            onChange={(e) =>
-                              setResponsesImageGenerationPartialImages(e.target.value)
-                            }
-                            className="h-7 text-[11px]"
-                          />
-                        </div>
-                      </div>
+                      )}
+                    </>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {t('provider.systemPromptCache')}
+                    </span>
+                    <Switch
+                      checked={enableSystemPromptCache}
+                      onCheckedChange={setEnableSystemPromptCache}
+                    />
+                  </div>
+                  {isAnthropicModel && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-muted-foreground">
+                        {t('provider.cacheTtl')}
+                      </span>
+                      <Select value={cacheTtl} onValueChange={(v) => setCacheTtl(v as '5m' | '1h')}>
+                        <SelectTrigger className="w-20 h-7 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="5m">5m</SelectItem>
+                          <SelectItem value="1h">1h</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   )}
-                </>
-              )}
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {t('provider.systemPromptCache')}
-                </span>
-                <Switch
-                  checked={enableSystemPromptCache}
-                  onCheckedChange={setEnableSystemPromptCache}
-                />
-              </div>
-              {isAnthropicModel && (
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted-foreground">{t('provider.cacheTtl')}</span>
-                  <Select value={cacheTtl} onValueChange={(v) => setCacheTtl(v as '5m' | '1h')}>
-                    <SelectTrigger className="w-20 h-7 text-[11px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="5m">5m</SelectItem>
-                      <SelectItem value="1h">1h</SelectItem>
-                    </SelectContent>
-                  </Select>
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
 
-          {/* Capabilities */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium">{t('provider.capabilities')}</label>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {t('provider.supportsVision')}
-                </span>
-                <Switch checked={supportsVision} onCheckedChange={setSupportsVision} />
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {t('provider.supportsFunctionCall')}
-                </span>
-                <Switch checked={supportsFunctionCall} onCheckedChange={setSupportsFunctionCall} />
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {t('provider.supportsComputerUse')}
-                </span>
-                <Switch checked={supportsComputerUse} onCheckedChange={setSupportsComputerUse} />
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {t('provider.enableComputerUse')}
-                </span>
-                <Switch
-                  checked={supportsComputerUse && enableComputerUse}
-                  disabled={!supportsComputerUse}
-                  onCheckedChange={setEnableComputerUse}
-                />
+              {/* Capabilities */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium">{t('provider.capabilities')}</label>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {t('provider.supportsVision')}
+                    </span>
+                    <Switch checked={supportsVision} onCheckedChange={setSupportsVision} />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {t('provider.supportsFunctionCall')}
+                    </span>
+                    <Switch
+                      checked={supportsFunctionCall}
+                      onCheckedChange={setSupportsFunctionCall}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {t('provider.supportsComputerUse')}
+                    </span>
+                    <Switch
+                      checked={supportsComputerUse}
+                      onCheckedChange={setSupportsComputerUse}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">
+                      {t('provider.enableComputerUse')}
+                    </span>
+                    <Switch
+                      checked={supportsComputerUse && enableComputerUse}
+                      disabled={!supportsComputerUse}
+                      onCheckedChange={setEnableComputerUse}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
@@ -1584,6 +1617,14 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
   const toggleModelEnabled = useProviderStore((s) => s.toggleModelEnabled)
   const setProviderModels = useProviderStore((s) => s.setProviderModels)
   const getManagedModelById = useProviderStore((s) => s.getManagedModelById)
+  const activeProviderId = useProviderStore((s) => s.activeProviderId)
+  const activeModelId = useProviderStore((s) => s.activeModelId)
+  const activeFastProviderId = useProviderStore((s) => s.activeFastProviderId)
+  const activeFastModelId = useProviderStore((s) => s.activeFastModelId)
+  const setActiveProvider = useProviderStore((s) => s.setActiveProvider)
+  const setActiveModel = useProviderStore((s) => s.setActiveModel)
+  const setActiveFastProvider = useProviderStore((s) => s.setActiveFastProvider)
+  const setActiveFastModel = useProviderStore((s) => s.setActiveFastModel)
   const quotaByKey = useQuotaStore((s) => s.quotaByKey)
   const clearQuota = useQuotaStore((s) => s.clearQuota)
 
@@ -1615,6 +1656,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
   const [fetchingModels, setFetchingModels] = useState(false)
   const [testing, setTesting] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
+  const [showAdvanced, setShowAdvanced] = useState(!provider.builtinId)
   const [editingThinkingModel, setEditingThinkingModel] = useState<AIModelConfig | null>(null)
   const [testModelId, setTestModelId] = useState(
     provider.models.find((m) => m.enabled)?.id ?? provider.models[0]?.id ?? ''
@@ -1751,7 +1793,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
 
     return (
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[11px]">
+        <div className="flex items-center justify-between text-xs">
           <span className="font-medium text-foreground/90">{label}</span>
           <div className="flex items-center gap-2">
             <span className="font-bold">{Math.round(percent)}%</span>
@@ -1769,7 +1811,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
           />
         </div>
         {windowMinutes && (
-          <div className="text-[10px] text-muted-foreground/50 text-right">
+          <div className="text-xs text-muted-foreground/50 text-right">
             {t('provider.codexQuotaWindow', { time: windowMinutes })}
           </div>
         )}
@@ -2303,14 +2345,14 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
   }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 border-b shrink-0">
         <div className="flex items-center gap-3">
           <ProviderIcon builtinId={provider.builtinId} size={24} />
           <div>
             <h3 className="text-sm font-semibold">{provider.name}</h3>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {provider.type === 'anthropic'
                 ? 'Anthropic Messages API'
                 : provider.type === 'openai-responses'
@@ -2348,7 +2390,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+                  className="h-7 gap-1 px-2 text-xs text-muted-foreground"
                   onClick={() => void openExternal(apiKeyUrl)}
                 >
                   <ExternalLink className="size-3" />
@@ -2412,7 +2454,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 gap-1 px-1.5 text-[11px]"
+                    className="h-6 gap-1 px-1.5 text-xs"
                     onClick={() => void handleCopyAccountJson()}
                   >
                     <Copy className="size-3" />
@@ -2422,20 +2464,20 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
               </div>
             </div>
             {provider.oauth?.accountId && (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t('provider.oauthAccount', { account: provider.oauth.accountId })}
               </p>
             )}
             {oauthConnecting && oauthDeviceInfo && (
               <div className="rounded-md border bg-muted/30 px-3 py-2 space-y-2">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t('provider.oauthVerificationUrl')}
                   </span>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 gap-1 px-1.5 text-[11px]"
+                    className="h-6 gap-1 px-1.5 text-xs"
                     onClick={() =>
                       void openExternal(
                         oauthDeviceInfo.verificationUriComplete || oauthDeviceInfo.verificationUri
@@ -2448,7 +2490,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                 </div>
                 <div className="text-xs font-mono break-all">{oauthDeviceInfo.verificationUri}</div>
                 <div className="flex items-center justify-between gap-3 pt-1 border-t">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t('provider.oauthDeviceCode')}
                   </span>
                   <span className="text-sm font-mono font-semibold tracking-widest">
@@ -2515,7 +2557,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   )}
                 </div>
                 {!hideOAuthSettings && !oauthConfigReady && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {t('provider.oauthConfigMissing')}
                   </p>
                 )}
@@ -2528,7 +2570,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
         {isOAuthAuth && supportsManualOAuth && oauthLoginTab === 'manual' && (
           <section className="space-y-2">
             <label className="text-sm font-medium">{t('provider.oauthManualTitle')}</label>
-            <p className="text-[11px] text-muted-foreground">{t('provider.oauthManualDesc')}</p>
+            <p className="text-xs text-muted-foreground">{t('provider.oauthManualDesc')}</p>
             <textarea
               value={manualOAuthJson}
               onChange={(e) => {
@@ -2539,7 +2581,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
               className="w-full h-28 rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs resize-none focus:outline-none focus:ring-1 focus:ring-ring"
               spellCheck={false}
             />
-            {manualOAuthError && <p className="text-[11px] text-destructive">{manualOAuthError}</p>}
+            {manualOAuthError && <p className="text-xs text-destructive">{manualOAuthError}</p>}
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
@@ -2590,7 +2632,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                         <span className="text-xs font-mono">{formatCredits(codexQuota)}</span>
                       </div>
                       {codexQuota.primaryOverSecondaryLimitPercent !== undefined && (
-                        <div className="text-[10px] text-muted-foreground border-t pt-2">
+                        <div className="text-xs text-muted-foreground border-t pt-2">
                           {t('provider.codexQuotaLimitOver', {
                             percent:
                               formatPercent(codexQuota.primaryOverSecondaryLimitPercent) ?? '-'
@@ -2628,9 +2670,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                 />
               </div>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
-                {t('provider.codexQuotaUnavailable')}
-              </p>
+              <p className="text-xs text-muted-foreground">{t('provider.codexQuotaUnavailable')}</p>
             )}
           </section>
         )}
@@ -2723,15 +2763,13 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                 </div>
                 <div className="space-y-1 pt-1 border-t">
                   <div className="text-muted-foreground">{t('provider.copilotQuotaApiBase')}</div>
-                  <div className="font-mono break-all text-[11px]">
+                  <div className="font-mono break-all text-xs">
                     {copilotQuota.apiBaseUrl || '-'}
                   </div>
                 </div>
               </div>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
-                {t('provider.codexQuotaUnavailable')}
-              </p>
+              <p className="text-xs text-muted-foreground">{t('provider.codexQuotaUnavailable')}</p>
             )}
           </section>
         )}
@@ -2751,7 +2789,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   />
                 </div>
               ) : (
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-xs text-muted-foreground">
                   {t('provider.oauthClientIdLocked')}
                 </div>
               )}
@@ -2896,7 +2934,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 gap-1 px-1.5 text-[11px]"
+                    className="h-6 gap-1 px-1.5 text-xs"
                     onClick={() => void handleCopyAccountJson()}
                   >
                     <Copy className="size-3" />
@@ -2917,7 +2955,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   disabled={channelAppIdLocked}
                 />
                 {channelAppIdLocked && (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {t('provider.channelAppIdLocked')}
                   </p>
                 )}
@@ -2948,7 +2986,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   </div>
                 </div>
               ) : (
-                <div className="flex items-end text-[11px] text-muted-foreground">
+                <div className="flex items-end text-xs text-muted-foreground">
                   {t('provider.channelAppTokenOptional')}
                 </div>
               )}
@@ -3061,79 +3099,12 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
             </div>
 
             {provider.channel?.accessToken && provider.channel?.userInfo && (
-              <div className="rounded-md border bg-muted/30 p-2 text-[11px] font-mono whitespace-pre-wrap">
+              <div className="rounded-md border bg-muted/30 p-2 text-xs font-mono whitespace-pre-wrap">
                 {JSON.stringify(provider.channel.userInfo, null, 2)}
               </div>
             )}
           </section>
         )}
-
-        {/* Base URL */}
-        <section className="space-y-2 mt-5">
-          <div className="flex items-center justify-between">
-            <label className="text-sm font-medium">{t('provider.proxyUrl')}</label>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[11px]"
-              disabled={!builtinPreset || provider.baseUrl === builtinPreset.defaultBaseUrl}
-              onClick={() => {
-                if (!builtinPreset) return
-                updateProvider(provider.id, { baseUrl: builtinPreset.defaultBaseUrl })
-                toast.success(
-                  t('provider.resetToDefaultSuccess', { field: t('provider.proxyUrl') })
-                )
-              }}
-            >
-              {t('provider.resetToDefault', { defaultValue: '恢复默认' })}
-            </Button>
-          </div>
-          <Input
-            placeholder={builtinPreset?.defaultBaseUrl || 'https://api.example.com'}
-            value={provider.baseUrl}
-            onChange={(e) => updateProvider(provider.id, { baseUrl: e.target.value })}
-            className="text-xs"
-          />
-          <p className="text-[11px] text-muted-foreground">{t('provider.proxyUrlHint')}</p>
-        </section>
-
-        {/* User-Agent */}
-        <section className="space-y-2 mt-5">
-          <div className="flex items-center justify-between">
-            <label className="text-sm font-medium">
-              {t('provider.userAgent', { defaultValue: 'User-Agent' })}
-            </label>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-2 text-[11px]"
-              disabled={!provider.userAgent}
-              onClick={() => {
-                updateProvider(provider.id, { userAgent: undefined })
-                toast.success(
-                  t('provider.resetToDefaultSuccess', {
-                    field: t('provider.userAgent', { defaultValue: 'User-Agent' })
-                  })
-                )
-              }}
-            >
-              {t('provider.resetToDefault', { defaultValue: '恢复默认' })}
-            </Button>
-          </div>
-          <Input
-            placeholder={resolveProviderUserAgent(undefined)}
-            value={provider.userAgent ?? ''}
-            onChange={(e) => updateProvider(provider.id, { userAgent: e.target.value })}
-            className="text-xs font-mono"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            {t('provider.userAgentHint', {
-              defaultValue:
-                'Leave empty to use {{defaultUserAgent}}. Set a custom value to simulate another client.',
-              defaultUserAgent: resolveProviderUserAgent(undefined)
-            })}
-          </p>
-        </section>
 
         {/* Connection check */}
         <section className="space-y-2 mt-5">
@@ -3169,56 +3140,146 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
           </div>
         </section>
 
-        {/* Protocol type (for custom providers) */}
-        {!provider.builtinId && (
-          <section className="space-y-2 mt-5">
-            <label className="text-sm font-medium">{t('provider.protocolType')}</label>
-            <Select
-              value={provider.type}
-              onValueChange={(v) => updateProvider(provider.id, { type: v as ProviderType })}
-            >
-              <SelectTrigger className="text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="openai-chat" className="text-xs">
-                  {t('provider.openaiChatCompat')}
-                </SelectItem>
-                <SelectItem value="openai-responses" className="text-xs">
-                  {t('provider.openaiResponses')}
-                </SelectItem>
-                <SelectItem value="anthropic" className="text-xs">
-                  Anthropic
-                </SelectItem>
-                <SelectItem value="gemini" className="text-xs">
-                  Gemini
-                </SelectItem>
-                <SelectItem value="seedance-video" className="text-xs">
-                  {t('provider.seedanceVideo')}
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </section>
-        )}
+        {/* Advanced provider config */}
+        <div className="mt-5">
+          <button
+            type="button"
+            aria-expanded={showAdvanced}
+            onClick={() => setShowAdvanced((prev) => !prev)}
+            className="flex w-full items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+          >
+            <span>
+              {t('provider.advancedConnectionSettings', {
+                defaultValue: 'Advanced settings (Base URL, User-Agent, Protocol)'
+              })}
+            </span>
+            <ChevronDown
+              className={`size-3.5 transition-transform duration-150 ${showAdvanced ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </div>
 
-        {/* Anthropic cache TTL (provider-level default; model-level overrides) */}
-        {provider.type === 'anthropic' && (
-          <section className="space-y-2 mt-5">
-            <label className="text-sm font-medium">{t('provider.cacheTtl')}</label>
-            <Select
-              value={provider.cacheTtl ?? '5m'}
-              onValueChange={(v) => updateProvider(provider.id, { cacheTtl: v as '5m' | '1h' })}
-            >
-              <SelectTrigger className="w-24 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="5m">5m</SelectItem>
-                <SelectItem value="1h">1h</SelectItem>
-              </SelectContent>
-            </Select>
-            <p className="text-[11px] text-muted-foreground">{t('provider.cacheTtlHint')}</p>
-          </section>
+        {showAdvanced && (
+          <>
+            {/* Base URL */}
+            <section className="space-y-2 mt-4">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium">{t('provider.proxyUrl')}</label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  disabled={!builtinPreset || provider.baseUrl === builtinPreset.defaultBaseUrl}
+                  onClick={() => {
+                    if (!builtinPreset) return
+                    updateProvider(provider.id, { baseUrl: builtinPreset.defaultBaseUrl })
+                    toast.success(
+                      t('provider.resetToDefaultSuccess', { field: t('provider.proxyUrl') })
+                    )
+                  }}
+                >
+                  {t('provider.resetToDefault', { defaultValue: 'Reset to default' })}
+                </Button>
+              </div>
+              <Input
+                placeholder={builtinPreset?.defaultBaseUrl || 'https://api.example.com'}
+                value={provider.baseUrl}
+                onChange={(e) => updateProvider(provider.id, { baseUrl: e.target.value })}
+                className="text-xs"
+              />
+              <p className="text-xs text-muted-foreground">{t('provider.proxyUrlHint')}</p>
+            </section>
+
+            {/* User-Agent */}
+            <section className="space-y-2 mt-5">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium">
+                  {t('provider.userAgent', { defaultValue: 'User-Agent' })}
+                </label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  disabled={!provider.userAgent}
+                  onClick={() => {
+                    updateProvider(provider.id, { userAgent: undefined })
+                    toast.success(
+                      t('provider.resetToDefaultSuccess', {
+                        field: t('provider.userAgent', { defaultValue: 'User-Agent' })
+                      })
+                    )
+                  }}
+                >
+                  {t('provider.resetToDefault', { defaultValue: 'Reset to default' })}
+                </Button>
+              </div>
+              <Input
+                placeholder={resolveProviderUserAgent(undefined)}
+                value={provider.userAgent ?? ''}
+                onChange={(e) => updateProvider(provider.id, { userAgent: e.target.value })}
+                className="text-xs font-mono"
+              />
+              <p className="text-xs text-muted-foreground">
+                {t('provider.userAgentHint', {
+                  defaultValue:
+                    'Leave empty to use {{defaultUserAgent}}. Set a custom value to simulate another client.',
+                  defaultUserAgent: resolveProviderUserAgent(undefined)
+                })}
+              </p>
+            </section>
+
+            {/* Protocol type (for custom providers) */}
+            {!provider.builtinId && (
+              <section className="space-y-2 mt-5">
+                <label className="text-sm font-medium">{t('provider.protocolType')}</label>
+                <Select
+                  value={provider.type}
+                  onValueChange={(v) => updateProvider(provider.id, { type: v as ProviderType })}
+                >
+                  <SelectTrigger className="text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="openai-chat" className="text-xs">
+                      {t('provider.openaiChatCompat')}
+                    </SelectItem>
+                    <SelectItem value="openai-responses" className="text-xs">
+                      {t('provider.openaiResponses')}
+                    </SelectItem>
+                    <SelectItem value="anthropic" className="text-xs">
+                      Anthropic
+                    </SelectItem>
+                    <SelectItem value="gemini" className="text-xs">
+                      Gemini
+                    </SelectItem>
+                    <SelectItem value="seedance-video" className="text-xs">
+                      {t('provider.seedanceVideo')}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </section>
+            )}
+
+            {/* Anthropic cache TTL (provider-level default; model-level overrides) */}
+            {provider.type === 'anthropic' && (
+              <section className="space-y-2 mt-5">
+                <label className="text-sm font-medium">{t('provider.cacheTtl')}</label>
+                <Select
+                  value={provider.cacheTtl ?? '5m'}
+                  onValueChange={(v) => updateProvider(provider.id, { cacheTtl: v as '5m' | '1h' })}
+                >
+                  <SelectTrigger className="w-24 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="5m">5m</SelectItem>
+                    <SelectItem value="1h">1h</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{t('provider.cacheTtlHint')}</p>
+              </section>
+            )}
+          </>
         )}
 
         <Separator className="my-5" />
@@ -3230,14 +3291,14 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0 flex-1">
                   <label className="text-sm font-medium">{t('provider.modelList')}</label>
-                  <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
                     {t('provider.modelCount', {
                       total: provider.models.length,
                       enabled: enabledModelCount
                     })}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 self-start rounded-full border bg-background px-2 py-1 text-[11px] text-muted-foreground">
+                <div className="flex items-center gap-1.5 self-start rounded-full border bg-background px-2 py-1 text-xs text-muted-foreground">
                   <span className="font-medium text-foreground">{filteredModels.length}</span>
                   <span>/</span>
                   <span>{provider.models.length}</span>
@@ -3261,7 +3322,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 rounded-full px-3 text-[11px]"
+                        className="h-8 rounded-full px-3 text-xs"
                         disabled={!hasDisabledModels}
                         onClick={() => handleSetAllModelsEnabled(true)}
                       >
@@ -3270,7 +3331,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 rounded-full px-3 text-[11px]"
+                        className="h-8 rounded-full px-3 text-xs"
                         disabled={!hasEnabledModels}
                         onClick={() => handleSetAllModelsEnabled(false)}
                       >
@@ -3281,7 +3342,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-8 gap-1 rounded-full px-3 text-[11px]"
+                    className="h-8 gap-1 rounded-full px-3 text-xs"
                     disabled={fetchingModels}
                     onClick={handleFetchModels}
                   >
@@ -3393,11 +3454,11 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-medium truncate">{model.name}</p>
-                          <span className="truncate rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                          <span className="truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                             {model.id}
                           </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground/70">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground/70">
                           {model.contextLength && (
                             <span className="rounded-full bg-muted/45 px-2 py-0.5">
                               {t('provider.modelMetaContext', {
@@ -3458,7 +3519,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                                       <Icon className="size-3" />
                                     </span>
                                   </TooltipTrigger>
-                                  <TooltipContent side="top" className="text-[11px]">
+                                  <TooltipContent side="top" className="text-xs">
                                     {label}
                                   </TooltipContent>
                                 </Tooltip>
@@ -3478,7 +3539,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                               <Pencil className="size-3.5" />
                             </button>
                           </TooltipTrigger>
-                          <TooltipContent side="top" className="text-[11px]">
+                          <TooltipContent side="top" className="text-xs">
                             {t('provider.editModel')}
                           </TooltipContent>
                         </Tooltip>
@@ -3496,7 +3557,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                               <Brain className="size-3.5" />
                             </button>
                           </TooltipTrigger>
-                          <TooltipContent side="top" className="text-[11px]">
+                          <TooltipContent side="top" className="text-xs">
                             {model.supportsThinking
                               ? t('provider.editThinkConfig')
                               : t('provider.configThinkSupport')}
@@ -3510,6 +3571,60 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                         >
                           <Trash2 className="size-3.5" />
                         </Button>
+                        <div className="flex items-center gap-1">
+                          {model.enabled && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!provider.enabled) toggleProviderEnabled(provider.id)
+                                  setActiveProvider(provider.id)
+                                  setActiveModel(model.id)
+                                  toast.success(
+                                    t('provider.setAsMainModelDone', {
+                                      defaultValue: 'Set {{model}} as default main model',
+                                      model: model.name || model.id
+                                    })
+                                  )
+                                }}
+                                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                  activeProviderId === provider.id && activeModelId === model.id
+                                    ? 'border-primary/40 bg-primary/15 text-primary'
+                                    : 'border-border/60 bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                                }`}
+                              >
+                                {activeProviderId === provider.id && activeModelId === model.id
+                                  ? t('provider.currentMainModel', { defaultValue: 'Main' })
+                                  : t('provider.setAsMainModel', { defaultValue: 'Set Main' })}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!provider.enabled) toggleProviderEnabled(provider.id)
+                                  setActiveFastProvider(provider.id)
+                                  setActiveFastModel(model.id)
+                                  toast.success(
+                                    t('provider.setAsFastModelDone', {
+                                      defaultValue: 'Set {{model}} as fast model',
+                                      model: model.name || model.id
+                                    })
+                                  )
+                                }}
+                                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                  activeFastProviderId === provider.id &&
+                                  activeFastModelId === model.id
+                                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                    : 'border-border/60 bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+                                }`}
+                              >
+                                {activeFastProviderId === provider.id &&
+                                activeFastModelId === model.id
+                                  ? t('provider.currentFastModel', { defaultValue: 'Fast' })
+                                  : t('provider.setAsFastModel', { defaultValue: 'Set Fast' })}
+                              </button>
+                            </>
+                          )}
+                        </div>
                         <div className="rounded-full border bg-background px-1.5 py-1">
                           <Switch
                             checked={model.enabled}
@@ -3701,7 +3816,7 @@ export function ModelManagementPanel(): React.JSX.Element {
               }
             ].map((item) => (
               <div key={item.label} className="rounded-xl border bg-background px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground/70">
                   {item.label}
                 </div>
                 <div className="mt-1 text-lg font-semibold leading-none">{item.value}</div>
@@ -3760,7 +3875,7 @@ export function ModelManagementPanel(): React.JSX.Element {
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex items-center justify-between gap-3 border-b bg-background/95 px-5 py-2">
           <div className="truncate text-xs font-medium">{t('provider.modelManagementList')}</div>
-          <div className="shrink-0 text-[11px] text-muted-foreground">
+          <div className="shrink-0 text-xs text-muted-foreground">
             {t('provider.modelManagementShowing', {
               shown: filteredModels.length,
               total: managedModels.length
@@ -3868,15 +3983,15 @@ export function ModelManagementPanel(): React.JSX.Element {
                       <div className="flex min-w-0 items-center gap-2">
                         <p className="truncate text-sm font-medium">{model.name}</p>
                         {!model.enabled && (
-                          <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
                             {t('provider.disabled')}
                           </span>
                         )}
-                        <span className="truncate font-mono text-[10px] text-muted-foreground/50">
+                        <span className="truncate font-mono text-xs text-muted-foreground/50">
                           {model.id}
                         </span>
                       </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground/60">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground/60">
                         {providerSources.length > 0 ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -3905,7 +4020,7 @@ export function ModelManagementPanel(): React.JSX.Element {
                                 )}
                               </span>
                             </TooltipTrigger>
-                            <TooltipContent side="top" className="text-[11px]">
+                            <TooltipContent side="top" className="text-xs">
                               <div className="flex max-w-64 flex-col gap-1">
                                 {providerSources.map((source) => (
                                   <div key={source.key} className="flex items-center gap-1.5">
@@ -3989,7 +4104,7 @@ export function ModelManagementPanel(): React.JSX.Element {
                                     <Icon className="size-3" />
                                   </span>
                                 </TooltipTrigger>
-                                <TooltipContent side="top" className="text-[11px]">
+                                <TooltipContent side="top" className="text-xs">
                                   {label}
                                 </TooltipContent>
                               </Tooltip>
@@ -4008,7 +4123,7 @@ export function ModelManagementPanel(): React.JSX.Element {
                           <Pencil className="size-3.5" />
                         </button>
                       </TooltipTrigger>
-                      <TooltipContent side="top" className="text-[11px]">
+                      <TooltipContent side="top" className="text-xs">
                         {t('provider.editModel')}
                       </TooltipContent>
                     </Tooltip>
@@ -4026,7 +4141,7 @@ export function ModelManagementPanel(): React.JSX.Element {
                           <Brain className="size-3.5" />
                         </button>
                       </TooltipTrigger>
-                      <TooltipContent side="top" className="text-[11px]">
+                      <TooltipContent side="top" className="text-xs">
                         {model.supportsThinking
                           ? t('provider.editThinkConfig')
                           : t('provider.configThinkSupport')}
@@ -4150,6 +4265,7 @@ function ThinkingConfigDialog({
       'medium'
   )
   const [jsonError, setJsonError] = useState('')
+  const [showAdvancedJson, setShowAdvancedJson] = useState(false)
 
   const toggleReasoningEffortLevel = (level: ReasoningEffortLevel): void => {
     const nextLevels = reasoningEffortLevels.includes(level)
@@ -4220,7 +4336,7 @@ function ThinkingConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="settings-dialog max-w-md">
         <DialogHeader>
           <DialogTitle>{t('provider.configThinkSupport')}</DialogTitle>
           <DialogDescription>
@@ -4236,42 +4352,66 @@ function ThinkingConfigDialog({
           {enabled && (
             <>
               <div className="space-y-2">
-                <label className="text-sm font-medium">{t('provider.thinkBodyParams')}</label>
-                <p className="text-[11px] text-muted-foreground">
-                  {t('provider.thinkBodyParamsHint')}
-                </p>
-                <textarea
-                  value={bodyParamsJson}
-                  onChange={(e) => {
-                    setBodyParamsJson(e.target.value)
-                    setJsonError('')
-                  }}
-                  className="w-full h-24 rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs resize-none focus:outline-none focus:ring-1 focus:ring-ring"
-                  spellCheck={false}
-                />
+                <button
+                  type="button"
+                  aria-expanded={showAdvancedJson}
+                  onClick={() => setShowAdvancedJson((prev) => !prev)}
+                  className="flex w-full items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                >
+                  <span>
+                    {t('provider.advancedBodyParams', {
+                      defaultValue: 'Advanced request JSON parameters'
+                    })}
+                  </span>
+                  <ChevronDown
+                    className={`size-3.5 transition-transform duration-150 ${showAdvancedJson ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {jsonError && !showAdvancedJson && (
+                  <p className="text-xs text-destructive">{jsonError}</p>
+                )}
               </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">
-                  {t('provider.thinkDisabledBodyParams')}
-                </label>
-                <p className="text-[11px] text-muted-foreground">
-                  {t('provider.thinkDisabledBodyParamsHint')}
-                </p>
-                <textarea
-                  value={disabledBodyParamsJson}
-                  onChange={(e) => {
-                    setDisabledBodyParamsJson(e.target.value)
-                    setJsonError('')
-                  }}
-                  className="w-full h-24 rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs resize-none focus:outline-none focus:ring-1 focus:ring-ring"
-                  spellCheck={false}
-                  placeholder={t('provider.leaveEmpty')}
-                />
-                {jsonError && <p className="text-[11px] text-destructive">{jsonError}</p>}
-              </div>
+              {showAdvancedJson && (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">{t('provider.thinkBodyParams')}</label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('provider.thinkBodyParamsHint')}
+                    </p>
+                    <textarea
+                      value={bodyParamsJson}
+                      onChange={(e) => {
+                        setBodyParamsJson(e.target.value)
+                        setJsonError('')
+                      }}
+                      className="w-full h-24 rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs resize-none focus:outline-none focus:ring-1 focus:ring-ring"
+                      spellCheck={false}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">
+                      {t('provider.thinkDisabledBodyParams')}
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      {t('provider.thinkDisabledBodyParamsHint')}
+                    </p>
+                    <textarea
+                      value={disabledBodyParamsJson}
+                      onChange={(e) => {
+                        setDisabledBodyParamsJson(e.target.value)
+                        setJsonError('')
+                      }}
+                      className="w-full h-24 rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs resize-none focus:outline-none focus:ring-1 focus:ring-ring"
+                      spellCheck={false}
+                      placeholder={t('provider.leaveEmpty')}
+                    />
+                    {jsonError && <p className="text-xs text-destructive">{jsonError}</p>}
+                  </div>
+                </>
+              )}
               <div className="space-y-2">
                 <label className="text-sm font-medium">{t('provider.reasoningEffortLevels')}</label>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t('provider.reasoningEffortLevelsHint')}
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -4299,7 +4439,7 @@ function ThinkingConfigDialog({
                   <label className="text-sm font-medium">
                     {t('provider.defaultReasoningEffort')}
                   </label>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {t('provider.defaultReasoningEffortHint')}
                   </p>
                   <Select
@@ -4323,7 +4463,7 @@ function ThinkingConfigDialog({
               )}
               <div className="space-y-2">
                 <label className="text-sm font-medium">{t('provider.forceTemperature')}</label>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t('provider.forceTemperatureHint')}
                 </p>
                 <Input
@@ -4360,12 +4500,130 @@ export function ProviderPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const providers = useProviderStore((s) => s.providers)
   const removeProvider = useProviderStore((s) => s.removeProvider)
+  const updateModel = useProviderStore((s) => s.updateModel)
+  const activeProviderId = useProviderStore((s) => s.activeProviderId)
+  const activeModelId = useProviderStore((s) => s.activeModelId)
+  const activeFastProviderId = useProviderStore((s) => s.activeFastProviderId)
+  const activeFastModelId = useProviderStore((s) => s.activeFastModelId)
 
   const [selectedId, setSelectedId] = useState<string | null>(
     () => providers.find((p) => p.enabled)?.id ?? providers[0]?.id ?? null
   )
   const [searchQuery, setSearchQuery] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [credentialVaultUnavailable, setCredentialVaultUnavailable] = useState(false)
+  const [syncingCatalog, setSyncingCatalog] = useState(false)
+
+  const activeMainLabel = useMemo(() => {
+    const provider = providers.find((p) => p.id === activeProviderId)
+    const model = provider?.models.find((m) => m.id === activeModelId)
+    return provider && model ? `${provider.name} · ${model.name || model.id}` : null
+  }, [providers, activeProviderId, activeModelId])
+
+  const activeFastLabel = useMemo(() => {
+    const provider = providers.find((p) => p.id === activeFastProviderId)
+    const model = provider?.models.find((m) => m.id === activeFastModelId)
+    return provider && model ? `${provider.name} · ${model.name || model.id}` : null
+  }, [providers, activeFastProviderId, activeFastModelId])
+
+  const handleSyncModelsDevCatalog = async (): Promise<void> => {
+    if (syncingCatalog) return
+    setSyncingCatalog(true)
+    try {
+      const result = (await ipcClient.invoke('provider:catalog:sync', { force: true })) as {
+        success?: boolean
+        modelCount?: number
+        models?: Record<
+          string,
+          {
+            contextLength?: number
+            maxOutputTokens?: number
+            supportsVision?: boolean
+            supportsFunctionCall?: boolean
+            supportsThinking?: boolean
+          }
+        >
+        error?: string
+      }
+      if (!result?.success || !result.models) {
+        toast.error(
+          t('provider.catalogSyncFailed', {
+            defaultValue: 'Failed to sync models.dev catalog: {{error}}',
+            error: result?.error ?? 'Unknown error'
+          })
+        )
+        return
+      }
+      let updatedCount = 0
+      for (const provider of providers) {
+        for (const model of provider.models) {
+          const normalized = model.id.trim().toLowerCase()
+          const bare = normalized.includes('/')
+            ? normalized.slice(normalized.lastIndexOf('/') + 1)
+            : normalized
+          const meta = result.models[normalized] ?? result.models[bare]
+          if (!meta) continue
+          const patch: Partial<AIModelConfig> = {}
+          if (meta.contextLength && (!model.contextLength || model.contextLength === 128000)) {
+            patch.contextLength = meta.contextLength
+          }
+          if (meta.maxOutputTokens && !model.maxOutputTokens) {
+            patch.maxOutputTokens = meta.maxOutputTokens
+          }
+          if (meta.supportsVision !== undefined && model.supportsVision === undefined) {
+            patch.supportsVision = meta.supportsVision
+          }
+          if (meta.supportsFunctionCall !== undefined && model.supportsFunctionCall === undefined) {
+            patch.supportsFunctionCall = meta.supportsFunctionCall
+          }
+          if (meta.supportsThinking !== undefined && model.supportsThinking === undefined) {
+            patch.supportsThinking = meta.supportsThinking
+          }
+          if (Object.keys(patch).length > 0) {
+            updateModel(provider.id, model.id, patch)
+            updatedCount += 1
+          }
+        }
+      }
+      toast.success(
+        t('provider.catalogSyncSuccess', {
+          defaultValue: 'Synced models.dev ({{total}} catalog entries, updated {{updated}} models)',
+          total: result.modelCount ?? Object.keys(result.models).length,
+          updated: updatedCount
+        })
+      )
+    } catch (error) {
+      toast.error(
+        t('provider.catalogSyncFailed', {
+          defaultValue: 'Failed to sync models.dev catalog: {{error}}',
+          error: error instanceof Error ? error.message : String(error)
+        })
+      )
+    } finally {
+      setSyncingCatalog(false)
+    }
+  }
+
+  useEffect(() => {
+    let active = true
+    void ipcClient
+      .invoke('provider:mirror-snapshot')
+      .then((snapshot) => {
+        if (active) {
+          setCredentialVaultUnavailable(
+            Boolean(
+              (snapshot as { credentialVaultUnavailable?: boolean })?.credentialVaultUnavailable
+            )
+          )
+        }
+      })
+      .catch(() => {
+        if (active) setCredentialVaultUnavailable(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const resolvedSelectedId =
     selectedId && providers.some((provider) => provider.id === selectedId)
@@ -4439,7 +4697,7 @@ export function ProviderPanel(): React.JSX.Element {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-xs font-medium">{provider.name}</span>
-          <span className="mt-0.5 block truncate text-[10px] text-muted-foreground/70">
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground/70">
             {t('provider.providerModelSummary', {
               enabled: enabledModelCount,
               total: provider.models.length
@@ -4461,7 +4719,7 @@ export function ProviderPanel(): React.JSX.Element {
     return (
       <ContextMenu key={provider.id}>
         <ContextMenuTrigger asChild>{item}</ContextMenuTrigger>
-        <ContextMenuContent className="w-44">
+        <ContextMenuContent className="settings-menu w-44">
           <ContextMenuItem
             className="gap-2 text-xs text-destructive focus:text-destructive"
             disabled={Boolean(provider.builtinId)}
@@ -4476,11 +4734,69 @@ export function ProviderPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden bg-background">
+    <div className="provider-settings-container flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      {credentialVaultUnavailable && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-3 text-sm"
+        >
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div>
+            <p className="font-medium">{t('provider.credentialVaultUnavailable.title')}</p>
+            <p className="mt-1 text-muted-foreground">
+              {t('provider.credentialVaultUnavailable.description')}
+            </p>
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-background/80 px-4 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-3 min-w-0">
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <span className="font-medium text-foreground">
+              {t('provider.activeMainSummary', { defaultValue: 'Main:' })}
+            </span>
+            <span className="truncate font-mono">
+              {activeMainLabel ?? t('provider.notConfigured', { defaultValue: 'Not set' })}
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <span className="font-medium text-foreground">
+              {t('provider.activeFastSummary', { defaultValue: 'Fast:' })}
+            </span>
+            <span className="truncate font-mono">
+              {activeFastLabel ?? t('provider.notConfigured', { defaultValue: 'Not set' })}
+            </span>
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1.5 px-2.5 text-xs"
+            disabled={syncingCatalog}
+            onClick={() => void handleSyncModelsDevCatalog()}
+          >
+            <RefreshCw className={`size-3 ${syncingCatalog ? 'animate-spin' : ''}`} />
+            {t('provider.syncModelsDev', { defaultValue: 'Sync models.dev' })}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => useUIStore.getState().openSettingsPage('model')}
+          >
+            {t('provider.openModelRouting', { defaultValue: 'Routing & Auxiliary' })}
+          </Button>
+        </div>
+      </div>
       <ProviderHealthPanel />
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div
+        className="provider-settings-panels flex min-h-0 flex-1 overflow-hidden"
+        // Credentials are unreadable, so any edit here would drop the stored secrets.
+        inert={credentialVaultUnavailable}
+      >
         {/* Left: Provider list */}
-        <div className="flex w-60 shrink-0 flex-col border-r bg-muted/10">
+        <div className="provider-settings-list flex min-h-0 shrink-0 flex-col bg-muted/10">
           {/* Search + Add */}
           <div className="flex items-center gap-1.5 border-b p-2.5">
             <div className="relative flex-1">
@@ -4508,7 +4824,7 @@ export function ProviderPanel(): React.JSX.Element {
             <div className="pb-20">
               {enabledProviders.length > 0 && (
                 <div className="px-2 pb-1 pt-1">
-                  <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/55">
+                  <p className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/55">
                     {t('provider.enabled')}
                   </p>
                   {enabledProviders.map((p) => renderProviderListItem(p, false))}
@@ -4517,7 +4833,7 @@ export function ProviderPanel(): React.JSX.Element {
 
               {disabledProviders.length > 0 && (
                 <div className="px-2 pb-1 pt-3">
-                  <p className="px-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/55">
+                  <p className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/55">
                     {t('provider.disabled')}
                   </p>
                   {disabledProviders.map((p) => renderProviderListItem(p, true))}
@@ -4533,7 +4849,7 @@ export function ProviderPanel(): React.JSX.Element {
         </div>
 
         {/* Right: Config panel */}
-        <div className="flex-1 min-w-0">
+        <div className="flex min-h-0 min-w-0 flex-1">
           {selectedProvider ? (
             <ProviderConfigPanel provider={selectedProvider} />
           ) : (

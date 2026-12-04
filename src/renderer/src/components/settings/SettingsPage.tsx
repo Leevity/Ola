@@ -1,8 +1,8 @@
-﻿import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useWorkspaceProviders, useWorkspaceModelRoute } from '@renderer/hooks/use-workspace-models'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import {
   ArrowLeft,
   Settings,
-  BarChart3,
   Info,
   Server,
   Cable,
@@ -18,51 +18,42 @@ import {
   Save,
   RefreshCw,
   Puzzle,
+  Blocks,
   Terminal,
   MessagesSquare,
   MessageSquareQuote,
   Code2,
   Network,
-  PawPrint,
   KeyRound,
   ShieldCheck,
   MousePointer2,
   Search,
-  BriefcaseBusiness
+  BriefcaseBusiness,
+  Layers3,
+  Cloud,
+  SlidersHorizontal,
+  UserRound,
+  FlaskConical,
+  ChevronDown
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { useUIStore, type SettingsTab } from '@renderer/stores/ui-store'
-import { PermissionPanel } from './PermissionPanel'
-import { HooksPanel } from './HooksPanel'
+import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import {
-  clampMaxParallelToolCalls,
-  clampMaxConcurrentSubAgents,
-  clampProviderRetryMaxAttempts,
   DEFAULT_THEME_MODE,
   DEFAULT_MAX_PARALLEL_TOOL_CALLS,
   DEFAULT_MAX_CONCURRENT_SUB_AGENTS,
-  DEFAULT_PROVIDER_RETRY_MAX_ATTEMPTS,
   DEFAULT_SHELL_EXECUTION_ENDPOINT,
-  MAX_MAX_PARALLEL_TOOL_CALLS,
-  MIN_MAX_PARALLEL_TOOL_CALLS,
-  MAX_MAX_CONCURRENT_SUB_AGENTS,
-  MIN_MAX_CONCURRENT_SUB_AGENTS,
-  MIN_PROVIDER_RETRY_MAX_ATTEMPTS,
-  MAX_PROVIDER_RETRY_MAX_ATTEMPTS,
   resolveShellExecutable,
   type ShellExecutionEndpoint,
   useSettingsStore
 } from '@renderer/stores/settings-store'
-import {
-  clampCompressionThreshold,
-  MIN_CONTEXT_COMPRESSION_THRESHOLD,
-  MAX_CONTEXT_COMPRESSION_THRESHOLD
-} from '@renderer/lib/agent/context-compression'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { LANGUAGE_OPTIONS, resolveIntlLocale } from '@renderer/lib/i18n-language'
+import { DEFAULT_MOTION_LEVEL, MOTION_LEVELS } from '@renderer/lib/motion-level'
 import { exportSessionSnapshotFromDb } from '@renderer/lib/utils/export-chat'
 import { Button } from '@renderer/components/ui/button'
 import { Badge } from '@renderer/components/ui/badge'
@@ -85,25 +76,17 @@ import {
   useProviderStore
 } from '@renderer/stores/provider-store'
 import { ModelManagementPanel, ProviderPanel } from './ProviderPanel'
-import { ChannelPanel } from './PluginPanel'
-import { CapabilityCenterPanel } from './CapabilityCenterPanel'
-import { AiCodingConfigPanel } from './AiCodingConfigPanel'
-import { ExtensionPanel } from './ExtensionPanel'
-import { McpPanel } from './McpPanel'
-import { WebSearchPanel } from './WebSearchPanel'
-import { SkillsMarketPanel } from './SkillsMarketPanel'
+import { AdvancedSettingsPanel } from './AdvancedSettingsPanel'
+import { OlaBrand } from '@renderer/components/brand/OlaBrand'
+import { SettingsPageHeader } from './settings-primitives'
 
 import { GlobalThemePanel } from './GlobalThemePanel'
 import { AnalyticsOverview } from './AnalyticsOverview'
-import { ProfilePanel } from './ProfilePanel'
 import { ModelIcon, ProviderIcon } from './provider-icons'
 import { AutoMemoryPanel } from '@renderer/components/memory/AutoMemoryPanel'
-import { PetPanel } from './PetPanel'
-import { CredentialsPanel } from '@renderer/components/credentials/CredentialsPanel'
-import { ProjectWikiPanel } from './ProjectWikiPanel'
-import { DesktopAutomationPanel } from './DesktopAutomationPanel'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { getSettingsWriteStatus, subscribeSettingsWriteStatus } from '@renderer/lib/ipc/ipc-storage'
 import {
   joinFsPath,
   readTextFile,
@@ -135,8 +118,14 @@ import {
   DEFAULT_SSH_TERMINAL_THEME_PRESET
 } from '@renderer/lib/theme-presets'
 import { WindowControls } from '@renderer/components/layout/WindowControls'
-import { isSettingsFullPanelTab, normalizeSettingsTab } from './settings-nav'
-import { WorkModesPanel } from './WorkModesPanel'
+import { isSettingsFullPanelTab } from './settings-nav'
+import {
+  getPagesForSection,
+  SETTINGS_SECTIONS,
+  type SettingsIcon,
+  type SettingsPageId
+} from './settings-registry'
+import { renderSettingsPanel, type SettingsPanelComponent } from './settings-panel-resolver'
 import {
   DEFAULT_BUILTIN_SOUL_TEMPLATE_ID,
   type BuiltinSoulTemplateWithContent
@@ -403,176 +392,34 @@ function getShellEndpointOptions(platform: string): ShellEndpointOption[] {
   ]
 }
 
-const menuGroupDefs: Array<{
-  labelKey: string
-  items: { id: SettingsTab; icon: React.ReactNode; labelKey: string; descKey: string }[]
-}> = [
-  {
-    labelKey: 'page.groups.general',
-    items: [
-      {
-        id: 'general',
-        icon: <Settings className="size-4" />,
-        labelKey: 'general.title',
-        descKey: 'general.subtitle'
-      },
-      {
-        id: 'workModes',
-        icon: <BriefcaseBusiness className="size-4" />,
-        labelKey: 'workModes.title',
-        descKey: 'workModes.subtitle'
-      }
-    ]
-  },
-  {
-    labelKey: 'page.groups.aiAndModels',
-    items: [
-      {
-        id: 'provider',
-        icon: <Server className="size-4" />,
-        labelKey: 'provider.title',
-        descKey: 'provider.subtitle'
-      }
-    ]
-  },
-  {
-    labelKey: 'page.groups.executionSecurity',
-    items: [
-      {
-        id: 'permission',
-        icon: <ShieldCheck className="size-4" />,
-        labelKey: 'permission.title',
-        descKey: 'permission.subtitle'
-      },
-      {
-        id: 'system',
-        icon: <Terminal className="size-4" />,
-        labelKey: 'system.title',
-        descKey: 'system.subtitle'
-      },
-      {
-        id: 'desktopAutomation',
-        icon: <MousePointer2 className="size-4" />,
-        labelKey: 'desktopAutomation.title',
-        descKey: 'desktopAutomation.subtitle'
-      },
-      {
-        id: 'aiCoding',
-        icon: <Code2 className="size-4" />,
-        labelKey: 'aiCoding.title',
-        descKey: 'aiCoding.subtitle'
-      },
-      {
-        id: 'hooks',
-        icon: <RefreshCw className="size-4" />,
-        labelKey: 'hooks.title',
-        descKey: 'hooks.subtitle'
-      },
-      {
-        id: 'credentials',
-        icon: <KeyRound className="size-4" />,
-        labelKey: 'credentials.title',
-        descKey: 'credentials.subtitle'
-      }
-    ]
-  },
-  {
-    labelKey: 'page.groups.integrations',
-    items: [
-      {
-        id: 'plugin',
-        icon: <Puzzle className="size-4" />,
-        labelKey: 'plugin.title',
-        descKey: 'plugin.subtitle'
-      },
-      {
-        id: 'mcp',
-        icon: <Cable className="size-4" />,
-        labelKey: 'mcp.title',
-        descKey: 'mcp.subtitle'
-      },
-      {
-        id: 'skillsmarket',
-        icon: <Wand2 className="size-4" />,
-        labelKey: 'skillsmarket.title',
-        descKey: 'skillsmarket.subtitle'
-      },
-      {
-        id: 'channel',
-        icon: <MessagesSquare className="size-4" />,
-        labelKey: 'channel.title',
-        descKey: 'channel.subtitle'
-      },
-      {
-        id: 'websearch',
-        icon: <Globe className="size-4" />,
-        labelKey: 'websearch.title',
-        descKey: 'websearch.subtitle'
-      }
-    ]
-  },
-  {
-    labelKey: 'page.groups.personalization',
-    items: [
-      {
-        id: 'memory',
-        icon: <BookOpen className="size-4" />,
-        labelKey: 'memory.title',
-        descKey: 'memory.subtitle'
-      },
-      {
-        id: 'pet',
-        icon: <PawPrint className="size-4" />,
-        labelKey: 'pet.title',
-        descKey: 'pet.subtitle'
-      }
-    ]
-  },
-  {
-    labelKey: 'page.groups.dataUsage',
-    items: [
-      {
-        id: 'analytics',
-        icon: <BarChart3 className="size-4" />,
-        labelKey: 'analytics.title',
-        descKey: 'analytics.subtitle'
-      }
-    ]
-  },
-  {
-    labelKey: 'page.groups.about',
-    items: [
-      {
-        id: 'about',
-        icon: <Info className="size-4" />,
-        labelKey: 'about.title',
-        descKey: 'about.subtitle'
-      }
-    ]
-  }
-]
-
-// ─── General Settings Panel ───
+const settingsIcons: Record<SettingsIcon, React.ComponentType<{ className?: string }>> = {
+  settings: Settings,
+  briefcase: BriefcaseBusiness,
+  info: Info,
+  server: Server,
+  cloud: Cloud,
+  sliders: SlidersHorizontal,
+  layers: Layers3,
+  shield: ShieldCheck,
+  terminal: Terminal,
+  mouse: MousePointer2,
+  key: KeyRound,
+  puzzle: Puzzle,
+  blocks: Blocks,
+  refresh: RefreshCw,
+  wand: Wand2,
+  cable: Cable,
+  messages: MessagesSquare,
+  globe: Globe,
+  network: Network,
+  user: UserRound,
+  book: BookOpen,
+  flask: FlaskConical
+}
 
 function GeneralPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const settings = useSettingsStore()
-  const providers = useProviderStore((state) => state.providers)
-  const compressionModels = providers.flatMap((provider) =>
-    provider.models
-      .filter(
-        (model) =>
-          model.enabled &&
-          (model.category ?? 'chat') === 'chat' &&
-          isProviderAvailableForModelSelection(provider)
-      )
-      .map((model) => ({
-        value: `${provider.id}::${model.id}`,
-        providerId: provider.id,
-        modelId: model.id,
-        label: `${provider.name} · ${model.name || model.id}`
-      }))
-  )
   const { setTheme } = useTheme()
   const currentVersion = normalizeVersion(packageJson.version ?? '0.0.0')
   const [latestVersion, setLatestVersion] = useState<string | null>(null)
@@ -582,6 +429,7 @@ function GeneralPanel(): React.JSX.Element {
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null)
   const [downloadedVersion, setDownloadedVersion] = useState<string | null>(null)
   const [installingUpdate, setInstallingUpdate] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const sessions = useChatStore((s) => s.sessions)
   const clearAllSessions = useChatStore((s) => s.clearAllSessions)
   const effectiveProjectDirectory =
@@ -826,11 +674,9 @@ function GeneralPanel(): React.JSX.Element {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-lg font-semibold">{t('general.title')}</h2>
+        <h2 className="text-xl font-semibold">{t('general.title')}</h2>
         <p className="text-sm text-muted-foreground">{t('general.subtitle')}</p>
       </div>
-
-      <ProfilePanel />
 
       <section className="space-y-3 rounded-lg border border-border/60 bg-muted/30 p-4">
         <div className="flex flex-col gap-1 text-sm">
@@ -844,10 +690,19 @@ function GeneralPanel(): React.JSX.Element {
         </div>
         <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/70 px-3 py-2">
           <div>
-            <label className="text-sm font-medium">{t('general.autoUpdate')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.autoUpdateDesc')}</p>
+            <label htmlFor="settings-auto-update" className="text-sm font-medium">
+              {t('general.autoUpdate')}
+            </label>
+            <p
+              id="settings-auto-update-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
+              {t('general.autoUpdateDesc')}
+            </p>
           </div>
           <Switch
+            id="settings-auto-update"
+            aria-describedby="settings-auto-update-description"
             checked={settings.autoUpdateEnabled}
             onCheckedChange={(checked) => settings.updateSettings({ autoUpdateEnabled: checked })}
           />
@@ -856,7 +711,7 @@ function GeneralPanel(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            className="h-7 text-xs"
+            className="h-8 text-sm"
             onClick={() => void checkForUpdates()}
             disabled={checkingUpdate}
           >
@@ -866,7 +721,7 @@ function GeneralPanel(): React.JSX.Element {
           {updateAvailable && !downloadedVersion && (
             <Button
               size="sm"
-              className="h-7 text-xs"
+              className="h-8 text-sm"
               onClick={() => void handleUpdateNow()}
               disabled={downloadingUpdate}
             >
@@ -877,7 +732,7 @@ function GeneralPanel(): React.JSX.Element {
           {downloadedVersion && (
             <Button
               size="sm"
-              className="h-7 text-xs"
+              className="h-8 text-sm"
               onClick={() => void handleInstallDownloadedUpdate()}
               disabled={installingUpdate}
             >
@@ -887,22 +742,22 @@ function GeneralPanel(): React.JSX.Element {
           )}
         </div>
         {updateError && (
-          <p className="text-xs text-destructive">
+          <p className="text-[0.8125rem] text-destructive">
             {t('general.update.failedToCheck', { error: updateError })}
           </p>
         )}
         {!updateError && !updateAvailable && latestVersion && !checkingUpdate && (
-          <p className="rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-500">
+          <p className="rounded-md bg-emerald-500/10 px-3 py-2 text-[0.8125rem] text-emerald-500">
             {t('general.update.upToDate')}
           </p>
         )}
         {updateAvailable && !downloadingUpdate && !downloadedVersion && (
-          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
+          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-[0.8125rem] text-amber-500">
             {t('general.update.newVersionAvailable', { version: latestVersion })}
           </p>
         )}
         {downloadingUpdate && (
-          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
+          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-[0.8125rem] text-amber-500">
             {typeof downloadProgress === 'number'
               ? t('general.update.downloadingWithProgress', {
                   progress: Math.round(downloadProgress)
@@ -911,7 +766,7 @@ function GeneralPanel(): React.JSX.Element {
           </p>
         )}
         {downloadedVersion && (
-          <p className="rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-500">
+          <p className="rounded-md bg-emerald-500/10 px-3 py-2 text-[0.8125rem] text-emerald-500">
             {t('general.update.downloadedReady', { version: downloadedVersion })}
           </p>
         )}
@@ -921,23 +776,28 @@ function GeneralPanel(): React.JSX.Element {
 
       <section className="space-y-3">
         <div>
-          <label className="text-sm font-medium">
+          <label htmlFor="settings-project-directory" className="text-sm font-medium">
             {t('general.projectDefaultDirectory.title')}
           </label>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-[0.8125rem] text-muted-foreground">
             {t('general.projectDefaultDirectory.desc')}
           </p>
         </div>
         <div className="flex items-center justify-between max-w-lg">
           <div>
-            <label className="text-sm font-medium">
+            <label htmlFor="settings-project-directory-custom" className="text-sm font-medium">
               {t('general.projectDefaultDirectory.useCustom')}
             </label>
-            <p className="text-xs text-muted-foreground">
+            <p
+              id="settings-project-directory-custom-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
               {t('general.projectDefaultDirectory.useCustomDesc')}
             </p>
           </div>
           <Switch
+            id="settings-project-directory-custom"
+            aria-describedby="settings-project-directory-custom-description"
             checked={settings.projectDefaultDirectoryMode === 'custom'}
             onCheckedChange={(checked) =>
               settings.updateSettings({
@@ -948,6 +808,7 @@ function GeneralPanel(): React.JSX.Element {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Input
+            id="settings-project-directory"
             type="text"
             value={settings.projectDefaultDirectory}
             onChange={(e) => settings.updateSettings({ projectDefaultDirectory: e.target.value })}
@@ -959,21 +820,21 @@ function GeneralPanel(): React.JSX.Element {
               })
             }}
             placeholder="D:\\code"
-            className="max-w-lg text-xs"
+            className="max-w-lg text-sm"
             disabled={settings.projectDefaultDirectoryMode !== 'custom'}
           />
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 text-xs"
+            className="h-8 text-sm"
             onClick={() => void handlePickProjectDefaultDirectory()}
             disabled={settings.projectDefaultDirectoryMode !== 'custom'}
           >
             {t('general.projectDefaultDirectory.pickDirectory')}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[0.8125rem] text-muted-foreground break-all">
           {t('general.projectDefaultDirectory.effective', {
             path:
               effectiveProjectDirectory || t('general.projectDefaultDirectory.effectiveFallback')
@@ -984,36 +845,47 @@ function GeneralPanel(): React.JSX.Element {
       {/* Appearance */}
       <section className="space-y-4">
         <div>
-          <label className="text-sm font-medium">{t('general.appearance.title')}</label>
-          <p className="text-xs text-muted-foreground">{t('general.appearance.subtitle')}</p>
+          <h3 className="text-sm font-medium">{t('general.appearance.title')}</h3>
+          <p className="text-[0.8125rem] text-muted-foreground">
+            {t('general.appearance.subtitle')}
+          </p>
         </div>
 
         <div className="space-y-2">
           <div>
-            <label className="text-xs font-medium">{t('general.appearance.background')}</label>
-            <p className="text-xs text-muted-foreground">
+            <span id="settings-background-label" className="text-sm font-medium">
+              {t('general.appearance.background')}
+            </span>
+            <p
+              id="settings-background-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
               {t('general.appearance.backgroundDesc')}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="color"
+              aria-labelledby="settings-background-label"
+              aria-describedby="settings-background-description"
               value={settings.backgroundColor || '#111111'}
               onChange={(e) => settings.updateSettings({ backgroundColor: e.target.value })}
               className="h-8 w-12 cursor-pointer p-1"
             />
             <Input
               type="text"
+              aria-labelledby="settings-background-label"
+              aria-describedby="settings-background-description"
               value={settings.backgroundColor}
               onChange={(e) => settings.updateSettings({ backgroundColor: e.target.value.trim() })}
               placeholder={t('general.appearance.backgroundPlaceholder')}
-              className="max-w-40 text-xs"
+              className="max-w-40 text-sm"
             />
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-8 text-xs"
+              className="h-8 text-sm"
               onClick={() => settings.updateSettings({ backgroundColor: '' })}
             >
               {t('general.appearance.reset')}
@@ -1023,8 +895,15 @@ function GeneralPanel(): React.JSX.Element {
 
         <div className="space-y-2">
           <div>
-            <label className="text-xs font-medium">{t('general.appearance.font')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.appearance.fontDesc')}</p>
+            <label htmlFor="settings-font-family" className="text-sm font-medium">
+              {t('general.appearance.font')}
+            </label>
+            <p
+              id="settings-font-family-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
+              {t('general.appearance.fontDesc')}
+            </p>
           </div>
           <Select
             value={settings.fontFamily || '__default__'}
@@ -1032,12 +911,16 @@ function GeneralPanel(): React.JSX.Element {
               settings.updateSettings({ fontFamily: value === '__default__' ? '' : value })
             }
           >
-            <SelectTrigger className="w-80 text-xs">
+            <SelectTrigger
+              id="settings-font-family"
+              aria-describedby="settings-font-family-description"
+              className="w-full max-w-80 text-sm"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {fontOptions.map((option) => (
-                <SelectItem key={option.label} value={option.value} className="text-xs">
+                <SelectItem key={option.label} value={option.value} className="text-sm">
                   {option.label}
                 </SelectItem>
               ))}
@@ -1048,14 +931,21 @@ function GeneralPanel(): React.JSX.Element {
         <div className="space-y-2">
           <div className="flex items-center justify-between max-w-lg">
             <div>
-              <label className="text-xs font-medium">{t('general.appearance.fontSize')}</label>
-              <p className="text-xs text-muted-foreground">
+              <label htmlFor="settings-font-size" className="text-sm font-medium">
+                {t('general.appearance.fontSize')}
+              </label>
+              <p
+                id="settings-font-size-description"
+                className="text-[0.8125rem] text-muted-foreground"
+              >
                 {t('general.appearance.fontSizeDesc')}
               </p>
             </div>
             <span className="text-xs text-muted-foreground">{settings.fontSize}px</span>
           </div>
           <Slider
+            aria-label={t('general.appearance.fontSize')}
+            aria-describedby="settings-font-size-description"
             value={[settings.fontSize]}
             onValueChange={([value]) => settings.updateSettings({ fontSize: clampFontSize(value) })}
             min={12}
@@ -1064,6 +954,8 @@ function GeneralPanel(): React.JSX.Element {
             className="max-w-lg"
           />
           <Input
+            id="settings-font-size"
+            aria-describedby="settings-font-size-description"
             type="number"
             min={12}
             max={20}
@@ -1072,29 +964,64 @@ function GeneralPanel(): React.JSX.Element {
               const next = clampFontSize(parseInt(e.target.value, 10) || 16)
               settings.updateSettings({ fontSize: next })
             }}
-            className="max-w-32 text-xs"
+            className="max-w-32 text-sm"
           />
         </div>
       </section>
 
       <Separator />
 
-      {/* Animation */}
+      {/* Motion */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.animations')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.animationsDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.animationsEnabled}
-            onCheckedChange={(checked) => settings.updateSettings({ animationsEnabled: checked })}
-          />
+        <div className="max-w-lg">
+          <h2 id="settings-motion-level-label" className="text-sm font-medium">
+            {t('general.motionLevel')}
+          </h2>
+          <p
+            id="settings-motion-level-description"
+            className="text-[0.8125rem] text-muted-foreground"
+          >
+            {t('general.motionLevelDesc')}
+          </p>
+        </div>
+        <div
+          id="settings-motion-level"
+          className="grid max-w-2xl gap-2 sm:grid-cols-3"
+          role="radiogroup"
+          aria-labelledby="settings-motion-level-label"
+          aria-describedby="settings-motion-level-description"
+        >
+          {MOTION_LEVELS.map((level) => {
+            const active = settings.motionLevel === level
+            return (
+              <button
+                key={level}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => settings.updateSettings({ motionLevel: level })}
+                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                  active
+                    ? 'border-primary/50 bg-primary/10 text-foreground'
+                    : 'border-border/60 bg-background/60 text-muted-foreground hover:bg-background'
+                }`}
+              >
+                <div className="text-sm font-medium">
+                  {t(`general.motionLevels.${level}.label`)}
+                </div>
+                <div className="mt-1 text-[0.8125rem] text-muted-foreground">
+                  {t(`general.motionLevels.${level}.desc`)}
+                </div>
+              </button>
+            )
+          })}
         </div>
         <div className="max-w-2xl space-y-3 rounded-xl border border-border/60 bg-muted/20 p-4">
           <div>
-            <label className="text-sm font-medium">{t('general.liveOutputAnimation.title')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.liveOutputAnimation.desc')}</p>
+            <h3 className="text-sm font-medium">{t('general.liveOutputAnimation.title')}</h3>
+            <p className="text-[0.8125rem] text-muted-foreground">
+              {t('general.liveOutputAnimation.desc')}
+            </p>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             {(['agile', 'elegant'] as const).map((style) => {
@@ -1113,7 +1040,7 @@ function GeneralPanel(): React.JSX.Element {
                   <div className="text-sm font-medium">
                     {t(`general.liveOutputAnimation.options.${style}.label`)}
                   </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
+                  <div className="mt-1 text-[0.8125rem] text-muted-foreground">
                     {t(`general.liveOutputAnimation.options.${style}.desc`)}
                   </div>
                 </button>
@@ -1160,12 +1087,19 @@ function GeneralPanel(): React.JSX.Element {
       <section className="space-y-3">
         <div className="flex items-center justify-between max-w-lg">
           <div>
-            <label className="text-sm font-medium">{t('general.toolbarCollapsedByDefault')}</label>
-            <p className="text-xs text-muted-foreground">
+            <label htmlFor="settings-toolbar-collapsed" className="text-sm font-medium">
+              {t('general.toolbarCollapsedByDefault')}
+            </label>
+            <p
+              id="settings-toolbar-collapsed-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
               {t('general.toolbarCollapsedByDefaultDesc')}
             </p>
           </div>
           <Switch
+            id="settings-toolbar-collapsed"
+            aria-describedby="settings-toolbar-collapsed-description"
             checked={settings.toolbarCollapsedByDefault}
             onCheckedChange={(checked) =>
               settings.updateSettings({ toolbarCollapsedByDefault: checked })
@@ -1174,14 +1108,19 @@ function GeneralPanel(): React.JSX.Element {
         </div>
         <div className="flex items-center justify-between max-w-lg">
           <div>
-            <label className="text-sm font-medium">
+            <label htmlFor="settings-runs-collapsed" className="text-sm font-medium">
               {t('general.collapseExecutionRunsByDefault')}
             </label>
-            <p className="text-xs text-muted-foreground">
+            <p
+              id="settings-runs-collapsed-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
               {t('general.collapseExecutionRunsByDefaultDesc')}
             </p>
           </div>
           <Switch
+            id="settings-runs-collapsed"
+            aria-describedby="settings-runs-collapsed-description"
             checked={settings.collapseExecutionRunsByDefault}
             onCheckedChange={(checked) =>
               settings.updateSettings({ collapseExecutionRunsByDefault: checked })
@@ -1190,8 +1129,15 @@ function GeneralPanel(): React.JSX.Element {
         </div>
         <div className="flex items-center justify-between max-w-lg">
           <div>
-            <label className="text-sm font-medium">{t('general.toolExecutionDensity')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.toolExecutionDensityDesc')}</p>
+            <label htmlFor="settings-tool-density" className="text-sm font-medium">
+              {t('general.toolExecutionDensity')}
+            </label>
+            <p
+              id="settings-tool-density-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
+              {t('general.toolExecutionDensityDesc')}
+            </p>
           </div>
           <Select
             value={settings.toolExecutionDensity}
@@ -1201,17 +1147,21 @@ function GeneralPanel(): React.JSX.Element {
               })
             }
           >
-            <SelectTrigger className="w-32 text-xs">
+            <SelectTrigger
+              id="settings-tool-density"
+              aria-describedby="settings-tool-density-description"
+              className="w-32 text-sm"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="compact" className="text-xs">
+              <SelectItem value="compact" className="text-sm">
                 {t('general.toolExecutionDensityCompact')}
               </SelectItem>
-              <SelectItem value="balanced" className="text-xs">
+              <SelectItem value="balanced" className="text-sm">
                 {t('general.toolExecutionDensityBalanced')}
               </SelectItem>
-              <SelectItem value="verbose" className="text-xs">
+              <SelectItem value="verbose" className="text-sm">
                 {t('general.toolExecutionDensityVerbose')}
               </SelectItem>
             </SelectContent>
@@ -1224,8 +1174,12 @@ function GeneralPanel(): React.JSX.Element {
       {/* Language */}
       <section className="space-y-3">
         <div>
-          <label className="text-sm font-medium">{t('general.language')}</label>
-          <p className="text-xs text-muted-foreground">{t('general.languageDesc')}</p>
+          <label htmlFor="settings-language" className="text-sm font-medium">
+            {t('general.language')}
+          </label>
+          <p id="settings-language-description" className="text-[0.8125rem] text-muted-foreground">
+            {t('general.languageDesc')}
+          </p>
         </div>
         <Select
           value={settings.language}
@@ -1233,12 +1187,16 @@ function GeneralPanel(): React.JSX.Element {
             settings.updateSettings({ language: v as typeof settings.language })
           }
         >
-          <SelectTrigger className="w-60 text-xs">
+          <SelectTrigger
+            id="settings-language"
+            aria-describedby="settings-language-description"
+            className="w-full max-w-60 text-sm"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {LANGUAGE_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value} className="text-xs">
+              <SelectItem key={option.value} value={option.value} className="text-sm">
                 {option.label}
               </SelectItem>
             ))}
@@ -1248,431 +1206,11 @@ function GeneralPanel(): React.JSX.Element {
 
       <Separator />
 
-      {/* Tool Result Format */}
-      <section className="space-y-3">
-        <div>
-          <label className="text-sm font-medium">{t('general.toolResultFormat')}</label>
-          <p className="text-xs text-muted-foreground">{t('general.toolResultFormatDesc')}</p>
-        </div>
-        <Select
-          value={settings.toolResultFormat}
-          onValueChange={(v: 'toon' | 'json') => settings.updateSettings({ toolResultFormat: v })}
-        >
-          <SelectTrigger className="w-60 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="toon" className="text-xs">
-              {t('general.toolResultFormatToon')}
-            </SelectItem>
-            <SelectItem value="json" className="text-xs">
-              {t('general.toolResultFormatJson')}
-            </SelectItem>
-          </SelectContent>
-        </Select>
-      </section>
-
-      <Separator />
-
-      {/* Team Tools */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.teamTools')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.teamToolsDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.teamToolsEnabled}
-            onCheckedChange={(checked) => settings.updateSettings({ teamToolsEnabled: checked })}
-          />
-        </div>
-        {settings.teamToolsEnabled && (
-          <p className="text-xs text-muted-foreground/70">{t('general.teamToolsEnabled')}</p>
-        )}
-      </section>
-
-      <Separator />
-
-      {/* Tool Parallelism */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.maxParallelToolCalls')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.maxParallelToolCallsDesc')}</p>
-          </div>
-          <span className="text-sm font-mono text-muted-foreground">
-            {settings.maxParallelToolCalls}
-          </span>
-        </div>
-        <Slider
-          value={[settings.maxParallelToolCalls]}
-          onValueChange={([value]) =>
-            settings.updateSettings({
-              maxParallelToolCalls: clampMaxParallelToolCalls(value)
-            })
-          }
-          min={MIN_MAX_PARALLEL_TOOL_CALLS}
-          max={MAX_MAX_PARALLEL_TOOL_CALLS}
-          step={1}
-          className="max-w-lg"
-        />
-        <div className="flex items-center justify-between max-w-lg text-[10px] text-muted-foreground/60">
-          <span>{MIN_MAX_PARALLEL_TOOL_CALLS}</span>
-          <span>{DEFAULT_MAX_PARALLEL_TOOL_CALLS}</span>
-          <span>{MAX_MAX_PARALLEL_TOOL_CALLS}</span>
-        </div>
-        <p className="text-xs text-muted-foreground/70">{t('general.maxParallelToolCallsHint')}</p>
-        <div className="flex items-center gap-1">
-          {[1, 4, 8, 12, 16].map((value) => (
-            <button
-              key={value}
-              onClick={() => settings.updateSettings({ maxParallelToolCalls: value })}
-              className={`rounded px-2 py-0.5 text-[10px] transition-colors ${
-                settings.maxParallelToolCalls === value
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {value}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <Separator />
-
-      {/* Sub-Agent Concurrency */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">
-              {t('general.maxConcurrentSubAgents', { defaultValue: 'Max Concurrent Sub-Agents' })}
-            </label>
-            <p className="text-xs text-muted-foreground">
-              {t('general.maxConcurrentSubAgentsDesc', {
-                defaultValue:
-                  'How many Task sub-agents (and background teammates per team) may run at once. Extra launches queue until a slot frees.'
-              })}
-            </p>
-          </div>
-          <span className="text-sm font-mono text-muted-foreground">
-            {settings.maxConcurrentSubAgents}
-          </span>
-        </div>
-        <Slider
-          value={[settings.maxConcurrentSubAgents]}
-          onValueChange={([value]) =>
-            settings.updateSettings({
-              maxConcurrentSubAgents: clampMaxConcurrentSubAgents(value)
-            })
-          }
-          min={MIN_MAX_CONCURRENT_SUB_AGENTS}
-          max={MAX_MAX_CONCURRENT_SUB_AGENTS}
-          step={1}
-          className="max-w-lg"
-        />
-        <div className="flex items-center justify-between max-w-lg text-[10px] text-muted-foreground/60">
-          <span>{MIN_MAX_CONCURRENT_SUB_AGENTS}</span>
-          <span>{DEFAULT_MAX_CONCURRENT_SUB_AGENTS}</span>
-          <span>{MAX_MAX_CONCURRENT_SUB_AGENTS}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          {[1, 2, 4, 6, 8].map((value) => (
-            <button
-              key={value}
-              onClick={() => settings.updateSettings({ maxConcurrentSubAgents: value })}
-              className={`rounded px-2 py-0.5 text-[10px] transition-colors ${
-                settings.maxConcurrentSubAgents === value
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {value}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <Separator />
-
-      {/* Provider Retry */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.providerRetryMaxAttempts')}</label>
-            <p className="text-xs text-muted-foreground">
-              {t('general.providerRetryMaxAttemptsDesc')}
-            </p>
-          </div>
-          <span className="text-sm font-mono text-muted-foreground">
-            {settings.providerRetryMaxAttempts}
-          </span>
-        </div>
-        <Slider
-          value={[settings.providerRetryMaxAttempts]}
-          onValueChange={([value]) =>
-            settings.updateSettings({
-              providerRetryMaxAttempts: clampProviderRetryMaxAttempts(value)
-            })
-          }
-          min={MIN_PROVIDER_RETRY_MAX_ATTEMPTS}
-          max={MAX_PROVIDER_RETRY_MAX_ATTEMPTS}
-          step={1}
-          className="max-w-lg"
-        />
-        <div className="flex items-center justify-between max-w-lg text-[10px] text-muted-foreground/60">
-          <span>{MIN_PROVIDER_RETRY_MAX_ATTEMPTS}</span>
-          <span>{DEFAULT_PROVIDER_RETRY_MAX_ATTEMPTS}</span>
-          <span>{MAX_PROVIDER_RETRY_MAX_ATTEMPTS}</span>
-        </div>
-      </section>
-
-      <Separator />
-
-      {/* Context Compression */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.contextCompression')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.contextCompressionDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.contextCompressionEnabled}
-            onCheckedChange={(checked) =>
-              settings.updateSettings({ contextCompressionEnabled: checked })
-            }
-          />
-        </div>
-        {settings.contextCompressionEnabled && (
-          <div className="max-w-lg space-y-4">
-            <p className="text-xs text-muted-foreground/70">
-              {t('general.contextCompressionEnabled')}
-            </p>
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div>
-                  <label className="text-sm font-medium">
-                    {t('general.contextCompressionThreshold')}
-                  </label>
-                  <p className="text-xs text-muted-foreground">
-                    {t('general.contextCompressionThresholdDesc')}
-                  </p>
-                </div>
-                <span className="font-mono text-sm text-muted-foreground">
-                  {Math.round(settings.contextCompressionThreshold * 100)}%
-                </span>
-              </div>
-              <Slider
-                value={[settings.contextCompressionThreshold * 100]}
-                onValueChange={([value]) =>
-                  settings.updateSettings({
-                    contextCompressionThreshold: clampCompressionThreshold(value / 100)
-                  })
-                }
-                min={MIN_CONTEXT_COMPRESSION_THRESHOLD * 100}
-                max={MAX_CONTEXT_COMPRESSION_THRESHOLD * 100}
-                step={1}
-              />
-            </div>
-            <div className="space-y-2">
-              <div>
-                <label className="text-sm font-medium">
-                  {t('general.contextCompressionModel')}
-                </label>
-                <p className="text-xs text-muted-foreground">
-                  {t('general.contextCompressionModelDesc')}
-                </p>
-              </div>
-              <Select
-                value={
-                  settings.contextCompressionModel
-                    ? `${settings.contextCompressionModel.providerId}::${settings.contextCompressionModel.modelId}`
-                    : 'current'
-                }
-                onValueChange={(value) => {
-                  const selected = compressionModels.find((option) => option.value === value)
-                  settings.updateSettings({
-                    contextCompressionModel: selected
-                      ? { providerId: selected.providerId, modelId: selected.modelId }
-                      : null
-                  })
-                }}
-              >
-                <SelectTrigger className="w-full text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="current">
-                    {t('general.contextCompressionModelCurrent')}
-                  </SelectItem>
-                  {compressionModels.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        )}
-      </section>
-
-      <Separator />
-
-      {/* Editor Workspace */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.editorWorkspace')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.editorWorkspaceDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.editorWorkspaceEnabled}
-            onCheckedChange={(checked) =>
-              settings.updateSettings({
-                editorWorkspaceEnabled: checked,
-                editorRemoteLanguageServiceEnabled: checked
-                  ? settings.editorRemoteLanguageServiceEnabled
-                  : false
-              })
-            }
-          />
-        </div>
-        {settings.editorWorkspaceEnabled && (
-          <p className="text-xs text-muted-foreground/70">{t('general.editorWorkspaceEnabled')}</p>
-        )}
-      </section>
-
-      <Separator />
-
-      {/* Remote Language Service */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">
-              {t('general.editorRemoteLanguageService')}
-            </label>
-            <p className="text-xs text-muted-foreground">
-              {t('general.editorRemoteLanguageServiceDesc')}
-            </p>
-          </div>
-          <Switch
-            checked={settings.editorRemoteLanguageServiceEnabled}
-            disabled={!settings.editorWorkspaceEnabled}
-            onCheckedChange={(checked) =>
-              settings.updateSettings({ editorRemoteLanguageServiceEnabled: checked })
-            }
-          />
-        </div>
-        {settings.editorRemoteLanguageServiceEnabled && settings.editorWorkspaceEnabled && (
-          <p className="text-xs text-muted-foreground/70">
-            {t('general.editorRemoteLanguageServiceEnabled')}
-          </p>
-        )}
-      </section>
-
-      <Separator />
-
-      {/* Clarify Auto Accept Recommended */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">
-              {t('general.clarifyAutoAcceptRecommended')}
-            </label>
-            <p className="text-xs text-muted-foreground">
-              {t('general.clarifyAutoAcceptRecommendedDesc')}
-            </p>
-          </div>
-          <Switch
-            checked={settings.clarifyAutoAcceptRecommended}
-            onCheckedChange={(checked) =>
-              settings.updateSettings({ clarifyAutoAcceptRecommended: checked })
-            }
-          />
-        </div>
-      </section>
-
-      <Separator />
-
-      {/* Auto Approve */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.autoApprove')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.autoApproveDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.autoApprove}
-            onCheckedChange={async (checked) => {
-              if (checked) {
-                const ok = await confirm({ title: t('general.autoApproveWarning') })
-                if (!ok) return
-              }
-              settings.updateSettings({ autoApprove: checked })
-            }}
-          />
-        </div>
-        {settings.autoApprove && (
-          <p className="text-xs text-destructive">{t('general.autoApproveWarning')}</p>
-        )}
-      </section>
-
-      <Separator />
-
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.advancedDraw')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.advancedDrawDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.advancedDrawEnabled}
-            onCheckedChange={(checked) => settings.updateSettings({ advancedDrawEnabled: checked })}
-          />
-        </div>
-      </section>
-
-      <Separator />
-
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.videoGeneration')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.videoGenerationDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.videoGenerationEnabled}
-            onCheckedChange={(checked) =>
-              settings.updateSettings({ videoGenerationEnabled: checked })
-            }
-          />
-        </div>
-      </section>
-
-      <Separator />
-
-      {/* Developer Mode */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between max-w-lg">
-          <div>
-            <label className="text-sm font-medium">{t('general.devMode')}</label>
-            <p className="text-xs text-muted-foreground">{t('general.devModeDesc')}</p>
-          </div>
-          <Switch
-            checked={settings.devMode}
-            onCheckedChange={(checked) => settings.updateSettings({ devMode: checked })}
-          />
-        </div>
-      </section>
-
-      <Separator />
-
       {/* Data Management */}
       <section className="space-y-4 rounded-xl border border-border/60 bg-muted/15 p-4">
         <div>
-          <h3 className="text-sm font-semibold">{t('general.data.title')}</h3>
-          <p className="text-xs text-muted-foreground">{t('general.data.subtitle')}</p>
+          <h3 className="text-[0.9375rem] font-semibold">{t('general.data.title')}</h3>
+          <p className="text-[0.8125rem] text-muted-foreground">{t('general.data.subtitle')}</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-lg border border-border/60 bg-background/70 p-4">
@@ -1680,9 +1218,11 @@ function GeneralPanel(): React.JSX.Element {
               <HardDriveDownload className="size-4 text-primary" />
               {t('general.data.backupTitle')}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{t('general.data.backupDesc')}</p>
+            <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+              {t('general.data.backupDesc')}
+            </p>
             <Button
-              className="mt-3 h-8 text-xs"
+              className="mt-3 h-8 text-sm"
               size="sm"
               variant="outline"
               disabled={sessions.length === 0}
@@ -1696,8 +1236,10 @@ function GeneralPanel(): React.JSX.Element {
               <HardDriveUpload className="size-4 text-primary" />
               {t('general.data.importTitle')}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{t('general.data.importDesc')}</p>
-            <Button className="mt-3 h-8 text-xs" size="sm" onClick={handleImportSessions}>
+            <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+              {t('general.data.importDesc')}
+            </p>
+            <Button className="mt-3 h-8 text-sm" size="sm" onClick={handleImportSessions}>
               {t('general.data.importAction')}
             </Button>
           </div>
@@ -1706,9 +1248,11 @@ function GeneralPanel(): React.JSX.Element {
               <Trash2 className="size-4" />
               {t('general.data.clearTitle')}
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{t('general.data.clearDesc')}</p>
+            <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+              {t('general.data.clearDesc')}
+            </p>
             <Button
-              className="mt-3 h-8 text-xs"
+              className="mt-3 h-8 text-sm"
               size="sm"
               variant="destructive"
               onClick={() => void handleClearAllSessions()}
@@ -1722,12 +1266,34 @@ function GeneralPanel(): React.JSX.Element {
 
       <Separator />
 
+      <div className="space-y-4">
+        <button
+          type="button"
+          aria-expanded={showAdvanced}
+          onClick={() => setShowAdvanced((prev) => !prev)}
+          className="flex w-full items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+        >
+          <span>
+            {t('general.advancedToggle', {
+              defaultValue: 'Advanced settings (context compression, limits, feature flags)'
+            })}
+          </span>
+          <ChevronDown
+            className={`size-4 transition-transform duration-150 ${showAdvanced ? 'rotate-180' : ''}`}
+          />
+        </button>
+
+        {showAdvanced ? <AdvancedSettingsPanel embedded /> : null}
+      </div>
+
+      <Separator />
+
       {/* Reset */}
       <section>
         <Button
           variant="outline"
           size="sm"
-          className="text-xs text-muted-foreground"
+          className="text-sm text-muted-foreground"
           onClick={async () => {
             const ok = await confirm({ title: t('general.resetConfirm'), variant: 'destructive' })
             if (!ok) return
@@ -1748,7 +1314,7 @@ function GeneralPanel(): React.JSX.Element {
               backgroundColor: '',
               fontFamily: '',
               fontSize: 16,
-              animationsEnabled: true,
+              motionLevel: DEFAULT_MOTION_LEVEL,
               liveOutputAnimationStyle: 'agile',
               toolbarCollapsedByDefault: false,
               collapseExecutionRunsByDefault: true,
@@ -1772,7 +1338,7 @@ function GeneralPanel(): React.JSX.Element {
 function SystemPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const settings = useSettingsStore()
-  const platform = window.electron.process.platform
+  const platform = window.ola?.desktop?.platform ?? ''
   const [shellEnvironmentVariablesDraft, setShellEnvironmentVariablesDraft] = useState(
     settings.shellEnvironmentVariablesText
   )
@@ -1811,18 +1377,34 @@ function SystemPanel(): React.JSX.Element {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-lg font-semibold">{t('system.title')}</h2>
+        <h2 className="text-xl font-semibold">{t('system.title')}</h2>
         <p className="text-sm text-muted-foreground">{t('system.subtitle')}</p>
       </div>
 
       <section className="space-y-4 rounded-xl border border-border/60 bg-muted/15 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <label className="text-sm font-medium">{t('system.shell.endpoint.title')}</label>
-            <p className="text-xs text-muted-foreground">{t('system.shell.endpoint.desc')}</p>
+            <label htmlFor="settings-shell-endpoint" className="text-sm font-medium">
+              {t('system.shell.endpoint.title')}
+            </label>
+            <p
+              id="settings-shell-endpoint-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
+              {t('system.shell.endpoint.desc')}
+            </p>
           </div>
-          <Badge variant="secondary" className="text-[10px]">
-            {t('system.platform', { platform })}
+          <Badge variant="secondary" className="text-xs">
+            {t('system.platform', {
+              platform:
+                platform === 'win32'
+                  ? 'Windows'
+                  : platform === 'darwin'
+                    ? 'macOS'
+                    : platform === 'linux'
+                      ? 'Linux'
+                      : platform
+            })}
           </Badge>
         </div>
 
@@ -1833,14 +1415,18 @@ function SystemPanel(): React.JSX.Element {
               settings.updateSettings({ shellExecutionEndpoint: value })
             }
           >
-            <SelectTrigger className="w-full max-w-lg text-xs">
+            <SelectTrigger
+              id="settings-shell-endpoint"
+              aria-describedby="settings-shell-endpoint-description"
+              className="w-full max-w-lg text-sm"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
                 <SelectLabel>{t('system.shell.endpoint.selectLabel')}</SelectLabel>
                 {shellOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value} className="text-xs">
+                  <SelectItem key={option.value} value={option.value} className="text-sm">
                     {t(option.labelKey)}
                   </SelectItem>
                 ))}
@@ -1848,14 +1434,17 @@ function SystemPanel(): React.JSX.Element {
             </SelectContent>
           </Select>
           {activeShellOption ? (
-            <p className="text-xs text-muted-foreground">{t(activeShellOption.descKey)}</p>
+            <p className="text-[0.8125rem] text-muted-foreground">{t(activeShellOption.descKey)}</p>
           ) : null}
         </div>
 
         {selectedShellEndpoint === 'custom' ? (
           <div className="space-y-2">
-            <label className="text-xs font-medium">{t('system.shell.customPath')}</label>
+            <label htmlFor="settings-shell-custom-path" className="text-sm font-medium">
+              {t('system.shell.customPath')}
+            </label>
             <Input
+              id="settings-shell-custom-path"
               value={settings.customShellExecutable}
               onChange={(event) =>
                 settings.updateSettings({ customShellExecutable: event.target.value })
@@ -1865,12 +1454,12 @@ function SystemPanel(): React.JSX.Element {
                   ? t('system.shell.customPlaceholderWindows')
                   : t('system.shell.customPlaceholderPosix')
               }
-              className="max-w-lg font-mono text-xs"
+              className="max-w-lg font-mono text-sm"
             />
           </div>
         ) : null}
 
-        <p className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+        <p className="rounded-lg border border-border/60 bg-background/70 px-3 py-2 text-[0.8125rem] text-muted-foreground break-all">
           {resolvedShell
             ? t('system.shell.resolvedShell', { shell: resolvedShell })
             : t('system.shell.resolvedAuto')}
@@ -1878,32 +1467,49 @@ function SystemPanel(): React.JSX.Element {
 
         <div className="space-y-2 rounded-lg border border-border/60 bg-background/60 p-3">
           <div>
-            <label className="text-xs font-medium">{t('system.shell.environment.title')}</label>
-            <p className="text-xs text-muted-foreground">{t('system.shell.environment.desc')}</p>
+            <label htmlFor="settings-shell-environment" className="text-sm font-medium">
+              {t('system.shell.environment.title')}
+            </label>
+            <p
+              id="settings-shell-environment-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
+              {t('system.shell.environment.desc')}
+            </p>
           </div>
           <Textarea
+            id="settings-shell-environment"
+            aria-invalid={invalidShellEnvironmentVariablesLine !== null}
+            aria-describedby={
+              invalidShellEnvironmentVariablesLine !== null
+                ? 'settings-shell-environment-description settings-shell-environment-error'
+                : 'settings-shell-environment-description'
+            }
             value={shellEnvironmentVariablesDraft}
             onChange={(event) => handleShellEnvironmentVariablesChange(event.target.value)}
             placeholder={t('system.shell.environment.placeholder')}
             rows={8}
-            className={`max-w-lg font-mono text-xs leading-5 ${
+            className={`max-w-lg font-mono text-sm leading-5 ${
               invalidShellEnvironmentVariablesLine !== null
                 ? 'border-destructive focus-visible:ring-destructive'
                 : ''
             }`}
           />
           <div className="space-y-1">
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[0.8125rem] text-muted-foreground">
               {t('system.shell.environment.formatHint')}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[0.8125rem] text-muted-foreground">
               {t('system.shell.environment.precedenceHint')}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-[0.8125rem] text-muted-foreground">
               {t('system.shell.environment.newSessionHint')}
             </p>
             {invalidShellEnvironmentVariablesLine !== null ? (
-              <p className="text-xs text-destructive">
+              <p
+                id="settings-shell-environment-error"
+                className="text-[0.8125rem] text-destructive"
+              >
                 {t('system.shell.environment.validationError', {
                   line: invalidShellEnvironmentVariablesLine
                 })}
@@ -1915,22 +1521,31 @@ function SystemPanel(): React.JSX.Element {
 
       <section className="space-y-3">
         <div>
-          <label className="text-sm font-medium">{t('general.systemProxy')}</label>
-          <p className="text-xs text-muted-foreground">{t('general.systemProxyDesc')}</p>
+          <label htmlFor="settings-system-proxy" className="text-sm font-medium">
+            {t('general.systemProxy')}
+          </label>
+          <p
+            id="settings-system-proxy-description"
+            className="text-[0.8125rem] text-muted-foreground"
+          >
+            {t('general.systemProxyDesc')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Input
+            id="settings-system-proxy"
+            aria-describedby="settings-system-proxy-description"
             type="text"
             value={settings.systemProxyUrl}
             onChange={(e) => settings.updateSettings({ systemProxyUrl: e.target.value })}
             placeholder="http://127.0.0.1:7890"
-            className="max-w-lg text-xs"
+            className="max-w-lg text-sm"
           />
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 text-xs"
+            className="h-8 text-sm"
             onClick={() => settings.updateSettings({ systemProxyUrl: '' })}
           >
             {t('general.appearance.reset')}
@@ -2033,7 +1648,10 @@ function MemoryPanel(): React.JSX.Element {
       }
       const defaultSoulContent =
         builtinTemplates[0]?.content ?? DEFAULT_GLOBAL_MEMORY_TEMPLATES.soul
-      const rootPath = await resolveGlobalMemoryHomePath(ipcClient)
+      const rootPath = await resolveGlobalMemoryHomePath(
+        ipcClient,
+        useWorkspaceStore.getState().activeWorkspaceId
+      )
       if (!rootPath) {
         toast.error(t('memory.resolvePathFailed'))
         setMemoryRootPath('')
@@ -2105,7 +1723,6 @@ function MemoryPanel(): React.JSX.Element {
   useEffect(() => {
     void loadGlobalMemoryFiles()
     // Only auto-load once when the panel mounts.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const updateDraft = useCallback(
@@ -2244,7 +1861,7 @@ function MemoryPanel(): React.JSX.Element {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-lg font-semibold">{t('memory.title')}</h2>
+        <h2 className="text-xl font-semibold">{t('memory.title')}</h2>
         <p className="text-sm text-muted-foreground">{t('memory.subtitle')}</p>
       </div>
 
@@ -2252,14 +1869,14 @@ function MemoryPanel(): React.JSX.Element {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-1">
             <p className="text-sm font-medium">{t('memory.rootPathLabel')}</p>
-            <p className="break-all text-xs text-muted-foreground">
+            <p className="break-all text-[0.8125rem] text-muted-foreground">
               {memoryRootPath || t('memory.pathUnavailable')}
             </p>
           </div>
           <Button
             variant="outline"
             size="sm"
-            className="h-8 text-xs"
+            className="h-8 text-sm"
             onClick={() => void loadGlobalMemoryFiles()}
             disabled={loading || saving}
           >
@@ -2267,7 +1884,7 @@ function MemoryPanel(): React.JSX.Element {
             {t('memory.reloadAction')}
           </Button>
         </div>
-        <p className="text-xs text-muted-foreground">{t('memory.effectiveHint')}</p>
+        <p className="text-[0.8125rem] text-muted-foreground">{t('memory.effectiveHint')}</p>
       </section>
 
       <AutoMemoryPanel variant="global" />
@@ -2283,7 +1900,7 @@ function MemoryPanel(): React.JSX.Element {
                 type="button"
                 size="sm"
                 variant={isActive ? 'default' : 'outline'}
-                className="h-8 text-xs"
+                className="h-8 text-sm"
                 onClick={() => setActiveTab(id)}
               >
                 {t(entry.titleKey)}
@@ -2300,14 +1917,16 @@ function MemoryPanel(): React.JSX.Element {
                   <Wand2 className="size-4 text-primary" />
                   {t('memory.builtin.title')}
                 </p>
-                <p className="text-xs text-muted-foreground">{t('memory.builtin.subtitle')}</p>
+                <p className="text-[0.8125rem] text-muted-foreground">
+                  {t('memory.builtin.subtitle')}
+                </p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-8 text-xs"
+                  className="h-8 text-sm"
                   onClick={handleLoadBuiltinSoulTemplate}
                   disabled={loading || saving || !selectedBuiltinSoulTemplate}
                 >
@@ -2317,7 +1936,7 @@ function MemoryPanel(): React.JSX.Element {
                   type="button"
                   variant="destructive"
                   size="sm"
-                  className="h-8 text-xs"
+                  className="h-8 text-sm"
                   onClick={() => void handleOverwriteBuiltinSoulTemplate()}
                   disabled={loading || saving || !selectedBuiltinSoulTemplate}
                 >
@@ -2329,7 +1948,7 @@ function MemoryPanel(): React.JSX.Element {
             {builtinSoulTemplates.length > 0 ? (
               <div className="grid gap-3 lg:grid-cols-[minmax(220px,320px)_1fr]">
                 <div className="space-y-2">
-                  <label className="text-xs font-medium">{t('memory.builtin.selectLabel')}</label>
+                  <label className="text-sm font-medium">{t('memory.builtin.selectLabel')}</label>
                   <Select value={selectedBuiltinSoulId} onValueChange={setSelectedBuiltinSoulId}>
                     <SelectTrigger className="h-9 w-full">
                       <SelectValue />
@@ -2344,11 +1963,11 @@ function MemoryPanel(): React.JSX.Element {
                   </Select>
                   {selectedBuiltinSoulTemplate ? (
                     <div className="flex flex-wrap gap-1.5">
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-xs">
                         {getBuiltinSoulCategoryLabel(selectedBuiltinSoulTemplate.category)}
                       </Badge>
                       {selectedBuiltinSoulTemplate.tags.map((tag) => (
-                        <Badge key={tag} variant="secondary" className="text-[10px]">
+                        <Badge key={tag} variant="secondary" className="text-xs">
                           {getBuiltinSoulTagLabel(tag)}
                         </Badge>
                       ))}
@@ -2359,14 +1978,14 @@ function MemoryPanel(): React.JSX.Element {
                 {selectedBuiltinSoulTemplate ? (
                   <div className="min-w-0 space-y-2 rounded-md border bg-background/70 p-3">
                     <div className="space-y-1">
-                      <p className="text-xs font-semibold">
+                      <p className="text-sm font-semibold">
                         {getBuiltinSoulTemplateName(selectedBuiltinSoulTemplate)}
                       </p>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-[0.8125rem] text-muted-foreground">
                         {getBuiltinSoulTemplateDescription(selectedBuiltinSoulTemplate)}
                       </p>
                     </div>
-                    <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted/40 p-2 font-mono text-[11px] leading-5 text-muted-foreground">
+                    <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap break-all rounded-md bg-muted/40 p-2 font-mono text-[0.8125rem] leading-5 text-muted-foreground">
                       {selectedBuiltinSoulTemplate.content.slice(0, 1800)}
                       {selectedBuiltinSoulTemplate.content.length > 1800 ? '\n...' : ''}
                     </pre>
@@ -2374,7 +1993,7 @@ function MemoryPanel(): React.JSX.Element {
                 ) : null}
               </div>
             ) : (
-              <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+              <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[0.8125rem] text-amber-600 dark:text-amber-400">
                 {t('memory.builtin.unavailable')}
               </p>
             )}
@@ -2385,12 +2004,14 @@ function MemoryPanel(): React.JSX.Element {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
               <label className="text-sm font-medium">{t(activeFile.titleKey)}</label>
-              <p className="text-xs text-muted-foreground">{t(activeFile.descriptionKey)}</p>
-              <p className="break-all text-[11px] text-muted-foreground">
+              <p className="text-[0.8125rem] text-muted-foreground">
+                {t(activeFile.descriptionKey)}
+              </p>
+              <p className="break-all text-xs text-muted-foreground">
                 {activeFile.path || t('memory.pathUnavailable')}
               </p>
             </div>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[0.8125rem] text-muted-foreground">
               {hasUnsavedChanges
                 ? t('memory.unsavedChanges')
                 : activeFile.lastSavedAt
@@ -2402,7 +2023,7 @@ function MemoryPanel(): React.JSX.Element {
           </div>
 
           {activeFile.missingFile && (
-            <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+            <p className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[0.8125rem] text-amber-600 dark:text-amber-400">
               {t('memory.missingFileHint', { file: activeFile.filename })}
             </p>
           )}
@@ -2414,12 +2035,12 @@ function MemoryPanel(): React.JSX.Element {
               file: activeFile.filename || t(activeFile.titleKey)
             })}
             rows={20}
-            className="min-h-[420px] font-mono text-xs leading-5"
+            className="min-h-[420px] font-mono text-sm leading-5"
           />
           <div className="flex items-center gap-2">
             <Button
               size="sm"
-              className="h-8 text-xs"
+              className="h-8 text-sm"
               onClick={() => void handleSave()}
               disabled={saving || loading || !canSave}
             >
@@ -2433,7 +2054,7 @@ function MemoryPanel(): React.JSX.Element {
             <Button
               variant="ghost"
               size="sm"
-              className="h-8 text-xs"
+              className="h-8 text-sm"
               onClick={handleReset}
               disabled={saving || loading || !hasUnsavedChanges}
             >
@@ -2448,8 +2069,9 @@ function MemoryPanel(): React.JSX.Element {
 
 // ─── Model Configuration Panel ───
 
-function AnalyticsPanel(): React.JSX.Element {
+export function AnalyticsPanel(): React.JSX.Element {
   const { t, i18n } = useTranslation('settings')
+  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const [rangeDays, setRangeDays] = useState<1 | 7 | 30>(7)
   const [loading, setLoading] = useState(true)
   const [selectedProviderId, setSelectedProviderId] = useState<string>('__all__')
@@ -2507,13 +2129,14 @@ function AnalyticsPanel(): React.JSX.Element {
     return {
       from: fromDate.getTime(),
       to,
+      workspaceId: activeWorkspaceId,
       limit: 50,
       offset: 0,
       providerId: selectedProviderId === '__all__' ? null : selectedProviderId,
       modelId: selectedModelId === '__all__' ? null : selectedModelId,
       sourceKind: selectedSourceKind === '__all__' ? null : selectedSourceKind
     }
-  }, [rangeDays, selectedModelId, selectedProviderId, selectedSourceKind])
+  }, [activeWorkspaceId, rangeDays, selectedModelId, selectedProviderId, selectedSourceKind])
 
   const loadAnalytics = useCallback(
     async (signal?: { cancelled: boolean }): Promise<void> => {
@@ -2571,7 +2194,7 @@ function AnalyticsPanel(): React.JSX.Element {
 
   const handleClearLogs = useCallback(async (): Promise<void> => {
     const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
-    const purgeQuery = { from: 0, to: cutoff }
+    const purgeQuery = { from: 0, to: cutoff, workspaceId: activeWorkspaceId }
     const preview = (await getUsageOverview(purgeQuery)) as { request_count?: number } | null
     const count = Number(preview?.request_count ?? 0)
     if (count <= 0) {
@@ -2596,11 +2219,11 @@ function AnalyticsPanel(): React.JSX.Element {
     } finally {
       setClearing(false)
     }
-  }, [loadAnalytics, t])
+  }, [activeWorkspaceId, loadAnalytics, t])
 
   const tokenLocale = resolveIntlLocale(i18n.language)
   const inputTokenLabel = t('analytics.billableInputTokens', {
-    defaultValue: tokenLocale === 'zh-CN' ? '计费输入 Token' : 'Billable Input Tokens'
+    defaultValue: 'Billable Input Tokens'
   })
   const fmtInt = (value: unknown): string =>
     new Intl.NumberFormat(tokenLocale).format(
@@ -2650,7 +2273,7 @@ function AnalyticsPanel(): React.JSX.Element {
     return (
       <span title={`${raw} Token`} className="inline-flex flex-col tabular-nums leading-tight">
         <span>{compact}</span>
-        {shouldShowRaw ? <span className="text-[11px] text-muted-foreground">{raw}</span> : null}
+        {shouldShowRaw ? <span className="text-xs text-muted-foreground">{raw}</span> : null}
       </span>
     )
   }
@@ -2673,14 +2296,14 @@ function AnalyticsPanel(): React.JSX.Element {
     }>
   ): React.JSX.Element => (
     <section className="space-y-3 rounded-xl border border-border/60 bg-background/60 p-4">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h3 className="text-[0.9375rem] font-semibold">{title}</h3>
       {rows.length === 0 ? (
-        <p className="text-xs text-muted-foreground">{t('analytics.empty')}</p>
+        <p className="text-[0.8125rem] text-muted-foreground">{t('analytics.empty')}</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border/60 text-left text-muted-foreground">
+              <tr className="border-b border-border/60 text-left text-[0.8125rem] text-muted-foreground">
                 {columns.map((column) => (
                   <th key={column.key} className="px-2 py-2 font-medium">
                     {column.label}
@@ -2707,9 +2330,9 @@ function AnalyticsPanel(): React.JSX.Element {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">{t('analytics.title')}</h2>
+          <h2 className="text-xl font-semibold">{t('analytics.title')}</h2>
           <p className="text-sm text-muted-foreground">{t('analytics.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -2718,7 +2341,7 @@ function AnalyticsPanel(): React.JSX.Element {
               key={days}
               size="sm"
               variant={rangeDays === days ? 'default' : 'outline'}
-              className="h-8 text-xs"
+              className="h-8 text-sm"
               onClick={() => setRangeDays(days)}
             >
               {days === 1
@@ -2731,7 +2354,7 @@ function AnalyticsPanel(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            className="h-8 text-xs text-destructive hover:text-destructive"
+            className="h-8 text-sm text-destructive hover:text-destructive"
             onClick={() => void handleClearLogs()}
             disabled={clearing || loading}
           >
@@ -2747,9 +2370,9 @@ function AnalyticsPanel(): React.JSX.Element {
 
       <section className="grid gap-3 rounded-2xl border border-border/50 bg-muted/10 p-4 shadow-[0_0_0_1px_rgba(255,255,255,0.02)] md:grid-cols-3 xl:grid-cols-3">
         <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">{t('analytics.provider')}</div>
+          <div className="text-[0.8125rem] text-muted-foreground">{t('analytics.provider')}</div>
           <Select value={selectedProviderId} onValueChange={setSelectedProviderId}>
-            <SelectTrigger className="text-xs">
+            <SelectTrigger className="text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2763,9 +2386,9 @@ function AnalyticsPanel(): React.JSX.Element {
           </Select>
         </div>
         <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">{t('analytics.model')}</div>
+          <div className="text-[0.8125rem] text-muted-foreground">{t('analytics.model')}</div>
           <Select value={selectedModelId} onValueChange={setSelectedModelId}>
-            <SelectTrigger className="text-xs">
+            <SelectTrigger className="text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2779,9 +2402,9 @@ function AnalyticsPanel(): React.JSX.Element {
           </Select>
         </div>
         <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">{t('analytics.source')}</div>
+          <div className="text-[0.8125rem] text-muted-foreground">{t('analytics.source')}</div>
           <Select value={selectedSourceKind} onValueChange={setSelectedSourceKind}>
-            <SelectTrigger className="text-xs">
+            <SelectTrigger className="text-sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -2989,28 +2612,33 @@ function AnalyticsPanel(): React.JSX.Element {
 function ModelPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const settings = useSettingsStore()
-  const providers = useProviderStore((s) => s.providers)
+  const providers = useWorkspaceProviders()
   const mainModelSelectionMode = settings.mainModelSelectionMode
-  const activeProviderId = useProviderStore((s) => s.activeProviderId)
-  const activeModelId = useProviderStore((s) => s.activeModelId)
-  const activeFastModelId = useProviderStore((s) => s.activeFastModelId)
-  const activeFastProviderId = useProviderStore((s) => s.activeFastProviderId)
-  const activeTranslationProviderId = useProviderStore((s) => s.activeTranslationProviderId)
-  const activeTranslationModelId = useProviderStore((s) => s.activeTranslationModelId)
-  const activeSpeechProviderId = useProviderStore((s) => s.activeSpeechProviderId)
-  const activeSpeechModelId = useProviderStore((s) => s.activeSpeechModelId)
-  const activeImageProviderId = useProviderStore((s) => s.activeImageProviderId)
-  const activeImageModelId = useProviderStore((s) => s.activeImageModelId)
-  const setActiveProvider = useProviderStore((s) => s.setActiveProvider)
-  const setActiveModel = useProviderStore((s) => s.setActiveModel)
-  const setActiveFastModel = useProviderStore((s) => s.setActiveFastModel)
-  const setActiveFastProvider = useProviderStore((s) => s.setActiveFastProvider)
-  const setActiveTranslationProvider = useProviderStore((s) => s.setActiveTranslationProvider)
-  const setActiveTranslationModel = useProviderStore((s) => s.setActiveTranslationModel)
-  const setActiveSpeechProvider = useProviderStore((s) => s.setActiveSpeechProvider)
-  const setActiveSpeechModel = useProviderStore((s) => s.setActiveSpeechModel)
-  const setActiveImageProvider = useProviderStore((s) => s.setActiveImageProvider)
-  const setActiveImageModel = useProviderStore((s) => s.setActiveImageModel)
+  const mainRoute = useWorkspaceModelRoute('main')
+  const activeProviderId = mainRoute.providerId
+  const activeModelId = mainRoute.modelId
+  const fastRoute = useWorkspaceModelRoute('fast')
+  const activeFastModelId = fastRoute.modelId
+  const activeFastProviderId = fastRoute.providerId
+  const translationRoute = useWorkspaceModelRoute('translation')
+  const activeTranslationProviderId = translationRoute.providerId
+  const activeTranslationModelId = translationRoute.modelId
+  const speechRoute = useWorkspaceModelRoute('speech')
+  const activeSpeechProviderId = speechRoute.providerId
+  const activeSpeechModelId = speechRoute.modelId
+  const imageRoute = useWorkspaceModelRoute('image')
+  const activeImageProviderId = imageRoute.providerId
+  const activeImageModelId = imageRoute.modelId
+  const setActiveProvider = mainRoute.setProvider
+  const setActiveModel = mainRoute.setModel
+  const setActiveFastModel = fastRoute.setModel
+  const setActiveFastProvider = fastRoute.setProvider
+  const setActiveTranslationProvider = translationRoute.setProvider
+  const setActiveTranslationModel = translationRoute.setModel
+  const setActiveSpeechProvider = speechRoute.setProvider
+  const setActiveSpeechModel = speechRoute.setModel
+  const setActiveImageProvider = imageRoute.setProvider
+  const setActiveImageModel = imageRoute.setModel
 
   const enabledProviders = providers.filter((p) => isProviderAvailableForModelSelection(p))
   const chatProviderGroups = enabledProviders
@@ -3060,11 +2688,6 @@ function ModelPanel(): React.JSX.Element {
       mode: 'execute',
       labelKey: 'model.promptRecommendationModes.execute',
       descKey: 'model.promptRecommendationModesDesc.execute'
-    },
-    {
-      mode: 'acp',
-      labelKey: 'model.promptRecommendationModes.acp',
-      descKey: 'model.promptRecommendationModesDesc.acp'
     }
   ]
   const updatePromptRecommendationModel = (
@@ -3127,14 +2750,14 @@ function ModelPanel(): React.JSX.Element {
   return (
     <div className="space-y-8">
       <div>
-        <h2 className="text-lg font-semibold">{t('model.title')}</h2>
+        <h2 className="text-xl font-semibold">{t('model.title')}</h2>
         <p className="text-sm text-muted-foreground">{t('model.subtitle')}</p>
       </div>
 
       {noProviders ? (
         <div className="rounded-lg border border-dashed p-6 text-center space-y-2">
           <p className="text-sm text-muted-foreground">{t('model.noProviders')}</p>
-          <p className="text-xs text-muted-foreground/60">{t('model.noProvidersHint')}</p>
+          <p className="text-[0.8125rem] text-muted-foreground">{t('model.noProvidersHint')}</p>
         </div>
       ) : (
         <>
@@ -3144,7 +2767,7 @@ function ModelPanel(): React.JSX.Element {
               <label className="text-sm font-medium">
                 {t('model.newSessionDefaultModel.title')}
               </label>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[0.8125rem] text-muted-foreground">
                 {t('model.newSessionDefaultModel.desc')}
               </p>
             </div>
@@ -3173,23 +2796,23 @@ function ModelPanel(): React.JSX.Element {
                   })
                 }}
               >
-                <SelectTrigger className="w-80 text-xs">
+                <SelectTrigger className="w-full max-w-80 text-sm">
                   <SelectValue placeholder={t('model.newSessionDefaultModel.placeholder')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__global__" className="text-xs">
+                  <SelectItem value="__global__" className="text-sm">
                     {t('model.newSessionDefaultModel.followGlobalActiveModel')}
                   </SelectItem>
                   {chatProviderGroups.map(({ provider, models }) => (
                     <SelectGroup key={`${provider.id}-new-session-default`}>
-                      <SelectLabel className="text-[10px] uppercase tracking-wide">
+                      <SelectLabel className="text-xs uppercase tracking-wide">
                         {provider.name}
                       </SelectLabel>
                       {models.map((m) => (
                         <SelectItem
                           key={`${provider.id}-new-session-${m.id}`}
                           value={buildModelValue(provider.id, m.id)}
-                          className="text-xs"
+                          className="text-sm"
                         >
                           <div className="flex items-center gap-2">
                             <ModelIcon
@@ -3201,7 +2824,7 @@ function ModelPanel(): React.JSX.Element {
                             />
                             <div className="flex flex-col text-left">
                               <span>{m.name}</span>
-                              <span className="text-[10px] text-muted-foreground/60">{m.id}</span>
+                              <span className="text-xs text-muted-foreground">{m.id}</span>
                             </div>
                           </div>
                         </SelectItem>
@@ -3211,7 +2834,7 @@ function ModelPanel(): React.JSX.Element {
                 </SelectContent>
               </Select>
             ) : (
-              <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.noModelsHint')}</p>
             )}
           </section>
 
@@ -3219,7 +2842,7 @@ function ModelPanel(): React.JSX.Element {
           <section className="space-y-3">
             <div>
               <label className="text-sm font-medium">{t('model.mainModel')}</label>
-              <p className="text-xs text-muted-foreground">{t('model.mainModelDesc')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.mainModelDesc')}</p>
             </div>
             {hasAnyEnabledModel ? (
               <div className="space-y-2">
@@ -3231,30 +2854,30 @@ function ModelPanel(): React.JSX.Element {
                     })
                   }
                 >
-                  <SelectTrigger className="w-80 text-xs">
+                  <SelectTrigger className="w-full max-w-80 text-sm">
                     <SelectValue placeholder={t('model.selectMainModelMode')} />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="auto" className="text-xs">
+                    <SelectItem value="auto" className="text-sm">
                       {t('model.autoMode')}
                     </SelectItem>
-                    <SelectItem value="manual" className="text-xs">
+                    <SelectItem value="manual" className="text-sm">
                       {t('model.manualMode')}
                     </SelectItem>
                   </SelectContent>
                 </Select>
-                <p className="text-xs text-muted-foreground/80">
+                <p className="text-[0.8125rem] text-muted-foreground">
                   {mainModelSelectionMode === 'auto'
                     ? t('model.autoModeDesc')
                     : t('model.manualModeDesc')}
                 </p>
                 <div>
-                  <label className="text-xs font-medium text-muted-foreground">
+                  <label className="text-sm font-medium text-muted-foreground">
                     {mainModelSelectionMode === 'auto'
                       ? t('model.autoMainCandidate')
                       : t('model.manualMainCandidate')}
                   </label>
-                  <p className="mt-1 text-xs text-muted-foreground/70">
+                  <p className="mt-1 text-[0.8125rem] text-muted-foreground">
                     {t('model.manualMainCandidateDesc')}
                   </p>
                 </div>
@@ -3269,20 +2892,20 @@ function ModelPanel(): React.JSX.Element {
                     setActiveModel(parsed.modelId)
                   }}
                 >
-                  <SelectTrigger className="w-80 text-xs">
+                  <SelectTrigger className="w-full max-w-80 text-sm">
                     <SelectValue placeholder={t('model.selectModel')} />
                   </SelectTrigger>
                   <SelectContent>
                     {chatProviderGroups.map(({ provider, models }) => (
                       <SelectGroup key={provider.id}>
-                        <SelectLabel className="text-[10px] uppercase tracking-wide">
+                        <SelectLabel className="text-xs uppercase tracking-wide">
                           {provider.name}
                         </SelectLabel>
                         {models.map((m) => (
                           <SelectItem
                             key={`${provider.id}-${m.id}`}
                             value={buildModelValue(provider.id, m.id)}
-                            className="text-xs"
+                            className="text-sm"
                           >
                             <div className="flex items-center gap-2">
                               <ModelIcon
@@ -3294,7 +2917,7 @@ function ModelPanel(): React.JSX.Element {
                               />
                               <div className="flex flex-col text-left">
                                 <span>{m.name}</span>
-                                <span className="text-[10px] text-muted-foreground/60">{m.id}</span>
+                                <span className="text-xs text-muted-foreground">{m.id}</span>
                               </div>
                             </div>
                           </SelectItem>
@@ -3305,7 +2928,7 @@ function ModelPanel(): React.JSX.Element {
                 </Select>
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.noModelsHint')}</p>
             )}
           </section>
 
@@ -3313,7 +2936,7 @@ function ModelPanel(): React.JSX.Element {
           <section className="space-y-3">
             <div>
               <label className="text-sm font-medium">{t('model.fastModel')}</label>
-              <p className="text-xs text-muted-foreground">{t('model.fastModelDesc')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.fastModelDesc')}</p>
             </div>
             {chatProviderGroups.length > 0 ? (
               <div className="space-y-2">
@@ -3321,12 +2944,12 @@ function ModelPanel(): React.JSX.Element {
                   value={fastProvider?.id ?? ''}
                   onValueChange={(value) => setActiveFastProvider(value)}
                 >
-                  <SelectTrigger className="w-80 text-xs">
+                  <SelectTrigger className="w-full max-w-80 text-sm">
                     <SelectValue placeholder={t('model.selectProvider')} />
                   </SelectTrigger>
                   <SelectContent>
                     {chatProviderGroups.map(({ provider }) => (
-                      <SelectItem key={provider.id} value={provider.id} className="text-xs">
+                      <SelectItem key={provider.id} value={provider.id} className="text-sm">
                         <span className="flex items-center gap-2">
                           <ProviderIcon builtinId={provider.builtinId} size={14} />
                           {provider.name}
@@ -3341,12 +2964,12 @@ function ModelPanel(): React.JSX.Element {
                     value={activeFastModelId || fastProviderEnabledModels[0]?.id || ''}
                     onValueChange={(v) => setActiveFastModel(v)}
                   >
-                    <SelectTrigger className="w-80 text-xs">
+                    <SelectTrigger className="w-full max-w-80 text-sm">
                       <SelectValue placeholder={t('model.selectFastModel')} />
                     </SelectTrigger>
                     <SelectContent>
                       {fastProviderEnabledModels.map((m) => (
-                        <SelectItem key={m.id} value={m.id} className="text-xs">
+                        <SelectItem key={m.id} value={m.id} className="text-sm">
                           <div className="flex items-center gap-2">
                             <ModelIcon
                               icon={m.icon}
@@ -3357,7 +2980,7 @@ function ModelPanel(): React.JSX.Element {
                             />
                             <div className="flex flex-col">
                               <span>{m.name}</span>
-                              <span className="text-[10px] text-muted-foreground/60">{m.id}</span>
+                              <span className="text-xs text-muted-foreground">{m.id}</span>
                             </div>
                           </div>
                         </SelectItem>
@@ -3365,18 +2988,22 @@ function ModelPanel(): React.JSX.Element {
                     </SelectContent>
                   </Select>
                 ) : (
-                  <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+                  <p className="text-[0.8125rem] text-muted-foreground">
+                    {t('model.noModelsHint')}
+                  </p>
                 )}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.noModelsHint')}</p>
             )}
           </section>
 
           <section className="space-y-3">
             <div>
               <label className="text-sm font-medium">{t('model.promptRecommendationTitle')}</label>
-              <p className="text-xs text-muted-foreground">{t('model.promptRecommendationDesc')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">
+                {t('model.promptRecommendationDesc')}
+              </p>
             </div>
             {chatProviderGroups.length > 0 ? (
               <div className="grid gap-3 md:grid-cols-2">
@@ -3392,7 +3019,7 @@ function ModelPanel(): React.JSX.Element {
                     <div key={mode} className="rounded-lg border p-3 space-y-2">
                       <div>
                         <p className="text-sm font-medium">{t(labelKey)}</p>
-                        <p className="text-xs text-muted-foreground">{t(descKey)}</p>
+                        <p className="text-[0.8125rem] text-muted-foreground">{t(descKey)}</p>
                       </div>
                       <Select
                         value={value}
@@ -3400,26 +3027,26 @@ function ModelPanel(): React.JSX.Element {
                           updatePromptRecommendationModel(mode, nextValue)
                         }
                       >
-                        <SelectTrigger className="w-full text-xs">
+                        <SelectTrigger className="w-full text-sm">
                           <SelectValue placeholder={t('model.selectRecommendationModel')} />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="__fast__" className="text-xs">
+                          <SelectItem value="__fast__" className="text-sm">
                             {t('model.useFastModelRecommendation')}
                           </SelectItem>
-                          <SelectItem value="__disabled__" className="text-xs">
+                          <SelectItem value="__disabled__" className="text-sm">
                             {t('model.disableRecommendation')}
                           </SelectItem>
                           {chatProviderGroups.map(({ provider, models }) => (
                             <SelectGroup key={`${provider.id}-recommendation-${mode}`}>
-                              <SelectLabel className="text-[10px] uppercase tracking-wide">
+                              <SelectLabel className="text-xs uppercase tracking-wide">
                                 {provider.name}
                               </SelectLabel>
                               {models.map((m) => (
                                 <SelectItem
                                   key={`${provider.id}-${mode}-${m.id}`}
                                   value={buildModelValue(provider.id, m.id)}
-                                  className="text-xs"
+                                  className="text-sm"
                                 >
                                   <div className="flex items-center gap-2">
                                     <ModelIcon
@@ -3431,9 +3058,7 @@ function ModelPanel(): React.JSX.Element {
                                     />
                                     <div className="flex flex-col text-left">
                                       <span>{m.name}</span>
-                                      <span className="text-[10px] text-muted-foreground/60">
-                                        {m.id}
-                                      </span>
+                                      <span className="text-xs text-muted-foreground">{m.id}</span>
                                     </div>
                                   </div>
                                 </SelectItem>
@@ -3447,7 +3072,7 @@ function ModelPanel(): React.JSX.Element {
                 })}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.noModelsHint')}</p>
             )}
           </section>
 
@@ -3455,7 +3080,9 @@ function ModelPanel(): React.JSX.Element {
           <section className="space-y-3">
             <div>
               <label className="text-sm font-medium">{t('model.translationModel')}</label>
-              <p className="text-xs text-muted-foreground">{t('model.translationModelDesc')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">
+                {t('model.translationModelDesc')}
+              </p>
             </div>
             {chatProviderGroups.length > 0 ? (
               <div className="space-y-2">
@@ -3463,7 +3090,7 @@ function ModelPanel(): React.JSX.Element {
                   value={translationProvider?.id ?? ''}
                   onValueChange={(value) => setActiveTranslationProvider(value)}
                 >
-                  <SelectTrigger className="w-80 text-xs">
+                  <SelectTrigger className="w-full max-w-80 text-sm">
                     <SelectValue placeholder={t('model.selectProvider')} />
                   </SelectTrigger>
                   <SelectContent>
@@ -3471,7 +3098,7 @@ function ModelPanel(): React.JSX.Element {
                       <SelectItem
                         key={`${provider.id}-translation-provider`}
                         value={provider.id}
-                        className="text-xs"
+                        className="text-sm"
                       >
                         <span className="flex items-center gap-2">
                           <ProviderIcon builtinId={provider.builtinId} size={14} />
@@ -3489,7 +3116,7 @@ function ModelPanel(): React.JSX.Element {
                     }
                     onValueChange={(value) => setActiveTranslationModel(value)}
                   >
-                    <SelectTrigger className="w-80 text-xs">
+                    <SelectTrigger className="w-full max-w-80 text-sm">
                       <SelectValue placeholder={t('model.selectTranslationModel')} />
                     </SelectTrigger>
                     <SelectContent>
@@ -3497,7 +3124,7 @@ function ModelPanel(): React.JSX.Element {
                         <SelectItem
                           key={`translation-model-${m.id}`}
                           value={m.id}
-                          className="text-xs"
+                          className="text-sm"
                         >
                           <div className="flex items-center gap-2">
                             <ModelIcon
@@ -3509,7 +3136,7 @@ function ModelPanel(): React.JSX.Element {
                             />
                             <div className="flex flex-col text-left">
                               <span>{m.name}</span>
-                              <span className="text-[10px] text-muted-foreground/60">{m.id}</span>
+                              <span className="text-xs text-muted-foreground">{m.id}</span>
                             </div>
                           </div>
                         </SelectItem>
@@ -3517,11 +3144,13 @@ function ModelPanel(): React.JSX.Element {
                     </SelectContent>
                   </Select>
                 ) : (
-                  <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+                  <p className="text-[0.8125rem] text-muted-foreground">
+                    {t('model.noModelsHint')}
+                  </p>
                 )}
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground/60">{t('model.noModelsHint')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.noModelsHint')}</p>
             )}
           </section>
 
@@ -3529,7 +3158,7 @@ function ModelPanel(): React.JSX.Element {
           <section className="space-y-3">
             <div>
               <label className="text-sm font-medium">{t('model.imageModel')}</label>
-              <p className="text-xs text-muted-foreground">{t('model.imageModelDesc')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.imageModelDesc')}</p>
             </div>
             {hasImageModels ? (
               <Select
@@ -3541,20 +3170,20 @@ function ModelPanel(): React.JSX.Element {
                   setActiveImageModel(parsed.modelId)
                 }}
               >
-                <SelectTrigger className="w-80 text-xs">
+                <SelectTrigger className="w-full max-w-80 text-sm">
                   <SelectValue placeholder={t('model.selectImageModel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {imageProviderGroups.map(({ provider, models }) => (
                     <SelectGroup key={`${provider.id}-image`}>
-                      <SelectLabel className="text-[10px] uppercase tracking-wide">
+                      <SelectLabel className="text-xs uppercase tracking-wide">
                         {provider.name}
                       </SelectLabel>
                       {models.map((m) => (
                         <SelectItem
                           key={`${provider.id}-image-${m.id}`}
                           value={buildModelValue(provider.id, m.id)}
-                          className="text-xs"
+                          className="text-sm"
                         >
                           <div className="flex items-center gap-2">
                             <ModelIcon
@@ -3566,7 +3195,7 @@ function ModelPanel(): React.JSX.Element {
                             />
                             <div className="flex flex-col text-left">
                               <span>{m.name}</span>
-                              <span className="text-[10px] text-muted-foreground/60">{m.id}</span>
+                              <span className="text-xs text-muted-foreground">{m.id}</span>
                             </div>
                           </div>
                         </SelectItem>
@@ -3576,7 +3205,7 @@ function ModelPanel(): React.JSX.Element {
                 </SelectContent>
               </Select>
             ) : (
-              <p className="text-xs text-muted-foreground/60">{t('model.noImageModels')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.noImageModels')}</p>
             )}
           </section>
 
@@ -3584,7 +3213,7 @@ function ModelPanel(): React.JSX.Element {
           <section className="space-y-3">
             <div>
               <label className="text-sm font-medium">{t('model.speechModel')}</label>
-              <p className="text-xs text-muted-foreground">{t('model.speechModelDesc')}</p>
+              <p className="text-[0.8125rem] text-muted-foreground">{t('model.speechModelDesc')}</p>
             </div>
             {hasSpeechModels ? (
               <Select
@@ -3596,20 +3225,20 @@ function ModelPanel(): React.JSX.Element {
                   setActiveSpeechModel(parsed.modelId)
                 }}
               >
-                <SelectTrigger className="w-80 text-xs">
+                <SelectTrigger className="w-full max-w-80 text-sm">
                   <SelectValue placeholder={t('model.selectSpeechModel')} />
                 </SelectTrigger>
                 <SelectContent>
                   {speechProviderGroups.map(({ provider, models }) => (
                     <SelectGroup key={`${provider.id}-speech`}>
-                      <SelectLabel className="text-[10px] uppercase tracking-wide">
+                      <SelectLabel className="text-xs uppercase tracking-wide">
                         {provider.name}
                       </SelectLabel>
                       {models.map((m) => (
                         <SelectItem
                           key={`${provider.id}-speech-${m.id}`}
                           value={buildModelValue(provider.id, m.id)}
-                          className="text-xs"
+                          className="text-sm"
                         >
                           <div className="flex items-center gap-2">
                             <ModelIcon
@@ -3621,7 +3250,7 @@ function ModelPanel(): React.JSX.Element {
                             />
                             <div className="flex flex-col text-left">
                               <span>{m.name}</span>
-                              <span className="text-[10px] text-muted-foreground/60">{m.id}</span>
+                              <span className="text-xs text-muted-foreground">{m.id}</span>
                             </div>
                           </div>
                         </SelectItem>
@@ -3631,7 +3260,7 @@ function ModelPanel(): React.JSX.Element {
                 </SelectContent>
               </Select>
             ) : (
-              <p className="text-xs text-muted-foreground/60">
+              <p className="text-[0.8125rem] text-muted-foreground">
                 {t('model.speechModelNoProviders')}
               </p>
             )}
@@ -3645,12 +3274,21 @@ function ModelPanel(): React.JSX.Element {
       <section className="space-y-3">
         <div className="flex items-center justify-between max-w-lg">
           <div>
-            <label className="text-sm font-medium">{t('model.temperature')}</label>
-            <p className="text-xs text-muted-foreground">{t('model.temperatureDesc')}</p>
+            <span id="settings-model-temperature-label" className="text-sm font-medium">
+              {t('model.temperature')}
+            </span>
+            <p
+              id="settings-model-temperature-description"
+              className="text-[0.8125rem] text-muted-foreground"
+            >
+              {t('model.temperatureDesc')}
+            </p>
           </div>
           <span className="text-sm font-mono text-muted-foreground">{settings.temperature}</span>
         </div>
         <Slider
+          aria-labelledby="settings-model-temperature-label"
+          aria-describedby="settings-model-temperature-description"
           value={[settings.temperature]}
           onValueChange={([v]) => settings.updateSettings({ temperature: v })}
           min={0}
@@ -3658,7 +3296,7 @@ function ModelPanel(): React.JSX.Element {
           step={0.1}
           className="max-w-lg"
         />
-        <div className="flex items-center justify-between max-w-lg">
+        <div className="flex flex-wrap items-center justify-between gap-2 max-w-lg">
           {[
             { v: 0, label: t('model.precise') },
             { v: 0.3, label: t('model.balanced') },
@@ -3667,8 +3305,10 @@ function ModelPanel(): React.JSX.Element {
           ].map(({ v, label }) => (
             <button
               key={v}
+              type="button"
+              aria-pressed={settings.temperature === v}
               onClick={() => settings.updateSettings({ temperature: v })}
-              className={`text-[10px] transition-colors ${settings.temperature === v ? 'text-foreground font-medium' : 'text-muted-foreground/50 hover:text-muted-foreground'}`}
+              className={`min-h-8 min-w-8 rounded px-2 text-[0.8125rem] transition-colors ${settings.temperature === v ? 'text-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}
             >
               {label}
             </button>
@@ -3680,7 +3320,7 @@ function ModelPanel(): React.JSX.Element {
       <section className="space-y-3">
         <div>
           <label className="text-sm font-medium">{t('model.maxTokens')}</label>
-          <p className="text-xs text-muted-foreground">{t('model.maxTokensDesc')}</p>
+          <p className="text-[0.8125rem] text-muted-foreground">{t('model.maxTokensDesc')}</p>
         </div>
         <Input
           type="number"
@@ -3690,12 +3330,14 @@ function ModelPanel(): React.JSX.Element {
           }
           className="max-w-60"
         />
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {[8192, 16384, 32000, 64000, 128000].map((v) => (
             <button
               key={v}
+              type="button"
+              aria-pressed={settings.maxTokens === v}
               onClick={() => settings.updateSettings({ maxTokens: v })}
-              className={`rounded px-2 py-0.5 text-[10px] transition-colors ${settings.maxTokens === v ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}
+              className={`min-h-8 min-w-8 rounded px-2 py-1.5 text-[0.8125rem] transition-colors ${settings.maxTokens === v ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}
             >
               {v >= 1000 ? `${Math.round(v / 1024)}K` : v}
             </button>
@@ -3715,7 +3357,7 @@ function AboutPanel(): React.JSX.Element {
     { label: t('about.ui'), value: 'shadcn/ui · TailwindCSS' },
     { label: t('about.license'), value: 'Apache 2.0' }
   ]
-  const modeCards = [
+  const capabilityCards = [
     {
       icon: MessagesSquare,
       title: t('about.featureCards.chat.title'),
@@ -3730,44 +3372,26 @@ function AboutPanel(): React.JSX.Element {
       icon: Code2,
       title: t('about.featureCards.execute.title'),
       desc: t('about.featureCards.execute.desc')
-    },
-    {
-      icon: Network,
-      title: t('about.featureCards.acp.title'),
-      desc: t('about.featureCards.acp.desc')
     }
   ]
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <h2 className="text-lg font-semibold">{t('about.title')}</h2>
-          <p className="text-sm text-muted-foreground">{t('about.subtitle')}</p>
-        </div>
+        <SettingsPageHeader title={t('about.title')} description={t('about.subtitle')} />
         <Button
           variant="outline"
           size="sm"
-          className="gap-1.5 text-xs"
+          className="gap-1.5 text-sm"
           onClick={() => window.open('https://github.com/Leevity/Ola', '_blank', 'noopener')}
         >
           <Github className="size-3.5" /> GitHub
         </Button>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
-        <section className="relative overflow-hidden rounded-3xl border border-border/60 bg-gradient-to-br from-muted/60 via-background to-muted/40 p-6 shadow-inner">
+      <div className="space-y-6">
+        <section className="min-w-0 rounded-xl border border-border/60 bg-card p-5">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-            <div className="relative">
-              <div className="size-16 rounded-2xl bg-gradient-to-br from-primary/40 via-primary/60 to-primary p-[2px] shadow-lg shadow-primary/30">
-                <div className="flex h-full w-full items-center justify-center rounded-2xl bg-background text-lg font-semibold tracking-wide text-foreground">
-                  Ol
-                </div>
-              </div>
-              <div
-                className="absolute -inset-1 rounded-3xl bg-primary/10 blur-2xl"
-                aria-hidden="true"
-              />
-            </div>
+            <OlaBrand compact className="shrink-0 [&_img]:size-16 [&_img]:rounded-xl" />
             <div className="space-y-1">
               <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
                 {t('about.heroTagline')}
@@ -3777,41 +3401,35 @@ function AboutPanel(): React.JSX.Element {
             </div>
           </div>
           <Separator className="my-6 border-border/40" />
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {meta.map((item) => (
-              <div
-                key={item.label}
-                className="rounded-2xl border border-border/50 bg-card px-4 py-3 text-sm"
-              >
+              <div key={item.label} className="min-w-0 text-sm">
                 <p className="text-xs uppercase text-muted-foreground/70">{item.label}</p>
-                <p className="mt-1 font-medium text-foreground">{item.value}</p>
+                <p className="mt-1 break-words font-medium text-foreground">{item.value}</p>
               </div>
             ))}
           </div>
         </section>
 
-        <section className="rounded-3xl border border-border/70 bg-card/60 p-5 shadow-lg shadow-slate-900/5">
-          <p className="text-xs uppercase tracking-[0.3em] text-primary">
-            {t('about.workflowLabel')}
-          </p>
+        <section className="min-w-0 space-y-4">
           <h4 className="mt-2 text-lg font-semibold">{t('about.workflowTitle')}</h4>
           <p className="mt-1 text-sm text-muted-foreground">{t('about.workflowDescription')}</p>
-          <div className="mt-4 space-y-3">
-            {modeCards.map((card) => (
+          <div className="grid gap-4 md:grid-cols-2">
+            {capabilityCards.map((card) => (
               <div
                 key={card.title}
-                className="flex gap-3 rounded-2xl border border-border/80 bg-background/70 px-3 py-2"
+                className="flex min-w-0 gap-3 rounded-xl border border-border/60 bg-card p-4"
               >
                 <card.icon className="mt-0.5 size-4 shrink-0 text-primary" />
                 <div className="min-w-0">
                   <p className="text-sm font-medium">{card.title}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{card.desc}</p>
+                  <p className="mt-0.5 text-[0.8125rem] text-muted-foreground">{card.desc}</p>
                 </div>
               </div>
             ))}
           </div>
           <Button
-            className="mt-4 h-9 w-full text-xs"
+            className="h-9 text-sm"
             variant="secondary"
             onClick={() =>
               window.open('https://github.com/Leevity/Ola/releases', '_blank', 'noopener')
@@ -3821,7 +3439,7 @@ function AboutPanel(): React.JSX.Element {
           </Button>
         </section>
 
-        <section className="rounded-3xl border border-dashed border-border/60 bg-muted/20 p-5 lg:col-span-2">
+        <section className="border-t border-border/60 pt-5">
           <p className="text-sm text-muted-foreground">{t('about.summary')}</p>
         </section>
       </div>
@@ -3830,41 +3448,12 @@ function AboutPanel(): React.JSX.Element {
 }
 
 function AiModelsPanel(): React.JSX.Element {
-  const { t } = useTranslation('settings')
   const settingsTab = useUIStore((state) => state.settingsTab)
-  const setSettingsTab = useUIStore((state) => state.setSettingsTab)
   const activeTab =
     settingsTab === 'modelManagement' || settingsTab === 'model' ? settingsTab : 'provider'
-  const tabs: Array<{ id: 'provider' | 'modelManagement' | 'model'; label: string }> = [
-    { id: 'provider', label: t('provider.title') },
-    { id: 'modelManagement', label: t('provider.modelManagement') },
-    { id: 'model', label: t('model.title') }
-  ]
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5">
-      <div
-        className="inline-flex w-fit shrink-0 rounded-lg border border-border/70 bg-muted/20 p-1"
-        role="tablist"
-        aria-label={t('page.groups.aiAndModels')}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            onClick={() => setSettingsTab(tab.id)}
-            className={`rounded-md px-3 py-1.5 text-xs transition-colors ${
-              activeTab === tab.id
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+    <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-1">
         {activeTab === 'provider' ? (
           <ProviderPanel />
@@ -3878,29 +3467,14 @@ function AiModelsPanel(): React.JSX.Element {
   )
 }
 
-const panelMap: Record<SettingsTab, () => React.JSX.Element> = {
+const localSettingsPanelBindings: Partial<Record<SettingsPageId, SettingsPanelComponent>> = {
   general: GeneralPanel,
-  workModes: WorkModesPanel,
-  system: SystemPanel,
-  permission: PermissionPanel,
-  hooks: HooksPanel,
-  memory: MemoryPanel,
-  analytics: AnalyticsPanel,
+  about: AboutPanel,
   provider: AiModelsPanel,
   modelManagement: AiModelsPanel,
-  plugin: CapabilityCenterPanel,
-  extension: ExtensionPanel,
-  channel: ChannelPanel,
-  mcp: McpPanel,
   model: AiModelsPanel,
-  aiCoding: AiCodingConfigPanel,
-  websearch: WebSearchPanel,
-  skillsmarket: SkillsMarketPanel,
-  pet: PetPanel,
-  credentials: CredentialsPanel,
-  wiki: ProjectWikiPanel,
-  desktopAutomation: DesktopAutomationPanel,
-  about: AboutPanel
+  system: SystemPanel,
+  memory: MemoryPanel
 }
 
 export function SettingsPage(): React.JSX.Element {
@@ -3910,38 +3484,34 @@ export function SettingsPage(): React.JSX.Element {
   const closeSettingsPage = useUIStore((s) => s.closeSettingsPage)
   const isMac = useMemo(() => /Mac/.test(navigator.userAgent), [])
   const [settingsSearch, setSettingsSearch] = useState('')
-  const [saveStatus, setSaveStatus] = useState<'saving' | 'saved'>('saved')
+  const [saveStatus, setSaveStatus] = useState(getSettingsWriteStatus)
 
   useEffect(() => {
-    let savedTimer: ReturnType<typeof setTimeout> | null = null
-    const unsubscribe = useSettingsStore.subscribe(() => {
-      setSaveStatus('saving')
-      if (savedTimer) clearTimeout(savedTimer)
-      savedTimer = setTimeout(() => setSaveStatus('saved'), 500)
-    })
-    return () => {
-      unsubscribe()
-      if (savedTimer) clearTimeout(savedTimer)
-    }
+    const unsubscribe = subscribeSettingsWriteStatus(setSaveStatus)
+    setSaveStatus(getSettingsWriteStatus())
+    return unsubscribe
   }, [])
 
-  const effectiveSettingsTab = normalizeSettingsTab(settingsTab)
-  const ActivePanel = panelMap[effectiveSettingsTab]
+  const retrySettingsSave = useCallback(() => {
+    useSettingsStore.setState((state) => ({ ...state }))
+  }, [])
+
+  const effectiveSettingsTab = settingsTab
+  const activePanelContent = renderSettingsPanel(effectiveSettingsTab, localSettingsPanelBindings)
   const visibleMenuGroups = useMemo(() => {
     const query = settingsSearch.trim().toLocaleLowerCase()
-    if (!query) return menuGroupDefs
-    return menuGroupDefs
-      .map((group) => ({
-        ...group,
-        items: group.items.filter((item) =>
-          `${t(item.labelKey)} ${t(item.descKey)}`.toLocaleLowerCase().includes(query)
-        )
-      }))
-      .filter((group) => group.items.length > 0)
+    return SETTINGS_SECTIONS.map((section) => ({
+      ...section,
+      items: getPagesForSection(section.id).filter(
+        (item) =>
+          !query ||
+          `${t(item.titleKey)} ${t(item.descriptionKey)}`.toLocaleLowerCase().includes(query)
+      )
+    })).filter((group) => group.items.length > 0)
   }, [settingsSearch, t])
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-muted/10">
+    <div className="settings-page flex h-full min-h-0 w-full flex-col bg-muted/10">
       <header
         className={`titlebar-drag relative flex h-10 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur ${isMac ? 'pl-[104px]' : 'pr-[132px]'}`}
         style={{ paddingRight: isMac ? undefined : 'calc(132px + 0.75rem)' }}
@@ -3949,7 +3519,7 @@ export function SettingsPage(): React.JSX.Element {
         <Button
           variant="ghost"
           size="icon"
-          className="titlebar-no-drag size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
+          className="titlebar-no-drag size-8 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
           onClick={closeSettingsPage}
           title={t('page.back', { defaultValue: 'Back' })}
           aria-label={t('page.back', { defaultValue: 'Back' })}
@@ -3958,17 +3528,29 @@ export function SettingsPage(): React.JSX.Element {
         </Button>
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm font-semibold text-foreground/92">{t('page.title')}</div>
-          <div className="hidden truncate text-[11px] text-muted-foreground sm:block">
+          <div className="hidden truncate text-xs text-muted-foreground sm:block">
             {t('page.subtitle')}
           </div>
         </div>
         <div
-          className="titlebar-no-drag hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex"
+          className="titlebar-no-drag flex shrink-0 items-center gap-1.5 text-xs"
           aria-live="polite"
         >
-          <span>{t('page.globalScope')}</span>
-          <span aria-hidden="true">·</span>
-          <span>{t(`page.${saveStatus}`)}</span>
+          <span className="hidden text-muted-foreground sm:inline">{t('page.globalScope')} ·</span>
+          {saveStatus === 'failed' ? (
+            <button
+              type="button"
+              className="flex min-h-8 items-center gap-1 rounded px-1 text-destructive hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={retrySettingsSave}
+              title={t('page.retrySave')}
+              aria-label={t('page.retrySave')}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              {t('page.failed')}
+            </button>
+          ) : (
+            <span className="text-muted-foreground">{t(`page.${saveStatus}`)}</span>
+          )}
         </div>
         {!isMac ? (
           <div className="absolute right-0 top-0 z-10">
@@ -3978,8 +3560,8 @@ export function SettingsPage(): React.JSX.Element {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <div className="flex w-[236px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-          <div className="px-3 pt-3">
+        <div className="flex w-14 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground sm:w-[236px]">
+          <div className="hidden px-3 pt-3 sm:block">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -3987,14 +3569,14 @@ export function SettingsPage(): React.JSX.Element {
                 onChange={(event) => setSettingsSearch(event.target.value)}
                 placeholder={t('page.searchPlaceholder')}
                 aria-label={t('page.searchLabel')}
-                className="h-8 bg-background/55 pl-8 text-xs"
+                className="h-8 bg-background/55 pl-8 text-sm"
               />
             </div>
           </div>
-          <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 pb-2 pt-4">
+          <nav className="flex-1 space-y-3 overflow-y-auto px-1 pb-2 pt-3 sm:space-y-5 sm:px-2.5 sm:pt-4">
             {visibleMenuGroups.map((group) => (
-              <div key={group.labelKey} className="space-y-0.5">
-                <p className="mb-1 px-3 text-[11px] font-medium text-muted-foreground/70">
+              <div key={group.id} className="space-y-0.5">
+                <p className="mb-1 hidden px-2.5 text-[11px] font-medium text-muted-foreground/75 sm:block">
                   {t(group.labelKey)}
                 </p>
                 {group.items.map((item) => {
@@ -4002,24 +3584,32 @@ export function SettingsPage(): React.JSX.Element {
                   return (
                     <button
                       key={item.id}
+                      type="button"
+                      title={t(item.titleKey)}
+                      aria-label={t(item.titleKey)}
                       onClick={() => setSettingsTab(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] transition-colors duration-150 ${
+                      className={`group flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-2.5 ${
                         active
-                          ? 'bg-sidebar-accent font-medium text-sidebar-accent-foreground'
-                          : 'text-muted-foreground hover:bg-sidebar-accent/55 hover:text-foreground'
+                          ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                          : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground'
                       }`}
                     >
                       <span
                         className={`flex shrink-0 items-center justify-center transition-colors ${
                           active
-                            ? 'text-foreground'
-                            : 'text-muted-foreground group-hover:text-foreground'
+                            ? 'text-sidebar-accent-foreground'
+                            : 'text-sidebar-foreground/75 group-hover:text-sidebar-foreground'
                         }`}
                       >
-                        {item.icon}
+                        {(() => {
+                          const Icon = settingsIcons[item.icon]
+                          return <Icon className="size-4" />
+                        })()}
                       </span>
-                      <span className="min-w-0 flex-1 truncate">{t(item.labelKey)}</span>
+                      <span className="hidden min-w-0 flex-1 truncate sm:block">
+                        {t(item.titleKey)}
+                      </span>
                     </button>
                   )
                 })}
@@ -4027,21 +3617,21 @@ export function SettingsPage(): React.JSX.Element {
             ))}
           </nav>
 
-          <div className="border-t border-sidebar-border/60 px-4 py-3 text-[11px] text-muted-foreground/55">
+          <div className="hidden border-t border-sidebar-border/60 px-4 py-3 text-xs text-muted-foreground/75 sm:block">
             {t('page.poweredBy')}
           </div>
         </div>
 
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-5 py-5">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-3 py-3 sm:px-5 sm:py-5">
           {/* Content */}
           {isSettingsFullPanelTab(effectiveSettingsTab) ? (
-            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">
-              <ActivePanel />
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
+              {activePanelContent}
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto">
-              <div className="w-full px-6 pb-16 pt-10">
-                <ActivePanel />
+              <div className="w-full px-2 pb-10 pt-5 sm:px-6 sm:pb-16 sm:pt-10">
+                {activePanelContent}
               </div>
             </div>
           )}

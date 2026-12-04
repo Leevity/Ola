@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "version": "1.0.0",
+  "sourceHash": "6189251c7ab80bfdc3daf679b15add865b30c23aa73793e7e7dc5d26520e6f58",
+  "files": {
+    "Ola/src/renderer/src/assets/ola-design-tokens.css": "2089d15784a10920bba8eafcdf80f207366818263b474fccc282d84a4a06f800",
+    "Ola/src/renderer/src/lib/ola-design-tokens.ts": "414b7fe8ab8be2e889e72329e71571d76a3db3a7e1b59cbc1f861adfa42c261c",
+    "Ola-admin/src/design/tokens.css": "2089d15784a10920bba8eafcdf80f207366818263b474fccc282d84a4a06f800",
+    "Ola-admin/src/design/tokens.ts": "414b7fe8ab8be2e889e72329e71571d76a3db3a7e1b59cbc1f861adfa42c261c",
+    "ola-mobile/src/android/app/src/main/java/chat/olaai/mobile/ui/theme/OlaDesignTokens.kt": "3485420e772c436f12a7c20690b53ac9e21b667ade1c9a63b65c089ab3e36de6",
+    "ola-mobile/src/ios/Shared/OlaDesignTokens.swift": "74cb3a410c584971cbd3266b31710810184ba7058777919411f18e159d9a1459",
+    "ola-mobile/src/ios/Assets.xcassets/AccentColor.colorset/Contents.json": "a2d37a18ce63d9246d0cfcf78bb9fd7f9df44cc44c232fce014d88d588879f98"
+  }
+}

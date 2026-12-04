@@ -91,7 +91,8 @@
     "copyFailed": "复制失败",
     "pasteFailed": "粘贴失败",
     "disconnectedMessage": "SSH 会话已断开",
-    "errorMessage": "连接错误"
+    "errorMessage": "连接错误",
+    "title": "终端"
   },
   "fileExplorer": {
     "title": "文件管理",
@@ -183,7 +184,8 @@
       "password": "密码",
       "privateKey": "私钥",
       "agent": "Agent"
-    }
+    },
+    "exportTitle": "导出连接配置"
   },
   "list": {
     "host": "主机",
@@ -201,7 +203,18 @@
     "backToList": "返回",
     "viewTable": "表格视图",
     "viewCard": "卡片视图",
-    "search": "搜索连接..."
+    "search": "搜索连接...",
+    "portBadge": "{{port}} 端口",
+    "keepAliveBadge": "{{seconds}}s 心跳",
+    "hostsSummary": "{{hosts}} 台主机 / {{online}} 台在线",
+    "columns": {
+      "os": "系统",
+      "latency": "延迟",
+      "name": "名称",
+      "address": "地址",
+      "info": "信息",
+      "actions": "操作"
+    }
   },
   "dashboard": {
     "totalServers": "服务器",
@@ -292,7 +305,52 @@
       "retryTask": "续传",
       "pauseTask": "暂停",
       "remaining": "剩余 {{duration}}",
-      "retryCount": "已重试 {{count}} 次"
+      "retryCount": "已重试 {{count}} 次",
+      "retryCount_one": "重试 {{count}} 次",
+      "retryCount_other": "重试 {{count}} 次",
+      "directory": "目录",
+      "paneEmpty": "请选择一台主机以开始浏览远程文件。",
+      "paneTitle": "远程文件窗格",
+      "paneMeta": "选择主机并连接即可开始浏览。",
+      "downloadSelected": "下载选中项",
+      "selected": "已选",
+      "columns": {
+        "type": "类型",
+        "modified": "修改时间",
+        "size": "大小"
+      },
+      "file": "文件",
+      "preview": "预览",
+      "code": "代码",
+      "sidebarTitle": "远程工作台",
+      "sidebarBody": "为当前窗格分配主机；仅在需要对比或跨主机传输时添加第二个窗格。",
+      "noTasks": "暂无传输任务。",
+      "cancelTask": "取消",
+      "clearTask": "清除",
+      "detailsTab": "详情",
+      "tasksTab": "任务",
+      "activePane": "当前窗格",
+      "activeHost": "当前主机",
+      "noHostSelected": "未选择主机",
+      "noPath": "尚未选择目录。",
+      "selection": "选中项",
+      "selectionEmpty": "在任意窗格中选择文件或文件夹以查看详情或传输。",
+      "singleSelectionEmpty": "在当前窗格中选择文件或文件夹以查看详情或传输。",
+      "itemsSelected": "项已选",
+      "transferBridge": "传输桥接",
+      "conflict": {
+        "skip": "跳过冲突",
+        "overwrite": "覆盖",
+        "duplicate": "保留副本"
+      },
+      "sendToRight": "A 到 B",
+      "sendToLeft": "B 到 A",
+      "compareSubtitle": "并排浏览两台远程主机，使用统一传输模型迁移文件。",
+      "disableCompare": "单窗格模式",
+      "enableCompare": "添加第二个窗格",
+      "panel": "详情与任务",
+      "cancel": "取消",
+      "confirm": "确认"
     },
     "uploads": {
       "title": "上传",
@@ -340,7 +398,23 @@
       "latency": "延迟",
       "copy": "复制 IP",
       "copied": "已复制到剪贴板",
-      "expand": "展开进程监控"
+      "expand": "展开进程监控",
+      "installed": "已安装远程监控运行时",
+      "installTitle": "安装监控运行时",
+      "installBody": "将远程采集脚本部署到 ~/.ola/xterminal，之后 Ola 将按需读取 output.stats。",
+      "installAction": "安装监控命令",
+      "os": "操作系统",
+      "timezone": "时区",
+      "used": "已用",
+      "cached": "缓存",
+      "free": "可用",
+      "upload": "上传",
+      "download": "下载",
+      "mount": "挂载点",
+      "fsType": "文件系统",
+      "activity": "活跃度",
+      "running": "运行中",
+      "sleeping": "休眠"
     },
     "processMonitor": {
       "title": "进程监控",
@@ -416,7 +490,8 @@
       "remoteHost": "远程主机",
       "note": "说明",
       "command": "命令预览",
-      "copied": "转发命令已复制。"
+      "copied": "转发命令已复制。",
+      "subtitle": "保存可复用的 SSH 端口转发模板。"
     },
     "snippets": {
       "required": "请填写名称和命令。",
@@ -446,6 +521,28 @@
       "noUploads": "尚无上传活动。",
       "diagnostics": "连接诊断",
       "noDiagnostics": "暂无诊断记录。"
-    }
+    },
+    "basicInfo": "基本信息",
+    "connectionSettings": "连接设置",
+    "jumpHost": "跳板机",
+    "proxySettings": "代理设置",
+    "otherSettings": "其他设置",
+    "hostMemo": "主机备注",
+    "hostMemoHint": "可填写默认目录或用途说明，方便后续识别。",
+    "initialize": "初始化",
+    "initializeHint": "保存后可直接连接，也可以先测试连接。",
+    "authSummary": "认证摘要",
+    "agentAuthHint": "当前连接会直接使用本机 SSH Agent 完成认证。",
+    "jumpHostHint": "需要通过中间主机接入时，请填写 ProxyJump。",
+    "proxySettingsHint": "这里先保留连接稳定性相关设置。",
+    "runtimeShell": "初始化执行",
+    "advancedCompatibility": "高级兼容性",
+    "advancedCompatibilityHint": "后续可继续扩展 X11、Cipher、Kex 等高级选项。",
+    "initCommandHint": "未设置初始化命令，连接后将直接进入默认 shell。",
+    "more": "更多",
+    "cancel": "取消"
+  },
+  "common": {
+    "more": "更多"
   }
 }

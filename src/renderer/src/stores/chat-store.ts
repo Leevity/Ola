@@ -1,6 +1,14 @@
+import { useProviderStore } from './provider-store'
+import {
+  legacyModelSource,
+  parseModelSource,
+  type ModelSource
+} from '../../../shared/runtime/model-source'
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import { nanoid } from 'nanoid'
+import { toast } from 'sonner'
+import i18n from '../locales'
 import type {
   UnifiedMessage,
   ContentBlock,
@@ -32,17 +40,26 @@ import {
   DB_SESSIONS_CLEAR_ALL_MSGPACK_CHANNEL,
   DB_SESSIONS_CREATE_MSGPACK_CHANNEL,
   DB_SESSIONS_DELETE_MSGPACK_CHANNEL,
+  DB_SESSIONS_GET_MSGPACK_CHANNEL,
   DB_SESSIONS_LIST_MSGPACK_CHANNEL,
   DB_SESSIONS_UPDATE_MSGPACK_CHANNEL
 } from '../../../shared/messagepack/binary-ipc'
 import { useAgentStore } from './agent-store'
+import { waitForSessionRunToSettle } from '../lib/agent/session-run-lifecycle'
 import { useTeamStore } from './team-store'
 import { useTaskStore } from './task-store'
+import { useWorkspaceStore } from './workspace-store'
+import { WorkspaceLoadGate } from '@renderer/lib/workbench/workspace-load-gate'
 import { usePlanStore } from './plan-store'
 import { useUIStore } from './ui-store'
 import { useBackgroundSessionStore } from './background-session-store'
 import { useSettingsStore } from './settings-store'
 import { useInputDraftStore } from './input-draft-store'
+import {
+  reconcileSessionDeleteResponse,
+  SessionCreationGate,
+  SessionPersistenceQueue
+} from './chat-persistence-domain'
 import {
   inferTaskProfile,
   normalizeTaskProfile,
@@ -55,7 +72,6 @@ import {
   isSessionForeground
 } from '../lib/agent/session-runtime-router'
 import { mergeUsageSnapshot } from '../lib/agent/usage-merge'
-import { agentStream } from '../lib/ipc/agent-stream-receiver'
 import { parseChatRoute } from '../lib/chat-route'
 import {
   summarizeToolInputForHistory,
@@ -68,12 +84,13 @@ import {
   type ActiveCompactArtifacts
 } from '../lib/agent/context-compression'
 
-export type SessionMode = 'chat' | 'clarify' | 'execute' | 'acp'
-export type LegacySessionMode = 'cowork' | 'code'
+export type SessionMode = 'chat' | 'clarify' | 'execute'
+/** Modes persisted by earlier releases; `acp` is read back as `execute`. */
+export type LegacySessionMode = 'cowork' | 'code' | 'acp'
 
 export function normalizeSessionMode(mode: unknown): SessionMode {
-  if (mode === 'cowork' || mode === 'code' || mode === 'execute') return 'execute'
-  if (mode === 'clarify' || mode === 'acp') return mode
+  if (mode === 'cowork' || mode === 'code' || mode === 'execute' || mode === 'acp') return 'execute'
+  if (mode === 'clarify') return 'clarify'
   return 'chat'
 }
 export type SessionModelSelectionMode = 'inherit' | 'auto' | 'manual'
@@ -104,6 +121,8 @@ export interface Project {
   pinned?: boolean
   providerId?: string
   modelId?: string
+  modelSource?: ModelSource
+  workspaceId?: string
 }
 
 export interface Session {
@@ -113,6 +132,7 @@ export interface Session {
   mode: SessionMode
   taskProfile: TaskProfile
   taskProfileLocked: boolean
+  scenarioPolicy?: 'project-read-only' | 'ssh-read-only' | 'materials-no-tools' | null
   profileConfigSnapshot?: TaskProfileConfig
   messages: UnifiedMessage[]
   messageCount: number
@@ -142,6 +162,9 @@ export interface Session {
   providerId?: string
   /** Bound model ID when modelSelectionMode is manual. */
   modelId?: string
+  /** Typed, public binding. It supersedes the legacy provider/model pair. */
+  modelSource?: ModelSource
+  workspaceId?: string
   /** In-memory prompt snapshot reused within the current app session */
   promptSnapshot?: SessionPromptSnapshot
 }
@@ -154,6 +177,7 @@ export function createRestorableSessionSnapshot(session: Session): Session {
     mode: session.mode,
     taskProfile: session.taskProfile,
     taskProfileLocked: session.taskProfileLocked,
+    scenarioPolicy: session.scenarioPolicy,
     profileConfigSnapshot: session.profileConfigSnapshot,
     messages: session.messages,
     messageCount: session.messageCount,
@@ -176,6 +200,8 @@ export function createRestorableSessionSnapshot(session: Session): Session {
     modelSelectionMode: session.modelSelectionMode,
     providerId: session.providerId,
     modelId: session.modelId,
+    modelSource: session.modelSource,
+    workspaceId: session.workspaceId,
     promptSnapshot: undefined
   }
 }
@@ -192,12 +218,15 @@ export interface CreateSessionOptions {
   sshConnectionId?: string | null
   taskProfile?: TaskProfile
   profileConfigSnapshot?: TaskProfileConfig
+  scenarioPolicy?: 'project-read-only' | 'ssh-read-only' | 'materials-no-tools'
 }
 
 // --- DB persistence helpers (queued fire-and-forget) ---
 
-const _pendingSessionCreates = new Map<string, Promise<unknown>>()
-const _sessionMessageWriteQueues = new Map<string, Promise<void>>()
+const _sessionCreationGate = new SessionCreationGate()
+const _pendingSessionDeletes = new Set<string>()
+const _sessionDeleteWriteBarriers = new Set<string>()
+const _sessionMessageWriteQueue = new SessionPersistenceQueue()
 const _messageWriteGenerations = new Map<string, number>()
 const _pendingMessageWriteCounts = new Map<string, number>()
 const _pendingMessageUpserts = new Map<string, PendingMessageUpsert>()
@@ -225,6 +254,7 @@ interface PendingMessageUpsert {
 interface MessageUpsertPayload {
   id: string
   sessionId: string
+  workspaceId: string
   role: UnifiedMessage['role']
   content: string
   meta: string | null
@@ -246,8 +276,8 @@ const _messageUpsertTraceSessionIds = new Set<string>()
 function shouldLogMessageUpsertTrace(): boolean {
   try {
     return (
-      localStorage.getItem('openCowork.dbTrace') === '1' ||
-      localStorage.getItem('openCowork.messagePersistenceTrace') === '1'
+      localStorage.getItem('ola.dbTrace') === '1' ||
+      localStorage.getItem('ola.messagePersistenceTrace') === '1'
     )
   } catch {
     return false
@@ -271,14 +301,14 @@ function readPositiveIntegerLocalStorage(key: string, fallback: number): number 
 function getMessageUpsertCoalesceMs(sessionId: string, reason: MessageUpsertReason): number {
   if (reason !== 'streaming-checkpoint' && reason !== 'message-debounce') {
     return readPositiveIntegerLocalStorage(
-      'openCowork.messageUpsertCoalesceMs',
+      'ola.messageUpsertCoalesceMs',
       DEFAULT_MESSAGE_UPSERT_COALESCE_MS
     )
   }
   const fallback = isSessionForeground(sessionId)
     ? DEFAULT_MESSAGE_UPSERT_COALESCE_MS
     : BACKGROUND_MESSAGE_UPSERT_COALESCE_MS
-  return readPositiveIntegerLocalStorage('openCowork.messageUpsertCoalesceMs', fallback)
+  return readPositiveIntegerLocalStorage('ola.messageUpsertCoalesceMs', fallback)
 }
 
 function hashString(value: string): string {
@@ -368,88 +398,151 @@ function enqueueSessionMessageWrite(
   write: () => Promise<unknown>,
   expectedGeneration?: number
 ): Promise<void> {
-  const previous = _sessionMessageWriteQueues.get(sessionId) ?? Promise.resolve()
-  const next = previous
-    .catch(() => {})
-    .then(async () => {
-      if (
-        expectedGeneration !== undefined &&
-        getMessageWriteGeneration(sessionId) !== expectedGeneration
-      ) {
-        return
-      }
+  return _sessionMessageWriteQueue.enqueue(
+    sessionId,
+    () => _sessionCreationGate.runAfterCreation(sessionId, write),
+    () =>
+      expectedGeneration === undefined ||
+      getMessageWriteGeneration(sessionId) === expectedGeneration
+  )
+}
 
-      await (_pendingSessionCreates.get(sessionId) ?? Promise.resolve()).catch(() => {})
-
-      if (
-        expectedGeneration !== undefined &&
-        getMessageWriteGeneration(sessionId) !== expectedGeneration
-      ) {
-        return
-      }
-
-      await write()
-    })
-    .catch(() => {})
-
-  _sessionMessageWriteQueues.set(sessionId, next)
-  void next.finally(() => {
-    if (_sessionMessageWriteQueues.get(sessionId) === next) {
-      _sessionMessageWriteQueues.delete(sessionId)
-    }
+function persistSessionMessageReplacement(
+  sessionId: string,
+  messages: UnifiedMessage[]
+): Promise<unknown> {
+  return invokeMessagePack(DB_MESSAGES_REPLACE_MSGPACK_CHANNEL, {
+    sessionId,
+    workspaceId: workspaceForSession(sessionId),
+    messages: messages.map((msg, i) => ({
+      id: msg.id,
+      role: msg.role,
+      content: JSON.stringify(sanitizeMessageContentForPersistence(msg.content)),
+      meta: msg.meta ? JSON.stringify(msg.meta) : null,
+      createdAt: msg.createdAt,
+      usage: msg.usage ? JSON.stringify(msg.usage) : null,
+      sortOrder: i
+    }))
   })
-  return next
 }
 
 function dbCreateSession(s: Session): void {
-  const pending = invokeMessagePack(DB_SESSIONS_CREATE_MSGPACK_CHANNEL, {
-    id: s.id,
-    title: s.title,
-    icon: s.icon,
-    mode: s.mode,
-    taskProfile: s.taskProfile,
-    taskProfileLocked: s.taskProfileLocked,
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-    projectId: s.projectId,
-    workingFolder: s.workingFolder,
-    sshConnectionId: s.sshConnectionId,
-    planId: s.planId,
-    pinned: s.pinned,
-    providerId: s.providerId,
-    modelId: s.modelId,
-    modelSelectionMode: s.modelSelectionMode ?? (s.providerId && s.modelId ? 'manual' : 'inherit')
-  })
-    .catch(() => {})
-    .finally(() => {
-      if (_pendingSessionCreates.get(s.id) === pending) {
-        _pendingSessionCreates.delete(s.id)
-      }
+  const pending = _sessionCreationGate.track(
+    s.id,
+    invokeMessagePack(DB_SESSIONS_CREATE_MSGPACK_CHANNEL, {
+      id: s.id,
+      title: s.title,
+      icon: s.icon,
+      mode: s.mode,
+      taskProfile: s.taskProfile,
+      taskProfileLocked: s.taskProfileLocked,
+      scenarioPolicy: s.scenarioPolicy,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      projectId: s.projectId,
+      workingFolder: s.workingFolder,
+      sshConnectionId: s.sshConnectionId,
+      planId: s.planId,
+      pinned: s.pinned,
+      providerId: s.providerId,
+      modelId: s.modelId,
+      modelSource: s.modelSource ? JSON.stringify(s.modelSource) : undefined,
+      modelSelectionMode:
+        s.modelSelectionMode ?? (s.providerId && s.modelId ? 'manual' : 'inherit'),
+      workspaceId: s.workspaceId ?? 'local-personal'
     })
+  )
 
-  _pendingSessionCreates.set(s.id, pending)
+  void pending.catch((error) => {
+    console.warn('[ChatStore] Session creation failed', error)
+  })
+}
+
+/** TS desktop runs require the Native-owned session row to exist before submission. */
+export async function awaitPendingSessionCreate(sessionId: string): Promise<void> {
+  await _sessionCreationGate.ensureCreated(
+    sessionId,
+    async () => {
+      const session = useChatStore.getState().sessions.find((entry) => entry.id === sessionId)
+      if (!session) return false
+      const row = await invokeMessagePackBinary<{ session?: { id?: string } } | null>(
+        DB_SESSIONS_GET_MSGPACK_CHANNEL,
+        { id: sessionId, workspaceId: session.workspaceId ?? 'local-personal' }
+      )
+      return row?.session?.id === sessionId
+    },
+    async () => {
+      const session = useChatStore.getState().sessions.find((entry) => entry.id === sessionId)
+      if (!session) throw new Error('SESSION_NOT_FOUND')
+      dbCreateSession(session)
+      await _sessionCreationGate.wait(sessionId)
+    }
+  )
+}
+
+export function hasPendingSessionCreateFailure(sessionId: string): boolean {
+  return _sessionCreationGate.hasFailure(sessionId)
 }
 
 function dbUpdateSession(id: string, patch: Record<string, unknown>): void {
-  invokeMessagePack(DB_SESSIONS_UPDATE_MSGPACK_CHANNEL, { id, patch }).catch(() => {})
+  const session = useChatStore.getState().sessions.find((entry) => entry.id === id)
+  void _sessionCreationGate
+    .runAfterCreation(id, () =>
+      invokeMessagePack(DB_SESSIONS_UPDATE_MSGPACK_CHANNEL, {
+        id,
+        workspaceId: session?.workspaceId ?? 'local-personal',
+        patch
+      })
+    )
+    .catch(() => {})
 }
 
-function dbDeleteSession(id: string): void {
-  bumpMessageWriteGeneration(id)
-  _sessionMessageWriteQueues.delete(id)
-  void (_pendingSessionCreates.get(id) ?? Promise.resolve())
-    .catch(() => {})
-    .then(() => invokeMessagePack(DB_SESSIONS_DELETE_MSGPACK_CHANNEL, id))
-    .catch(() => {})
+async function dbDeleteSession(id: string, workspaceId?: string): Promise<void> {
+  const scopedWorkspaceId =
+    workspaceId ??
+    useChatStore.getState().sessions.find((entry) => entry.id === id)?.workspaceId ??
+    'local-personal'
+  for (const pendingUpsert of _pendingMessageUpserts.values()) {
+    if (pendingUpsert.sessionId === id) flushPendingMessageUpsert(id, pendingUpsert.messageId)
+  }
+  await _sessionMessageWriteQueue.enqueueStrict(id, async () => {
+    await _sessionCreationGate.wait(id).catch(() => {})
+    try {
+      await invokeMessagePack(DB_SESSIONS_DELETE_MSGPACK_CHANNEL, {
+        id,
+        workspaceId: scopedWorkspaceId
+      })
+    } catch (error) {
+      const missingCreateRow =
+        _sessionCreationGate.hasFailure(id) && String(error).includes('BUSINESS_SESSION_NOT_FOUND')
+      if (!missingCreateRow) {
+        // The delete may have committed before its IPC response was lost.
+        // Only an authoritative read-back can turn this failure into success.
+        await reconcileSessionDeleteResponse(error, async () => {
+          const persisted = await invokeMessagePackBinary<{ session?: { id?: string } } | null>(
+            DB_SESSIONS_GET_MSGPACK_CHANNEL,
+            { id, workspaceId: scopedWorkspaceId }
+          )
+          return persisted?.session?.id === id
+        })
+      }
+    }
+    _sessionCreationGate.clearFailure(id)
+    bumpMessageWriteGeneration(id)
+    clearPendingMessageUpsertsForSession(id)
+  })
 }
 
-function dbClearAllSessions(sessionIds: string[] = []): void {
+function dbClearAllSessions(workspaceId: string, sessionIds: string[] = []): void {
   const pendingWrites = sessionIds.map((sessionId) => {
     bumpMessageWriteGeneration(sessionId)
-    return _sessionMessageWriteQueues.get(sessionId)?.catch(() => {}) ?? Promise.resolve()
+    return _sessionMessageWriteQueue.pending(sessionId)
   })
   void Promise.all(pendingWrites)
-    .then(() => invokeMessagePack(DB_SESSIONS_CLEAR_ALL_MSGPACK_CHANNEL, {}))
+    .then(async () => {
+      await invokeMessagePack(DB_SESSIONS_CLEAR_ALL_MSGPACK_CHANNEL, { workspaceId })
+      for (const sessionId of sessionIds) _sessionCreationGate.clearFailure(sessionId)
+    })
     .catch(() => {})
 }
 
@@ -462,16 +555,16 @@ function dbCreateProject(project: Project): void {
     pluginId: project.pluginId,
     pinned: project.pinned,
     createdAt: project.createdAt,
-    updatedAt: project.updatedAt
+    updatedAt: project.updatedAt,
+    workspaceId: project.workspaceId ?? 'local-personal'
   }).catch(() => {})
 }
 
-function dbUpdateProject(id: string, patch: Record<string, unknown>): void {
-  invokeMessagePack(DB_PROJECTS_UPDATE_MSGPACK_CHANNEL, { id, patch }).catch(() => {})
-}
-
-function dbDeleteProject(id: string): void {
-  invokeMessagePack(DB_PROJECTS_DELETE_MSGPACK_CHANNEL, id).catch(() => {})
+function workspaceForSession(sessionId: string): string {
+  return (
+    useChatStore.getState().sessions.find((session) => session.id === sessionId)?.workspaceId ??
+    'local-personal'
+  )
 }
 
 function sanitizeMessageContentForPersistence(
@@ -494,6 +587,7 @@ function dbAddMessage(sessionId: string, msg: UnifiedMessage, sortOrder: number)
         {
           id: msg.id,
           sessionId,
+          workspaceId: workspaceForSession(sessionId),
           role: msg.role,
           content: JSON.stringify(sanitizeMessageContentForPersistence(msg.content)),
           meta: msg.meta ? JSON.stringify(msg.meta) : null,
@@ -521,6 +615,7 @@ function dbAddMessageBatch(
         items.map(({ msg, sortOrder }) => ({
           id: msg.id,
           sessionId,
+          workspaceId: workspaceForSession(sessionId),
           role: msg.role,
           content: JSON.stringify(sanitizeMessageContentForPersistence(msg.content)),
           meta: msg.meta ? JSON.stringify(msg.meta) : null,
@@ -610,6 +705,7 @@ function dbUpsertMessage(
   expectedGeneration = getMessageWriteGeneration(sessionId),
   reason: MessageUpsertReason = 'message-upsert'
 ): void {
+  if (_sessionDeleteWriteBarriers.has(sessionId)) return
   const normalizedContent =
     typeof msg.content === 'string' || Array.isArray(msg.content)
       ? sanitizeMessageContentForPersistence(msg.content)
@@ -635,6 +731,7 @@ function dbUpsertMessage(
   const payload: MessageUpsertPayload = {
     id: msg.id,
     sessionId,
+    workspaceId: workspaceForSession(sessionId),
     role: msg.role,
     content: JSON.stringify(normalizedContent),
     meta: msg.meta ? JSON.stringify(msg.meta) : null,
@@ -701,11 +798,19 @@ function dbUpsertMessage(
   _pendingMessageUpserts.set(pendingKey, pendingUpsert)
 }
 
-function dbClearMessages(sessionId: string): void {
-  bumpMessageWriteGeneration(sessionId)
-  clearPendingMessageUpsertsForSession(sessionId)
-  enqueueSessionMessageWrite(sessionId, () =>
-    invokeMessagePack(DB_MESSAGES_CLEAR_MSGPACK_CHANNEL, sessionId)
+function dbClearMessages(sessionId: string, updatedAt: number): Promise<void> {
+  const workspaceId = workspaceForSession(sessionId)
+  return _sessionMessageWriteQueue.enqueueStrict(sessionId, () =>
+    _sessionCreationGate.runAfterCreation(sessionId, async () => {
+      await invokeMessagePack(DB_MESSAGES_CLEAR_MSGPACK_CHANNEL, {
+        sessionId,
+        workspaceId,
+        clearTasks: true,
+        updatedAt
+      })
+      bumpMessageWriteGeneration(sessionId)
+      clearPendingMessageUpsertsForSession(sessionId)
+    })
   )
 }
 
@@ -714,7 +819,12 @@ function dbDeleteMessage(sessionId: string, messageId: string): void {
   const generation = getMessageWriteGeneration(sessionId)
   const pending = enqueueSessionMessageWrite(
     sessionId,
-    () => invokeMessagePack(DB_MESSAGES_DELETE_MSGPACK_CHANNEL, { sessionId, messageId }),
+    () =>
+      invokeMessagePack(DB_MESSAGES_DELETE_MSGPACK_CHANNEL, {
+        sessionId,
+        messageId,
+        workspaceId: workspaceForSession(sessionId)
+      }),
     generation
   )
   trackPendingMessageWrite([messageId], pending)
@@ -724,16 +834,24 @@ function dbTruncateMessagesFrom(sessionId: string, fromSortOrder: number): void 
   bumpMessageWriteGeneration(sessionId)
   clearPendingMessageUpsertsForSession(sessionId, fromSortOrder)
   enqueueSessionMessageWrite(sessionId, () =>
-    invokeMessagePack(DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL, { sessionId, fromSortOrder })
+    invokeMessagePack(DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL, {
+      sessionId,
+      fromSortOrder,
+      workspaceId: workspaceForSession(sessionId)
+    })
   )
 }
 
-function dbListMessages(sessionId: string): Promise<MessageRow[]> {
-  return invokeMessagePackBinary<MessageRow[]>(DB_MESSAGES_LIST_MSGPACK_CHANNEL, sessionId)
+function dbListMessages(session: Pick<Session, 'id' | 'workspaceId'>): Promise<MessageRow[]> {
+  return invokeMessagePackBinary<MessageRow[]>(DB_MESSAGES_LIST_MSGPACK_CHANNEL, {
+    sessionId: session.id,
+    workspaceId: session.workspaceId ?? 'local-personal'
+  })
 }
 
 function dbListMessagesPage(args: {
   sessionId: string
+  workspaceId?: string
   limit: number
   offset: number
 }): Promise<MessageRow[]> {
@@ -742,6 +860,7 @@ function dbListMessagesPage(args: {
 
 function dbListMessagesRequestContext(args: {
   sessionId: string
+  workspaceId?: string
   maxMessages: number
   headLimit?: number
 }): Promise<MessageRow[]> {
@@ -750,6 +869,7 @@ function dbListMessagesRequestContext(args: {
 
 function dbListMessagesWindowAround(args: {
   sessionId: string
+  workspaceId?: string
   messageId?: string | null
   sortOrder?: number | null
   limit: number
@@ -786,6 +906,7 @@ async function dbInsertCompactArtifacts(
         DB_MESSAGES_INSERT_ARTIFACTS_MSGPACK_CHANNEL,
         {
           sessionId,
+          workspaceId: workspaceForSession(sessionId),
           insertBeforeMessageId: options.insertBeforeMessageId ?? null,
           insertSortOrder: Math.max(0, Math.floor(options.insertSortOrder)),
           messages: artifacts.map((msg, index) => ({
@@ -836,7 +957,7 @@ const _streamingFlushIntervals = new Map<
 
 function shouldLogWidgetTrace(): boolean {
   try {
-    return localStorage.getItem('openCowork.widgetTrace') === '1'
+    return localStorage.getItem('ola.widgetTrace') === '1'
   } catch {
     return false
   }
@@ -1143,6 +1264,7 @@ function cleanupDeletedSessionMessages(messageIds: string[]): void {
 let _deferredSessionMaintenanceToken = 0
 let _deferredSessionMaintenanceTimer: ReturnType<typeof setTimeout> | null = null
 let _activeSessionHydrationToken = 0
+const workspaceSessionLoadGate = new WorkspaceLoadGate()
 
 function scheduleDeferredSessionMaintenance(getState: () => ChatStore, delayMs = 160): void {
   const token = ++_deferredSessionMaintenanceToken
@@ -1359,16 +1481,18 @@ interface ChatStore {
   createProject: (
     input?: Partial<Pick<Project, 'name' | 'workingFolder' | 'sshConnectionId' | 'pluginId'>>
   ) => Promise<string>
-  renameProject: (projectId: string, name: string) => void
+  renameProject: (projectId: string, name: string) => Promise<void>
   deleteProject: (projectId: string) => Promise<void>
-  togglePinProject: (projectId: string) => void
+  togglePinProject: (projectId: string) => Promise<boolean>
   updateProjectDirectory: (
     projectId: string,
     patch: Partial<{
       workingFolder: string | null
       sshConnectionId: string | null
     }>
-  ) => void
+  ) => Promise<boolean>
+  upsertProjectFromSync: (row: ProjectRow) => void
+  removeProjectFromSync: (projectId: string) => void
 
   // Session CRUD
   createSession: (
@@ -1376,7 +1500,7 @@ interface ChatStore {
     projectId?: string | null,
     options?: CreateSessionOptions
   ) => string
-  deleteSession: (id: string) => void
+  deleteSession: (id: string) => Promise<boolean>
   setActiveSession: (id: string | null) => void
   updateSessionTitle: (id: string, title: string) => void
   updateSessionIcon: (id: string, icon: string) => void
@@ -1393,7 +1517,7 @@ interface ChatStore {
   setSessionPlanId: (sessionId: string, planId: string | null) => void
   setSessionPromptSnapshot: (sessionId: string, snapshot: SessionPromptSnapshot) => void
   clearSessionPromptSnapshot: (sessionId: string) => void
-  clearSessionMessages: (sessionId: string) => void
+  clearSessionMessages: (sessionId: string) => Promise<boolean>
   duplicateSession: (sessionId: string) => Promise<string | null>
   forkSessionFromMessage: (sessionId: string, messageId: string) => Promise<string | null>
   togglePinSession: (sessionId: string) => void
@@ -1409,7 +1533,15 @@ interface ChatStore {
   removeLastAssistantMessage: (sessionId: string) => boolean
   removeLastUserMessage: (sessionId: string) => void
   truncateMessagesFrom: (sessionId: string, fromIndex: number) => void
-  replaceSessionMessages: (sessionId: string, messages: UnifiedMessage[]) => void
+  replaceSessionMessages: (
+    sessionId: string,
+    messages: UnifiedMessage[],
+    alreadyPersisted?: boolean
+  ) => void
+  replaceSessionMessagesPersisted: (
+    sessionId: string,
+    messages: UnifiedMessage[]
+  ) => Promise<boolean>
   sanitizeToolErrorsForResend: (sessionId: string) => void
   stripOldSystemReminders: (sessionId: string) => void
 
@@ -1487,6 +1619,8 @@ interface ProjectRow {
   ssh_connection_id: string | null
   plugin_id?: string | null
   pinned: number
+  workspace_id?: string | null
+  model_source?: string | null
 }
 
 interface SessionRow {
@@ -1496,6 +1630,7 @@ interface SessionRow {
   mode: string
   task_profile?: string | null
   task_profile_locked?: number | null
+  scenario_policy?: 'project-read-only' | 'ssh-read-only' | 'materials-no-tools' | null
   created_at: number
   updated_at: number
   project_id?: string | null
@@ -1509,6 +1644,8 @@ interface SessionRow {
   provider_id?: string | null
   model_id?: string | null
   model_selection_mode?: string | null
+  model_source?: string | null
+  workspace_id?: string | null
 }
 
 interface MessageRow {
@@ -1566,6 +1703,32 @@ function normalizeSessionModelSelectionMode(
   return 'inherit'
 }
 
+function parseSessionModelSource(value?: string | null): ModelSource | undefined {
+  if (!value) return undefined
+  try {
+    return parseModelSource(JSON.parse(value))
+  } catch {
+    return undefined
+  }
+}
+
+function sourceForSessionSelection(
+  workspaceId: string,
+  providerId?: string,
+  modelId?: string
+): ModelSource | undefined {
+  if (!providerId || !modelId) return undefined
+  const workspace = useWorkspaceStore
+    .getState()
+    .getWorkspaces()
+    .find((item) => item.id === workspaceId)
+  try {
+    return legacyModelSource(providerId, modelId, workspace?.kind)
+  } catch {
+    return undefined
+  }
+}
+
 function rowToProject(row: ProjectRow): Project {
   return {
     id: row.id,
@@ -1575,7 +1738,9 @@ function rowToProject(row: ProjectRow): Project {
     workingFolder: row.working_folder ?? undefined,
     sshConnectionId: row.ssh_connection_id ?? undefined,
     pluginId: row.plugin_id ?? undefined,
-    pinned: row.pinned === 1
+    pinned: row.pinned === 1,
+    modelSource: parseSessionModelSource(row.model_source),
+    workspaceId: row.workspace_id ?? 'local-personal'
   }
 }
 
@@ -1592,10 +1757,13 @@ function rowToSession(row: SessionRow, messages: UnifiedMessage[] = []): Session
       row.task_profile ?? inferTaskProfile(row.mode, row.project_id, row.working_folder)
     ),
     taskProfileLocked: row.task_profile_locked === 1,
+    scenarioPolicy: row.scenario_policy ?? null,
     profileConfigSnapshot: profileConfigFor(
       normalizeTaskProfile(
         row.task_profile ?? inferTaskProfile(row.mode, row.project_id, row.working_folder)
-      )
+      ),
+      useSettingsStore.getState().workProfileConfig,
+      useSettingsStore.getState().codeProfileConfig
     ),
     messages,
     messageCount,
@@ -1618,7 +1786,9 @@ function rowToSession(row: SessionRow, messages: UnifiedMessage[] = []): Session
       row.model_id
     ),
     providerId: row.provider_id ?? undefined,
-    modelId: row.model_id ?? undefined
+    modelId: row.model_id ?? undefined,
+    modelSource: parseSessionModelSource(row.model_source),
+    workspaceId: row.workspace_id ?? 'local-personal'
   }
 }
 
@@ -1635,6 +1805,7 @@ function mergeSessionSummary(
   session.mode = next.mode
   session.taskProfile = next.taskProfile
   session.taskProfileLocked = next.taskProfileLocked
+  session.scenarioPolicy = next.scenarioPolicy
   session.profileConfigSnapshot = next.profileConfigSnapshot
   session.createdAt = next.createdAt
   session.updatedAt = next.updatedAt
@@ -1648,6 +1819,8 @@ function mergeSessionSummary(
   session.modelSelectionMode = next.modelSelectionMode
   session.providerId = next.providerId
   session.modelId = next.modelId
+  session.modelSource = next.modelSource
+  session.workspaceId = next.workspaceId
   // When preserveLoadedMessages is true the in-memory state may already be
   // ahead of the DB snapshot (e.g. beginUserTurn appended messages that the
   // fire-and-forget persist hasn't landed yet). Accepting a stale lower count
@@ -2203,6 +2376,7 @@ async function loadRequestContextMessages(
   if (maxMessages === null) {
     const msgRows = await dbListMessagesPage({
       sessionId: session.id,
+      workspaceId: session.workspaceId ?? 'local-personal',
       limit: knownCount,
       offset: 0
     })
@@ -2213,6 +2387,7 @@ async function loadRequestContextMessages(
   try {
     const requestRows = await dbListMessagesRequestContext({
       sessionId: session.id,
+      workspaceId: session.workspaceId ?? 'local-personal',
       maxMessages,
       headLimit: REQUEST_CONTEXT_HEAD_MESSAGES
     })
@@ -2267,6 +2442,7 @@ async function loadRequestContextMessages(
 
   const msgRows = await dbListMessagesPage({
     sessionId: session.id,
+    workspaceId: session.workspaceId ?? 'local-personal',
     limit: fetchLimit,
     offset: tailOffset
   })
@@ -2584,12 +2760,19 @@ export const useChatStore = create<ChatStore>()(
     _loaded: false,
 
     ensureDefaultProject: async () => {
+      // The historical default project belongs only to the offline local workspace.
+      // Remote personal/team spaces must never inherit it implicitly.
+      if (useWorkspaceStore.getState().activeWorkspaceId !== 'local-personal') return null
       try {
         const row = await invokeMessagePackBinary<ProjectRow | null>(
           DB_PROJECTS_ENSURE_DEFAULT_MSGPACK_CHANNEL,
-          {}
+          {
+            workspaceId: 'local-personal',
+            preferredName: i18n.t('sidebar.newProject', { ns: 'layout' })
+          }
         )
         if (!row) return null
+        if (useWorkspaceStore.getState().activeWorkspaceId !== 'local-personal') return null
         const project = rowToProject(row)
         set((state) => {
           const existing = state.projects.find((item) => item.id === project.id)
@@ -2610,6 +2793,16 @@ export const useChatStore = create<ChatStore>()(
     },
 
     setActiveProject: (id) => {
+      if (
+        id &&
+        !get().projects.some(
+          (project) =>
+            project.id === id &&
+            (project.workspaceId ?? 'local-personal') ===
+              useWorkspaceStore.getState().activeWorkspaceId
+        )
+      )
+        return
       const prevSessionId = get().activeSessionId
       let nextSessionId: string | null = null
       set((state) => {
@@ -2631,12 +2824,6 @@ export const useChatStore = create<ChatStore>()(
       })
       if (prevSessionId !== nextSessionId) {
         invalidateVisibleSessionCache()
-        if (prevSessionId) {
-          agentStream.notifySessionVisibility(prevSessionId, false)
-        }
-        if (nextSessionId) {
-          agentStream.notifySessionVisibility(nextSessionId, true)
-        }
       }
       useUIStore.getState().syncSessionScopedState(nextSessionId, id)
       scheduleDeferredSessionMaintenance(get)
@@ -2663,7 +2850,6 @@ export const useChatStore = create<ChatStore>()(
       })
       if (prevSessionId) {
         invalidateVisibleSessionCache()
-        agentStream.notifySessionVisibility(prevSessionId, false)
       }
       useAgentStore.getState().switchToolCallSession(prevSessionId, null)
       useTaskStore.getState().clearTasks()
@@ -2677,13 +2863,14 @@ export const useChatStore = create<ChatStore>()(
       const now = Date.now()
       const payload = {
         id: nanoid(),
-        name: input?.name ?? 'New Project',
+        name: input?.name ?? i18n.t('sidebar.newProject', { ns: 'layout' }),
         workingFolder: input?.workingFolder ?? null,
         sshConnectionId: input?.sshConnectionId ?? null,
         pluginId: input?.pluginId ?? null,
         pinned: false,
         createdAt: now,
-        updatedAt: now
+        updatedAt: now,
+        workspaceId: useWorkspaceStore.getState().activeWorkspaceId
       }
 
       try {
@@ -2692,51 +2879,39 @@ export const useChatStore = create<ChatStore>()(
           payload
         )
         const project = rowToProject(row)
+        get().upsertProjectFromSync(row)
         set((state) => {
-          state.projects.unshift(project)
           state.activeProjectId = project.id
         })
         return project.id
       } catch (err) {
         console.error('[ChatStore] Failed to create project:', err)
-        const fallbackProject: Project = {
-          id: payload.id,
-          name: payload.name,
-          createdAt: now,
-          updatedAt: now,
-          workingFolder: payload.workingFolder ?? undefined,
-          sshConnectionId: payload.sshConnectionId ?? undefined,
-          pluginId: payload.pluginId ?? undefined,
-          pinned: false
-        }
-        set((state) => {
-          state.projects.unshift(fallbackProject)
-          state.activeProjectId = fallbackProject.id
-        })
-        dbCreateProject(fallbackProject)
-        return fallbackProject.id
+        throw err
       }
     },
 
-    renameProject: (projectId, name) => {
+    renameProject: async (projectId, name) => {
       const nextName = name.trim()
       if (!nextName) return
+      const project = get().projects.find((item) => item.id === projectId)
+      if (!project) throw new Error('PROJECT_NOT_FOUND')
       const now = Date.now()
-
-      set((state) => {
-        const project = state.projects.find((item) => item.id === projectId)
-        if (!project) return
-        project.name = nextName
-        project.updatedAt = now
+      const result = await invokeMessagePackBinary<{
+        success: boolean
+        project: ProjectRow | null
+      }>(DB_PROJECTS_UPDATE_MSGPACK_CHANNEL, {
+        id: projectId,
+        workspaceId: project.workspaceId ?? useWorkspaceStore.getState().activeWorkspaceId,
+        patch: { name: nextName, updatedAt: now }
       })
-
-      dbUpdateProject(projectId, {
-        name: nextName,
-        updatedAt: now
-      })
+      if (!result?.success || !result.project) throw new Error('PROJECT_RENAME_FAILED')
+      get().upsertProjectFromSync(result.project)
     },
 
     deleteProject: async (projectId) => {
+      const projectWorkspaceId =
+        get().projects.find((project) => project.id === projectId)?.workspaceId ??
+        useWorkspaceStore.getState().activeWorkspaceId
       const localSessions = get().sessions.filter((session) => session.projectId === projectId)
       const localSessionIds = localSessions.map((session) => session.id)
       const deletedMessageIds = localSessions.flatMap((session) =>
@@ -2744,20 +2919,45 @@ export const useChatStore = create<ChatStore>()(
       )
 
       let deletedSessionIds = localSessionIds
+      const settledRuns = await Promise.all(
+        localSessionIds.map((id) => waitForSessionRunToSettle(id))
+      )
+      if (settledRuns.some((settled) => !settled)) {
+        throw new Error('Cannot delete a project while one of its sessions is still stopping.')
+      }
+      for (const sessionId of localSessionIds) {
+        _sessionDeleteWriteBarriers.add(sessionId)
+        for (const pendingUpsert of _pendingMessageUpserts.values()) {
+          if (pendingUpsert.sessionId === sessionId) {
+            flushPendingMessageUpsert(sessionId, pendingUpsert.messageId)
+          }
+        }
+      }
       try {
+        await Promise.all(
+          localSessionIds.flatMap((sessionId) => [
+            _sessionCreationGate.wait(sessionId).catch(() => {}),
+            _sessionMessageWriteQueue.pending(sessionId)
+          ])
+        )
         const result = await invokeMessagePackBinary<{
           projectId: string
           sessionIds: string[]
-        } | null>(DB_PROJECTS_DELETE_MSGPACK_CHANNEL, projectId)
+        } | null>(DB_PROJECTS_DELETE_MSGPACK_CHANNEL, {
+          id: projectId,
+          workspaceId: projectWorkspaceId
+        })
         if (result?.sessionIds) {
           deletedSessionIds = Array.from(new Set([...localSessionIds, ...result.sessionIds]))
         }
+        for (const sessionId of deletedSessionIds) _sessionCreationGate.clearFailure(sessionId)
       } catch (err) {
         console.error('[ChatStore] Failed to delete project from DB:', err)
+        throw err
+      } finally {
         for (const sessionId of localSessionIds) {
-          dbDeleteSession(sessionId)
+          _sessionDeleteWriteBarriers.delete(sessionId)
         }
-        dbDeleteProject(projectId)
       }
 
       let nextActiveSessionId: string | null = null
@@ -2815,7 +3015,7 @@ export const useChatStore = create<ChatStore>()(
         if (plan) {
           planState.deletePlan(plan.id)
         }
-        taskState.deleteSessionTasks(sessionId)
+        taskState.applySyncedDeleteSessionTasks(sessionId)
         useInputDraftStore.getState().removeSessionDraft(sessionId)
       }
       scheduleAfterNextPaint(() => cleanupDeletedSessionMessages(deletedMessageIds))
@@ -2847,28 +3047,69 @@ export const useChatStore = create<ChatStore>()(
       scheduleDeferredSessionMaintenance(get)
     },
 
-    togglePinProject: (projectId) => {
-      const now = Date.now()
-      let pinned = false
-
+    upsertProjectFromSync: (row) => {
+      const project = rowToProject(row)
+      if (project.workspaceId !== useWorkspaceStore.getState().activeWorkspaceId) return
       set((state) => {
-        const project = state.projects.find((item) => item.id === projectId)
-        if (!project) return
-        project.pinned = !project.pinned
-        project.updatedAt = now
-        pinned = !!project.pinned
-      })
-
-      dbUpdateProject(projectId, {
-        pinned,
-        updatedAt: now
+        const existing = state.projects.find((item) => item.id === project.id)
+        if (existing && project.updatedAt < existing.updatedAt) return
+        const directoryChanged =
+          existing &&
+          (existing.workingFolder !== project.workingFolder ||
+            existing.sshConnectionId !== project.sshConnectionId)
+        if (existing) Object.assign(existing, project)
+        else state.projects.unshift(project)
+        if (directoryChanged) {
+          for (const session of state.sessions) {
+            if (session.projectId !== project.id) continue
+            session.workingFolder = project.workingFolder
+            session.sshConnectionId = project.sshConnectionId
+            delete session.promptSnapshot
+          }
+        }
       })
     },
 
-    updateProjectDirectory: (projectId, patch) => {
+    removeProjectFromSync: (projectId) => {
+      set((state) => {
+        const project = state.projects.find((item) => item.id === projectId)
+        if (!project || project.workspaceId !== useWorkspaceStore.getState().activeWorkspaceId)
+          return
+        state.projects = state.projects.filter((item) => item.id !== projectId)
+        if (state.activeProjectId === projectId) {
+          state.activeProjectId =
+            state.projects.find((item) => !item.pluginId)?.id ?? state.projects[0]?.id ?? null
+        }
+      })
+    },
+
+    togglePinProject: async (projectId) => {
+      const now = Date.now()
+      const project = get().projects.find((item) => item.id === projectId)
+      if (!project) return false
+      try {
+        const result = await invokeMessagePackBinary<{
+          success: boolean
+          project: ProjectRow | null
+        }>(DB_PROJECTS_UPDATE_MSGPACK_CHANNEL, {
+          id: projectId,
+          workspaceId: project.workspaceId ?? useWorkspaceStore.getState().activeWorkspaceId,
+          patch: { pinned: !project.pinned, updatedAt: now }
+        })
+        if (!result?.success || !result.project) throw new Error('PROJECT_PIN_UPDATE_FAILED')
+        get().upsertProjectFromSync(result.project)
+        return true
+      } catch (err) {
+        console.error('[ChatStore] Failed to update project pin:', err)
+        toast.error(i18n.t('sidebar_toast.projectPinUpdateFailed', { ns: 'layout' }))
+        return false
+      }
+    },
+
+    updateProjectDirectory: async (projectId, patch) => {
       const now = Date.now()
       const current = get().projects.find((project) => project.id === projectId)
-      if (!current) return
+      if (!current) return false
 
       const nextWorkingFolder =
         patch.workingFolder !== undefined
@@ -2879,53 +3120,38 @@ export const useChatStore = create<ChatStore>()(
           ? (patch.sshConnectionId ?? undefined)
           : current.sshConnectionId
 
-      if (nextWorkingFolder) {
-        useSettingsStore.getState().pushRecentWorkingTarget({
-          workingFolder: nextWorkingFolder,
-          sshConnectionId: nextSshConnectionId ?? null
-        })
-      }
-
       if (
         nextWorkingFolder === current.workingFolder &&
         nextSshConnectionId === current.sshConnectionId
       ) {
-        return
+        return true
       }
-
-      const affectedSessionIds = get()
-        .sessions.filter((session) => session.projectId === projectId)
-        .map((session) => session.id)
-
-      set((state) => {
-        const project = state.projects.find((item) => item.id === projectId)
-        if (project) {
-          project.workingFolder = nextWorkingFolder
-          project.sshConnectionId = nextSshConnectionId
-          project.updatedAt = now
-        }
-
-        for (const session of state.sessions) {
-          if (session.projectId !== projectId) continue
-          session.workingFolder = nextWorkingFolder
-          session.sshConnectionId = nextSshConnectionId
-          delete session.promptSnapshot
-          session.updatedAt = now
-        }
-      })
-
-      dbUpdateProject(projectId, {
-        workingFolder: nextWorkingFolder ?? null,
-        sshConnectionId: nextSshConnectionId ?? null,
-        updatedAt: now
-      })
-
-      for (const sessionId of affectedSessionIds) {
-        dbUpdateSession(sessionId, {
-          workingFolder: nextWorkingFolder ?? null,
-          sshConnectionId: nextSshConnectionId ?? null,
-          updatedAt: now
+      try {
+        const result = await invokeMessagePackBinary<{
+          success: boolean
+          project: ProjectRow | null
+        }>(DB_PROJECTS_UPDATE_MSGPACK_CHANNEL, {
+          id: projectId,
+          workspaceId: current.workspaceId ?? useWorkspaceStore.getState().activeWorkspaceId,
+          patch: {
+            workingFolder: nextWorkingFolder ?? null,
+            sshConnectionId: nextSshConnectionId ?? null,
+            updatedAt: now
+          }
         })
+        if (!result?.success || !result.project) throw new Error('PROJECT_DIRECTORY_UPDATE_FAILED')
+        get().upsertProjectFromSync(result.project)
+        if (nextWorkingFolder) {
+          useSettingsStore.getState().pushRecentWorkingTarget({
+            workingFolder: nextWorkingFolder,
+            sshConnectionId: nextSshConnectionId ?? null
+          })
+        }
+        return true
+      } catch (err) {
+        console.error('[ChatStore] Failed to update project directory:', err)
+        toast.error(i18n.t('sidebar_toast.projectDirectoryUpdateFailed', { ns: 'layout' }))
+        return false
       }
     },
 
@@ -2969,6 +3195,7 @@ export const useChatStore = create<ChatStore>()(
         let windowStart = Math.max(0, effectiveKnownCount - nextLimit)
         let msgRows = await dbListMessagesPage({
           sessionId,
+          workspaceId: session.workspaceId ?? 'local-personal',
           limit: nextLimit,
           offset: windowStart
         })
@@ -2976,13 +3203,14 @@ export const useChatStore = create<ChatStore>()(
         if (msgRows.length === 0) {
           const actualCount = await invokeMessagePackBinary<number>(
             DB_MESSAGES_COUNT_MSGPACK_CHANNEL,
-            sessionId
+            { sessionId, workspaceId: session.workspaceId ?? 'local-personal' }
           )
           if (actualCount !== effectiveKnownCount) {
             effectiveKnownCount = actualCount
             windowStart = Math.max(0, effectiveKnownCount - nextLimit)
             msgRows = await dbListMessagesPage({
               sessionId,
+              workspaceId: session.workspaceId ?? 'local-personal',
               limit: nextLimit,
               offset: windowStart
             })
@@ -3001,6 +3229,7 @@ export const useChatStore = create<ChatStore>()(
           const prependOffset = Math.max(0, windowStart - prependCount)
           const prependRows = await dbListMessagesPage({
             sessionId,
+            workspaceId: session.workspaceId ?? 'local-personal',
             limit: prependCount,
             offset: prependOffset
           })
@@ -3067,6 +3296,7 @@ export const useChatStore = create<ChatStore>()(
       try {
         const msgRows = await dbListMessagesPage({
           sessionId,
+          workspaceId: session.workspaceId ?? 'local-personal',
           limit: nextCount,
           offset
         })
@@ -3081,6 +3311,7 @@ export const useChatStore = create<ChatStore>()(
           const prependOffset = Math.max(0, offset - prependCount)
           const prependRows = await dbListMessagesPage({
             sessionId,
+            workspaceId: session.workspaceId ?? 'local-personal',
             limit: prependCount,
             offset: prependOffset
           })
@@ -3127,6 +3358,7 @@ export const useChatStore = create<ChatStore>()(
         const nextCount = Math.min(limit, newerCount)
         const msgRows = await dbListMessagesPage({
           sessionId,
+          workspaceId: latest.workspaceId ?? 'local-personal',
           limit: nextCount,
           offset: latest.loadedRangeEnd
         })
@@ -3169,6 +3401,7 @@ export const useChatStore = create<ChatStore>()(
       try {
         const result = await dbListMessagesWindowAround({
           sessionId,
+          workspaceId: session.workspaceId ?? 'local-personal',
           messageId: anchor.messageId,
           sortOrder: anchor.sortOrder,
           limit: safeLimit
@@ -3339,7 +3572,7 @@ export const useChatStore = create<ChatStore>()(
         knownCount <= session.messages.length
       if (shouldSkip) return
       try {
-        const msgRows = await dbListMessages(sessionId)
+        const msgRows = await dbListMessages(session)
         const messages = msgRows.map(rowToMessage)
         const messageSortOrders = msgRows.map((row) => row.sort_order)
         const latestSession = get().sessions.find((s) => s.id === sessionId)
@@ -3383,6 +3616,7 @@ export const useChatStore = create<ChatStore>()(
       try {
         const msgRows = await dbListMessagesPage({
           sessionId,
+          workspaceId: session.workspaceId ?? 'local-personal',
           limit: safeLimit,
           offset: safeOffset
         })
@@ -3462,6 +3696,10 @@ export const useChatStore = create<ChatStore>()(
     },
 
     loadFromDb: async () => {
+      const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
+      const loadToken = workspaceSessionLoadGate.begin(workspaceId)
+      const isCurrentLoad = (): boolean =>
+        workspaceSessionLoadGate.accepts(loadToken, useWorkspaceStore.getState().activeWorkspaceId)
       try {
         const isInitialLoad = !get()._loaded
         const initialRoute =
@@ -3469,35 +3707,47 @@ export const useChatStore = create<ChatStore>()(
             ? parseChatRoute(window.location.hash)
             : null
         const [projectRows, sessionRows] = await Promise.all([
-          invokeMessagePackBinary<ProjectRow[]>(DB_PROJECTS_LIST_MSGPACK_CHANNEL, {}),
-          invokeMessagePackBinary<SessionRow[]>(DB_SESSIONS_LIST_MSGPACK_CHANNEL, {})
+          invokeMessagePackBinary<ProjectRow[]>(DB_PROJECTS_LIST_MSGPACK_CHANNEL, {
+            workspaceId
+          }),
+          invokeMessagePackBinary<SessionRow[]>(DB_SESSIONS_LIST_MSGPACK_CHANNEL, {
+            workspaceId
+          })
         ])
-        let projects = projectRows.map(rowToProject)
+        if (!isCurrentLoad()) return
+        let projects = projectRows
+          .filter((row) => (row.workspace_id ?? 'local-personal') === workspaceId)
+          .map(rowToProject)
 
         if (projects.length === 0) {
           const ensured = await get().ensureDefaultProject()
+          if (!isCurrentLoad()) return
           projects = ensured ? [ensured] : []
         }
 
         const projectMap = new Map(projects.map((project) => [project.id, project]))
 
-        const sessions: Session[] = sessionRows.map((row) => {
-          const session = rowToSession(row, [])
-          if (session.projectId) {
-            const project = projectMap.get(session.projectId)
-            if (project) {
-              session.workingFolder = project.workingFolder
-              session.sshConnectionId = project.sshConnectionId
+        const sessions: Session[] = sessionRows
+          .filter((row) => (row.workspace_id ?? 'local-personal') === workspaceId)
+          .map((row) => {
+            const session = rowToSession(row, [])
+            if (session.projectId) {
+              const project = projectMap.get(session.projectId)
+              if (project) {
+                session.workingFolder = project.workingFolder
+                session.sshConnectionId = project.sshConnectionId
+              }
             }
-          }
-          if (session.messageCount === 0) {
-            session.messagesLoaded = true
-            session.loadedRangeStart = 0
-            session.loadedRangeEnd = 0
-            session.lastKnownMessageCount = 0
-          }
-          return session
-        })
+            if (session.messageCount === 0) {
+              session.messagesLoaded = true
+              session.loadedRangeStart = 0
+              session.loadedRangeEnd = 0
+              session.lastKnownMessageCount = 0
+            }
+            return session
+          })
+
+        if (!isCurrentLoad()) return
 
         let nextActiveSessionId: string | null = null
         let nextActiveProjectId: string | null = null
@@ -3543,6 +3793,10 @@ export const useChatStore = create<ChatStore>()(
           state.activeProjectId = nextActiveProjectId
         })
 
+        useUIStore
+          .getState()
+          .pruneWorkspaceSessionTabs(workspaceId, new Set(sessions.map((session) => session.id)))
+
         if (nextActiveSessionId) {
           const planStore = usePlanStore.getState()
           const [, , activePlan] = await Promise.all([
@@ -3555,9 +3809,11 @@ export const useChatStore = create<ChatStore>()(
           useTaskStore.getState().clearTasks()
           usePlanStore.getState().setActivePlan(null)
         }
+        if (!isCurrentLoad()) return
         useUIStore.getState().syncSessionScopedState(nextActiveSessionId, nextActiveProjectId)
         scheduleDeferredSessionMaintenance(get)
       } catch (err) {
+        if (!isCurrentLoad()) return
         console.error('[ChatStore] Failed to load from DB:', err)
         set({ _loaded: true })
       }
@@ -3569,6 +3825,7 @@ export const useChatStore = create<ChatStore>()(
       const { newSessionDefaultModel } = useSettingsStore.getState()
       const preserveProjectless = options?.preserveProjectless === true
 
+      const activeWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId
       let targetProjectId = preserveProjectless
         ? (projectId ?? null)
         : (projectId ??
@@ -3577,7 +3834,12 @@ export const useChatStore = create<ChatStore>()(
           get().projects[0]?.id ??
           null)
 
-      const targetProject = get().projects.find((project) => project.id === targetProjectId)
+      const requestedProject = get().projects.find((project) => project.id === targetProjectId)
+      const targetProject =
+        requestedProject && (requestedProject.workspaceId ?? 'local-personal') === activeWorkspaceId
+          ? requestedProject
+          : undefined
+      if (!targetProject) targetProjectId = null
       const taskProfile =
         options?.taskProfile ??
         inferTaskProfile(
@@ -3585,38 +3847,61 @@ export const useChatStore = create<ChatStore>()(
           targetProjectId,
           targetProject?.workingFolder ?? options?.workingFolder
         )
-      const profileConfig = options?.profileConfigSnapshot ?? profileConfigFor(taskProfile)
+      const settingsState = useSettingsStore.getState()
+      const profileConfig =
+        options?.profileConfigSnapshot ??
+        profileConfigFor(
+          taskProfile,
+          settingsState.workProfileConfig,
+          settingsState.codeProfileConfig
+        )
 
       if (targetProject) {
         targetProjectId = targetProject.id
       }
 
-      const projectHasModelBinding = Boolean(targetProject?.providerId && targetProject?.modelId)
+      const projectModelSource = targetProject?.modelSource
+      const projectHasLegacyModelBinding = Boolean(
+        targetProject?.providerId && targetProject?.modelId
+      )
+      const projectHasModelBinding = Boolean(projectModelSource || projectHasLegacyModelBinding)
       const hasFixedDefaultModel = Boolean(
         !projectHasModelBinding &&
-        newSessionDefaultModel?.useGlobalActiveModel === false &&
-        newSessionDefaultModel.providerId &&
-        newSessionDefaultModel.modelId
+          newSessionDefaultModel?.useGlobalActiveModel === false &&
+          newSessionDefaultModel.providerId &&
+          newSessionDefaultModel.modelId
       )
-      const sessionProviderId = projectHasModelBinding
+      const localSelection = useProviderStore.getState()
+      const isGlobalAutoMode = useSettingsStore.getState().mainModelSelectionMode === 'auto'
+      const workspaceSelection = !isGlobalAutoMode
+        ? (useWorkspaceStore.getState().getModelSelection(activeWorkspaceId) ??
+          (localSelection.activeProviderId && localSelection.activeModelId
+            ? { providerId: localSelection.activeProviderId, modelId: localSelection.activeModelId }
+            : undefined))
+        : undefined
+      const sessionProviderId = projectHasLegacyModelBinding
         ? targetProject?.providerId
         : hasFixedDefaultModel
           ? newSessionDefaultModel?.providerId
-          : undefined
-      const sessionModelId = projectHasModelBinding
+          : workspaceSelection?.providerId
+      const sessionModelId = projectHasLegacyModelBinding
         ? targetProject?.modelId
         : hasFixedDefaultModel
           ? newSessionDefaultModel?.modelId
-          : undefined
+          : workspaceSelection?.modelId
       const modelSelectionMode: SessionModelSelectionMode =
-        projectHasModelBinding || hasFixedDefaultModel ? 'manual' : 'inherit'
+        projectHasModelBinding || hasFixedDefaultModel || workspaceSelection ? 'manual' : 'inherit'
 
+      const modelSource =
+        projectModelSource ??
+        sourceForSessionSelection(activeWorkspaceId, sessionProviderId, sessionModelId)
       const newSession: Session = {
         id,
         title: 'New Conversation',
         mode: normalizeSessionMode(mode),
         taskProfile,
         taskProfileLocked: false,
+        scenarioPolicy: options?.scenarioPolicy ?? null,
         profileConfigSnapshot: profileConfig,
         messages: [],
         messageCount: 0,
@@ -3632,7 +3917,9 @@ export const useChatStore = create<ChatStore>()(
         planId: options?.planId ?? undefined,
         modelSelectionMode,
         providerId: sessionProviderId,
-        modelId: sessionModelId
+        modelId: sessionModelId,
+        modelSource,
+        workspaceId: activeWorkspaceId
       }
       set((state) => {
         state.sessions.push(newSession)
@@ -3671,8 +3958,31 @@ export const useChatStore = create<ChatStore>()(
       return id
     },
 
-    deleteSession: (id) => {
+    deleteSession: async (id) => {
       const deletedSession = get().sessions.find((session) => session.id === id)
+      if (!deletedSession || _pendingSessionDeletes.has(id)) return false
+      _pendingSessionDeletes.add(id)
+      let persistenceFailed = false
+      let runSettled = false
+      try {
+        runSettled = await waitForSessionRunToSettle(id)
+        if (!runSettled) return false
+        _sessionDeleteWriteBarriers.add(id)
+        await dbDeleteSession(id, deletedSession.workspaceId)
+      } catch (error) {
+        console.error('[ChatStore] Failed to delete session from DB:', error)
+        persistenceFailed = true
+      } finally {
+        _sessionDeleteWriteBarriers.delete(id)
+        _pendingSessionDeletes.delete(id)
+      }
+      if (persistenceFailed) {
+        const currentSession = get().sessions.find((session) => session.id === id)
+        currentSession?.messages.forEach((message, index) => {
+          dbUpsertMessage(id, message, index)
+        })
+        return false
+      }
       const wasActiveSession = get().activeSessionId === id
       const deletedProjectId = deletedSession?.projectId ?? null
       const deletedStreamingMsgId = get().streamingMessages[id]
@@ -3714,11 +4024,9 @@ export const useChatStore = create<ChatStore>()(
       useTeamStore.getState().clearSessionTeam(id)
       const plan = usePlanStore.getState().getPlanBySession(id)
       if (plan) usePlanStore.getState().deletePlan(plan.id)
-      useTaskStore.getState().deleteSessionTasks(id)
+      useTaskStore.getState().applySyncedDeleteSessionTasks(id)
       useInputDraftStore.getState().removeSessionDraft(id)
       scheduleAfterNextPaint(() => cleanupDeletedSessionMessages(deletedMessageIds))
-      dbDeleteSession(id)
-
       if (wasLiveSession) {
         agentState.switchToolCallSession(null, nextActiveId)
       }
@@ -3746,17 +4054,22 @@ export const useChatStore = create<ChatStore>()(
         }
       }
       scheduleDeferredSessionMaintenance(get)
+      return true
     },
 
     setActiveSession: (id) => {
+      if (
+        id &&
+        !get().sessions.some(
+          (session) =>
+            session.id === id &&
+            (session.workspaceId ?? 'local-personal') ===
+              useWorkspaceStore.getState().activeWorkspaceId
+        )
+      )
+        return
       const prevId = get().activeSessionId
       invalidateVisibleSessionCache()
-      if (prevId && prevId !== id) {
-        agentStream.notifySessionVisibility(prevId, false)
-      }
-      if (id) {
-        agentStream.notifySessionVisibility(id, true)
-      }
       set((state) => {
         state.activeSessionId = id
         const activeSession = state.sessions.find((session) => session.id === id)
@@ -3819,8 +4132,7 @@ export const useChatStore = create<ChatStore>()(
         if (session) {
           const shouldClearPromptSnapshot =
             session.mode !== normalizedMode ||
-            (session.mode === 'chat') !== (normalizedMode === 'chat') ||
-            (session.mode === 'acp') !== (normalizedMode === 'acp')
+            (session.mode === 'chat') !== (normalizedMode === 'chat')
           session.mode = normalizedMode
           if (shouldClearPromptSnapshot) {
             delete session.promptSnapshot
@@ -3833,14 +4145,19 @@ export const useChatStore = create<ChatStore>()(
 
     updateSessionTaskProfile: (id, taskProfile) => {
       const session = get().sessions.find((item) => item.id === id)
-      if (!session || session.taskProfileLocked || session.messages.length > 0) return false
+      if (!session) return false
       const normalized = normalizeTaskProfile(taskProfile)
       const now = Date.now()
+      const settingsState = useSettingsStore.getState()
       set((state) => {
         const target = state.sessions.find((item) => item.id === id)
         if (!target) return
         target.taskProfile = normalized
-        target.profileConfigSnapshot = profileConfigFor(normalized)
+        target.profileConfigSnapshot = profileConfigFor(
+          normalized,
+          settingsState.workProfileConfig,
+          settingsState.codeProfileConfig
+        )
         target.updatedAt = now
       })
       dbUpdateSession(id, {
@@ -3851,24 +4168,13 @@ export const useChatStore = create<ChatStore>()(
       return true
     },
 
-    lockSessionTaskProfile: (id) => {
-      const session = get().sessions.find((item) => item.id === id)
-      if (!session || session.taskProfileLocked) return
-      set((state) => {
-        const target = state.sessions.find((item) => item.id === id)
-        if (target) target.taskProfileLocked = true
-      })
-      dbUpdateSession(id, { taskProfileLocked: true, updatedAt: Date.now() })
+    lockSessionTaskProfile: (_id) => {
+      // Task profile remains switchable across the session lifecycle.
     },
 
     setWorkingFolder: (sessionId, folder) => {
       const session = get().sessions.find((item) => item.id === sessionId)
-      if (!session) return
-      if (session.projectId) {
-        get().updateProjectDirectory(session.projectId, { workingFolder: folder })
-        get().clearSessionPromptSnapshot(sessionId)
-        return
-      }
+      if (!session || session.projectId) return
 
       set((state) => {
         const target = state.sessions.find((item) => item.id === sessionId)
@@ -3884,10 +4190,9 @@ export const useChatStore = create<ChatStore>()(
       const session = get().sessions.find((item) => item.id === sessionId)
       if (!session) return
       if (session.projectId) {
-        get().updateProjectDirectory(session.projectId, {
+        void get().updateProjectDirectory(session.projectId, {
           sshConnectionId: connectionId
         })
-        get().clearSessionPromptSnapshot(sessionId)
         return
       }
 
@@ -3903,12 +4208,22 @@ export const useChatStore = create<ChatStore>()(
 
     setSessionModelManual: (sessionId, providerId, modelId) => {
       const now = Date.now()
+      const current = get().sessions.find((item) => item.id === sessionId)
+      if (!current) return
+      const modelSource = sourceForSessionSelection(
+        current.workspaceId ?? 'local-personal',
+        providerId,
+        modelId
+      )
+      if (!modelSource) return
+      if (modelSource.kind !== 'local' && modelSource.workspaceId !== current.workspaceId) return
       set((state) => {
         const session = state.sessions.find((s) => s.id === sessionId)
         if (session) {
           session.modelSelectionMode = 'manual'
           session.providerId = providerId
           session.modelId = modelId
+          session.modelSource = modelSource
           delete session.promptSnapshot
           session.updatedAt = now
         }
@@ -3917,6 +4232,7 @@ export const useChatStore = create<ChatStore>()(
         modelSelectionMode: 'manual',
         providerId,
         modelId,
+        modelSource: JSON.stringify(modelSource),
         updatedAt: now
       })
     },
@@ -3929,6 +4245,7 @@ export const useChatStore = create<ChatStore>()(
           session.modelSelectionMode = 'auto'
           delete session.providerId
           delete session.modelId
+          delete session.modelSource
           delete session.promptSnapshot
           session.updatedAt = now
         }
@@ -3937,6 +4254,7 @@ export const useChatStore = create<ChatStore>()(
         modelSelectionMode: 'auto',
         providerId: null,
         modelId: null,
+        modelSource: null,
         updatedAt: now
       })
     },
@@ -3949,6 +4267,7 @@ export const useChatStore = create<ChatStore>()(
           session.modelSelectionMode = 'inherit'
           delete session.providerId
           delete session.modelId
+          delete session.modelSource
           delete session.promptSnapshot
           session.updatedAt = now
         }
@@ -3957,6 +4276,7 @@ export const useChatStore = create<ChatStore>()(
         modelSelectionMode: 'inherit',
         providerId: null,
         modelId: null,
+        modelSource: null,
         updatedAt: now
       })
     },
@@ -4038,6 +4358,7 @@ export const useChatStore = create<ChatStore>()(
       const normalizedSession: Session = {
         ...session,
         mode: normalizeSessionMode(session.mode),
+        scenarioPolicy: session.scenarioPolicy ?? null,
         promptSnapshot: undefined,
         projectId: targetProjectId ?? undefined,
         workingFolder: session.workingFolder ?? project?.workingFolder,
@@ -4199,14 +4520,28 @@ export const useChatStore = create<ChatStore>()(
     },
 
     clearAllSessions: () => {
-      const ids = get().sessions.map((s) => s.id)
-      const deletedMessageIds = get().sessions.flatMap((s) =>
-        s.messages.map((message) => message.id)
+      const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
+      const sessions = get().sessions.filter(
+        (session) => (session.workspaceId ?? 'local-personal') === workspaceId
       )
+      const ids = sessions.map((s) => s.id)
+      const activeSessionWasCleared = Boolean(
+        get().activeSessionId && ids.includes(get().activeSessionId as string)
+      )
+      const activeProject = get().activeProjectId
+        ? get().projects.find((project) => project.id === get().activeProjectId)
+        : null
+      const activeProjectWasCleared = Boolean(
+        activeProject && (activeProject.workspaceId ?? 'local-personal') === workspaceId
+      )
+      const deletedMessageIds = sessions.flatMap((s) => s.messages.map((message) => message.id))
       set((state) => {
-        state.sessions = []
-        state.sessionsById = {}
-        state.activeSessionId = null
+        state.sessions = state.sessions.filter(
+          (session) => (session.workspaceId ?? 'local-personal') !== workspaceId
+        )
+        syncSessionsById(state)
+        if (activeSessionWasCleared) state.activeSessionId = null
+        if (activeProjectWasCleared) state.activeProjectId = null
       })
       // Clean up agent-store, team-store, plan-store, task-store for all sessions
       const agentState = useAgentStore.getState()
@@ -4222,16 +4557,20 @@ export const useChatStore = create<ChatStore>()(
         clearDeferredMessageAdds(id)
         const plan = planState.getPlanBySession(id)
         if (plan) planState.deletePlan(plan.id)
-        taskState.deleteSessionTasks(id)
+        taskState.applySyncedDeleteSessionTasks(id)
         useInputDraftStore.getState().removeSessionDraft(id)
       }
       clearPendingMessageFlushes(deletedMessageIds)
       for (const messageId of deletedMessageIds) {
         _streamingDirtyMessageIds.delete(messageId)
       }
-      agentState.clearToolCalls()
-      useUIStore.getState().syncSessionScopedState(null, null)
-      dbClearAllSessions(ids)
+      useUIStore
+        .getState()
+        .syncSessionScopedState(
+          activeSessionWasCleared ? null : get().activeSessionId,
+          activeProjectWasCleared ? null : get().activeProjectId
+        )
+      dbClearAllSessions(workspaceId, ids)
     },
 
     upsertSessionFromSync: (row, options) => {
@@ -4258,6 +4597,8 @@ export const useChatStore = create<ChatStore>()(
     },
 
     removeSessionFromSync: (sessionId) => {
+      // The initiating window waits for the same database acknowledgement before cleanup.
+      if (_pendingSessionDeletes.has(sessionId)) return
       const deletedSession = get().sessions.find((session) => session.id === sessionId)
       if (!deletedSession) return
 
@@ -4297,7 +4638,7 @@ export const useChatStore = create<ChatStore>()(
       useTeamStore.getState().clearSessionTeam(sessionId)
       const plan = usePlanStore.getState().getPlanBySession(sessionId)
       if (plan) usePlanStore.getState().deletePlan(plan.id)
-      useTaskStore.getState().deleteSessionTasks(sessionId)
+      useTaskStore.getState().applySyncedDeleteSessionTasks(sessionId)
       useInputDraftStore.getState().removeSessionDraft(sessionId)
       useUIStore
         .getState()
@@ -4320,41 +4661,73 @@ export const useChatStore = create<ChatStore>()(
       scheduleDeferredSessionMaintenance(get)
     },
 
-    clearSessionMessages: (sessionId) => {
-      const now = Date.now()
-      const deletedMessageIds =
-        get()
-          .sessions.find((s) => s.id === sessionId)
-          ?.messages.map((message) => message.id) ?? []
-      set((state) => {
-        const session = state.sessions.find((s) => s.id === sessionId)
-        if (session) {
-          session.messages = []
-          session.messageCount = 0
-          session.messagesLoaded = true
-          session.loadedRangeStart = 0
-          session.loadedRangeEnd = 0
-          session.lastKnownMessageCount = 0
-          delete session.promptSnapshot
-          session.updatedAt = now
-        }
-      })
-      clearPendingMessageFlushes(deletedMessageIds)
-      clearDeferredMessageAdds(sessionId)
-      for (const messageId of deletedMessageIds) {
-        _streamingDirtyMessageIds.delete(messageId)
+    clearSessionMessages: async (sessionId) => {
+      const agentState = useAgentStore.getState()
+      const runStatus = agentState.runningSessions[sessionId]
+      if (
+        runStatus === 'running' ||
+        runStatus === 'retrying' ||
+        (agentState.isRunning && agentState.liveSessionId === sessionId) ||
+        get().streamingMessages[sessionId]
+      ) {
+        toast.error(
+          i18n.t('chat:input.clearConversationRunning', {
+            defaultValue: 'Stop this conversation before clearing it.'
+          })
+        )
+        return false
       }
-      dbClearMessages(sessionId)
-      dbUpdateSession(sessionId, { updatedAt: now })
-      useAgentStore.getState().setSessionStatus(sessionId, null)
-      useAgentStore.getState().clearSessionData(sessionId)
-      useBackgroundSessionStore.getState().clearSession(sessionId)
-      useAgentStore.getState().resetLiveSessionExecution(sessionId)
-      useTeamStore.getState().clearSessionTeam(sessionId)
-      const plan = usePlanStore.getState().getPlanBySession(sessionId)
-      if (plan) usePlanStore.getState().deletePlan(plan.id)
-      useTaskStore.getState().deleteSessionTasks(sessionId)
-      useInputDraftStore.getState().removeSessionDraft(sessionId)
+      const now = Date.now()
+      let releaseTaskClear: (() => void) | undefined
+      try {
+        releaseTaskClear = useTaskStore.getState().beginSessionTaskClear(sessionId)
+        await dbClearMessages(sessionId, now)
+      } catch (error) {
+        releaseTaskClear?.()
+        console.error('[ChatStore] Failed to clear session conversation:', error)
+        toast.error(
+          i18n.t('chat:input.clearConversationFailed', {
+            defaultValue: 'Could not clear this conversation. Please retry.'
+          })
+        )
+        return false
+      }
+      try {
+        const deletedMessageIds =
+          get()
+            .sessions.find((s) => s.id === sessionId)
+            ?.messages.map((message) => message.id) ?? []
+        set((state) => {
+          const session = state.sessions.find((s) => s.id === sessionId)
+          if (session) {
+            session.messages = []
+            session.messageCount = 0
+            session.messagesLoaded = true
+            session.loadedRangeStart = 0
+            session.loadedRangeEnd = 0
+            session.lastKnownMessageCount = 0
+            delete session.promptSnapshot
+            session.updatedAt = now
+          }
+        })
+        clearPendingMessageFlushes(deletedMessageIds)
+        clearDeferredMessageAdds(sessionId)
+        for (const messageId of deletedMessageIds) {
+          _streamingDirtyMessageIds.delete(messageId)
+        }
+        useAgentStore.getState().setSessionStatus(sessionId, null)
+        useAgentStore.getState().clearSessionData(sessionId)
+        useBackgroundSessionStore.getState().clearSession(sessionId)
+        useAgentStore.getState().resetLiveSessionExecution(sessionId)
+        useTeamStore.getState().clearSessionTeam(sessionId)
+        const plan = usePlanStore.getState().getPlanBySession(sessionId)
+        if (plan) usePlanStore.getState().deletePlan(plan.id)
+        useTaskStore.getState().confirmSessionTasksCleared(sessionId)
+        useInputDraftStore.getState().removeSessionDraft(sessionId)
+        return true
+      } finally {
+        releaseTaskClear?.()
+      }
     },
 
     duplicateSession: async (sessionId) => {
@@ -4371,6 +4744,7 @@ export const useChatStore = create<ChatStore>()(
         mode: source.mode,
         taskProfile: source.taskProfile,
         taskProfileLocked: source.taskProfileLocked,
+        scenarioPolicy: source.scenarioPolicy,
         profileConfigSnapshot: source.profileConfigSnapshot,
         messages: clonedMessages,
         messageCount: clonedMessages.length,
@@ -4389,7 +4763,8 @@ export const useChatStore = create<ChatStore>()(
           source.modelId
         ),
         providerId: source.providerId,
-        modelId: source.modelId
+        modelId: source.modelId,
+        workspaceId: source.workspaceId ?? 'local-personal'
       }
       set((state) => {
         state.sessions.push(newSession)
@@ -4425,6 +4800,7 @@ export const useChatStore = create<ChatStore>()(
         mode: source.mode,
         taskProfile: source.taskProfile,
         taskProfileLocked: source.taskProfileLocked,
+        scenarioPolicy: source.scenarioPolicy,
         profileConfigSnapshot: source.profileConfigSnapshot,
         messages: clonedMessages,
         messageCount: clonedMessages.length,
@@ -4443,7 +4819,8 @@ export const useChatStore = create<ChatStore>()(
           source.modelId
         ),
         providerId: source.providerId,
-        modelId: source.modelId
+        modelId: source.modelId,
+        workspaceId: source.workspaceId ?? 'local-personal'
       }
 
       set((state) => {
@@ -4557,7 +4934,7 @@ export const useChatStore = create<ChatStore>()(
       dbUpdateSession(sessionId, { updatedAt: Date.now() })
     },
 
-    replaceSessionMessages: (sessionId, messages) => {
+    replaceSessionMessages: (sessionId, messages, alreadyPersisted = false) => {
       const now = Date.now()
       const previousMessageIds =
         get()
@@ -4593,21 +4970,38 @@ export const useChatStore = create<ChatStore>()(
       if (streamingMsgId) {
         _streamingDirtyMessageIds.delete(streamingMsgId)
       }
-      enqueueSessionMessageWrite(sessionId, () =>
-        invokeMessagePack(DB_MESSAGES_REPLACE_MSGPACK_CHANNEL, {
-          sessionId,
-          messages: revisedMessages.map((msg, i) => ({
-            id: msg.id,
-            role: msg.role,
-            content: JSON.stringify(sanitizeMessageContentForPersistence(msg.content)),
-            meta: msg.meta ? JSON.stringify(msg.meta) : null,
-            createdAt: msg.createdAt,
-            usage: msg.usage ? JSON.stringify(msg.usage) : null,
-            sortOrder: i
-          }))
-        })
-      )
+      if (!alreadyPersisted) {
+        enqueueSessionMessageWrite(sessionId, () =>
+          persistSessionMessageReplacement(sessionId, revisedMessages)
+        )
+      }
       dbUpdateSession(sessionId, { updatedAt: now })
+    },
+
+    replaceSessionMessagesPersisted: async (sessionId, messages) => {
+      const initialSession = get().sessions.find((session) => session.id === sessionId)
+      if (!initialSession) return false
+      const initialMessages = initialSession.messages
+      let persisted = false
+
+      await _sessionMessageWriteQueue.enqueueStrict(sessionId, async () => {
+        const beforeWrite = get().sessions.find((session) => session.id === sessionId)
+        if (!beforeWrite || beforeWrite.messages !== initialMessages) {
+          return
+        }
+        await persistSessionMessageReplacement(sessionId, messages)
+        const afterWrite = get().sessions.find((session) => session.id === sessionId)
+        if (!afterWrite || afterWrite.messages !== initialMessages) {
+          if (afterWrite) {
+            await persistSessionMessageReplacement(sessionId, afterWrite.messages)
+          }
+          return
+        }
+        get().replaceSessionMessages(sessionId, messages, true)
+        persisted = true
+      })
+
+      return persisted
     },
 
     sanitizeToolErrorsForResend: (sessionId) => {
@@ -5438,3 +5832,17 @@ _scheduleStreamDeltaFlush = () => {
   if (_streamDeltaRafId !== null) return
   _streamDeltaRafId = requestAnimationFrame(flushStreamDeltas)
 }
+
+// Membership refresh and logout may remove the visible space without a user switch.
+useWorkspaceStore.subscribe((workspace, previous) => {
+  if (workspace.activeWorkspaceId === previous.activeWorkspaceId) return
+  const chat = useChatStore.getState()
+  const active = chat.sessions.find((session) => session.id === chat.activeSessionId)
+  if (active && (active.workspaceId ?? 'local-personal') !== workspace.activeWorkspaceId)
+    chat.setActiveSession(null)
+  const project = chat.projects.find((item) => item.id === chat.activeProjectId)
+  if (project && (project.workspaceId ?? 'local-personal') !== workspace.activeWorkspaceId) {
+    chat.setActiveProject(null)
+    chat.setActiveProjectHome(null)
+  }
+})

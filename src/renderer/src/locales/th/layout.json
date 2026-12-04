@@ -1,6 +1,6 @@
 {
   "sidebar": {
-    "openCowork": "Ola",
+    "ola": "Ola",
     "conversations": "การสนทนา",
     "newConversation": "การสนทนาใหม่ (Ctrl+N)",
     "exportAll": "ส่งออกการสนทนาทั้งหมด",
@@ -76,8 +76,7 @@
       "chat": "แชท",
       "clarify": "ชี้แจง",
       "cowork": "ร่วมงาน",
-      "code": "โค้ด",
-      "acp": "ACP"
+      "code": "โค้ด"
     },
     "deleteAllSessions": "ลบวาระงานทั้งหมด",
     "deleteAllConfirm": "ลบทั้งหมด {{count}} วาระการใช้งาน? นี่ไม่สามารถยกเลิกได้",
@@ -104,7 +103,14 @@
     "chats": "ปากกา",
     "noChats": "ยังไม่ได้คุยกัน",
     "smartRename": "เปลี่ยนชื่อแบบฉลาด",
-    "smartRenaming": "การเปลี่ยนชื่อแบบฉลาด"
+    "smartRenaming": "การเปลี่ยนชื่อแบบฉลาด",
+    "workspaceSwitcher": "Switch workspace",
+    "localWorkspace": "Local workspace",
+    "workspaceBusy": "Wait for running tasks to finish or stop them before switching workspace.",
+    "localModelSource": "Local",
+    "editProjectModel": "Edit project default model",
+    "waitingApproval": "Pending approval",
+    "pendingInbox": "Pending approvals"
   },
   "sidebar_toast": {
     "sessionDeleted": "ลบกลุ่มงาน",
@@ -139,7 +145,6 @@
     "clarifyPlanModeAutoSwitchTooltip": "โหมดเปลี่ยนปลายทางอัตโนมัติหลังจากเข้าสู่โหมดแผน",
     "clarifyPlanModeAutoSwitchOff": "อยู่",
     "clarifyPlanModeAutoSwitchCode": "รหัส",
-    "clarifyPlanModeAutoSwitchAcp": "ไปยัง ACP",
     "autoApproveOn": "การตรวจอัตโนมัติทํางาน — เครื่องมือทั้งหมดทํางานโดยไม่ยืนยัน",
     "autoApproveOff": "การพิสูจน์การวางอัตโนมัติยกเลิก การเรียกเครื่องมือต้องการยืนยัน",
     "pendingCount": "{{count}} อยู่",
@@ -403,7 +408,6 @@
     "switchToClarify": "สลับเป็นโหมดตรวจสอบ",
     "switchToCowork": "สลับเป็นโหมดโคเวิร์ค",
     "switchToCode": "สลับเป็นโหมดรหัส",
-    "switchToAcp": "สลับเป็นโหมด ACP",
     "currentSession": "วาระการใช้งานปัจจุบัน",
     "exportCurrentChat": "ส่งออกชาตปัจจุบัน",
     "copiedConversation": "คัดลอกการสนทนาไปยังคลิปบอร์ด",
@@ -455,24 +459,6 @@
     "orchestrationToolCalls": "การเรียกเครื่องมือ",
     "orchestrationToolCallsEmpty": "สมาชิกนี้ไม่มีเครื่องมือที่จะเรียกใช้",
     "orchestrationToolCallCount": "{{count}} เรียก",
-    "acp": "ACP",
-    "acpTitle": "ACP สถาปัตยกรรมการวางผัง",
-    "acpDesc": "ดีที่สุดสําหรับงานควบคุมสถาปัตยกรรม ก่อนที่จะมีการจัดระบบ ส่วนประกอบหลัก, กําหนดขอบเขต, ออกแบบวิธีการ, งานย่อย, และผลการสังเคราะห์; การประกอบคอนกรีตดําเนินการโดยตัวแทนย่อย",
-    "acpRuleNoCode": "ตัว แทน หลัก ไม่ ได้ เขียน รหัส ระเบียบ หรือ แก้ไข แฟ้ม โดย ตรง.",
-    "acpRuleDelegate": "ต้องมอบหมายงานเสริมงานผ่านทาสก์ / ทีมงาน / ให้เจ้าหน้าที่ย่อยที่เหมาะสม",
-    "acpRuleReport": "2561. หน้าย่อยแต่ละรายการควรคืนข้อมูลสรุปแบบโครงสร้างของมาร์กดาวน์ เพื่อให้ตัวแทนหลักสามารถทบทวน สังเคราะห์ และดําเนินการต่อไป",
-    "acpCurrentPhase": "ระยะปัจจุบัน",
-    "acpNextAction": "แนะนําในขั้นตอนถัดไป",
-    "acpPhaseClarify": "อธิบายเงื่อนไข",
-    "acpPhasePlan": "การ วาง แผน",
-    "acpPhaseReview": "การทบทวนแผน",
-    "acpPhaseApproved": "พร้อมประมวลผลแล้ว",
-    "acpPhaseExecute": "การประมวลผลโดยใช้ชื่อแทน",
-    "acpNextActionClarify": "จง เติม เป้า หมาย, ข้อ จํากัด, ขอบ เขต, และ เงื่อนไข การ ยอม รับ ก่อน การ วาง แผน.",
-    "acpNextActionPlan": "ทําการแก้ไขแผนการปฏิบัติการต่อไป, เก็บมัน, แล้วออกจากโหมดแผน",
-    "acpNextActionExecute": "เก็บการสลายแผนการที่ได้รับอนุญาตเป็นงาน, ตัวแทนตัวแทนตัวแทนและสังเคราะห์ผลลัพธ์ของพวกเขา",
-    "acpInProgressCount_one": "{{count}} อยู่ระหว่างดําเนินการ",
-    "acpInProgressCount_other": "{{count}} อยู่ระหว่างดําเนินการ",
     "skills": "เครื่องมือ",
     "cron": "ตารางงาน",
     "expand": "ขยาย",
@@ -673,14 +659,6 @@
           "เมื่อคุณต้องการออกรหัสที่สะอาดมี naruration น้อย — การยืนยันการไหลแทนการเดิน กริยาป",
           "การ เปลี่ยน แปลง ที่ เรียก ร้อง ความ เอา ใจ ใส่ อย่าง จริงจัง ต่อ การ ประชุม ภาค, ประเภท, การ นํา เข้า, และ สัญญา API"
         ]
-      },
-      "acp": {
-        "summary": "การ วาง แผน ด้าน สถาปัตยกรรม มี ไว้ สําหรับ งาน ที่ ซับ ซ้อน ซึ่ง จําเป็น ต้อง มี การ ควบคุม ก่อน จะ มี การ จัด ระเบียบ: เป้า หมาย และ ขอบ เขต ที่ ชัดเจน ก่อน แล้ว ก็ ออก แบบ สถาปัตยกรรม, การ สังหาร หมู่, และ การ ส่ง ตัว แทน.",
-        "solves": [
-          "งานคอมไพล์ที่ต้องการพื้นหลัง, ขอบเขต, เงื่อนไข, การขึ้นต่อกัน, และเงื่อนไขการยอมรับ เพื่อให้ชัดเจนก่อนที่จะดําเนินการ",
-          "ทํางานที่ตัวแทนหลักควรเน้น สถาปัตยกรรม, การร้องออเคสตร้า และกระบวนการควบคุม",
-          "กรณีที่ทาสก์ย่อยควรจะทํางานแบบขนานและส่งกลับมาเป็นผลรวม Marcown เพื่อประสานงานต่อไป"
-        ]
       }
     }
   },
@@ -690,7 +668,7 @@
     "resources": "ทรัพยากร",
     "skills": "ทักษะ",
     "souls": "โซล",
-    "sync": "ปรับเทียบข้อมูล",
+    "sync": "ซิงค์ข้อมูล",
     "draw": "วาด",
     "translate": "แปล",
     "ssh": "SSH",
@@ -1051,5 +1029,23 @@
     "terminalExited": "จบวาระงานของเทอร์มินัล",
     "terminalExitedWithError": "วาระการทํางานเทอร์มินัล",
     "exitCode": "รหัสออก: {{code}}"
+  },
+  "remote": {
+    "meshTaskTitle": "คำขอทำงานระยะไกล",
+    "meshTaskFrom": "จาก {{node}}",
+    "meshTaskAccept": "เรียกใช้งาน",
+    "meshTaskReject": "ปฏิเสธ",
+    "meshTaskRunning": "งานระยะไกลที่กำลังทำงาน: {{running}}",
+    "meshTaskAttendedNote": "จะไม่มีอะไรทำงานจนกว่าคุณจะอนุมัติ",
+    "meshTaskReason": {
+      "unknown-task": "คำขอนี้ใช้ไม่ได้อีกแล้ว",
+      "already-decided": "คำขอนี้ได้รับการตอบกลับแล้ว",
+      "user-rejected": "ปฏิเสธคำขอแล้ว",
+      "access-disabled": "การเข้าถึงระยะไกลปิดอยู่",
+      "session-busy": "มีเซสชันระยะไกลอื่นใช้งานอยู่",
+      "confirmation-required": "อุปกรณ์นี้ต้องมีการยืนยัน",
+      "quota-exhausted": "โควตาการอนุมัติแบบไม่มีผู้ดูแลหมดแล้ว"
+    },
+    "controlInputHint": "คลิกหน้าจอระยะไกลเพื่อควบคุม การป้อนข้อมูลด้วยเมาส์และแป้นพิมพ์จะหยุดเมื่อสูญเสียโฟกัส"
   }
 }

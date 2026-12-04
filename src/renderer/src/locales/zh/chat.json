@@ -1,9 +1,88 @@
-﻿{
+{
+  "firstSuccess": {
+    "configureProject": "选择或创建项目目录",
+    "configureSsh": "管理 SSH 连接",
+    "recheckProject": "重新检查目录",
+    "title": "从一个可完成的任务开始",
+    "subtitle": "配置场景并检查所需条件，发送前先审阅提示词。",
+    "projectReviewTitle": "只读项目体检",
+    "projectReviewDescription": "检查本地项目，汇报风险与证据，不修改文件。",
+    "projectReviewPermission": "仅开放项目读取工具；仍按当前会话审批",
+    "projectReviewExpectedResult": "按严重度排列的发现、证据与后续建议",
+    "projectReviewPrompt": "对 {{folder}} 中的项目进行只读体检。检查范围：{{scope}}。仅检查相关文件并运行只读检查。不要编辑、新建、删除、安装、提交或运行会改变状态的命令。区分已观察事实和推测，尽量注明文件路径与行号，并汇报阻塞项和建议的后续步骤。如果某项检查会修改状态，先停止并询问。",
+    "materialsReportTitle": "资料整理成报告",
+    "materialsReportDescription": "将提供的资料整理成结构化报告，并保留事实来源。",
+    "materialsReportPermission": "仅处理本次粘贴内容；不访问或写入本地文件",
+    "materialsReportExpectedResult": "摘要、结构化报告、事实来源与待确认问题",
+    "materialsReportPrompt": "请将以下资料整理成清晰的报告。主题和范围：{{scope}}。保留原始事实，不补造缺失信息；标出冲突和缺口，并区分资料事实与分析结论。报告包括摘要、结构化章节和待确认问题清单。请直接在本次对话中给出报告，不要创建或修改文件。\n\n资料：\n{{materials}}",
+    "sshReviewTitle": "SSH 只读巡检",
+    "sshReviewDescription": "通过已选择的 SSH 工作区执行只读检查并汇报证据。",
+    "sshReviewPermission": "仅开放远程文件读取工具；仍按当前会话审批",
+    "sshReviewExpectedResult": "巡检证据、不确定项与安全后续步骤",
+    "templateVersion": "模板版本",
+    "permissionLevel": "权限边界",
+    "defaultOutput": "默认输出",
+    "outputInChat": "当前对话；不会自动创建文件",
+    "expectedResult": "预期结果",
+    "sshReviewPrompt": "对当前选中的 SSH 工作区执行只读巡检。检查范围：{{scope}}。执行每条命令前先说明用途，只能使用只读命令；不要使用 sudo、写入文件、安装软件包、重启服务、修改权限或输出凭据。总结观察到的证据、不确定项和安全的后续步骤。任何会改变远程状态的操作都必须先征求批准。",
+    "configureTemplate": "配置场景",
+    "openTasks": "打开任务中心",
+    "taskCenterHint": "定时任务和运行历史在任务中心管理。",
+    "materialsLabel": "资料内容",
+    "materialsPlaceholder": "粘贴需要整理的笔记或来源文本。请勿填写密码或 API Key。",
+    "scopeLabel": "检查范围或关注点",
+    "scopePlaceholder": "例如：重点检查部署风险和配置一致性",
+    "saveScopeHint": "仅检查范围会保存在本设备；粘贴的资料不会在此保存。",
+    "scopeSaved": "已为此工作区保存。",
+    "scopeSaveFailed": "无法保存在本设备。",
+    "saveScope": "保存检查范围",
+    "removeSavedScope": "移除已保存范围",
+    "defaultScope": "检查所选工作区并汇报最相关的发现。",
+    "preflightTitle": "开始前检查",
+    "providerObservation": "最近的模型服务响应记录",
+    "providerHealth": {
+      "loading": "正在读取",
+      "notObserved": "本次应用运行期间尚无响应记录",
+      "unavailable": "暂时无法读取模型服务响应记录",
+      "healthy": "最近一次记录的响应成功",
+      "degraded": "最近一次记录的响应失败",
+      "down": "近期响应持续失败"
+    },
+    "modelReady": "已配置可用的聊天模型",
+    "localProjectRequired": "已选择本地项目目录",
+    "projectCheck": {
+      "idle": "本地项目目录尚未检查",
+      "checking": "正在确认目录存在且可访问…",
+      "ready": "本地项目目录存在且可访问",
+      "failed": "本地项目目录不可用",
+      "failedHint": "请重新选择一个存在且可访问的本地项目目录后重试。"
+    },
+    "sshProjectRequired": "已选择 SSH 项目目录",
+    "sshConnection": "SSH 连接与身份认证",
+    "sshCheck": {
+      "idle": "尚未检测",
+      "checking": "正在检测…",
+      "ready": "连接正常",
+      "failed": "连接失败",
+      "action": "测试连接",
+      "testing": "测试中…"
+    },
+    "materialsReady": "已提供待整理资料",
+    "openModelSettings": "打开模型设置",
+    "chooseLocalProject": "关闭此窗口，在输入框下方的选择器中选择本地项目。",
+    "chooseSshProject": "关闭此窗口，在输入框下方的选择器中选择 SSH 项目。",
+    "reviewBeforeSend": "这里只会将草稿放入输入框。请先检查内容，再主动点击发送。",
+    "ready": "就绪",
+    "missing": "缺少",
+    "cancel": "取消",
+    "usePrompt": "放入输入框审阅"
+  },
   "workspaceHome": {
     "projectNavigation": "项目导航",
     "overview": "项目概览",
     "wiki": "Wiki",
     "codegraph": "CodeGraph 与索引",
+    "results": "结果",
     "wikiTitle": "项目 Wiki",
     "wikiDescription": "基于当前项目生成、重新扫描并导出面向人的项目说明。",
     "codegraphTitle": "CodeGraph 与索引状态",
@@ -11,11 +90,13 @@
   },
   "input": {
     "sendFailedDraftRetained": "发送失败，草稿已保留。",
+    "visionUnsupportedTitle": "当前模型不支持图片识别",
+    "visionUnsupportedDescription": "“{{model}}”不支持图像输入。请切换到支持视觉识别的模型后重试。",
+    "openModelSettings": "打开模型设置",
     "draftRestored": "已恢复未发送的草稿。",
     "placeholder": "输入消息...",
     "placeholderClarify": "描述你的想法，我会先不断追问把需求问透...",
     "placeholderExecute": "描述你希望 Ola 构建、研究、操作或验证的任务...",
-    "placeholderAcp": "描述目标、背景、约束和验收标准；我会先做设计与分派，不会直接写代码...",
     "placeholderPlanReview": "输入计划审阅反馈，或点击上方卡片以实施...",
     "placeholderPendingGoal": "描述要追求的目标...",
     "pendingGoalBanner": "追求目标已就绪。下一条文本消息会作为目标，并照常发送。",
@@ -73,11 +154,17 @@
     "defaultProjectDirectoryFallback": "回退到系统 Documents 目录",
     "systemDefaultLocation": "系统默认位置",
     "clearConversation": "清空对话",
-    "clearConfirmTitle": "清空所有消息？",
-    "clearConfirmDesc": "这将删除此对话中的所有消息，此操作不可撤销。",
+    "clearConversationFailed": "清空对话失败，请重试。",
+    "clearConversationRunning": "请先停止当前对话，再清空对话。",
+    "clearConfirmTitle": "清空当前对话？",
+    "clearConfirmDesc": "这将删除此对话中的所有消息和任务，此操作不可撤销。",
     "compressionBudget": "压缩预算",
-    "remaining": "剩余",
-    "compressionBudget": "压缩预算",
+    "clickCompressContext": "点击压缩上下文",
+    "compressingContext": "正在压缩上下文…",
+    "contextCompressed": "上下文已压缩",
+    "contextCompressionSkipped": "当前无需压缩",
+    "contextCompressionBlocked": "暂时无法压缩上下文",
+    "contextCompressionFailed": "上下文压缩失败",
     "remaining": "剩余",
     "runtimeMetrics": {
       "input": "未缓存输入",
@@ -113,7 +200,7 @@
     "optimizationResults": "优化结果",
     "optimizationResultsDesc": "选择下方的一个优化版本来使用。",
     "useThisOption": "使用此版本",
-    "noWorkingFolder": "使用 {{mode}} 模式前请先选择工作目录，点击此处选择。",
+    "noWorkingFolder": "使用代码模式前请先选择工作目录，点击此处选择。",
     "planModeMenu": "计划模式",
     "pursueGoalMenu": "追求目标",
     "planModeUnavailable": "计划模式需要项目工作目录。",
@@ -141,9 +228,10 @@
     "queuePausedHint": "已暂停，点击继续发送",
     "queueRunningHint": "当前回合结束后按顺序发送",
     "queueResume": "继续发送",
+    "queueRetry": "重试发送",
+    "queueNeedsReview": "重试前请确认",
     "queueEditing": "编辑排队消息",
     "queueQuote": "引用",
-    "queueQuoted": "已插入会话",
     "queueQuoted": "已插入会话",
     "queueImageCount": "{{count}} 张图片",
     "queueImageOnly": "[仅图片]",
@@ -153,16 +241,36 @@
     "queueCleared": "已清空排队消息",
     "queueClearConfirmTitle": "清空排队消息？",
     "queueClearConfirmDesc": "这将删除当前会话中 {{count}} 条待发送消息。",
-    "clearConfirmDescWithQueue": "这将删除此对话中的所有消息，并清空当前会话的 {{count}} 条待发送消息。此操作不可撤销。",
+    "clearConfirmDescWithQueue": "这将删除此对话中的所有消息和任务，并清空当前会话的 {{count}} 条待发送消息。此操作不可撤销。",
     "recommendationDefaultChat": "预测我在这个聊天里下一步最自然会输入什么。",
     "recommendationDefaultClarify": "预测我会继续追问的下一个尖锐问题，直到把需求完全问透。",
     "recommendationDefaultExecute": "预测我接下来最自然会输入的具体执行请求。",
-    "recommendationDefaultAcp": "预测我接下来最自然会输入的 ACP 目标澄清或设计问题。",
     "recommendationInitWorkspace": "当前工作目录还没有 AGENTS.md。预测自然下一步，大概率是先执行 /init 初始化项目上下文。",
-    "startAcp": "开始 ACP 会话",
-    "startAcpDesc": "先澄清目标、背景、约束和验收标准，再做架构设计与任务分派，最后再进入实现。",
-    "homeTitleAcp": "ACP 模式",
-    "homeDescAcp": "ACP 模式下先把目标、背景、约束和验收标准问清楚，再进行架构设计与任务拆分，最后才进入编码。"
+    "noProvider": "没有可用的 AI 供应商",
+    "noProviderDescription": "请在设置中配置或启用 AI 供应商。",
+    "noModel": "没有可用的 AI 模型",
+    "noModelDescription": "请在设置中启用模型。",
+    "optimizationFailed": "提示词优化失败",
+    "optimizationFailedDescription": "请检查供应商连接后重试。",
+    "terminalCreateFailed": "无法创建终端",
+    "terminalCloseFailed": "无法关闭终端",
+    "fileReadFailed": "无法读取文件",
+    "translationAuthenticationRequired": "需要供应商认证",
+    "translationAuthenticationDescription": "请在设置中完成供应商登录后重试。",
+    "translationApiKeyRequired": "需要供应商 API Key",
+    "translationApiKeyDescription": "请在设置中配置 AI 供应商后重试。",
+    "translationFailed": "翻译失败",
+    "imageDownloaded": "图片已下载",
+    "imageDownloadFailed": "图片下载失败。请检查图片来源后重试。",
+    "imageCopied": "图片已复制到剪贴板",
+    "imageCopyFailed": "图片复制失败。请改为下载图片。",
+    "modelResolving": "模型解析中",
+    "readOnlyModelWithProvider": "子 Agent 模型：{{model}} · {{provider}}",
+    "readOnlyModel": "子 Agent 模型：{{model}}",
+    "sendTooltipWhileRunning": "当前运行结束后发送",
+    "fileSuggestions": "文件建议",
+    "loadingFiles": "正在搜索文件...",
+    "noFilesFound": "未找到匹配文件"
   },
   "planReview": {
     "awaitingReview": "待审阅",
@@ -179,7 +287,11 @@
     "runningHint": "当前会话正在按该计划实施。",
     "runningInSession": "该计划正在会话“{{title}}”中执行。",
     "openExecutionSession": "打开执行会话",
-    "approvedHint": "该计划已批准。"
+    "approvedHint": "该计划已批准。",
+    "copyPlan": "复制 Markdown",
+    "downloadPlan": "下载 Markdown",
+    "openPlanFile": "打开计划文件",
+    "executionModel": "执行模型"
   },
   "guide": {
     "title": "对话页新人引导",
@@ -205,10 +317,6 @@
         "title": "这是“执行”模式",
         "description": "适合编码、研究、文档、DevOps、文件和跨应用操作；所有工具动作都会保留可见、可审计的记录。"
       },
-      "modeAcp": {
-        "title": "这是“ACP”模式",
-        "description": "适合复杂任务的主控推进：先澄清边界和验收标准，再做架构设计、任务拆解和执行分派，主 Agent 不直接编码。"
-      },
       "leftSidebar": {
         "title": "这是左侧项目与会话区",
         "description": "这里按“项目 → 会话”组织你的工作。你可以在这里切项目、切历史会话、搜索消息，也能快速回到之前的上下文。"
@@ -232,7 +340,8 @@
       "rightPanel": {
         "title": "这是右侧执行面板",
         "description": "这里用来盯执行过程和上下文：Steps 看当前步骤，Files 看文件树，Artifacts 看改动产物，Context 看目录、模型、token 和后台命令。"
-      }
+      },
+      "rightPanelDescCurrent": "在右侧面板查看变更审查、执行详情、文件预览、子代理、终端与浏览器视图。"
     },
     "sections": {
       "leftSidebar": {
@@ -432,11 +541,11 @@
     "whitelistAddedRule": "已添加规则：{{pattern}}",
     "mode": {
       "label": "权限模式",
-      "default": "逐次确认",
+      "default": "执行命令前询问",
       "whitelist": "白名单",
       "fullAccess": "完全访问",
       "fullAccessConfirmTitle": "启用完全访问？",
-      "fullAccessConfirmDescription": "工具调用将不再逐次确认；Worker 仍会执行命令拒绝规则。",
+      "fullAccessConfirmDescription": "工具调用将不再逐次确认；运行时仍会执行命令拒绝规则。",
       "fullAccessConfirmAction": "启用完全访问",
       "manageWhitelist": "管理白名单规则"
     },
@@ -454,7 +563,10 @@
       "TaskList": "任务列表",
       "Delete": "删除",
       "Skill": "技能"
-    }
+    },
+    "envLocal": "本机",
+    "allowOnce": "仅本次允许",
+    "allowForSession": "本会话允许"
   },
   "toolCall": {
     "output": "输出",
@@ -692,7 +804,9 @@
     "toolCalls": "工具调用",
     "summaryEmpty": "暂无摘要",
     "openInRunsRunning": "在右侧执行列表中查看实时进展",
-    "openInRunsDone": "在右侧执行列表中查看完整记录"
+    "openInRunsDone": "在右侧执行列表中查看完整记录",
+    "failureUnknown": "子 Agent 执行失败",
+    "cancel": "取消子 Agent"
   },
   "teamEvent": {
     "teamCreated": "团队已创建",
@@ -716,7 +830,8 @@
     "deepThinking": "正在深度思考",
     "deepThought": "已深度思考",
     "thinkingEllipsis": "思考中…",
-    "thoughts": "思考过程"
+    "thoughts": "思考过程",
+    "elapsedSeconds": "{{seconds}} 秒"
   },
   "messageList": {
     "startConversation": "开始对话",
@@ -733,13 +848,10 @@
     "homeTitleClarify": "先把需求说清楚",
     "homeTitleCowork": "进入项目一起处理",
     "homeTitleCode": "开始写代码",
-    "homeTitleAcp": "开始 ACP 协作",
-    "homeDescAcp": "开始 ACP 模式，聚焦架构确认、约束澄清和执行拆分。",
     "homeDescAutoChat": "发送后会按内容复杂度自动选择更合适的模型来回复。",
     "homeDescAutoClarify": "发送后会自动挑选更适合追问、澄清和收敛方案的模型。",
     "homeDescAutoCowork": "发送后会自动挑选更适合读项目、改文件和调用工具的模型。",
     "homeDescAutoCode": "发送后会自动挑选更适合写代码、重构和分析问题的模型。",
-    "homeDescAutoAcp": "发送后会自动挑选更适合架构确认、约束澄清和执行拆分的模型。",
     "homeDescChatGeneral": "适合日常对话、写作整理和轻量问题。",
     "homeDescChatVision": "适合日常对话，也能结合图片内容快速回答。",
     "homeDescClarifyGeneral": "适合连续提问、梳理目标和补齐约束。",
@@ -868,7 +980,8 @@
         "title": "每日记忆",
         "description": "记录今天的项目临时上下文，后续再整理进 MEMORY.md。"
       }
-    }
+    },
+    "teamMemoryHint": "团队记忆存储在工作区专属目录中，AGENTS.md 仍由本项目共享。"
   },
   "skills": {
     "addActions": "添加操作",
@@ -940,7 +1053,9 @@
     "selectedFileReadSkipped": "路径引用",
     "selectedFileReadSkippedPdf": "PDF 已作为路径引用插入，未直接读取文件内容",
     "selectedFileReadSkippedNonText": "已作为路径引用插入，未直接读取二进制或文档文件内容",
-    "selectedFileReadFailed": "读取失败"
+    "selectedFileReadFailed": "读取失败",
+    "hideCommand": "收起命令",
+    "showCommand": "展开命令"
   },
   "assistantMessage": {
     "extensionContent": "扩展内容 · {{kind}}",
@@ -1017,7 +1132,7 @@
       "titleUnknown": "执行异常",
       "descTool": "工具调用过程中出错，可尝试重试或查看下方详情。",
       "descRuntime": "模型运行时出现异常，可尝试重新生成。",
-      "descRuntimeUnavailable": "Ola 暂时无法连接本地 Native Worker，已尝试自动重启。可直接重试；如果开发环境中反复出现，请运行 `npm run native:publish` 后重启 Ola。",
+      "descRuntimeUnavailable": "Ola 暂时无法连接本地 TypeScript 运行时，请直接重试或重启 Ola。",
       "descAuth": "请检查 API Key、组织或权限配置是否正确。",
       "descRateLimit": "已触发限流，请稍后再试或降低并发。",
       "descQuota": "当前账户额度或余额不足，请检查计费配置。",
@@ -1030,14 +1145,38 @@
       "descUnknown": "发生未知错误，请查看详情。",
       "details": "查看技术详情",
       "errorType": "错误类型",
-      "sidecarUnavailableMessage": "本地 Agent 运行时暂时不可用。Ola 已尝试自动重启，请重试这条消息；如果开发环境中持续出现，请运行 `npm run native:publish` 后重启 Ola。",
+      "sidecarUnavailableMessage": "本地 Agent 运行时暂时不可用，请重试这条消息或重启 Ola。",
       "circuitOpenWithSeconds": "上游连接连续失败，当前暂缓重试，约 {{seconds}} 秒后自动恢复。",
       "circuitOpenWithoutSeconds": "上游连接连续失败，当前暂缓重试，稍后会自动恢复。",
       "lastErrorLabel": "最近一次错误",
       "stackTrace": "堆栈",
       "copy": "复制",
-      "copied": "已复制"
-    }
+      "copied": "已复制",
+      "messageStreamRecovery": "此任务的连接已中断，但任务本身可能仍在运行。请先刷新状态，再决定是否重新发送。",
+      "messageRuntimeUnavailable": "本地运行时暂时不可用。请打开“终端与网络”检查连接状态。",
+      "messageAuthentication": "供应商认证被拒绝。请检查所选供应商的账户或 API Key。",
+      "messageProviderMissing": "尚未配置可用的 AI 供应商。请添加或启用供应商后继续。",
+      "messageModelMissing": "尚未启用可用模型。请启用模型后继续。",
+      "messageNetwork": "Ola 无法连接服务。请检查网络、代理和供应商地址。",
+      "action": {
+        "openProvider": "打开供应商设置",
+        "openModel": "打开模型设置",
+        "openSystem": "打开终端与网络设置",
+        "refreshStatus": "刷新任务状态",
+        "retry": "重试"
+      },
+      "messageBalance": "供应商账户的余额或额度不足。请检查账户与计费信息后再尝试。",
+      "messageRateLimit": "供应商暂时限制了请求频率。请稍等后再尝试。",
+      "messageTimeout": "请求已超时。请先刷新任务状态，再决定是否重新发送。",
+      "messageUpstream": "供应商服务暂时不可用。请稍后再尝试。",
+      "messageRequestInvalid": "请求因配置或参数不正确被拒绝。请检查当前模型设置。",
+      "messageToolFailed": "某个工具未能完成操作。请查看技术详情，并修正其中指出的问题。",
+      "messageOlaUnavailable": "Ola 模型暂不可用。请登录并刷新工作空间，或手动选择本地模型。当前会话不会自动更换模型。"
+    },
+    "editImage": "编辑图片",
+    "maskEditImage": "局部重绘",
+    "maskBrush": "画笔",
+    "imageEditPrompt": "描述修改内容"
   },
   "messageActions": {
     "fork": "分叉",
@@ -1202,7 +1341,26 @@
     }
   },
   "error": {
-    "label": "错误"
+    "label": "错误",
+    "commandUnavailable": "命令不可用",
+    "messageQueueFull": "待发送队列已满",
+    "messageQueueFullDesc": "当前会话最多可暂存 {{count}} 条待发送消息。",
+    "apiKeyRequired": "需要配置 API Key",
+    "apiKeyRequiredDesc": "请先在设置中配置可用的 AI 供应商",
+    "openSettings": "打开设置",
+    "authRequired": "需要认证授权",
+    "authHintOAuth": "请在设置中完成 OAuth 登录授权",
+    "authHintChannel": "请在设置中完成渠道登录",
+    "authHintApiKey": "请在设置中配置 API Key",
+    "imageEditUnavailable": "图像编辑不可用",
+    "imageEditResponsesOnly": "Responses 图像编辑仅支持 OpenAI Responses 会话。",
+    "imageEditSourceRequired": "图像编辑需要提供至少一张源图片。",
+    "agentError": "运行出错",
+    "agentFailed": "执行失败",
+    "chatError": "对话请求出错",
+    "cannotContinueSafely": "无法安全继续执行",
+    "cannotContinueSafelyDesc": "缺少此前 {{count}} 次工具调用的结果{{tools}}。请重新发送该轮对话，避免重复执行工具。",
+    "continueExecutionFailed": "继续执行失败"
   },
   "extensionResult": {
     "title": "插件结果",
@@ -1285,8 +1443,43 @@
     "aiCommitFailed": "生成失败，请检查 API / 模型配置后重试",
     "taskProfile": {
       "ariaLabel": "任务类型",
-      "work": { "label": "Work", "desc": "日常工作" },
-      "code": { "label": "Code", "desc": "项目与编程" }
+      "work": {
+        "label": "Work",
+        "desc": "日常工作"
+      },
+      "code": {
+        "label": "Code",
+        "desc": "项目与编程"
+      }
     }
+  },
+  "extensionToolResult": {
+    "originalPrice": "原价 {{price}}"
+  },
+  "runCapability": {
+    "notice": "本次运行不可用的能力",
+    "detail": "本次运行没有带上{{tools}}：TS 运行时还没有对应的工具。",
+    "canvas": "画布绘图",
+    "video": "视频生成",
+    "codegraph": "代码图谱检索",
+    "desktop": "桌面控制"
+  },
+  "home": {
+    "showTemplatesAndRecent": "模板与最近会话",
+    "hideTemplatesAndRecent": "收起模板与最近会话",
+    "recentTitle": "继续对话",
+    "recentDescription": "快速回到你最近的工作。"
+  },
+  "diffViewer": {
+    "inline": "行内对比",
+    "sideBySide": "并排对比",
+    "before": "修改前",
+    "after": "修改后",
+    "unchangedLines": "显示 {{count}} 行未变更代码"
+  },
+  "pickRepo": "选择一个项目以查看仓库和变更。",
+  "pendingQueue": {
+    "persistFailed": "待发送队列保存失败，请保持 Ola 打开后重试。",
+    "restoreFailed": "无法恢复待发送队列中的消息。"
   }
 }

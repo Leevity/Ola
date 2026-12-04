@@ -1,11 +1,15 @@
 ﻿import * as React from 'react'
+import { ChevronDown, GitBranch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
+import { toMessagePackChannel } from '../../../../shared/messagepack/binary-ipc'
+import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { InputArea } from '@renderer/components/chat/InputArea'
 import { ProjectTerminalDock } from '@renderer/components/terminal/ProjectTerminalDock'
 import { WorkingFolderSelectorDialog } from './WorkingFolderSelectorDialog'
 import { useUIStore } from '@renderer/stores/ui-store'
-import { useChatStore, type Project } from '@renderer/stores/chat-store'
+import { awaitPendingSessionCreate, useChatStore, type Project } from '@renderer/stores/chat-store'
 import { useChatActions, type SendMessageOptions } from '@renderer/hooks/use-chat-actions'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
 import { ensureDefaultChatWorkingFolder } from '@renderer/lib/chat-working-folder'
@@ -14,8 +18,12 @@ import {
   type NewSessionProjectOption
 } from './NewSessionProjectSelector'
 import { ChatHomeInsights } from './ChatHomeInsights'
+import { FirstSuccessPanel } from './FirstSuccessPanel'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import type { TaskProfileConfig } from '@renderer/lib/task-profile'
+import { getProjectTerminalDockLayout } from '@renderer/lib/workbench/project-terminal-dock-layout'
+import type { ScenarioPolicy } from '../../../../shared/scenario-policy'
 
 type HomeProjectSnapshot = NewSessionProjectOption
 
@@ -45,7 +53,8 @@ function deriveProjectNameFromFolder(folderPath: string, fallbackName: string): 
 }
 
 function applySuggestedPrompt(prompt: string): void {
-  const textarea = document.querySelector('textarea')
+  const composer = document.querySelector('[data-tour="composer"]')
+  const textarea = composer?.querySelector('textarea')
   if (textarea instanceof window.HTMLTextAreaElement) {
     const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
       window.HTMLTextAreaElement.prototype,
@@ -57,7 +66,7 @@ function applySuggestedPrompt(prompt: string): void {
     return
   }
 
-  const editor = document.querySelector('[role="textbox"][contenteditable="true"]')
+  const editor = composer?.querySelector('[role="textbox"][contenteditable="true"]')
   if (editor instanceof HTMLDivElement) {
     editor.replaceChildren(document.createTextNode(prompt))
     editor.dispatchEvent(new Event('input', { bubbles: true }))
@@ -67,33 +76,30 @@ function applySuggestedPrompt(prompt: string): void {
 
 export function ChatHomePage(): React.JSX.Element {
   const { t } = useTranslation('chat')
+  const [showExploreExtras, setShowExploreExtras] = React.useState(false)
   const defaultTaskProfile = useSettingsStore((s) => s.defaultTaskProfile)
   const workProfileConfig = useSettingsStore((s) => s.workProfileConfig)
   const codeProfileConfig = useSettingsStore((s) => s.codeProfileConfig)
   const taskProfile = defaultTaskProfile
   const profileConfig = taskProfile === 'code' ? codeProfileConfig : workProfileConfig
-  const {
-    activeProjectId,
-    projects,
-    activeProjectHomeId,
-    activeProjectName,
-    workingFolder,
-    sshConnectionId
-  } = useChatStore(
-    useShallow((s) => {
-      const project = s.activeProjectId
-        ? (s.projects.find((item) => item.id === s.activeProjectId) ?? null)
-        : null
-      return {
-        activeProjectId: s.activeProjectId,
-        projects: s.projects,
-        activeProjectHomeId: project?.id ?? null,
-        activeProjectName: project?.name ?? null,
-        workingFolder: project?.workingFolder,
-        sshConnectionId: project?.sshConnectionId ?? null
-      }
-    })
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
+  const { activeProjectId, allProjects } = useChatStore(
+    useShallow((s) => ({ activeProjectId: s.activeProjectId, allProjects: s.projects }))
   )
+  const projects = React.useMemo(
+    () =>
+      allProjects.filter((item) => (item.workspaceId ?? 'local-personal') === activeWorkspaceId),
+    [activeWorkspaceId, allProjects]
+  )
+  const activeProjectRecord = React.useMemo(
+    () =>
+      activeProjectId ? (projects.find((project) => project.id === activeProjectId) ?? null) : null,
+    [activeProjectId, projects]
+  )
+  const activeProjectHomeId = activeProjectRecord?.id ?? null
+  const activeProjectName = activeProjectRecord?.name ?? null
+  const workingFolder = activeProjectRecord?.workingFolder
+  const sshConnectionId = activeProjectRecord?.sshConnectionId ?? null
   const selectableProjects = React.useMemo(
     () =>
       projects
@@ -118,13 +124,16 @@ export function ChatHomePage(): React.JSX.Element {
       ? activeProjectId
       : null
   const [selectedProjectId, setSelectedProjectId] = React.useState<string | null>(null)
+  const [pendingScenarioPolicy, setPendingScenarioPolicy] = React.useState<ScenarioPolicy | null>(
+    null
+  )
   const selectedProject =
     selectableProjects.find((project) => project.id === selectedProjectId) ?? null
   const homeProject = selectedProject ?? activeProject
   const homeWorkingFolder =
-    selectedProject?.workingFolder ?? (taskProfile === 'work' ? undefined : workingFolder)
+    selectedProject?.workingFolder ?? activeProject?.workingFolder ?? workingFolder
   const homeSshConnectionId =
-    selectedProject?.sshConnectionId ?? (taskProfile === 'work' ? null : sshConnectionId)
+    selectedProject?.sshConnectionId ?? activeProject?.sshConnectionId ?? sshConnectionId
   const terminalProjectId = homeProject?.id ?? null
   const terminalDockOpen = useUIStore((s) =>
     terminalProjectId ? Boolean(s.bottomTerminalDockOpenByProjectId[terminalProjectId]) : false
@@ -132,6 +141,61 @@ export function ChatHomePage(): React.JSX.Element {
   const { sendMessage } = useChatActions()
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false)
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = React.useState(false)
+  const [homeGitSummary, setHomeGitSummary] = React.useState<{
+    branch: string
+    changedCount: number
+  } | null>(null)
+  const [terminalLayoutWidth, setTerminalLayoutWidth] = React.useState(0)
+
+  React.useEffect(() => {
+    if (!homeWorkingFolder) {
+      setHomeGitSummary(null)
+      return
+    }
+    let cancelled = false
+    setHomeGitSummary(null)
+    void invokeMessagePackBinary<{
+      success?: boolean
+      status?: { branch?: string; files?: unknown[] }
+    }>(toMessagePackChannel('git:get-status-detailed'), {
+      cwd: homeWorkingFolder,
+      ...(homeSshConnectionId ? { sshConnectionId: homeSshConnectionId } : {})
+    })
+      .then((result) => {
+        if (cancelled || !result?.success || !result.status?.branch) return
+        const branch = result.status.branch.trim()
+        if (!branch || branch === 'HEAD') return
+        const changedCount = Array.isArray(result.status.files) ? result.status.files.length : 0
+        setHomeGitSummary({ branch, changedCount })
+      })
+      .catch(() => {
+        if (!cancelled) setHomeGitSummary(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [homeWorkingFolder, homeSshConnectionId])
+  const homeRootRef = React.useRef<HTMLDivElement | null>(null)
+  const preferredTerminalDockArea = useUIStore((s) =>
+    terminalProjectId ? (s.terminalDockAreaByProjectId[terminalProjectId] ?? 'bottom') : 'bottom'
+  )
+  const terminalDockLayout = getProjectTerminalDockLayout({
+    workspaceWidth: terminalLayoutWidth,
+    leftWidth: 0,
+    terminalOpen: terminalDockOpen,
+    preferredArea: preferredTerminalDockArea
+  })
+
+  React.useEffect(() => {
+    const root = homeRootRef.current
+    if (!root) return
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width
+      if (typeof width === 'number') setTerminalLayoutWidth(width)
+    })
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [])
 
   React.useEffect(() => {
     setSelectedProjectId(defaultSelectedProjectId)
@@ -143,13 +207,6 @@ export function ChatHomePage(): React.JSX.Element {
     setSelectedProjectId(null)
   }, [selectableProjects, selectedProjectId])
 
-  React.useEffect(() => {
-    if (taskProfile === 'work' || selectedProjectId || selectableProjects.length === 0) return
-    const nextProjectId = activeProjectId ?? selectableProjects[0].id
-    setSelectedProjectId(nextProjectId)
-    useChatStore.getState().setActiveProjectHome(nextProjectId)
-  }, [activeProjectId, selectableProjects, selectedProjectId, taskProfile])
-
   const handleSelectHomeProject = React.useCallback((projectId: string | null): void => {
     setSelectedProjectId(projectId)
     useChatStore.getState().setActiveProjectHome(projectId)
@@ -158,17 +215,21 @@ export function ChatHomePage(): React.JSX.Element {
   const handleCreateProjectWithDirectory = React.useCallback(
     async (folderPath: string, connectionId: string | null): Promise<void> => {
       const chatStore = useChatStore.getState()
-      const projectId = await chatStore.createProject({
-        name: deriveProjectNameFromFolder(
-          folderPath,
-          t('input.newProject', { defaultValue: 'New project' })
-        ),
-        workingFolder: folderPath,
-        sshConnectionId: connectionId ?? undefined
-      })
-      setSelectedProjectId(projectId)
-      chatStore.setActiveProjectHome(projectId)
-      setCreateProjectDialogOpen(false)
+      try {
+        const projectId = await chatStore.createProject({
+          name: deriveProjectNameFromFolder(
+            folderPath,
+            t('input.newProject', { defaultValue: 'New project' })
+          ),
+          workingFolder: folderPath,
+          sshConnectionId: connectionId ?? undefined
+        })
+        setSelectedProjectId(projectId)
+        chatStore.setActiveProjectHome(projectId)
+        setCreateProjectDialogOpen(false)
+      } catch {
+        toast.error(t('sidebar_toast.projectCreateFailed', { ns: 'layout' }))
+      }
     },
     [t]
   )
@@ -180,31 +241,70 @@ export function ChatHomePage(): React.JSX.Element {
       options?: SendMessageOptions
     ): Promise<void> => {
       const chatStore = useChatStore.getState()
-      const chatWorkingFolder =
-        taskProfile === 'work' ? await ensureDefaultChatWorkingFolder() : undefined
       const projectIdForSession =
         selectedProjectId && chatStore.projects.some((project) => project.id === selectedProjectId)
           ? selectedProjectId
           : null
+      const targetProject = chatStore.projects.find((project) => project.id === projectIdForSession)
+      if (
+        pendingScenarioPolicy &&
+        pendingScenarioPolicy !== 'materials-no-tools' &&
+        (!targetProject ||
+          !targetProject.workingFolder ||
+          (pendingScenarioPolicy === 'project-read-only' && targetProject.sshConnectionId) ||
+          (pendingScenarioPolicy === 'ssh-read-only' && !targetProject.sshConnectionId))
+      ) {
+        throw new Error('SCENARIO_PROJECT_REQUIRED')
+      }
+      const chatWorkingFolder =
+        taskProfile === 'work' &&
+        !projectIdForSession &&
+        pendingScenarioPolicy !== 'materials-no-tools'
+          ? await ensureDefaultChatWorkingFolder()
+          : undefined
       const sessionId =
         taskProfile === 'work' && !projectIdForSession
-          ? chatStore.createSession('chat', null, {
+          ? chatStore.createSession('execute', null, {
               preserveProjectless: true,
               workingFolder: chatWorkingFolder,
               taskProfile,
-              profileConfigSnapshot: profileConfig as TaskProfileConfig
+              profileConfigSnapshot: profileConfig as TaskProfileConfig,
+              scenarioPolicy: pendingScenarioPolicy ?? undefined
             })
-          : chatStore.createSession('chat', projectIdForSession ?? activeProject?.id ?? undefined, {
-              taskProfile,
-              profileConfigSnapshot: profileConfig as TaskProfileConfig
-            })
+          : chatStore.createSession(
+              'execute',
+              projectIdForSession ?? activeProject?.id ?? undefined,
+              {
+                taskProfile,
+                profileConfigSnapshot: profileConfig as TaskProfileConfig,
+                scenarioPolicy: pendingScenarioPolicy ?? undefined
+              }
+            )
+      try {
+        await awaitPendingSessionCreate(sessionId)
+      } catch (error) {
+        // A failed create may still have committed before its IPC response failed.
+        // Use the normal persisted delete path to reconcile both outcomes.
+        await chatStore.deleteSession(sessionId).catch((cleanupError) => {
+          console.warn('[ChatHomePage] Failed to clean up an unsent session', cleanupError)
+        })
+        throw error
+      }
+      setPendingScenarioPolicy(null)
       useUIStore.getState().navigateToSession(sessionId)
       await sendMessage(text, images, undefined, sessionId, undefined, undefined, {
         ...options,
         clearCompletedTasksOnTurnStart: true
       })
     },
-    [activeProject?.id, profileConfig, selectedProjectId, sendMessage, taskProfile]
+    [
+      activeProject?.id,
+      pendingScenarioPolicy,
+      profileConfig,
+      selectedProjectId,
+      sendMessage,
+      taskProfile
+    ]
   )
 
   const updateHomeProjectDirectory = React.useCallback(
@@ -219,7 +319,7 @@ export function ChatHomePage(): React.JSX.Element {
       if (!projectId) return
       chatStore.setActiveProjectHome(projectId)
       setSelectedProjectId(projectId)
-      chatStore.updateProjectDirectory(projectId, patch)
+      await chatStore.updateProjectDirectory(projectId, patch)
     },
     [activeProject?.id, activeProjectId, selectedProject?.id]
   )
@@ -259,9 +359,16 @@ export function ChatHomePage(): React.JSX.Element {
         ? t('messageList.startCodingDesc')
         : t('input.noWorkingFolder', { mode: 'code' })
 
+  const openTasksPage = useUIStore((s) => s.openTasksPage)
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className="flex flex-1 flex-col overflow-auto px-6 pb-14 pt-8 sm:pt-10">
+    <div
+      ref={homeRootRef}
+      className={`flex min-h-0 flex-1 overflow-hidden bg-background ${terminalDockLayout.effectiveArea === 'right' ? 'flex-row' : 'flex-col'}`}
+    >
+      <div
+        className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-auto px-6 pb-14 pt-8 sm:pt-10 ${terminalDockLayout.effectiveArea === 'right' ? 'min-w-[220px]' : ''}`}
+      >
         <div className="flex flex-1 items-start justify-center pt-8 lg:items-center lg:pt-0">
           <div className="w-full max-w-[760px]">
             <div className="mb-6 flex flex-col items-center gap-3 text-center sm:mb-7">
@@ -274,15 +381,28 @@ export function ChatHomePage(): React.JSX.Element {
 
               {homeProject ? (
                 <div className="flex flex-wrap items-center justify-center gap-2">
-                  <span className="truncate text-foreground/88">{homeProject.name}</span>
-                  {homeWorkingFolder ? (
-                    <span className="max-w-[320px] truncate text-[11px] text-muted-foreground">
-                      {homeWorkingFolder}
+                  {/* The absolute working folder is available on hover (and in the project
+                      selector below); showing it under the hero title broke the layout. */}
+                  <span
+                    className="truncate text-foreground/88"
+                    title={homeWorkingFolder ?? undefined}
+                  >
+                    {homeProject.name}
+                  </span>
+                  {homeSshConnectionId ? (
+                    <span className="rounded-md border border-border/60 bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground">
+                      SSH
                     </span>
                   ) : null}
-                  {homeSshConnectionId ? (
-                    <span className="rounded-md border border-border/60 bg-background/70 px-2 py-1 text-[11px] text-muted-foreground">
-                      SSH
+                  {homeGitSummary ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      <GitBranch className="size-3 shrink-0" />
+                      <span className="max-w-[140px] truncate">{homeGitSummary.branch}</span>
+                      {homeGitSummary.changedCount > 0 ? (
+                        <span className="text-amber-600 dark:text-amber-400">
+                          ±{homeGitSummary.changedCount}
+                        </span>
+                      ) : null}
                     </span>
                   ) : null}
                 </div>
@@ -302,7 +422,7 @@ export function ChatHomePage(): React.JSX.Element {
             <NewSessionProjectSelector
               projects={selectableProjects}
               selectedProjectId={selectedProjectId}
-              allowNoProject={taskProfile === 'work'}
+              allowNoProject
               onSelectProject={handleSelectHomeProject}
               onCreateProject={() => setCreateProjectDialogOpen(true)}
             />
@@ -313,25 +433,96 @@ export function ChatHomePage(): React.JSX.Element {
                   key={prompt}
                   type="button"
                   className="rounded-md border border-border/60 bg-background/40 px-3 py-1.5 text-[11px] text-muted-foreground/72 transition-colors hover:bg-muted/40 hover:text-foreground"
-                  onClick={() => applySuggestedPrompt(prompt)}
+                  onClick={() => {
+                    setPendingScenarioPolicy(null)
+                    applySuggestedPrompt(prompt)
+                  }}
                 >
                   {prompt}
                 </button>
               ))}
             </div>
 
-            <ChatHomeInsights />
+            <div className="flex flex-col items-center gap-4 pt-2">
+              <button
+                type="button"
+                aria-expanded={showExploreExtras}
+                onClick={() => setShowExploreExtras((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+              >
+                <span>
+                  {showExploreExtras
+                    ? t('home.hideTemplatesAndRecent', {
+                        defaultValue: 'Hide templates & recent activity'
+                      })
+                    : t('home.showTemplatesAndRecent', {
+                        defaultValue: 'Templates & recent activity'
+                      })}
+                </span>
+                <ChevronDown
+                  className={`size-3.5 transition-transform duration-150 ${showExploreExtras ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {showExploreExtras ? (
+                <div className="flex w-full flex-col gap-4">
+                  <FirstSuccessPanel
+                    hasLocalProject={Boolean(homeWorkingFolder && !homeSshConnectionId)}
+                    hasRemoteProject={Boolean(homeSshConnectionId && homeWorkingFolder)}
+                    sshConnectionId={homeSshConnectionId}
+                    workingFolder={homeWorkingFolder}
+                    onUsePrompt={(prompt, scenarioId) => {
+                      setPendingScenarioPolicy(
+                        scenarioId === 'project-review'
+                          ? 'project-read-only'
+                          : scenarioId === 'ssh-review'
+                            ? 'ssh-read-only'
+                            : 'materials-no-tools'
+                      )
+                      applySuggestedPrompt(prompt)
+                    }}
+                    onOpenTasks={openTasksPage}
+                    onOpenModelSettings={() => useUIStore.getState().openSettingsPage('model')}
+                    onChooseProject={() => setCreateProjectDialogOpen(true)}
+                    onOpenSshConnections={() => {
+                      useUIStore.getState().setRemoteWorkspaceSection('ssh')
+                      useUIStore.getState().setActiveNavItem('remote')
+                    }}
+                  />
+
+                  <ChatHomeInsights />
+                </div>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
 
       {homeProject?.id && terminalDockOpen && (homeWorkingFolder || homeSshConnectionId) && (
-        <ProjectTerminalDock
-          projectId={homeProject.id}
-          projectName={homeProject.name}
-          workingFolder={homeWorkingFolder ?? null}
-          sshConnectionId={homeSshConnectionId}
-        />
+        <div
+          data-terminal-dock-area={terminalDockLayout.effectiveArea}
+          className={
+            terminalDockLayout.effectiveArea === 'right'
+              ? 'w-[38%] min-w-[180px] max-w-[520px] shrink-0 border-l border-border/50'
+              : 'shrink-0 border-t border-border/50'
+          }
+        >
+          <ProjectTerminalDock
+            projectId={homeProject.id}
+            projectName={homeProject.name}
+            workingFolder={homeWorkingFolder ?? null}
+            sshConnectionId={homeSshConnectionId}
+            dockArea={terminalDockLayout.effectiveArea}
+            canMove
+            moveDisabledReason={
+              !terminalDockLayout.canMoveRight
+                ? t('layout:terminalDock.rightDockNeedsSpace', {
+                    defaultValue: 'Expand the workspace to move the terminal to the right.'
+                  })
+                : undefined
+            }
+          />
+        </div>
       )}
 
       {taskProfile === 'code' && (

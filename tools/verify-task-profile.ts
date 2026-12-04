@@ -8,6 +8,7 @@ import {
   normalizeTaskProfile,
   profileConfigFor
 } from '../src/renderer/src/lib/task-profile.ts'
+import { assertOrder } from './lib/source-text.ts'
 
 assert.equal(normalizeTaskProfile('code'), 'code')
 assert.equal(normalizeTaskProfile('anything-else'), 'work')
@@ -82,23 +83,30 @@ assert(
   workspaceSidebar.includes('IPC.SSH_WINDOW_OPEN'),
   'remote control entry does not open the dedicated window'
 )
-assert(
-  workspaceSidebar.indexOf('sidebar.taskProfileSwitcher') <
-    workspaceSidebar.indexOf('{navItems.slice(0, 3).map(renderNavItem)}'),
+assertOrder(
+  workspaceSidebar,
+  ['sidebar.taskProfileSwitcher', /navItems\s*\.\s*slice\(0,\s*3\)\s*\.\s*map\(renderNavItem\)/],
   'sidebar profile switcher must appear before new conversation'
 )
-assert(onboarding.includes("'profile'"), 'onboarding profile step is missing')
+assert(
+  onboarding.includes("type OnboardingStep = 'welcome' | 'provider' | 'ready'") &&
+    onboarding.includes('onboarding.profile.subtitle') &&
+    onboarding.includes('onboarding.profile.${value}.title'),
+  'onboarding profile selection is missing from the welcome step'
+)
 assert(
   settingsPanel.includes('workModes.shared.securityTitle'),
   'shared security settings are missing'
 )
-assert(settingsPanel.includes('workModes.shellType'), 'Code shell strategy settings are missing')
-assert(settingsPanel.includes('workModes.gitPolicy'), 'Code Git strategy settings are missing')
 assert(
-  settingsPanel.includes('workModes.verificationPolicy'),
-  'Code verification settings are missing'
+  settingsPanel.includes('workModes.mainModel') && settingsPanel.includes('workModes.fastModel'),
+  'profile model configuration is missing'
 )
-assert(settingsPanel.includes('workModes.fileApproval'), 'Code approval settings are missing')
+assert(
+  settingsPanel.includes('workModes.defaultsDescription') &&
+    settingsPanel.includes('workModes.defaultsExecution'),
+  'profile session defaults are missing'
+)
 
 for (const legacyPath of [
   'src/renderer/src/components/settings/SettingsDialog.tsx',

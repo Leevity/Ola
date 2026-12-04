@@ -44,15 +44,6 @@ interface ProcessMemoryDiagnostics {
       sharedKb?: number
     } | null
   }>
-  nativeWorker: {
-    success?: boolean
-    pid?: number | null
-    managedBytes?: number
-    heapBytes?: number
-    fragmentedBytes?: number
-    workingSetBytes?: number
-    error?: string | null
-  } | null
 }
 
 let installed = false
@@ -83,7 +74,7 @@ function shouldLogRendererMemory(): boolean {
   if (import.meta.env.DEV) return true
   if (useSettingsStore.getState().devMode) return true
   try {
-    return localStorage.getItem('openCowork.rendererMemoryDebug') === '1'
+    return localStorage.getItem('ola.rendererMemoryDebug') === '1'
   } catch {
     return false
   }
@@ -166,16 +157,6 @@ async function sampleRendererMemory(): Promise<void> {
             rssMB: bytesToMb(processMemory.main.memory.rss),
             heapUsedMB: bytesToMb(processMemory.main.memory.heapUsed)
           },
-          nativeWorker: processMemory.nativeWorker
-            ? {
-                pid: processMemory.nativeWorker.pid ?? null,
-                success: processMemory.nativeWorker.success ?? null,
-                workingSetMB: bytesToMb(processMemory.nativeWorker.workingSetBytes),
-                managedMB: bytesToMb(processMemory.nativeWorker.managedBytes),
-                heapMB: bytesToMb(processMemory.nativeWorker.heapBytes),
-                error: processMemory.nativeWorker.error ?? null
-              }
-            : null,
           appMetrics: processMemory.appMetrics.map((metric) => ({
             pid: metric.pid,
             type: metric.type,
@@ -223,7 +204,7 @@ function applyMemoryPressure(mode: 'soft' | 'hard'): void {
   reducedMemoryMode = true
   document.documentElement.dataset.reducedMemory = 'true'
   try {
-    localStorage.setItem('openCowork.reducedMemoryMode', '1')
+    localStorage.setItem('ola.reducedMemoryMode', '1')
   } catch {
     // Ignore storage failures; the in-memory flag is enough for this run.
   }

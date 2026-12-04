@@ -8,14 +8,20 @@ import {
   Loader2,
   MoreHorizontal,
   Plus,
+  Play,
   RefreshCw,
   ScrollText,
+  Square,
   Terminal
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@renderer/lib/utils'
 import { useSshStore } from '@renderer/stores/ssh-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import type { SshDiagnosticEntry } from '../../../../shared/ssh-contract'
+import type { DynamicForwardSpec } from '../../../../main/ssh/dynamic-forward'
+import type { LocalForwardSpec } from '../../../../main/ssh/local-forward'
+import type { RemoteForwardSpec } from '../../../../main/ssh/remote-forward'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { Badge } from '@renderer/components/ui/badge'
@@ -415,7 +421,7 @@ export function SshKnownHostsWorkspace(): React.JSX.Element {
                 onClick={() => void handleDelete()}
                 disabled={saving}
               >
-                {t('delete')}
+                {t('action.delete', { ns: 'common' })}
               </Button>
             ) : null}
             <Button
@@ -424,7 +430,7 @@ export function SshKnownHostsWorkspace(): React.JSX.Element {
               disabled={saving}
             >
               {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-              {t('save')}
+              {t('action.save', { ns: 'common' })}
             </Button>
           </div>
         </div>
@@ -436,6 +442,8 @@ export function SshKnownHostsWorkspace(): React.JSX.Element {
 export function SshPortForwardingWorkspace(): React.JSX.Element {
   const { t } = useTranslation('ssh')
   const connections = useSshStore((state) => state.connections)
+  const sessions = useSshStore((state) => state.sessions)
+  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const [rules, setRules] = useState<ForwardRule[]>(() =>
     readStorage<ForwardRule[]>(FORWARDING_STORAGE_KEY, [])
   )
@@ -450,10 +458,190 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
     description: ''
   })
   const [editorMode, setEditorMode] = useState<'create' | 'edit'>('create')
+  const [activeRemoteForwards, setActiveRemoteForwards] = useState<RemoteForwardSpec[]>([])
+  const [activeLocalForwards, setActiveLocalForwards] = useState<LocalForwardSpec[]>([])
+  const [activeDynamicForwards, setActiveDynamicForwards] = useState<DynamicForwardSpec[]>([])
+  const [tunnelBusy, setTunnelBusy] = useState(false)
 
   const selectedRule = rules.find((rule) => rule.id === selectedId) ?? null
   const defaultConnectionId = connections[0]?.id ?? ''
   const effectiveConnectionId = form.connectionId || defaultConnectionId
+  const activeSession = useMemo(
+    () =>
+      Object.values(sessions).find(
+        (session) =>
+          session.connectionId === effectiveConnectionId && session.status === 'connected'
+      ) ?? null,
+    [effectiveConnectionId, sessions]
+  )
+
+  const refreshActiveForwards = useCallback(async (): Promise<void> => {
+    if (!activeSession) {
+      setActiveRemoteForwards([])
+      setActiveLocalForwards([])
+      setActiveDynamicForwards([])
+      return
+    }
+    try {
+      const payload = { sessionId: activeSession.id, workspaceId: activeWorkspaceId }
+      const [remoteList, localList, dynamicList] = await Promise.all([
+        ipcClient.invokeMessagePack<RemoteForwardSpec[]>(IPC.SSH_REMOTE_FORWARD_LIST, payload),
+        ipcClient.invokeMessagePack<LocalForwardSpec[]>(IPC.SSH_LOCAL_FORWARD_LIST, payload),
+        ipcClient.invokeMessagePack<DynamicForwardSpec[]>(IPC.SSH_DYNAMIC_FORWARD_LIST, payload)
+      ])
+      setActiveRemoteForwards(Array.isArray(remoteList) ? remoteList : [])
+      setActiveLocalForwards(Array.isArray(localList) ? localList : [])
+      setActiveDynamicForwards(Array.isArray(dynamicList) ? dynamicList : [])
+    } catch {
+      setActiveRemoteForwards([])
+      setActiveLocalForwards([])
+      setActiveDynamicForwards([])
+    }
+  }, [activeSession, activeWorkspaceId])
+
+  useEffect(() => {
+    void refreshActiveForwards()
+  }, [refreshActiveForwards])
+
+  const handleStartForward = async (): Promise<void> => {
+    if (!activeSession) return
+    const localPort = Number(form.localPort)
+    const remotePort = Number(form.remotePort)
+    const hostInput = form.remoteHost.trim() || '127.0.0.1'
+
+    if (form.type === 'remote' && !['127.0.0.1', '::1', 'localhost'].includes(hostInput)) {
+      toast.error(
+        t('sshForward.loopbackOnly', {
+          ns: 'common',
+          defaultValue: 'Local target host must be 127.0.0.1, ::1, or localhost.'
+        })
+      )
+      return
+    }
+
+    setTunnelBusy(true)
+    try {
+      if (form.type === 'remote') {
+        const result = await ipcClient.invokeMessagePack<RemoteForwardSpec & { error?: string }>(
+          IPC.SSH_REMOTE_FORWARD_START,
+          {
+            sessionId: activeSession.id,
+            remotePort,
+            localHost: hostInput,
+            localPort,
+            workspaceId: activeWorkspaceId
+          }
+        )
+        if (result.error) {
+          toast.error(result.error)
+          return
+        }
+        toast.success(
+          t('sshForward.started', {
+            ns: 'common',
+            remotePort: result.remotePort,
+            localHost: result.localHost,
+            localPort: result.localPort,
+            defaultValue:
+              'Remote tunnel started (127.0.0.1:{{remotePort}} -> {{localHost}}:{{localPort}})'
+          })
+        )
+      } else if (form.type === 'local') {
+        const result = await ipcClient.invokeMessagePack<LocalForwardSpec & { error?: string }>(
+          IPC.SSH_LOCAL_FORWARD_START,
+          {
+            sessionId: activeSession.id,
+            localPort,
+            remoteHost: hostInput,
+            remotePort,
+            workspaceId: activeWorkspaceId
+          }
+        )
+        if (result.error) {
+          toast.error(result.error)
+          return
+        }
+        toast.success(
+          t('sshForward.localStarted', {
+            ns: 'common',
+            localPort: result.localPort,
+            remoteHost: result.remoteHost,
+            remotePort: result.remotePort,
+            defaultValue:
+              'Local tunnel started (127.0.0.1:{{localPort}} -> {{remoteHost}}:{{remotePort}})'
+          })
+        )
+      } else {
+        const result = await ipcClient.invokeMessagePack<DynamicForwardSpec & { error?: string }>(
+          IPC.SSH_DYNAMIC_FORWARD_START,
+          {
+            sessionId: activeSession.id,
+            localPort,
+            workspaceId: activeWorkspaceId
+          }
+        )
+        if (result.error) {
+          toast.error(result.error)
+          return
+        }
+        toast.success(
+          t('sshForward.dynamicStarted', {
+            ns: 'common',
+            localPort: result.localPort,
+            defaultValue: 'Dynamic SOCKS5 proxy started (127.0.0.1:{{localPort}})'
+          })
+        )
+      }
+      await refreshActiveForwards()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTunnelBusy(false)
+    }
+  }
+
+  const handleStopForward = async (type: ForwardRule['type'], forwardId: string): Promise<void> => {
+    if (!activeSession) return
+    const stopChannel =
+      type === 'remote'
+        ? IPC.SSH_REMOTE_FORWARD_STOP
+        : type === 'local'
+          ? IPC.SSH_LOCAL_FORWARD_STOP
+          : IPC.SSH_DYNAMIC_FORWARD_STOP
+    setTunnelBusy(true)
+    try {
+      const result = await ipcClient.invokeMessagePack<{ success?: boolean; error?: string }>(
+        stopChannel,
+        {
+          sessionId: activeSession.id,
+          forwardId,
+          workspaceId: activeWorkspaceId
+        }
+      )
+      if (result.error) {
+        toast.error(result.error)
+        return
+      }
+      toast.success(t('sshForward.stopped', { ns: 'common', defaultValue: 'Tunnel stopped' }))
+      await refreshActiveForwards()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTunnelBusy(false)
+    }
+  }
+
+  const handleConnectHost = async (): Promise<void> => {
+    if (!effectiveConnectionId) return
+    setTunnelBusy(true)
+    try {
+      await useSshStore.getState().connect(effectiveConnectionId)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setTunnelBusy(false)
+    }
+  }
 
   const saveRules = (nextRules: ForwardRule[]): void => {
     setRules(nextRules)
@@ -576,6 +764,24 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
               {rules.map((rule) => {
                 const target = connections.find((connection) => connection.id === rule.connectionId)
                 const active = rule.id === selectedId && editorMode === 'edit'
+                const isTunnelRunning =
+                  rule.connectionId === effectiveConnectionId &&
+                  ((rule.type === 'remote' &&
+                    activeRemoteForwards.some(
+                      (forward) =>
+                        forward.remotePort === Number(rule.remotePort) &&
+                        forward.localPort === Number(rule.localPort)
+                    )) ||
+                    (rule.type === 'local' &&
+                      activeLocalForwards.some(
+                        (forward) =>
+                          forward.localPort === Number(rule.localPort) &&
+                          forward.remotePort === Number(rule.remotePort)
+                      )) ||
+                    (rule.type === 'dynamic' &&
+                      activeDynamicForwards.some(
+                        (forward) => forward.localPort === Number(rule.localPort)
+                      )))
 
                 return (
                   <button
@@ -606,12 +812,19 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
                         {target?.name || 'SSH'} · {rule.type.toUpperCase()}
                       </div>
                     </div>
-                    <Badge
-                      variant="outline"
-                      className="rounded-full border-border bg-muted/60 px-2 py-1 text-[0.67rem] text-muted-foreground"
-                    >
-                      {rule.localPort}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isTunnelRunning ? (
+                        <Badge className="rounded-full bg-emerald-500/15 px-2 py-1 text-[0.67rem] text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300">
+                          {t('sshForward.active', { ns: 'common', defaultValue: 'Active' })}
+                        </Badge>
+                      ) : null}
+                      <Badge
+                        variant="outline"
+                        className="rounded-full border-border bg-muted/60 px-2 py-1 text-[0.67rem] text-muted-foreground"
+                      >
+                        {rule.localPort}
+                      </Badge>
+                    </div>
                   </button>
                 )
               })}
@@ -688,7 +901,9 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
                 </SelectContent>
               </Select>
             </Field>
-            <div className="grid grid-cols-2 gap-3">
+            <div
+              className={cn('grid gap-3', form.type === 'dynamic' ? 'grid-cols-1' : 'grid-cols-2')}
+            >
               <Field label={t('workspace.forwarding.localPort', { defaultValue: 'Local port' })}>
                 <Input
                   value={form.localPort}
@@ -698,18 +913,31 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
                   className="h-11 rounded-[14px] border-border bg-card"
                 />
               </Field>
-              <Field label={t('workspace.forwarding.remotePort', { defaultValue: 'Remote port' })}>
-                <Input
-                  value={form.remotePort}
-                  onChange={(event) =>
-                    setForm((current) => ({ ...current, remotePort: event.target.value }))
-                  }
-                  className="h-11 rounded-[14px] border-border bg-card"
-                />
-              </Field>
+              {form.type !== 'dynamic' ? (
+                <Field
+                  label={t('workspace.forwarding.remotePort', { defaultValue: 'Remote port' })}
+                >
+                  <Input
+                    value={form.remotePort}
+                    onChange={(event) =>
+                      setForm((current) => ({ ...current, remotePort: event.target.value }))
+                    }
+                    className="h-11 rounded-[14px] border-border bg-card"
+                  />
+                </Field>
+              ) : null}
             </div>
             {form.type !== 'dynamic' ? (
-              <Field label={t('workspace.forwarding.remoteHost', { defaultValue: 'Remote host' })}>
+              <Field
+                label={
+                  form.type === 'remote'
+                    ? t('sshForward.localTargetHost', {
+                        ns: 'common',
+                        defaultValue: 'Local target host'
+                      })
+                    : t('workspace.forwarding.remoteHost', { defaultValue: 'Remote host' })
+                }
+              >
                 <Input
                   value={form.remoteHost}
                   onChange={(event) =>
@@ -750,8 +978,120 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
               disabled={!commandPreview}
             >
               <Copy className="size-4" />
-              {t('copy')}
+              {t('action.copy', { ns: 'common' })}
             </Button>
+            <div className="space-y-2 border-t border-border pt-3">
+              <Button
+                className="h-10 w-full rounded-[14px]"
+                disabled={!activeSession || tunnelBusy}
+                onClick={() => void handleStartForward()}
+              >
+                {tunnelBusy ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Play className="size-4" />
+                )}
+                {t('sshForward.start', { ns: 'common', defaultValue: 'Start tunnel' })}
+              </Button>
+              {!activeSession ? (
+                <div className="space-y-2">
+                  <p className="text-[0.74rem] text-muted-foreground">
+                    {t('sshForward.offlineAny', {
+                      ns: 'common',
+                      defaultValue: 'Connect to this SSH host to start port forwarding.'
+                    })}
+                  </p>
+                  {effectiveConnectionId ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-9 w-full rounded-[12px]"
+                      disabled={tunnelBusy}
+                      onClick={() => void handleConnectHost()}
+                    >
+                      {t('sshForward.connectHost', {
+                        ns: 'common',
+                        defaultValue: 'Connect host'
+                      })}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : activeLocalForwards.length +
+                  activeRemoteForwards.length +
+                  activeDynamicForwards.length >
+                0 ? (
+                <div className="space-y-1.5">
+                  <div className="text-[0.72rem] font-medium text-muted-foreground">
+                    {t('sshForward.runtimeAnyHint', {
+                      ns: 'common',
+                      defaultValue: 'Active tunnels on the connected SSH session:'
+                    })}
+                  </div>
+                  {activeLocalForwards.map((forward) => (
+                    <div
+                      key={forward.id}
+                      className="flex items-center justify-between gap-2 rounded-[12px] border border-border bg-background/70 px-2.5 py-1.5 text-[0.74rem]"
+                    >
+                      <span className="truncate font-mono">
+                        [-L] {forward.localAddress}:{forward.localPort} → {forward.remoteHost}:
+                        {forward.remotePort}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 shrink-0 px-2 text-destructive hover:text-destructive"
+                        disabled={tunnelBusy}
+                        onClick={() => void handleStopForward('local', forward.id)}
+                      >
+                        <Square className="mr-1 size-3" />
+                        {t('sshForward.stop', { ns: 'common', defaultValue: 'Stop tunnel' })}
+                      </Button>
+                    </div>
+                  ))}
+                  {activeRemoteForwards.map((forward) => (
+                    <div
+                      key={forward.id}
+                      className="flex items-center justify-between gap-2 rounded-[12px] border border-border bg-background/70 px-2.5 py-1.5 text-[0.74rem]"
+                    >
+                      <span className="truncate font-mono">
+                        [-R] {forward.remoteAddress}:{forward.remotePort} → {forward.localHost}:
+                        {forward.localPort}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 shrink-0 px-2 text-destructive hover:text-destructive"
+                        disabled={tunnelBusy}
+                        onClick={() => void handleStopForward('remote', forward.id)}
+                      >
+                        <Square className="mr-1 size-3" />
+                        {t('sshForward.stop', { ns: 'common', defaultValue: 'Stop tunnel' })}
+                      </Button>
+                    </div>
+                  ))}
+                  {activeDynamicForwards.map((forward) => (
+                    <div
+                      key={forward.id}
+                      className="flex items-center justify-between gap-2 rounded-[12px] border border-border bg-background/70 px-2.5 py-1.5 text-[0.74rem]"
+                    >
+                      <span className="truncate font-mono">
+                        [-D] {forward.localAddress}:{forward.localPort} (SOCKS5)
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 shrink-0 px-2 text-destructive hover:text-destructive"
+                        disabled={tunnelBusy}
+                        onClick={() => void handleStopForward('dynamic', forward.id)}
+                      >
+                        <Square className="mr-1 size-3" />
+                        {t('sshForward.stop', { ns: 'common', defaultValue: 'Stop tunnel' })}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </SectionCard>
         </div>
 
@@ -763,14 +1103,14 @@ export function SshPortForwardingWorkspace(): React.JSX.Element {
                 className="h-11 flex-1 rounded-[14px] border-border bg-card text-foreground hover:bg-accent"
                 onClick={handleDelete}
               >
-                {t('delete')}
+                {t('action.delete', { ns: 'common' })}
               </Button>
             ) : null}
             <Button
               className="h-11 flex-1 rounded-[14px] bg-primary text-[0.88rem] font-semibold text-primary-foreground hover:bg-primary/90"
               onClick={handleSave}
             >
-              {t('save')}
+              {t('action.save', { ns: 'common' })}
             </Button>
           </div>
         </div>
@@ -1031,7 +1371,7 @@ export function SshSnippetsWorkspace(): React.JSX.Element {
               disabled={!form.command.trim()}
             >
               <Copy className="size-4" />
-              {t('copy')}
+              {t('action.copy', { ns: 'common' })}
             </Button>
           </SectionCard>
         </div>
@@ -1044,14 +1384,14 @@ export function SshSnippetsWorkspace(): React.JSX.Element {
                 className="h-11 flex-1 rounded-[14px] border-border bg-background text-muted-foreground hover:bg-muted"
                 onClick={handleDelete}
               >
-                {t('delete')}
+                {t('action.delete', { ns: 'common' })}
               </Button>
             ) : null}
             <Button
               className="h-11 flex-1 rounded-[14px] bg-primary text-[0.88rem] font-semibold text-primary-foreground hover:bg-primary/90"
               onClick={handleSave}
             >
-              {t('save')}
+              {t('action.save', { ns: 'common' })}
             </Button>
           </div>
         </div>

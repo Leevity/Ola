@@ -1,4 +1,5 @@
-import { ElectronAPI } from '@electron-toolkit/preload'
+/// <reference types="electron" />
+
 import type {
   AppendTeamRuntimeMessageArgs,
   ConsumeTeamRuntimeMessagesArgs,
@@ -13,6 +14,7 @@ import type {
 } from '../shared/team-runtime-types'
 
 interface OlaIpcBridge {
+  invokeMessagePack: <T = unknown>(channel: string, payload: unknown) => Promise<T>
   invoke: (channel: string, ...args: unknown[]) => Promise<unknown>
   send: (channel: string, ...args: unknown[]) => void
   on: (channel: string, listener: (...args: unknown[]) => void) => () => void
@@ -40,6 +42,11 @@ interface OlaAPI {
 }
 
 interface OlaBridge {
+  desktop: {
+    platform: NodeJS.Platform
+    versions: { electron: string; chrome: string; node: string }
+    getPathForFile: (file: File) => string
+  }
   ipc: OlaIpcBridge
   media: Pick<OlaAPI, 'downloadImage' | 'fetchImageBase64' | 'writeImageToClipboard'>
   teamRuntime: {
@@ -56,7 +63,6 @@ interface OlaBridge {
 declare global {
   interface Window {
     ola: OlaBridge
-    electron: ElectronAPI
     api: OlaAPI
   }
 }

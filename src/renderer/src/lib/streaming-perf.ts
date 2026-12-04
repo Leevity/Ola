@@ -33,9 +33,11 @@ const TOOL_ARGS_MAX_LIMIT_MS = 8
 const RENDER_POOL_P95_LIMIT_MS = 2
 const RENDER_POOL_MAX_LIMIT_MS = 8
 
+type ViteImportMeta = ImportMeta & { env?: { DEV?: boolean } }
+
 const enabled =
   typeof window !== 'undefined' &&
-  Boolean(import.meta.env?.DEV) &&
+  Boolean((import.meta as ViteImportMeta).env?.DEV) &&
   !window.location.hash.startsWith('#notify')
 
 const samples: Record<SampleBucket, DurationSample[]> = {
@@ -184,7 +186,7 @@ export function installStreamingPerfMonitor(): void {
   if (!enabled || installed) return
   installed = true
 
-  window.__openCoworkStreamingPerf = {
+  window.__olaStreamingPerf = {
     snapshot,
     reset
   }
@@ -229,6 +231,6 @@ export function installStreamingPerfMonitor(): void {
 
 declare global {
   interface Window {
-    __openCoworkStreamingPerf?: StreamingPerfApi
+    __olaStreamingPerf?: StreamingPerfApi
   }
 }

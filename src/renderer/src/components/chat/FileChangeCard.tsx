@@ -19,6 +19,7 @@ import type { ToolResultContent } from '@renderer/lib/api/types'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import type { AgentRunFileChange } from '@renderer/stores/agent-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { MONO_FONT } from '@renderer/lib/constants'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
@@ -976,7 +977,8 @@ function TrackedEditDiff({
           toMessagePackChannel(IPC.AGENT_CHANGES_DIFF_CONTENT),
           {
             runId: change.runId,
-            changeId: change.id
+            changeId: change.id,
+            workspaceId: useWorkspaceStore.getState().activeWorkspaceId
           }
         )
         if (cancelled) return
@@ -1157,13 +1159,13 @@ function hasPendingEditPreviewContent(input: Record<string, unknown>): boolean {
 
   return Boolean(
     filePath ||
-    explanation ||
-    oldPreview ||
-    newPreview ||
-    oldChars > 0 ||
-    newChars > 0 ||
-    input.old_string_truncated ||
-    input.new_string_truncated
+      explanation ||
+      oldPreview ||
+      newPreview ||
+      oldChars > 0 ||
+      newChars > 0 ||
+      input.old_string_truncated ||
+      input.new_string_truncated
   )
 }
 
@@ -1484,7 +1486,7 @@ export function FileChangeCard({
               {hasCompactError ? (
                 <span
                   className="size-1.5 shrink-0 rounded-full bg-red-500 dark:bg-red-400"
-                  title={error || parsedOutputError || t('error.label', { ns: 'common' })}
+                  title={error || parsedOutputError || t('error.label')}
                 />
               ) : trackedChange ? (
                 <span

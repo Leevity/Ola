@@ -3,12 +3,7 @@ import { useState, useCallback, useMemo, useEffect, useId, type ReactNode } from
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import Markdown, { type Components } from 'react-markdown'
-import mermaid from 'mermaid'
-import {
-  applyMermaidTheme,
-  copyMermaidToClipboard,
-  useMermaidThemeVersion
-} from '@renderer/lib/utils/mermaid-theme'
+import { useMermaidThemeVersion } from '@renderer/lib/utils/mermaid-theme'
 import {
   Copy,
   Check,
@@ -28,6 +23,7 @@ import {
   Share2,
   GitFork,
   CircleHelp,
+  Info,
   Archive
 } from 'lucide-react'
 import { FadeIn, ScaleIn } from '@renderer/components/animate-ui'
@@ -91,8 +87,9 @@ import {
 import { formatDurationMs } from '@renderer/lib/format-duration'
 import { useMemoizedTokens } from '@renderer/hooks/use-estimated-tokens'
 import { getLastDebugInfo, getRequestTraceInfo } from '@renderer/lib/debug-store'
-import { readSidecarDebugBody } from '@renderer/lib/ipc/agent-bridge'
+import { readRuntimeDebugBody } from '@renderer/lib/ipc/agent-bridge'
 import { MONO_FONT } from '@renderer/lib/constants'
+import { runCapabilityLabels } from '@renderer/lib/run-capability-labels'
 import {
   getLiveOutputComponentClass,
   getLiveOutputCursorClass
@@ -510,6 +507,26 @@ function CompletionTokenSummary({
   )
 }
 
+function RunCapabilityNotice({ toolNames }: { toolNames: string[] }): React.JSX.Element | null {
+  const { t } = useTranslation('chat')
+  const labels = runCapabilityLabels(toolNames, (key) => t(key))
+  if (!labels.length) return null
+  return (
+    <div className="my-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-muted/25 px-3 py-2 text-[12px]">
+      <Info className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="font-medium text-foreground">
+        {t('runCapability.notice', { defaultValue: 'Not available in this run' })}
+      </span>
+      <span className="text-muted-foreground">
+        {t('runCapability.detail', {
+          tools: labels.join(', '),
+          defaultValue: 'This run left out {{tools}}; the TS runtime has no tool for it yet.'
+        })}
+      </span>
+    </div>
+  )
+}
+
 function CompletionSummaryBar({ summary }: { summary: CompletionSummaryData }): React.JSX.Element {
   return <CompletionTokenSummary summary={summary} />
 }
@@ -604,7 +621,7 @@ function DebugToggleButton({
     }
 
     setBodyLoading(true)
-    readSidecarDebugBody(debugInfo.bodyRef)
+    readRuntimeDebugBody(debugInfo.bodyRef)
       .then((body) => {
         if (!cancelled) {
           setBodyText(body)
@@ -923,6 +940,7 @@ function MermaidImageCopyButton({ svg }: { svg: string }): React.JSX.Element {
     if (!svg.trim()) return
     setBusy(true)
     try {
+      const { copyMermaidToClipboard } = await import('@renderer/lib/utils/mermaid-runtime')
       await copyMermaidToClipboard(svg)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
@@ -965,10 +983,13 @@ function MermaidCodeBlock({ code }: { code: string }): React.JSX.Element {
         return
       }
       try {
-        applyMermaidTheme()
-        const result = await mermaid.render(`mermaid-chat-${diagramKey}-${Date.now()}`, source)
+        const { renderMermaidDiagram } = await import('@renderer/lib/utils/mermaid-runtime')
+        const rendered = await renderMermaidDiagram(
+          `mermaid-chat-${diagramKey}-${Date.now()}`,
+          source
+        )
         if (cancelled) return
-        setSvg(result.svg)
+        setSvg(rendered)
         setError('')
       } catch (err) {
         if (cancelled) return
@@ -1148,7 +1169,6 @@ function isMarkdownCodeBlock(rawCode: string, node?: MarkdownCodeElementProps): 
 
 // Extracted as a proper capitalized component so eslint-plugin-react-hooks lets us call
 // useContext inside. The markdown renderer will pass it the standard `code` props.
-// eslint-disable-next-line react/prop-types
 const MarkdownCode: NonNullable<Components['code']> = ({ children, className, node, ...props }) => {
   const isStreaming = React.useContext(IsStreamingContext)
   const match = /language-([\w-]+)/.exec(className || '')
@@ -1695,6 +1715,7 @@ export function AssistantMessage({
 
   const isLiveMode = renderMode === 'default'
   const runOutcome = meta?.runOutcome
+  const capabilityNotice = meta?.capabilityNotice
 
   const isGeneratingImage = useChatStore((s) =>
     isLiveMode && msgId ? !!s.generatingImageMessages[msgId] : false
@@ -2507,6 +2528,7 @@ export function AssistantMessage({
                       errorType={agentError.errorType}
                       details={agentError.details}
                       stackTrace={agentError.stackTrace}
+                      onRetry={onRetry && msgId ? () => onRetry(msgId) : undefined}
                     />
                   </ScaleIn>
                 )
@@ -2992,6 +3014,9 @@ export function AssistantMessage({
             ) : null}
           </div>
         )}
+        {!isStreaming && capabilityNotice?.toolNames.length ? (
+          <RunCapabilityNotice toolNames={capabilityNotice.toolNames} />
+        ) : null}
         {collapsed ? (
           <div className="rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             <div className="max-h-10 overflow-hidden whitespace-pre-wrap break-words">
@@ -3005,36 +3030,10 @@ export function AssistantMessage({
                 <ExecutionTraceCard
                   runOutcome={runOutcome}
                   filesChanged={runPresentation?.changeSummary.fileCount ?? 0}
-                >
-                  {renderContent()}
-                  {completionSummary ? <CompletionSummaryBar summary={completionSummary} /> : null}
-                  {runPresentation?.changeSummary.fileCount ? (
-                    <SessionChangeSummaryCard
-                      sessionId={sessionId}
-                      messageId={msgId}
-                      toolUseIds={messageToolUseIds}
-                    />
-                  ) : null}
-                </ExecutionTraceCard>
-                <FinalOutcomeCard outcome={runOutcome.outcome} />
-              </>
-            ) : (
-              <>
+                  onViewProcess={expandExecutionRuns}
+                />
                 {renderContent()}
-                {!isStreaming && completionSummary ? (
-                  <CompletionSummaryBar summary={completionSummary} />
-                ) : null}
-              </>
-            )}
-            {!isStreaming && isLiveMode && !runOutcome ? (
-              <RunResultCard
-                presentation={runPresentation}
-                onViewProcess={expandExecutionRuns}
-                onCopyResult={plainText.trim() ? handleCopy : undefined}
-                onReviewChanges={runChangeSet ? handleOpenRunChanges : undefined}
-                onExportResult={sessionId ? () => void handleExportResult() : undefined}
-                onFork={sessionId && msgId ? () => void handleFork() : undefined}
-              >
+                {completionSummary ? <CompletionSummaryBar summary={completionSummary} /> : null}
                 {runPresentation?.changeSummary.fileCount ? (
                   <SessionChangeSummaryCard
                     sessionId={sessionId}
@@ -3042,8 +3041,33 @@ export function AssistantMessage({
                     toolUseIds={messageToolUseIds}
                   />
                 ) : null}
-              </RunResultCard>
-            ) : null}
+                {!plainText.trim() ? <FinalOutcomeCard outcome={runOutcome.outcome} /> : null}
+              </>
+            ) : (
+              <>
+                {!isStreaming && isLiveMode && !runOutcome ? (
+                  <RunResultCard
+                    presentation={runPresentation}
+                    onViewProcess={expandExecutionRuns}
+                    onCopyResult={plainText.trim() ? handleCopy : undefined}
+                    onReviewChanges={runChangeSet ? handleOpenRunChanges : undefined}
+                    onExportResult={sessionId ? () => void handleExportResult() : undefined}
+                    onFork={sessionId && msgId ? () => void handleFork() : undefined}
+                  />
+                ) : null}
+                {renderContent()}
+                {!isStreaming && completionSummary ? (
+                  <CompletionSummaryBar summary={completionSummary} />
+                ) : null}
+                {!isStreaming && runPresentation?.changeSummary.fileCount ? (
+                  <SessionChangeSummaryCard
+                    sessionId={sessionId}
+                    messageId={msgId}
+                    toolUseIds={messageToolUseIds}
+                  />
+                ) : null}
+              </>
+            )}
           </>
         )}
         {!isStreaming &&

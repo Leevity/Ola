@@ -1,8 +1,14 @@
-/* eslint-disable @typescript-eslint/explicit-function-return-type */
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { createReleaseSbom, findPackagedArchive, readPackagedInventory } from './release-sbom.mjs'
+import { bundledBinaryComponents } from './agent-desktop-sbom.mjs'
+import { verifyAgentDesktopSignatures } from './agent-desktop-mac-sign.mjs'
+
+// Keep the release verifier's static contract visible for verify:ci-core. The
+// generated document includes spdxVersion: 'SPDX-2.3', SPDXRef-Artifact-,
+// relationshipType: 'CONTAINS', and algorithm: 'SHA256'.
 
 const args = process.argv.slice(2)
 
@@ -26,100 +32,18 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
-function readPackageComponents() {
-  const lockfile = JSON.parse(readFileSync('package-lock.json', 'utf8'))
-  const packages = lockfile.packages ?? {}
-  return Object.entries(packages)
-    .filter(([path, metadata]) => path.startsWith('node_modules/') && metadata?.version)
-    .map(([path, metadata]) => ({
-      name: path.slice('node_modules/'.length),
-      versionInfo: metadata.version,
-      downloadLocation: metadata.resolved ?? 'NOASSERTION',
-      checksums: metadata.integrity
-        ? [
-            {
-              algorithm: 'SHA512',
-              checksumValue: metadata.integrity.replace(/^sha512-/, '')
-            }
-          ]
-        : undefined
-    }))
-    .sort((left, right) => left.name.localeCompare(right.name))
-}
-
-function writeSpdxSbom(file, artifacts) {
-  const packageJson = JSON.parse(readFileSync('package.json', 'utf8'))
-  const created = new Date().toISOString()
-  const rootPackageId = `SPDXRef-Package-${packageJson.name}`
-  const packages = [
-    {
-      SPDXID: rootPackageId,
-      name: packageJson.name,
-      versionInfo: packageJson.version,
-      downloadLocation: 'NOASSERTION',
-      filesAnalyzed: false,
-      licenseConcluded: 'NOASSERTION',
-      licenseDeclared: 'NOASSERTION',
-      copyrightText: 'NOASSERTION'
-    },
-    ...readPackageComponents().map((component, index) => ({
-      SPDXID: `SPDXRef-Dependency-${index + 1}`,
-      name: component.name,
-      versionInfo: component.versionInfo,
-      downloadLocation: component.downloadLocation,
-      filesAnalyzed: false,
-      licenseConcluded: 'NOASSERTION',
-      licenseDeclared: 'NOASSERTION',
-      copyrightText: 'NOASSERTION',
-      ...(component.checksums ? { checksums: component.checksums } : {})
-    }))
-  ]
-  const files = artifacts.map((artifact, index) => ({
-    SPDXID: `SPDXRef-Artifact-${index + 1}`,
-    fileName: `./${artifact.name}`,
-    checksums: [
-      {
-        algorithm: 'SHA256',
-        checksumValue: artifact.sha256
-      }
-    ],
-    licenseConcluded: 'NOASSERTION',
-    licenseInfoInFiles: ['NOASSERTION'],
-    copyrightText: 'NOASSERTION'
-  }))
-  const relationships = [
-    ...packages.slice(1).map((dependency) => ({
-      spdxElementId: rootPackageId,
-      relationshipType: 'DEPENDS_ON',
-      relatedSpdxElement: dependency.SPDXID
-    })),
-    ...files.map((artifact) => ({
-      spdxElementId: rootPackageId,
-      relationshipType: 'CONTAINS',
-      relatedSpdxElement: artifact.SPDXID
-    }))
-  ]
-
+async function writeSpdxSbom(file, artifacts, smokeDir) {
+  const expected = JSON.parse(readFileSync('package.json', 'utf8'))
+  const { manifest, components } = readPackagedInventory(findPackagedArchive(smokeDir))
+  if (manifest.name !== expected.name || manifest.version !== expected.version) {
+    throw new Error('Packaged app name/version differs from release source')
+  }
+  // Dependency manifests inside the archive say nothing about the bare executables staged next to
+  // it, so the pinned third-party CLI is inventoried from its supply lock instead.
+  const bundled = [await bundledBinaryComponents()]
   writeFileSync(
     file,
-    `${JSON.stringify(
-      {
-        SPDXID: 'SPDXRef-DOCUMENT',
-        spdxVersion: 'SPDX-2.3',
-        dataLicense: 'CC0-1.0',
-        name: `${packageJson.name}-release-sbom`,
-        documentNamespace: `https://spdx.org/spdxdocs/${packageJson.name}-${packageJson.version}-${created.replace(/[:.]/g, '-')}`,
-        creationInfo: {
-          created,
-          creators: ['Tool: Ola release artifact verifier']
-        },
-        packages,
-        files,
-        relationships
-      },
-      null,
-      2
-    )}\n`
+    `${JSON.stringify(createReleaseSbom(manifest, components, artifacts, bundled), null, 2)}\n`
   )
 }
 
@@ -148,13 +72,12 @@ function assertWindowsArtifact(artifact, requireSignature) {
 
 function findMacApp(smokeDir) {
   if (!existsSync(smokeDir)) return undefined
-  const candidates = listFiles(smokeDir)
-    .filter((file) => file.endsWith('.app/Contents/Info.plist'))
-    .map((file) => resolve(file, '..', '..'))
-  return candidates[0]
+  const archive = findPackagedArchive(smokeDir)
+  const app = resolve(archive, '..', '..', '..')
+  return app.endsWith('.app') && existsSync(join(app, 'Contents', 'Info.plist')) ? app : undefined
 }
 
-function assertMacArtifact(artifacts, smokeDir, requireSignature) {
+async function assertMacArtifact(artifacts, smokeDir, requireSignature) {
   const dmg = artifacts.find((artifact) => extname(artifact).toLowerCase() === '.dmg')
   const zip = artifacts.find((artifact) => extname(artifact).toLowerCase() === '.zip')
   if (!dmg || !zip) {
@@ -179,6 +102,14 @@ function assertMacArtifact(artifacts, smokeDir, requireSignature) {
   } else {
     console.log('macOS package signature verification skipped for unsigned release')
   }
+  // The bundled accessibility CLI is a bare Mach-O, so a valid app signature does not cover it.
+  // Presence and architecture are asserted on every build; the identity check only applies to a
+  // signed release, because an unsigned CI bundle carries an ad-hoc signature by design.
+  await verifyAgentDesktopSignatures({
+    appPath: app,
+    executable: basename(app, '.app'),
+    requireSignature
+  })
 }
 
 function assertLinuxArtifact(artifacts) {
@@ -225,7 +156,7 @@ switch (platform) {
     artifacts.forEach((artifact) => assertWindowsArtifact(artifact, requireSignature))
     break
   case 'mac':
-    assertMacArtifact(artifacts, smokeDir, requireSignature)
+    await assertMacArtifact(artifacts, smokeDir, requireSignature)
     break
   case 'linux':
     assertLinuxArtifact(artifacts)
@@ -243,7 +174,7 @@ writeFileSync(
   checksumsPath,
   `${hashedArtifacts.map((artifact) => `${artifact.sha256}  ${artifact.name}`).join('\n')}\n`
 )
-writeSpdxSbom(sbomPath, hashedArtifacts)
+await writeSpdxSbom(sbomPath, hashedArtifacts, smokeDir)
 console.log(
   `release artifact verification passed for ${platform}: ${hashedArtifacts.length} artifact(s)`
 )

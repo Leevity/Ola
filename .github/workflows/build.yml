@@ -1,4 +1,4 @@
-﻿name: Build & Release
+name: Build & Release
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -25,6 +25,11 @@ on:
         required: true
         default: false
         type: boolean
+      unsigned_build:
+        description: '不使用发布证书构建（macOS 不公证，Windows 不签名）'
+        required: true
+        default: false
+        type: boolean
 
 # 同一时间只允许一个构建流水线运行
 concurrency:
@@ -40,50 +45,177 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Cache build dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.npm
             ~/.cache/electron
             ~/.cache/electron-builder
-            ~/.nuget/packages
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            resources/agent-desktop
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
 
       - name: Install dependencies
         run: npm ci
 
-      # TreeSitter grammar natives are gitignored; restore NuGet so verify:codegraph-worker
-      # can fall back to ~/.nuget/packages/.../runtimes/linux-x64/native on clean CI hosts.
-      - name: Restore CodeGraph NuGet packages
-        run: |
-          dotnet restore sidecars/Ola.CodeGraph.Core/Ola.CodeGraph.Core.csproj \
-            --source https://api.nuget.org/v3/index.json \
-            --source https://nuget.azure.cn/v3/index.json
+      # Electron's npm package installs its binary lazily. Resolve it once before Vitest
+      # forks workers that import Electron, or concurrent downloads can collide.
+      - name: Install Electron test runtime
+        timeout-minutes: 10
+        run: node node_modules/electron/install.js
 
       - name: Quality gates
         run: |
+          npm audit --omit=dev --audit-level=high
           npm run typecheck
+          npm run typecheck:runtime
+          npm run verify:ts-migration-ledger
+          npm run test:runtime
+          npm run runtime:build
           npm run lint:ci
           npm run format:check
           npm run verify:ci-core
-        env:
-          OLA_NATIVE_WORKER_RID: linux-x64
+
+  # 真实 Electron 冒烟与质量报告独立运行，不阻断 Release 产物构建。
+  # Electron 43 的 Linux 构建要求 glibc 2.41+，因此使用 Ubuntu 26.04。
+  desktop-smoke:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Cache build dependencies
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ola-build-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install Linux runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libx11-dev libxtst-dev libpng++-dev \
+            xvfb libnss3 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxdamage1 \
+            libxrandr2 libxfixes3 libpango-1.0-0 libcairo2 libxss1 libsecret-1-0
+          install_apt_compat() {
+            for package in "$@"; do
+              if apt-cache show "$package" >/dev/null 2>&1; then
+                sudo apt-get install -y "$package"
+                return
+              fi
+            done
+            echo "::error::None of these compatible packages are available: $*"
+            return 1
+          }
+          install_apt_compat libatk1.0-0t64 libatk1.0-0
+          install_apt_compat libatk-bridge2.0-0t64 libatk-bridge2.0-0
+          install_apt_compat libcups2t64 libcups2
+          install_apt_compat libgtk-3-0t64 libgtk-3-0
+          install_apt_compat libasound2t64 libasound2
+          install_apt_compat libatspi2.0-0t64 libatspi2.0-0
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Electron test runtime
+        timeout-minutes: 10
+        run: node node_modules/electron/install.js
+
+      - name: Build
+        run: npm run build
+
+      - name: Reject legacy runtime artifacts in the build output
+        run: npm run verify:legacy-artifacts
+
+      # Lives here rather than in verify:ci-core because the quality job never runs
+      # npm run build, and this gate reads the renderer's real module graph.
+      - name: Renderer first-paint bundle budget
+        run: npm run verify:renderer-bundle
+
+      - name: Electron startup, routes, feature surfaces and translate flow
+        run: xvfb-run --auto-servernum npm run verify:electron-startup
+
+      - name: Detached session delete broadcasts to its window
+        run: xvfb-run --auto-servernum npm run verify:session-delete-electron
+
+      - name: Upload smoke evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ola-desktop-smoke-evidence
+          path: |
+            docs/migrations/ts-runtime/evidence/electron-startup-*
+          if-no-files-found: warn
+          retention-days: 7
+
+  # 迁移台账 --exit 必须保持失败，直到全部条目凭证据收口。
+  # 用脚本输出的结构化摘要校验「失败原因就是台账未收口」，不依赖阶段名单或文案顺序；
+  # 此 job 不构建产物，missingBuildArtifacts 允许非零，otherFailures 必须为零。
+  migration-exit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Require the migration ledger to stay honest
+        run: |
+          set +e
+          output=$(npm run verify:ts-migration-exit 2>&1)
+          status=$?
+          set -e
+          echo "$output"
+          if [ "$status" -eq 0 ]; then
+            echo "::error::verify:ts-migration-exit unexpectedly passed; remove this inverted gate consciously once every entry is accepted with evidence."
+            exit 1
+          fi
+          summary=$(printf '%s\n' "$output" | grep '^TS migration exit summary: ' | tail -n 1 | sed 's/^TS migration exit summary: //')
+          if [ -z "$summary" ]; then
+            echo "::error::verify:ts-migration-exit emitted no structured summary; the gate script itself is broken."
+            exit 1
+          fi
+          SUMMARY="$summary" node -e '
+            const s = JSON.parse(process.env.SUMMARY)
+            if (!(s.openEntries > 0)) {
+              console.error("::error::exit gate failed without open ledger entries; fix the failure instead of accepting it.")
+              process.exit(1)
+            }
+            if (s.otherFailures !== 0) {
+              console.error("::error::exit gate has failures beyond open entries and unbuilt assets; fix them instead of accepting it.")
+              process.exit(1)
+            }
+            console.log(`Ledger exit gate failed for the expected reason: ${s.openEntries} open entries.`)
+          '
 
   # ── 准备阶段：提取版本号与发布内容 ──
   prepare:
@@ -98,13 +230,14 @@ jobs:
       release_id: ${{ steps.meta.outputs.release_id }}
     steps:
       - name: Checkout (gh cli needs repo context)
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Extract release metadata
         id: meta
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
+          INPUT_UNSIGNED_BUILD: ${{ github.event.inputs.unsigned_build }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v${INPUT_VERSION}"
@@ -112,7 +245,8 @@ jobs:
           echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
           echo "checkout_ref=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${INPUT_PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "release_body=$(printf '%s' '由发布工作流创建的 draft Release' | base64 -w 0)" >> "$GITHUB_OUTPUT"
+          node scripts/prepare-release-notes.mjs
+          echo "release_body=$(base64 -w 0 release-notes.md)" >> "$GITHUB_OUTPUT"
 
           if gh release view "$TAG" > /dev/null 2>&1; then
             is_draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft')
@@ -122,9 +256,10 @@ jobs:
             fi
             echo "✅ Found existing draft Release: ${TAG}"
           else
-            gh release create "$TAG" --title "Release ${TAG}" --notes "由发布工作流创建" --draft
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Release ${TAG}" --notes-file release-notes.md --draft
             echo "✅ Created draft Release: ${TAG}"
           fi
+          gh release edit "$TAG" --target "$GITHUB_SHA" --notes-file release-notes.md
 
           release_id=$(gh release view "$TAG" --json id --jq '.id')
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
@@ -138,30 +273,33 @@ jobs:
   # ── 多平台构建 ──
   compile:
     if: github.event_name == 'workflow_dispatch'
-    needs: [prepare, quality]
+    # Packaging must remain available even when advisory test/lint jobs fail.
+    needs: [prepare]
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Cache build dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.npm
             ~/.cache/electron
             ~/.cache/electron-builder
-            ~/.nuget/packages
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            resources/agent-desktop
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
 
@@ -171,20 +309,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Checkout pinned OpenCowork audit reference
-        if: ${{ vars.OPEN_COWORK_REFERENCE_REPOSITORY != '' }}
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ vars.OPEN_COWORK_REFERENCE_REPOSITORY }}
-          ref: 18413c22a498a26748fa28dfcc05a24df8787ad8
-          path: OpenCowork
-
-      - name: Check OpenCowork sync audit baseline
-        if: ${{ vars.OPEN_COWORK_REFERENCE_REPOSITORY != '' }}
-        run: npm run audit:sync:check
-        env:
-          OPEN_COWORK_REFERENCE: ${{ github.workspace }}/OpenCowork
-
       - name: Sync version to package.json
         run: npm version ${{ needs.prepare.outputs.version }} --no-git-tag-version --allow-same-version
 
@@ -192,7 +316,7 @@ jobs:
         run: npm run build
 
       - name: Upload compiled app
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ola-build-output
           path: out
@@ -209,53 +333,46 @@ jobs:
             platform: win
             build_arch: x64
             artifact_arch: amd64
-            native_worker_rid: win-x64
           - os: windows-11-arm
             platform: win
             build_arch: arm64
             artifact_arch: arm64
-            native_worker_rid: win-arm64
           - os: ubuntu-latest
             platform: linux
             build_arch: x64
             artifact_arch: amd64
-            native_worker_rid: linux-x64
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-26.04-arm
             platform: linux
             build_arch: arm64
             artifact_arch: arm64
-            native_worker_rid: linux-arm64
 
     runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Cache build dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.npm
             ~/.cache/electron
             ~/.cache/electron-builder
-            ~/.nuget/packages
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            resources/agent-desktop
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
 
       # Linux 需要构建原生模块的依赖
       - name: Install Linux build dependencies
@@ -265,22 +382,30 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Windows 与 Linux 的构建 job 此前完全不跑测试；agent-desktop 的门是平台相关的，
+      # 所以至少要让供应链解包和 argv/审批门在真正的目标 runner 上跑一次。
+      - name: Fetch the pinned agent-desktop binary
+        timeout-minutes: 5
+        run: npm run fetch:agent-desktop
+
+      - name: Verify the pinned agent-desktop supply chain
+        timeout-minutes: 2
+        run: npm run verify:agent-desktop
+
+      - name: Run the agent-desktop contract tests
+        timeout-minutes: 5
+        run: npm run test:agent-desktop
+
+      - name: Verify the agent-desktop acceptance gate
+        timeout-minutes: 2
+        run: npm run verify:desktop-ax-gate
+
       # 将 Release 版本号同步写入 package.json
       - name: Sync version to package.json
         run: npm version ${{ needs.prepare.outputs.version }} --no-git-tag-version --allow-same-version
 
-      - name: Publish native worker (${{ matrix.native_worker_rid }})
-        run: npm run native:publish
-        env:
-          OLA_NATIVE_WORKER_RID: ${{ matrix.native_worker_rid }}
-
-      - name: Verify published worker assets
-        run: npm run worker:assets:verify
-        env:
-          OLA_NATIVE_WORKER_RID: ${{ matrix.native_worker_rid }}
-
       - name: Download compiled app
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ola-build-output
           path: out
@@ -289,23 +414,26 @@ jobs:
         if: matrix.platform == 'win'
         shell: bash
         env:
-          RELEASE_REQUIRED: ${{ inputs.publish && 'true' || 'false' }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          RELEASE_REQUIRED: ${{ inputs.publish && !inputs.unsigned_build && 'true' || 'false' }}
+          WIN_CSC_LINK: ${{ !inputs.unsigned_build && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ !inputs.unsigned_build && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
           if [ "$RELEASE_REQUIRED" = "true" ] && { [ -z "$WIN_CSC_LINK" ] || [ -z "$WIN_CSC_KEY_PASSWORD" ]; }; then
-            echo "::warning::Release signing credentials are required for signed Windows packages; credentials are not configured, publishing unsigned Windows packages"
+            echo "::error::Release signing credentials are required for public Windows packages"
+            exit 1
           elif [ "$RELEASE_REQUIRED" = "true" ]; then
             echo "Using configured Windows code signing credentials"
           fi
 
       - name: Package (${{ matrix.platform }}-${{ matrix.artifact_arch }})
-        run: npx electron-builder --${{ matrix.platform }} --${{ matrix.build_arch }} --publish never
+        run: npm run package:release-staging -- --${{ matrix.platform }} --${{ matrix.build_arch }} --output=dist
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ELECTRON_BUILDER_BINARIES_MIRROR: https://cdn.npmmirror.com/binaries/electron-builder-binaries/
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK || '' }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+          ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ inputs.unsigned_build && 'false' || 'true' }}
+          WIN_CSC_LINK: ${{ !inputs.unsigned_build && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ !inputs.unsigned_build && secrets.WIN_CSC_KEY_PASSWORD || '' }}
 
       # ── 上传构建产物 ──
 
@@ -359,22 +487,52 @@ jobs:
 
           $installRoot = Join-Path $env:TEMP "ola-install-smoke-${{ matrix.artifact_arch }}"
           Remove-Item -Recurse -Force $installRoot -ErrorAction SilentlyContinue
-          Start-Process -FilePath $installer.FullName -ArgumentList "/S", "/D=$installRoot" -Wait -NoNewWindow
+          Write-Host "Runner architecture: $env:RUNNER_ARCH; process architecture: $env:PROCESSOR_ARCHITECTURE"
+          $installProcess = Start-Process -FilePath $installer.FullName -ArgumentList "/S", "/D=$installRoot" -Wait -NoNewWindow -PassThru
+          Write-Host "Installer exit code: $($installProcess.ExitCode)"
+          if (Test-Path $installRoot) {
+            Get-ChildItem -LiteralPath $installRoot | Select-Object Name, Length, Mode | Format-Table
+          }
+          if ($installProcess.ExitCode -ne 0) {
+            throw "Windows installer failed with exit code $($installProcess.ExitCode)"
+          }
           if (-not (Test-Path (Join-Path $installRoot 'ola.exe'))) {
             throw "Installed Ola executable was not found under $installRoot"
           }
+
+      # verify:packaged-startup 此前只在人工验收时执行：它需要一个已经装好的产物，
+      # 而只有本 job 有。验证对象是安装目录里的可执行文件，而不是 dist 里的副本。
+      - name: Packaged app starts and renders after install
+        if: matrix.platform == 'win'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $executable = Join-Path (Join-Path $env:TEMP "ola-install-smoke-${{ matrix.artifact_arch }}") 'ola.exe'
+          if (-not (Test-Path $executable)) {
+            throw "Installed Ola executable was not found at $executable"
+          }
+          npm run verify:packaged-startup -- $executable
+
+      - name: Upload packaged startup evidence
+        if: always() && matrix.platform == 'win'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ola-packaged-startup-evidence-${{ matrix.artifact_arch }}
+          path: docs/migrations/ts-runtime/evidence/electron-packaged-startup-*
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Verify Windows release artifacts
         if: matrix.platform == 'win'
         shell: bash
         env:
           OLA_RELEASE_REQUIRED: ${{ inputs.publish && 'true' || 'false' }}
-          OLA_REQUIRE_SIGNATURE: ${{ inputs.publish && secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' && 'true' || 'false' }}
+          OLA_REQUIRE_SIGNATURE: ${{ inputs.publish && !inputs.unsigned_build && secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' && 'true' || 'false' }}
         run: node scripts/verify-release-artifacts.mjs --platform win --assets release-assets --checksums release-assets/SHA256SUMS-win-${{ matrix.artifact_arch }}.txt --sbom release-assets/Ola-win-${{ matrix.artifact_arch }}.spdx.json
 
       - name: Upload Windows artifacts
         if: matrix.platform == 'win'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ola-${{ matrix.platform }}-${{ matrix.artifact_arch }}
           path: |
@@ -396,6 +554,10 @@ jobs:
           echo "📦 Uploading Windows assets to Release: ${TAG_NAME}"
           for file in release-assets/*; do
             [ -f "$file" ] || continue
+            case "$file" in
+              *.exe) ;;
+              *) continue ;;
+            esac
             echo "  ⬆️  $(basename "$file")"
             gh release upload "${TAG_NAME}" "$file" --clobber
           done
@@ -473,7 +635,7 @@ jobs:
 
       - name: Upload Linux artifacts
         if: matrix.platform == 'linux'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ola-${{ matrix.platform }}-${{ matrix.artifact_arch }}
           path: |
@@ -495,6 +657,10 @@ jobs:
           echo "📦 Uploading Linux assets to Release: ${TAG_NAME}"
           for file in release-assets/*; do
             [ -f "$file" ] || continue
+            case "$file" in
+              *.AppImage|*.deb) ;;
+              *) continue ;;
+            esac
             echo "  ⬆️  $(basename "$file")"
             gh release upload "${TAG_NAME}" "$file" --clobber
           done
@@ -518,63 +684,81 @@ jobs:
             platform: mac
             build_arch: arm64
             artifact_arch: arm64
-            native_worker_rid: osx-arm64
           - os: macos-15-intel
             platform: mac
             build_arch: x64
             artifact_arch: amd64
-            native_worker_rid: osx-x64
 
     runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.prepare.outputs.checkout_ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Cache build dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.npm
             ~/.cache/electron
             ~/.cache/electron-builder
-            ~/.nuget/packages
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            resources/agent-desktop
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
-
       - name: Install dependencies
         run: npm ci
+
+      # Electron 43 downloads lazily on require(); keep network installation
+      # outside the bounded IPC execution gate.
+      - name: Install Electron test runtime
+        timeout-minutes: 10
+        env:
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+          ELECTRON_INSTALL_PLATFORM: darwin
+          ELECTRON_INSTALL_ARCH: ${{ matrix.build_arch }}
+        run: node node_modules/electron/install.js
+
+      - name: Verify Electron workspace IPC frame isolation
+        continue-on-error: true
+        timeout-minutes: 2
+        run: npm run test:electron-ipc
+
+      # agent-desktop 的供应链与契约测试按目标 triple 在真实平台上各跑一次：
+      # 下载/解包只有在本机 triple 上才算被证明，argv 与审批门在 mac 上跑一次才有 Windows 之外的第二份证据。
+      - name: Fetch the pinned agent-desktop binary
+        timeout-minutes: 5
+        run: npm run fetch:agent-desktop
+
+      - name: Verify the pinned agent-desktop supply chain
+        timeout-minutes: 2
+        run: npm run verify:agent-desktop
+
+      - name: Run the agent-desktop contract tests
+        timeout-minutes: 5
+        run: npm run test:agent-desktop
+
+      - name: Verify the agent-desktop acceptance gate
+        timeout-minutes: 2
+        run: npm run verify:desktop-ax-gate
 
       # 将 Release 版本号同步写入 package.json
       - name: Sync version to package.json
         run: npm version ${{ needs.prepare.outputs.version }} --no-git-tag-version --allow-same-version
 
-      - name: Publish native worker (${{ matrix.native_worker_rid }})
-        run: npm run native:publish
-        env:
-          OLA_NATIVE_WORKER_RID: ${{ matrix.native_worker_rid }}
-
-      - name: Verify published worker assets
-        run: npm run worker:assets:verify
-        env:
-          OLA_NATIVE_WORKER_RID: ${{ matrix.native_worker_rid }}
-
       - name: Download compiled app
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ola-build-output
           path: out
@@ -584,8 +768,16 @@ jobs:
         shell: bash
         env:
           CSC_LINK: ${{ secrets.CSC_LINK || '' }}
+          UNSIGNED_BUILD: ${{ inputs.unsigned_build && 'true' || 'false' }}
         run: |
           echo "csc_link=" >> "$GITHUB_OUTPUT"
+
+          if [ "$UNSIGNED_BUILD" = "true" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "auto_update_enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Explicit unsigned distribution; Developer ID signing and notarization disabled"
+            exit 0
+          fi
 
           if [ -z "$CSC_LINK" ]; then
             echo "enabled=false" >> "$GITHUB_OUTPUT"
@@ -640,22 +832,28 @@ jobs:
       - name: Require macOS signing and notarization credentials for published releases
         shell: bash
         env:
-          RELEASE_REQUIRED: ${{ inputs.publish && 'true' || 'false' }}
+          RELEASE_REQUIRED: ${{ inputs.publish && !inputs.unsigned_build && 'true' || 'false' }}
           MAC_SIGNING_ENABLED: ${{ steps.mac_signing.outputs.enabled }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '' }}
+          OLA_MAC_CODESIGN_IDENTITY: ${{ secrets.OLA_MAC_CODESIGN_IDENTITY || '' }}
         run: |
           if [ "$RELEASE_REQUIRED" != "true" ]; then
             exit 0
           fi
 
-          if [ "$MAC_SIGNING_ENABLED" != "true" ] || [ -z "$CSC_KEY_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ]; then
-            echo "::warning::macOS signing credentials are not configured; publishing unsigned macOS packages"
+          if [ "$MAC_SIGNING_ENABLED" != "true" ] || [ -z "$CSC_KEY_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$OLA_MAC_CODESIGN_IDENTITY" ]; then
+            echo "::error::macOS signing and notarization credentials are required for public packages"
+            exit 1
           fi
 
+      # Signing + notarization talks to Apple servers. A stalled notary request must fail
+      # in bounded time instead of hanging until the 6h job limit (notarize-mac-release.mjs
+      # polls up to 75m total, so allow 95m for staging, signing, dmg/zip, and verification).
       - name: Package ${{ matrix.platform }}-${{ matrix.artifact_arch }}
+        timeout-minutes: 95
         shell: bash
         run: |
           if [ "${MAC_SIGNING_ENABLED}" = "true" ]; then
@@ -667,21 +865,28 @@ jobs:
             export CSC_IDENTITY_AUTO_DISCOVERY=true
             echo "Using configured macOS code signing credentials"
           else
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID OLA_MAC_CODESIGN_IDENTITY
             export CSC_IDENTITY_AUTO_DISCOVERY=false
             echo "Building macOS package without code signing"
           fi
 
-          npx electron-builder --mac dmg zip --${{ matrix.build_arch }} --publish never
+          if [ "${UNSIGNED_BUILD}" = "true" ]; then
+            npm run package:release-staging -- --mac --${{ matrix.build_arch }} --unsigned --output=dist
+          else
+            npm run package:release-staging -- --mac --${{ matrix.build_arch }} --output=dist
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ELECTRON_BUILDER_BINARIES_MIRROR: https://cdn.npmmirror.com/binaries/electron-builder-binaries/
+          UNSIGNED_BUILD: ${{ inputs.unsigned_build && 'true' || 'false' }}
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+          ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
           MAC_SIGNING_ENABLED: ${{ steps.mac_signing.outputs.enabled }}
           MAC_SIGNING_CSC_LINK: ${{ steps.mac_signing.outputs.csc_link }}
           MAC_SIGNING_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD || '' }}
           MAC_SIGNING_APPLE_ID: ${{ secrets.APPLE_ID || '' }}
           MAC_SIGNING_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           MAC_SIGNING_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '' }}
+          OLA_MAC_CODESIGN_IDENTITY: ${{ secrets.OLA_MAC_CODESIGN_IDENTITY || '' }}
 
       - name: Prepare macOS artifacts
         shell: bash
@@ -762,11 +967,11 @@ jobs:
         shell: bash
         env:
           OLA_RELEASE_REQUIRED: ${{ inputs.publish && 'true' || 'false' }}
-          OLA_REQUIRE_SIGNATURE: ${{ inputs.publish && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' && 'true' || 'false' }}
+          OLA_REQUIRE_SIGNATURE: ${{ inputs.publish && !inputs.unsigned_build && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' && 'true' || 'false' }}
         run: node scripts/verify-release-artifacts.mjs --platform mac --assets release-assets --checksums release-assets/SHA256SUMS-mac-${{ matrix.artifact_arch }}.txt --smoke-dir dist --sbom release-assets/Ola-mac-${{ matrix.artifact_arch }}.spdx.json
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ola-${{ matrix.platform }}-${{ matrix.artifact_arch }}
           path: |
@@ -786,9 +991,10 @@ jobs:
           echo "📦 Uploading macOS assets to Release: ${TAG_NAME}"
           for file in release-assets/*; do
             [ -f "$file" ] || continue
-            if [[ "$file" == *.yml ]]; then
-              continue
-            fi
+            case "$file" in
+              *.dmg|*.zip) ;;
+              *) continue ;;
+            esac
             echo "  ⬆️  $(basename "$file")"
             gh release upload "${TAG_NAME}" "$file" --clobber
           done
@@ -799,16 +1005,16 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Download macOS arm64 artifacts
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ola-mac-arm64
           path: mac-arm64
 
       - name: Download macOS amd64 artifacts
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ola-mac-amd64
           path: mac-amd64
@@ -872,7 +1078,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository for gh release context
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Publish verified draft Release
         env:

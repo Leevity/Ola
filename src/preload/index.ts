@@ -1,5 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   AppendTeamRuntimeMessageArgs,
   ConsumeTeamRuntimeMessagesArgs,
@@ -14,8 +13,21 @@ import {
   encodeMessagePackPayload,
   toMessagePackChannel
 } from '../shared/messagepack/binary-ipc'
+import { isKnownIpcTransportChannel } from '../shared/ipc/contract'
+
+const strictIpcAllowlist =
+  process.env.NODE_ENV === 'production' || process.env.OLA_STRICT_IPC_ALLOWLIST === '1'
+
+function validateIpcChannel(channel: string): void {
+  if (isKnownIpcTransportChannel(channel)) return
+  if (strictIpcAllowlist) {
+    throw new Error(`IPC channel is not registered: ${channel}`)
+  }
+}
 
 async function invokeMessagePackBinary<T>(channel: string, payload: unknown): Promise<T> {
+  validateIpcChannel(channel)
+
   const response = await ipcRenderer.invoke(
     toMessagePackChannel(channel),
     encodeMessagePackPayload(payload)
@@ -24,14 +36,26 @@ async function invokeMessagePackBinary<T>(channel: string, payload: unknown): Pr
 }
 
 const olaIpc = {
-  invoke: (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args),
-  send: (channel: string, ...args: unknown[]) => ipcRenderer.send(channel, ...args),
+  invokeMessagePack: <T>(channel: string, payload: unknown): Promise<T> =>
+    invokeMessagePackBinary<T>(channel, payload),
+  invoke: (channel: string, ...args: unknown[]) => {
+    validateIpcChannel(channel)
+    return ipcRenderer.invoke(channel, ...args)
+  },
+  send: (channel: string, ...args: unknown[]) => {
+    validateIpcChannel(channel)
+    return ipcRenderer.send(channel, ...args)
+  },
   on: (channel: string, listener: (...args: unknown[]) => void) => {
+    validateIpcChannel(channel)
     const handler = (_event: unknown, ...args: unknown[]): void => listener(...args)
     ipcRenderer.on(channel, handler)
     return () => ipcRenderer.removeListener(channel, handler)
   },
-  removeAllListeners: (channel: string) => ipcRenderer.removeAllListeners(channel)
+  removeAllListeners: (channel: string) => {
+    validateIpcChannel(channel)
+    return ipcRenderer.removeAllListeners(channel)
+  }
 }
 
 // Legacy custom APIs for renderer. New callers should use window.ola by domain.
@@ -61,6 +85,15 @@ const api = {
 // renderer only if context isolation is enabled, otherwise
 // just add to the DOM global.
 const ola = {
+  desktop: {
+    platform: process.platform,
+    versions: {
+      electron: process.versions.electron ?? '',
+      chrome: process.versions.chrome ?? '',
+      node: process.versions.node ?? ''
+    },
+    getPathForFile: (file: File): string => webUtils.getPathForFile(file)
+  },
   ipc: olaIpc,
   media: {
     downloadImage: api.downloadImage,
@@ -81,16 +114,15 @@ const ola = {
 if (process.contextIsolated) {
   try {
     contextBridge.exposeInMainWorld('ola', ola)
-    contextBridge.exposeInMainWorld('electron', electronAPI)
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error(error)
   }
 } else {
+  // biome-ignore lint/suspicious/noTsIgnore: the window shape is declared in dts
   // @ts-ignore (define in dts)
   window.ola = ola
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
+  // biome-ignore lint/suspicious/noTsIgnore: the window shape is declared in dts
   // @ts-ignore (define in dts)
   window.api = api
 }

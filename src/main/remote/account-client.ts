@@ -1,15 +1,37 @@
+import { canPersistSecrets } from '../credentials/secure-storage-policy'
+import { waitForSafeStorageKeyPersistence } from '../credentials/safe-storage-key-persistence'
+import { olaDataRoot } from '../lib/ola-data-root'
+import { publicWorkspaceDirectory, publicModelDirectory } from '../../shared/workspace-directory'
 import { app, safeStorage, shell } from 'electron'
-import { mkdir, readFile, rename, writeFile } from 'fs/promises'
+import { mkdir, readFile, rename, writeFile, unlink } from 'fs/promises'
 import { join } from 'path'
 import { createHash, createPrivateKey, randomBytes, randomUUID, sign } from 'crypto'
 import { setRemoteControlAllowed } from './authorization-state'
+import { applyAccessMode, currentAccessMode } from './access-mode'
+import { normalizeRemoteAccessMode, type RemoteAccessState } from '../../shared/remote-control'
+import { notifyRemoteAccountCleared, notifyWorkspaceDirectoryChanged } from './account-lifecycle'
 import { desktopMeshCapabilities, desktopMeshPlatform, loadDesktopMeshIdentity } from './mesh-node'
+import {
+  verifyMeshTaskDispatch,
+  verifyMeshTaskReceiptDelivery,
+  type MeshTaskReceiptDelivery,
+  type MeshVerificationNode
+} from './mesh-events'
+import { recordVerifiedMeshTask, type MeshTaskReceiptState } from './task-dispatch'
+import {
+  cachedWorkspaceExpiresAt,
+  cachedWorkspaceDirectory,
+  isOfflineTransportError,
+  type OfflineWorkspaceSnapshot
+} from './offline-workspace-cache'
+import type { WorkspaceSyncScope } from '../../shared/sync-types'
 
 type RemoteAuthState = {
   apiBaseUrl: string
   token: string
   account: Record<string, unknown>
   device: Record<string, unknown> | null
+  workspaceDirectoryCache?: OfflineWorkspaceSnapshot
 }
 
 export type RemoteAccountOperation =
@@ -29,12 +51,18 @@ export type RemoteAccountOperation =
   | 'mesh-capability-ticket'
   | 'mesh-event-publish'
   | 'mesh-event-list'
-  | 'model-config'
+  | 'workspace-list'
+  | 'workspace-model-resources'
   | 'device-signaling-token'
   | 'pairing-create'
   | 'pairing-revoke'
   | 'pairing-resolve'
   | 'pairing-auto-resolve'
+  | 'device-access-get'
+  | 'device-access-set'
+  | 'session-end'
+  | 'auto-approval-report'
+  | 'device-task-publish'
 
 export type RemoteAccountRequest = {
   apiBaseUrl: string
@@ -43,12 +71,60 @@ export type RemoteAccountRequest = {
 }
 
 let memoryState: RemoteAuthState | null = null
+let authStateLoaded = false
+let authStateRevision = 0
+let authStateWrite: Promise<void> = Promise.resolve()
+let modelAuthorization = new AbortController()
 let pendingOAuthState: {
   apiBaseUrl: string
   state: string
   verifier: string
   createdAt: number
 } | null = null
+
+const DEFAULT_REMOTE_ACCOUNT_API_BASE_URL = 'https://lbxai.cn'
+const LEGACY_DEFAULT_REMOTE_ACCOUNT_API_BASE_URL = 'http://100.64.0.6:7300'
+const MANAGED_MODEL_ENDPOINTS = new Set([
+  'chat/completions',
+  'responses',
+  'images/generations',
+  'images/edits',
+  'audio/speech',
+  'audio/transcriptions',
+  'embeddings'
+])
+
+class RemoteApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
+}
+
+async function revokeCachedWorkspaceDirectoryOnDenial(
+  state: RemoteAuthState,
+  error: unknown
+): Promise<void> {
+  if (
+    error instanceof RemoteApiError &&
+    (error.status === 401 || error.status === 403) &&
+    memoryState === state
+  ) {
+    if (state.workspaceDirectoryCache) {
+      delete state.workspaceDirectoryCache
+      await saveState(state, false)
+    }
+    await notifyWorkspaceDirectoryChanged(new Set())
+  }
+}
+
+function migrateLegacyRemoteApiBaseUrl(apiBaseUrl: string): string {
+  return apiBaseUrl.replace(/\/$/, '') === LEGACY_DEFAULT_REMOTE_ACCOUNT_API_BASE_URL
+    ? DEFAULT_REMOTE_ACCOUNT_API_BASE_URL
+    : apiBaseUrl
+}
 
 function vaultPath(): string {
   return join(app.getPath('userData'), 'remote-auth.bin')
@@ -60,7 +136,7 @@ function pendingOAuthPath(): string {
 
 async function loadPendingOAuthState(): Promise<typeof pendingOAuthState> {
   if (pendingOAuthState) return pendingOAuthState
-  if (!safeStorage.isEncryptionAvailable()) return null
+  if (!canPersistSecrets(safeStorage)) return null
   try {
     const encrypted = await readFile(pendingOAuthPath())
     pendingOAuthState = JSON.parse(safeStorage.decryptString(encrypted))
@@ -73,9 +149,15 @@ async function loadPendingOAuthState(): Promise<typeof pendingOAuthState> {
 
 async function savePendingOAuthState(state: typeof pendingOAuthState): Promise<void> {
   pendingOAuthState = state
-  if (!safeStorage.isEncryptionAvailable()) return
+  if (!state || !canPersistSecrets(safeStorage)) {
+    await unlink(pendingOAuthPath()).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    return
+  }
   await mkdir(app.getPath('userData'), { recursive: true })
   const encrypted = safeStorage.encryptString(JSON.stringify(state))
+  await waitForSafeStorageKeyPersistence()
   await writeFile(pendingOAuthPath(), encrypted, { mode: 0o600 })
 }
 
@@ -86,6 +168,8 @@ function validateBaseUrl(value: string): string {
   const tailscaleDevHost =
     !app.isPackaged &&
     /^100\.(6[4-9]|[78]\d|9\d|1[01]\d|12[0-7])\.(?:\d{1,3})\.(?:\d{1,3})$/.test(url.hostname)
+  if (url.username || url.password || url.hash || url.search)
+    throw new Error('Invalid remote API URL')
   if (
     url.protocol !== 'https:' &&
     !(local && url.protocol === 'http:') &&
@@ -105,11 +189,18 @@ function oauthWebBaseUrl(apiBaseUrl: string): string {
 }
 
 async function loadState(): Promise<RemoteAuthState | null> {
-  if (memoryState) return memoryState
-  if (!safeStorage.isEncryptionAvailable()) return null
+  if (authStateLoaded) return memoryState
+  if (!canPersistSecrets(safeStorage)) return null
   try {
     const encrypted = await readFile(vaultPath())
-    memoryState = JSON.parse(safeStorage.decryptString(encrypted)) as RemoteAuthState
+    memoryState = JSON.parse(safeStorage.decryptString(encrypted)) as RemoteAuthState | null
+    authStateLoaded = true
+    if (!memoryState) return null
+    const migratedApiBaseUrl = migrateLegacyRemoteApiBaseUrl(memoryState.apiBaseUrl)
+    if (migratedApiBaseUrl !== memoryState.apiBaseUrl) {
+      memoryState.apiBaseUrl = migratedApiBaseUrl
+      await saveState(memoryState)
+    }
     return memoryState
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -117,30 +208,122 @@ async function loadState(): Promise<RemoteAuthState | null> {
   }
 }
 
-async function saveState(state: RemoteAuthState | null): Promise<void> {
+async function saveState(
+  state: RemoteAuthState | null,
+  revokeModelAuthorization = true
+): Promise<void> {
+  const previousAccess = memoryState
+  const accessChanged = Boolean(
+    previousAccess?.token &&
+      (!state ||
+        previousAccess.token !== state.token ||
+        previousAccess.apiBaseUrl !== state.apiBaseUrl)
+  )
+  if (revokeModelAuthorization) {
+    modelAuthorization.abort()
+    modelAuthorization = new AbortController()
+  }
   memoryState = state
-  if (!safeStorage.isEncryptionAvailable()) return
-  const target = vaultPath()
-  const temporary = `${target}.${randomUUID()}.tmp`
-  await mkdir(app.getPath('userData'), { recursive: true })
-  const encrypted = safeStorage.encryptString(JSON.stringify(state))
-  await writeFile(temporary, encrypted, { mode: 0o600 })
-  await rename(temporary, target)
+  authStateLoaded = true
+  const revision = ++authStateRevision
+  const write = authStateWrite
+    .catch(() => undefined)
+    .then(async () => {
+      if (revision !== authStateRevision) return
+      if (!state || !canPersistSecrets(safeStorage)) {
+        await unlink(vaultPath()).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+        return
+      }
+      const target = vaultPath()
+      const temporary = `${target}.${randomUUID()}.tmp`
+      await mkdir(app.getPath('userData'), { recursive: true })
+      const encrypted = safeStorage.encryptString(JSON.stringify(state))
+      await waitForSafeStorageKeyPersistence()
+      try {
+        await writeFile(temporary, encrypted, { mode: 0o600 })
+        if (revision === authStateRevision) await rename(temporary, target)
+      } finally {
+        await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
+    })
+  authStateWrite = write
+  await write
+  if (accessChanged) await notifyRemoteAccountCleared()
+}
+
+async function fetchWorkspaceDirectory(
+  state: RemoteAuthState
+): Promise<ReturnType<typeof publicWorkspaceDirectory>> {
+  let directory: ReturnType<typeof publicWorkspaceDirectory>
+  try {
+    directory = publicWorkspaceDirectory(
+      await apiRequest(
+        validateBaseUrl(state.apiBaseUrl),
+        '/api/account/workspaces',
+        undefined,
+        state.token,
+        undefined,
+        5_000
+      )
+    )
+  } catch (error) {
+    await revokeCachedWorkspaceDirectoryOnDenial(state, error)
+    throw error
+  }
+  if (memoryState !== state) throw new Error('Ola account changed while loading workspaces')
+  if (typeof state.account.id === 'string') {
+    state.workspaceDirectoryCache = {
+      accountId: state.account.id,
+      apiBaseUrl: state.apiBaseUrl,
+      fetchedAt: Date.now(),
+      directory
+    }
+    await saveState(state, false)
+  }
+  return directory
+}
+
+async function offlineCapableWorkspaceDirectory(
+  state: RemoteAuthState
+): Promise<ReturnType<typeof publicWorkspaceDirectory> & { offline?: boolean }> {
+  try {
+    return await fetchWorkspaceDirectory(state)
+  } catch (error) {
+    if (!isOfflineTransportError(error)) throw error
+    if (memoryState !== state) throw new Error('Ola account changed while loading workspaces')
+    const cached = cachedWorkspaceDirectory(
+      state.account.id,
+      state.apiBaseUrl,
+      state.workspaceDirectoryCache
+    )
+    if (!cached) throw error
+    return { ...cached, offline: true }
+  }
 }
 
 async function apiRequest<T>(
   baseUrl: string,
   path: string,
   body: Record<string, unknown> | undefined,
-  token?: string
+  token?: string,
+  deviceToken?: string,
+  timeoutMs = 30_000,
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
 ): Promise<T> {
   const response = await fetch(`${baseUrl}${path}`, {
-    method: body ? 'POST' : 'GET',
+    method: method ?? (body ? 'POST' : 'GET'),
     headers: {
       'content-type': 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {})
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(deviceToken ? { 'x-ola-device-token': deviceToken } : {})
     },
-    body: body ? JSON.stringify(body) : undefined
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs)
   })
   const text = await response.text()
   let result: Record<string, unknown> = {}
@@ -148,13 +331,14 @@ async function apiRequest<T>(
     try {
       result = JSON.parse(text) as Record<string, unknown>
     } catch {
-      throw new Error(
-        `Remote API returned invalid JSON (${response.status}) at ${path}: ${text.slice(0, 180)}`
-      )
+      throw new Error(`Remote API returned invalid JSON (${response.status}) at ${path}`)
     }
   }
   if (!response.ok)
-    throw new Error(String(result.error || response.statusText || 'Remote API failed'))
+    throw new RemoteApiError(
+      String(result.error || response.statusText || 'Remote API failed'),
+      response.status
+    )
   return result as T
 }
 
@@ -183,12 +367,18 @@ const REMOTE_ACCOUNT_OPERATIONS = new Set<RemoteAccountOperation>([
   'mesh-capability-ticket',
   'mesh-event-publish',
   'mesh-event-list',
-  'model-config',
+  'workspace-list',
+  'workspace-model-resources',
   'device-signaling-token',
   'pairing-create',
   'pairing-revoke',
   'pairing-resolve',
-  'pairing-auto-resolve'
+  'pairing-auto-resolve',
+  'device-access-get',
+  'device-access-set',
+  'session-end',
+  'auto-approval-report',
+  'device-task-publish'
 ])
 
 function validateAccountRequest(request: RemoteAccountRequest): Record<string, unknown> {
@@ -243,12 +433,18 @@ function validateAccountRequest(request: RemoteAccountRequest): Record<string, u
       'payload'
     ],
     'mesh-event-list': ['targetNodeId', 'after'],
-    'model-config': [],
+    'workspace-list': [],
+    'workspace-model-resources': ['workspaceId'],
     'device-signaling-token': ['deviceId'],
     'pairing-create': ['deviceId'],
     'pairing-revoke': ['deviceId'],
     'pairing-resolve': ['deviceId', 'code', 'sessionId'],
-    'pairing-auto-resolve': ['controllerDeviceId', 'controlledDeviceId', 'sessionId']
+    'pairing-auto-resolve': ['controllerDeviceId', 'controlledDeviceId', 'sessionId'],
+    'device-access-get': ['deviceId'],
+    'device-access-set': ['deviceId', 'mode', 'confirm'],
+    'session-end': ['sessionId'],
+    'auto-approval-report': ['deviceId', 'sessionId', 'runId', 'toolName', 'decision'],
+    'device-task-publish': ['deviceId', 'task']
   }
   const allowed = new Set(allowedByOperation[request.operation])
   const unknownPayloadKey = Object.keys(payload).find((key) => !allowed.has(key))
@@ -272,6 +468,10 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
     authorizeUrl.searchParams.set('state', state)
     authorizeUrl.searchParams.set('code_challenge', challenge)
     authorizeUrl.searchParams.set('code_challenge_method', 'S256')
+    if (process.env.OLA_E2E_DATA_ROOT !== undefined) {
+      olaDataRoot()
+      return { started: true, authorizeUrl: authorizeUrl.toString() }
+    }
     await shell.openExternal(authorizeUrl.toString())
     return { started: true }
   }
@@ -324,16 +524,42 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
   }
 
   const state = await loadState()
-  if (request.operation === 'model-config') {
-    if (!state?.token) throw new Error('Login is required before syncing model configuration')
-    return apiRequest(apiBaseUrl, '/api/account/model-config', {}, state.token)
+  if (request.operation === 'workspace-list') {
+    if (!state?.token || state.apiBaseUrl !== apiBaseUrl)
+      throw new Error('Login is required before loading Ola workspaces')
+    const directory = await offlineCapableWorkspaceDirectory(state)
+    await notifyWorkspaceDirectoryChanged(
+      new Set(directory.workspaces.map((workspace) => workspace.id))
+    )
+    return directory
+  }
+  if (request.operation === 'workspace-model-resources') {
+    if (!state?.token || state.apiBaseUrl !== apiBaseUrl)
+      throw new Error('Login is required before loading Ola model resources')
+    const workspaceId = requiredString(payload, 'workspaceId')
+    return publicModelDirectory(
+      await apiRequest(
+        apiBaseUrl,
+        `/api/account/workspaces/${encodeURIComponent(workspaceId)}/model-resources`,
+        undefined,
+        state.token
+      )
+    )
   }
   if (request.operation === 'logout') {
-    setRemoteControlAllowed(false)
+    applyAccessMode('none')
+    if (state?.token && state.device?.id) {
+      await apiRequest(
+        apiBaseUrl,
+        '/api/pairing/revoke',
+        { deviceId: state.device.id },
+        state.token
+      ).catch(() => undefined)
+    }
+    await saveState(null)
     if (state?.token) {
       await apiRequest(apiBaseUrl, '/api/auth/logout', {}, state.token).catch(() => undefined)
     }
-    await saveState(null)
     return { success: true }
   }
   if (request.operation === 'hydrate' && (!state?.token || state.apiBaseUrl !== apiBaseUrl)) {
@@ -342,18 +568,35 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
   if (!state?.token || state.apiBaseUrl !== apiBaseUrl) throw new Error('Remote login is required')
 
   if (request.operation === 'hydrate') {
-    const result = await apiRequest<{ account: Record<string, unknown> }>(
-      apiBaseUrl,
-      '/api/auth/me',
-      undefined,
-      state.token
-    )
-    state.account = result.account
-    await saveState(state)
-    return { account: state.account, device: state.device }
+    try {
+      const result = await apiRequest<{ account: Record<string, unknown> }>(
+        apiBaseUrl,
+        '/api/auth/me',
+        undefined,
+        state.token
+      )
+      state.account = result.account
+      await saveState(state)
+      // The remembered device carries the last known durable permission. A
+      // stale value can only be too permissive if it was written by a newer
+      // server, and heartbeat re-syncs it within one beacon either way.
+      if (state.device && 'remoteAccessMode' in state.device) {
+        applyAccessMode(normalizeRemoteAccessMode(state.device.remoteAccessMode))
+      }
+      return { account: state.account, device: state.device }
+    } catch (error) {
+      await revokeCachedWorkspaceDirectoryOnDenial(state, error)
+      if (
+        !isOfflineTransportError(error) ||
+        memoryState !== state ||
+        !cachedWorkspaceDirectory(state.account.id, state.apiBaseUrl, state.workspaceDirectoryCache)
+      )
+        throw error
+      return { account: state.account, device: state.device, offline: true }
+    }
   }
   if (request.operation === 'device-register') {
-    setRemoteControlAllowed(false)
+    applyAccessMode('none')
     const result = await apiRequest<{ device: Record<string, unknown> }>(
       apiBaseUrl,
       '/api/devices/register',
@@ -369,6 +612,12 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
     if (!state.device || state.device.id !== deviceID)
       throw new Error('Device registration is required')
     const identity = await loadDesktopMeshIdentity()
+    const deviceToken = await apiRequest<{ token: string }>(
+      apiBaseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/signaling-token`,
+      {},
+      state.token
+    )
     const registration = {
       deviceId: deviceID,
       platform: desktopMeshPlatform(),
@@ -391,7 +640,8 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
       apiBaseUrl,
       '/api/mesh/v1/nodes/register',
       { ...registration, proof },
-      state.token
+      state.token,
+      deviceToken.token
     )
   }
   if (request.operation === 'mesh-node-list') {
@@ -440,18 +690,53 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
     if (!payload.payload || typeof payload.payload !== 'object' || Array.isArray(payload.payload)) {
       throw new Error('event payload must be an object')
     }
+    const eventPayload = payload.payload as Record<string, unknown>
+    const identity = await loadDesktopMeshIdentity()
+    const signedEvent = {
+      protocolVersion: 'v0alpha2',
+      eventId: eventID,
+      subjectNodeId: subjectNodeID,
+      targetNodeId: targetNodeID,
+      sessionId: sessionID,
+      sequence,
+      type,
+      payload: eventPayload
+    }
+    const canonicalPayload = JSON.stringify(
+      Object.fromEntries(
+        Object.keys(eventPayload)
+          .sort()
+          .map((key) => [key, eventPayload[key]])
+      )
+    )
+    const payloadDigest = createHash('sha256').update(canonicalPayload).digest('hex')
+    const signingInput = [
+      'v0alpha2',
+      eventID,
+      subjectNodeID,
+      targetNodeID,
+      sessionID,
+      String(sequence),
+      type,
+      payloadDigest
+    ].join('\n')
+    const digest = createHash('sha256').update(signingInput).digest()
+    const signature = sign(
+      null,
+      digest,
+      createPrivateKey({
+        key: Buffer.from(identity.privateKey, 'base64url'),
+        format: 'der',
+        type: 'pkcs8'
+      })
+    ).toString('base64url')
     return apiRequest(
       apiBaseUrl,
       '/api/mesh/v1/events',
       {
         ticket,
-        eventId: eventID,
-        subjectNodeId: subjectNodeID,
-        targetNodeId: targetNodeID,
-        sessionId: sessionID,
-        sequence,
-        type,
-        payload: payload.payload
+        ...signedEvent,
+        signature
       },
       state.token
     )
@@ -460,12 +745,70 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
     const targetNodeID = requiredString(payload, 'targetNodeId')
     const after = payload.after == null ? 0 : payload.after
     if (!Number.isInteger(after) || Number(after) < 0) throw new Error('invalid event cursor')
-    return apiRequest(
+    if (!state.device?.id || targetNodeID !== `node-${state.device.id}`) {
+      throw new Error('Mesh events can only be read by their target device')
+    }
+    const deviceToken = await apiRequest<{ token: string }>(
+      apiBaseUrl,
+      `/api/devices/${encodeURIComponent(String(state.device.id))}/signaling-token`,
+      {},
+      state.token
+    )
+    const result = await apiRequest<{ events: MeshTaskReceiptDelivery[] }>(
       apiBaseUrl,
       `/api/mesh/v1/events?targetNodeId=${encodeURIComponent(targetNodeID)}&after=${Number(after)}`,
       undefined,
-      state.token
+      state.token,
+      deviceToken.token
     )
+    const events = result.events ?? []
+    const nextCursor = events.reduce(
+      (cursor, event) => Math.max(cursor, event.cursor),
+      Number(after)
+    )
+    if (events.length === 0) return { events: [], nextCursor }
+
+    const [nodeResponse, keyResponse] = await Promise.all([
+      apiRequest<{ nodes: MeshVerificationNode[] }>(
+        apiBaseUrl,
+        '/api/mesh/v1/nodes',
+        undefined,
+        state.token
+      ),
+      apiRequest<{ publicKey: string }>(apiBaseUrl, '/api/mesh/v1/control-plane-key', undefined)
+    ])
+    const verifiedEvents: MeshTaskReceiptDelivery[] = []
+    for (const event of events) {
+      try {
+        if (event.type === 'task.requested') {
+          // An inbound request is verified against task.execute and lands in the
+          // main-process inbox. It is deliberately not returned as a receipt:
+          // the renderer may only decide on a task this process authenticated.
+          recordVerifiedMeshTask(
+            verifyMeshTaskDispatch(
+              event,
+              nodeResponse.nodes,
+              keyResponse.publicKey,
+              String(state.account.id),
+              targetNodeID
+            )
+          )
+          continue
+        }
+        verifiedEvents.push(
+          verifyMeshTaskReceiptDelivery(
+            event,
+            nodeResponse.nodes,
+            keyResponse.publicKey,
+            String(state.account.id),
+            targetNodeID
+          )
+        )
+      } catch {
+        // Invalid or unrelated events must never reach the renderer as receipts.
+      }
+    }
+    return { events: verifiedEvents, nextCursor }
   }
   if (request.operation === 'device-list')
     return apiRequest(apiBaseUrl, '/api/devices', undefined, state.token)
@@ -485,9 +828,90 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
     setRemoteControlAllowed(true)
     return result
   }
+  if (request.operation === 'session-end') {
+    const sessionID = requiredString(payload, 'sessionId')
+    return apiRequest(
+      apiBaseUrl,
+      `/api/sessions/${encodeURIComponent(sessionID)}/end`,
+      {},
+      state.token
+    )
+  }
+  if (request.operation === 'auto-approval-report') {
+    const deviceID = requiredString(payload, 'deviceId')
+    return apiRequest(
+      apiBaseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/auto-approvals`,
+      {
+        sessionId: requiredString(payload, 'sessionId'),
+        runId: requiredString(payload, 'runId'),
+        toolName: requiredString(payload, 'toolName'),
+        decision: requiredString(payload, 'decision')
+      },
+      state.token
+    )
+  }
+  if (request.operation === 'device-task-publish') {
+    const deviceID = requiredString(payload, 'deviceId')
+    const task = payload.task
+    if (!task || typeof task !== 'object' || Array.isArray(task)) {
+      throw new Error('task must be an object')
+    }
+    // Progress is time-sensitive and tiny: a long timeout would only pile up
+    // retries behind a network that is already failing.
+    return apiRequest(
+      apiBaseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/task`,
+      task as Record<string, unknown>,
+      state.token,
+      undefined,
+      8_000
+    )
+  }
   const deviceID = requiredString(payload, 'deviceId')
+  if (request.operation === 'device-access-get') {
+    const result = await apiRequest<RemoteAccessState>(
+      apiBaseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/remote-access`,
+      undefined,
+      state.token
+    )
+    // The control plane is the source of truth: mirror what it reports so the
+    // local approval chain and the settings control cannot drift from it.
+    applyAccessMode(normalizeRemoteAccessMode(result.remoteAccessMode))
+    return result
+  }
+  if (request.operation === 'device-access-set') {
+    const rawMode = requiredString(payload, 'mode')
+    if (rawMode !== 'none' && rawMode !== 'attended' && rawMode !== 'unattended') {
+      throw new Error('mode must be none, attended or unattended')
+    }
+    const confirm = typeof payload.confirm === 'string' ? payload.confirm.trim() : ''
+    const result = await apiRequest<RemoteAccessState>(
+      apiBaseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/remote-access`,
+      { mode: rawMode, ...(confirm ? { confirm } : {}) },
+      state.token,
+      undefined,
+      30_000,
+      'PUT'
+    )
+    applyAccessMode(normalizeRemoteAccessMode(result.remoteAccessMode))
+    return result
+  }
   if (request.operation === 'device-heartbeat') {
-    return apiRequest(apiBaseUrl, `/api/devices/${deviceID}/heartbeat`, {}, state.token)
+    const result = await apiRequest<{ device: Record<string, unknown> }>(
+      apiBaseUrl,
+      `/api/devices/${deviceID}/heartbeat`,
+      {},
+      state.token
+    )
+    // Heartbeat echoes the persisted mode, so a change made in the console
+    // reaches this machine within one beacon.
+    if (result.device && 'remoteAccessMode' in result.device) {
+      applyAccessMode(normalizeRemoteAccessMode(result.device.remoteAccessMode))
+    }
+    return result
   }
   if (request.operation === 'device-signaling-token') {
     return apiRequest(apiBaseUrl, `/api/devices/${deviceID}/signaling-token`, {}, state.token)
@@ -499,11 +923,14 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
       { deviceId: deviceID },
       state.token
     )
-    setRemoteControlAllowed(true)
+    // A pairing code is attended access by definition: somebody is at the
+    // machine to read it. Never let the legacy path widen an existing mode.
+    if (currentAccessMode() === 'none') applyAccessMode('attended')
     return result
   }
   if (request.operation === 'pairing-revoke') {
-    setRemoteControlAllowed(false)
+    // Revoking codes withdraws the pairing window, not the durable permission.
+    // Downgrading the mode is an explicit action through device-access-set.
     return apiRequest(apiBaseUrl, '/api/pairing/revoke', { deviceId: deviceID }, state.token)
   }
   if (request.operation === 'pairing-resolve') {
@@ -521,6 +948,94 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
   throw new Error('Unsupported remote account operation')
 }
 
+/**
+ * Records one automatic approval on the control plane. Unattended access is a
+ * privilege granted to nobody-in-particular, so every decision it makes is
+ * attributed to the session and the run that caused it. Failure is logged by
+ * the caller and never blocks the run: the local audit ring buffer still holds
+ * the entry.
+ */
+export async function reportRemoteAutoApproval(input: {
+  sessionId: string
+  runId: string
+  toolName: string
+  decision: 'approved' | 'denied'
+}): Promise<boolean> {
+  const state = memoryState
+  const deviceID = state?.device?.id
+  if (!state?.token || typeof deviceID !== 'string' || !deviceID) return false
+  try {
+    await apiRequest(
+      state.apiBaseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/auto-approvals`,
+      { ...input },
+      state.token
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Sends one task receipt back to the node that dispatched it.
+ *
+ * The receipt travels under `mesh.event.receive`, not `task.execute`: running a
+ * task and reporting on it are different capabilities, and a dispatch ticket
+ * must not be reusable as a receipt ticket. Best effort by design — a task that
+ * ran locally did run, whether or not the peer can be reached.
+ */
+export async function reportMeshTaskReceipt(input: {
+  targetNodeId: string
+  sessionId: string
+  taskId: string
+  state: MeshTaskReceiptState
+  sequence: number
+  resultText?: string
+}): Promise<boolean> {
+  const state = memoryState
+  const deviceID = state?.device?.id
+  if (!state?.token || typeof deviceID !== 'string' || !deviceID) return false
+  const subjectNodeId = `node-${deviceID}`
+  if (!input.targetNodeId || input.targetNodeId === subjectNodeId) return false
+  try {
+    const ticket = (await invokeRemoteAccount({
+      apiBaseUrl: state.apiBaseUrl,
+      operation: 'mesh-capability-ticket',
+      payload: {
+        subjectNodeId,
+        targetNodeId: input.targetNodeId,
+        sessionId: input.sessionId,
+        capabilities: ['mesh.event.receive']
+      }
+    })) as { ticket?: string }
+    if (!ticket?.ticket) return false
+    await invokeRemoteAccount({
+      apiBaseUrl: state.apiBaseUrl,
+      operation: 'mesh-event-publish',
+      payload: {
+        ticket: ticket.ticket,
+        eventId: `event-${randomUUID()}`,
+        subjectNodeId,
+        targetNodeId: input.targetNodeId,
+        sessionId: input.sessionId,
+        sequence: input.sequence,
+        type: `task.${input.state}`,
+        payload: {
+          task_id: input.taskId,
+          task_state: input.state,
+          ...(input.state === 'completed' && input.resultText
+            ? { result_text: input.resultText }
+            : {})
+        }
+      }
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function handleRemoteOAuthCallback(callbackUrl: string): Promise<unknown> {
   if (!pendingOAuthState) throw new Error('No pending Ola authorization request')
   return invokeRemoteAccount({
@@ -528,4 +1043,122 @@ export async function handleRemoteOAuthCallback(callbackUrl: string): Promise<un
     operation: 'oauth-callback',
     payload: { callbackUrl }
   })
+}
+
+// This is deliberately main-only: account tokens and model tickets never cross IPC.
+export async function openManagedModelRequest(input: {
+  workspaceId: string
+  resourceId: string
+  sessionId: string
+  endpoint: string
+  body: Uint8Array
+  contentType: string
+  signal: AbortSignal
+}): Promise<Response> {
+  // This function is the last capability boundary before a short-lived
+  // account ticket is attached. Do not rely on a renderer or future
+  // TS runtime adapter to have already constrained the endpoint or payload.
+  if (!MANAGED_MODEL_ENDPOINTS.has(input.endpoint))
+    throw new Error('Unsupported Ola model endpoint')
+  if (input.body.byteLength > 32 * 1024 * 1024)
+    throw new Error('Ola model request exceeds the size limit')
+  const state = await loadState()
+  if (!state?.token || !state.device?.id)
+    throw new Error('Sign in to Ola and register this device, or select a local model.')
+  const baseUrl = validateBaseUrl(state.apiBaseUrl)
+  const signal = AbortSignal.any([
+    input.signal,
+    modelAuthorization.signal,
+    AbortSignal.timeout(10 * 60_000)
+  ])
+  const ticketResponse = await fetch(`${baseUrl}/api/account/model-access-ticket`, {
+    method: 'POST',
+    redirect: 'error',
+    signal,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${state.token}` },
+    body: JSON.stringify({
+      workspaceId: input.workspaceId,
+      resourceId: input.resourceId,
+      sessionId: input.sessionId,
+      deviceId: state.device.id
+    })
+  })
+  if (!ticketResponse.ok)
+    throw new Error(
+      `Ola model authorization unavailable (${ticketResponse.status}). Refresh your workspace or select a local model.`
+    )
+  const ticket = (await ticketResponse.json()) as { ticket?: unknown }
+  if (typeof ticket.ticket !== 'string' || !ticket.ticket || ticket.ticket.length > 16384)
+    throw new Error('Ola returned an invalid model ticket')
+  signal.throwIfAborted()
+  const response = await fetch(`${baseUrl}/v1/${input.endpoint}`, {
+    method: 'POST',
+    redirect: 'error',
+    signal,
+    headers: { 'content-type': input.contentType, authorization: `Bearer ${ticket.ticket}` },
+    body: Buffer.from(input.body)
+  })
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error(
+      `Ola model unavailable (${response.status}). Refresh your workspace or select a local model.`
+    )
+  }
+  return response
+}
+
+/** Main-only public metadata lookup; it never returns account credentials or tickets. */
+export async function loadManagedModelResources(workspaceId: string): Promise<unknown[]> {
+  if (!workspaceId || workspaceId.length > 1024) throw new Error('Invalid Ola workspace')
+  const state = await loadState()
+  if (!state?.token) throw new Error('Sign in to Ola and select a local model.')
+  const directory = publicModelDirectory(
+    await apiRequest(
+      validateBaseUrl(state.apiBaseUrl),
+      `/api/account/workspaces/${encodeURIComponent(workspaceId)}/model-resources`,
+      undefined,
+      state.token
+    )
+  )
+  return directory.resources
+}
+
+/** Main-only workspace authorization directory for runtime hosts. */
+export async function loadManagedWorkspaceIds(): Promise<Set<string>> {
+  const state = await loadState()
+  if (!state?.token) return new Set()
+  const directory = await fetchWorkspaceDirectory(state)
+  return new Set(directory.workspaces.map((workspace) => workspace.id))
+}
+
+/** Resolve the authenticated, offline-capable identity used by v2 workspace sync. */
+export async function loadWorkspaceSyncScope(workspaceId: string): Promise<WorkspaceSyncScope> {
+  if (!workspaceId || workspaceId.length > 1024) throw new Error('Invalid Ola workspace')
+  const state = await loadState()
+  if (!state?.token || typeof state.account.id !== 'string' || !state.account.id)
+    throw new Error('Remote login is required for workspace sync')
+  if (workspaceId === 'local-personal') {
+    return { accountId: state.account.id, apiBaseUrl: state.apiBaseUrl, workspaceId }
+  }
+  const directory = await offlineCapableWorkspaceDirectory(state)
+  if (!directory.workspaces.some((workspace) => workspace.id === workspaceId))
+    throw new Error('SYNC_WORKSPACE_UNAVAILABLE')
+  return { accountId: state.account.id, apiBaseUrl: state.apiBaseUrl, workspaceId }
+}
+
+/** Local-only workspace data may use a recent encrypted, account-bound directory while offline. */
+export async function loadOfflineWorkspaceIds(): Promise<Set<string>> {
+  const state = await loadState()
+  if (!state?.token) return new Set()
+  const directory = await offlineCapableWorkspaceDirectory(state)
+  const ids = new Set(directory.workspaces.map((workspace) => workspace.id))
+  await notifyWorkspaceDirectoryChanged(ids)
+  return ids
+}
+
+/** Main-only timestamp for proactively expiring offline team authorization. */
+export async function loadOfflineWorkspaceExpiresAt(): Promise<number | null> {
+  const state = await loadState()
+  if (!state?.token) return null
+  return cachedWorkspaceExpiresAt(state.account.id, state.apiBaseUrl, state.workspaceDirectoryCache)
 }

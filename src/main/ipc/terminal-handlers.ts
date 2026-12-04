@@ -1,10 +1,16 @@
 import { BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { safeSendMessagePackToWindow } from '../window-ipc'
-import { getNativeWorker } from '../lib/native-worker'
+import {
+  getRegisteredWindowWorkspace,
+  getTrustedWorkspaceRegistrationWindow,
+  safeSendMessagePackToWindow
+} from '../window-ipc'
 import { buildShellEnvironment } from './shell-environment'
 import { registerMessagePackHandler } from './messagepack-handler'
+import { TerminalSessionManager } from '../terminal/terminal-session-manager'
+import { resolveTerminalLink } from '../lib/terminal-link-resolver'
 
 interface CreateTerminalSessionArgs {
+  workspaceId?: string
   cwd?: string
   shell?: string
   cols?: number
@@ -15,6 +21,7 @@ interface CreateTerminalSessionArgs {
 
 interface CreateTerminalSessionResult {
   id?: string
+  workspaceId?: string
   shell?: string
   cwd?: string
   cols?: number
@@ -44,6 +51,7 @@ interface TerminalExitEvent {
 
 interface TerminalSessionListEntry {
   id: string
+  workspaceId: string
   shell: string
   cwd: string
   cols: number
@@ -56,21 +64,11 @@ interface TerminalSessionListEntry {
   buffer?: TerminalOutputChunk[]
 }
 
-interface NativeTerminalMutationResult {
-  success: boolean
-  error?: string | null
-}
-
-interface NativeTerminalSnapshotResult {
-  success: boolean
-  session?: TerminalSessionListEntry | null
-  error?: string | null
-}
-
-const terminalWindowIds = new Map<string, number | null>()
+const terminalWindowIds = new Map<string, { windowId: number | null; workspaceId: string }>()
 const terminalOutputListeners = new Set<(event: TerminalOutputEvent) => void>()
 const terminalExitListeners = new Set<(event: TerminalExitEvent) => void>()
-let nativeTerminalEventsRegistered = false
+let terminalEventsRegistered = false
+const terminalSessions = new TerminalSessionManager()
 
 function resolveOwnerWindowId(sender?: WebContents | null): number | null {
   return sender ? (BrowserWindow.fromWebContents(sender)?.id ?? null) : null
@@ -86,9 +84,25 @@ function isTrustedTerminalIpcSender(event: IpcMainInvokeEvent): boolean {
   )
 }
 
-function isTerminalOwnedBy(id: string, sender?: WebContents | null): boolean {
-  const ownerWindowId = terminalWindowIds.get(id)
-  return typeof ownerWindowId === 'number' && ownerWindowId === resolveOwnerWindowId(sender)
+function resolveSenderWorkspace(event: IpcMainInvokeEvent): string | null {
+  const win = getTrustedWorkspaceRegistrationWindow(event)
+  return win ? getRegisteredWindowWorkspace(win) : null
+}
+
+function isTerminalWorkspaceAuthorized(
+  id: string,
+  sender?: WebContents | null,
+  requestedWorkspaceId?: string
+): boolean {
+  const owner = terminalWindowIds.get(id)
+  const win = sender ? BrowserWindow.fromWebContents(sender) : null
+  const workspaceId = win ? getRegisteredWindowWorkspace(win) : null
+  return (
+    owner !== undefined &&
+    owner.windowId === resolveOwnerWindowId(sender) &&
+    owner.workspaceId === workspaceId &&
+    (!requestedWorkspaceId || requestedWorkspaceId === workspaceId)
+  )
 }
 
 function createWindowEvent(windowId: number | null, channel: string, payload: unknown): void {
@@ -119,39 +133,15 @@ function serializeShellEnvironment(): Record<string, string> {
   return serialized
 }
 
-function isNativeTerminalOutputEvent(value: unknown): value is TerminalOutputEvent {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as TerminalOutputEvent).id === 'string' &&
-    typeof (value as TerminalOutputEvent).data === 'string' &&
-    typeof (value as TerminalOutputEvent).seq === 'number'
-  )
-}
-
-function isNativeTerminalExitEvent(value: unknown): value is TerminalExitEvent {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as TerminalExitEvent).id === 'string' &&
-    typeof (value as TerminalExitEvent).exitCode === 'number'
-  )
-}
-
-function ensureNativeTerminalEventBridge(): void {
-  if (nativeTerminalEventsRegistered) return
-  nativeTerminalEventsRegistered = true
-  const nativeWorker = getNativeWorker()
-
-  nativeWorker.onEvent('terminal/output', (params) => {
-    if (!isNativeTerminalOutputEvent(params)) return
-    createWindowEvent(terminalWindowIds.get(params.id) ?? null, 'terminal:output', params)
+function ensureTerminalEventBridge(): void {
+  if (terminalEventsRegistered) return
+  terminalEventsRegistered = true
+  terminalSessions.onOutput((params) => {
+    createWindowEvent(terminalWindowIds.get(params.id)?.windowId ?? null, 'terminal:output', params)
     emitTerminalOutput(params)
   })
-
-  nativeWorker.onEvent('terminal/exit', (params) => {
-    if (!isNativeTerminalExitEvent(params)) return
-    createWindowEvent(terminalWindowIds.get(params.id) ?? null, 'terminal:exit', params)
+  terminalSessions.onExit((params) => {
+    createWindowEvent(terminalWindowIds.get(params.id)?.windowId ?? null, 'terminal:exit', params)
     emitTerminalExit(params)
   })
 }
@@ -163,6 +153,7 @@ function toCreatedEvent(result: CreateTerminalSessionResult): TerminalSessionLis
 
   return {
     id: result.id,
+    workspaceId: result.workspaceId || 'local-personal',
     shell: result.shell,
     cwd: result.cwd,
     cols: result.cols ?? 80,
@@ -178,24 +169,34 @@ export async function createTerminalSession(
   sender?: WebContents | null,
   extraEnvironment?: Record<string, string>
 ): Promise<CreateTerminalSessionResult> {
-  ensureNativeTerminalEventBridge()
+  ensureTerminalEventBridge()
   const ownerWindowId = resolveOwnerWindowId(sender)
-  const result = await getNativeWorker().request<CreateTerminalSessionResult>(
-    'terminal/create',
-    {
-      cwd: args.cwd || process.cwd(),
-      ...(args.shell ? { shell: args.shell } : {}),
-      cols: Math.max(20, Math.floor(args.cols ?? 80)),
-      rows: Math.max(5, Math.floor(args.rows ?? 24)),
-      ...(args.title ? { title: args.title } : {}),
-      ...(args.command ? { command: args.command } : {}),
-      env: { ...serializeShellEnvironment(), ...extraEnvironment }
-    },
-    120_000
-  )
+  const workspaceId = sender
+    ? (() => {
+        const win = BrowserWindow.fromWebContents(sender)
+        return win ? getRegisteredWindowWorkspace(win) : null
+      })()
+    : args.workspaceId?.trim() || 'local-personal'
+  if (!workspaceId) return { error: 'WINDOW_WORKSPACE_UNREGISTERED' }
+  const result = (() => {
+    try {
+      return terminalSessions.create({
+        workspaceId,
+        cwd: args.cwd || process.cwd(),
+        ...(args.shell ? { shell: args.shell } : {}),
+        cols: Math.max(20, Math.floor(args.cols ?? 80)),
+        rows: Math.max(5, Math.floor(args.rows ?? 24)),
+        ...(args.title ? { title: args.title } : {}),
+        ...(args.command ? { command: args.command } : {}),
+        env: { ...serializeShellEnvironment(), ...extraEnvironment }
+      })
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+  })()
 
-  if (result.id) {
-    terminalWindowIds.set(result.id, ownerWindowId)
+  if ('id' in result && result.id) {
+    terminalWindowIds.set(result.id, { windowId: ownerWindowId, workspaceId })
     const created = toCreatedEvent(result)
     if (created) {
       createWindowEvent(ownerWindowId, 'terminal:created', created)
@@ -218,17 +219,22 @@ export function onTerminalSessionExit(listener: (event: TerminalExitEvent) => vo
 }
 
 export function registerTerminalHandlers(): void {
-  ensureNativeTerminalEventBridge()
+  ensureTerminalEventBridge()
 
   registerMessagePackHandler<CreateTerminalSessionArgs>('terminal:create', async (args, event) => {
     if (!isTrustedTerminalIpcSender(event)) return { error: 'Unauthorized terminal IPC sender' }
+    const workspaceId = resolveSenderWorkspace(event)
+    if (!workspaceId || (args.workspaceId && args.workspaceId !== workspaceId)) {
+      return { error: 'WINDOW_WORKSPACE_MISMATCH' }
+    }
     return await createTerminalSession(args, event.sender)
   })
 
   registerMessagePackHandler<{ id: string; data: string }>(
     'terminal:input',
     async (args, event) => {
-      if (!isTerminalOwnedBy(args.id, event.sender)) return { error: 'Terminal not found' }
+      if (!isTerminalWorkspaceAuthorized(args.id, event.sender))
+        return { error: 'Terminal not found' }
       return await writeTerminalSession(args.id, args.data)
     }
   )
@@ -236,16 +242,9 @@ export function registerTerminalHandlers(): void {
   registerMessagePackHandler<{ id: string; cols: number; rows: number }>(
     'terminal:resize',
     async (args, event) => {
-      if (!isTerminalOwnedBy(args.id, event.sender)) return { error: 'Terminal not found' }
-      const result = await getNativeWorker().request<NativeTerminalMutationResult>(
-        'terminal/resize',
-        {
-          id: args.id,
-          cols: Math.max(20, Math.floor(args.cols)),
-          rows: Math.max(5, Math.floor(args.rows))
-        },
-        30_000
-      )
+      if (!isTerminalWorkspaceAuthorized(args.id, event.sender))
+        return { error: 'Terminal not found' }
+      const result = terminalSessions.resize(args.id, args.cols, args.rows)
       return result.success
         ? { success: true }
         : { error: result.error ?? 'Terminal resize failed' }
@@ -253,62 +252,75 @@ export function registerTerminalHandlers(): void {
   )
 
   registerMessagePackHandler<{ id: string }>('terminal:kill', async (args, event) => {
-    if (!isTerminalOwnedBy(args.id, event.sender)) return { error: 'Terminal not found' }
+    if (!isTerminalWorkspaceAuthorized(args.id, event.sender))
+      return { error: 'Terminal not found' }
     return await killTerminalSession(args.id)
   })
 
   registerMessagePackHandler<{ id: string }>('terminal:get', async (args, event) => {
-    if (!isTerminalOwnedBy(args.id, event.sender)) {
+    if (!isTerminalWorkspaceAuthorized(args.id, event.sender)) {
       return { success: false, error: 'Terminal not found' }
     }
     const session = await getTerminalSessionSnapshot(args.id)
     return session ? { success: true, session } : { success: false, error: 'Terminal not found' }
   })
 
-  registerMessagePackHandler<undefined>('terminal:list', async (_args, event) => {
-    ensureNativeTerminalEventBridge()
-    const ownerWindowId = resolveOwnerWindowId(event.sender)
-    const sessions = await getNativeWorker().request<TerminalSessionListEntry[]>(
-      'terminal/list',
-      {},
-      30_000
-    )
-    return sessions.filter((session) => terminalWindowIds.get(session.id) === ownerWindowId)
-  })
+  registerMessagePackHandler<{ id: string; link: string }>(
+    'terminal:resolve-link',
+    async (args, event) => {
+      if (!isTerminalWorkspaceAuthorized(args.id, event.sender)) {
+        return { success: false, error: 'Terminal not found' }
+      }
+      const session = await getTerminalSessionSnapshot(args.id)
+      if (!session?.cwd) {
+        return { success: false, error: 'Invalid terminal path' }
+      }
+      try {
+        return { success: true, ...(await resolveTerminalLink(session.cwd, args.link)) }
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Terminal path does not exist'
+        }
+      }
+    }
+  )
+
+  registerMessagePackHandler<{ workspaceId?: string } | undefined>(
+    'terminal:list',
+    async (args, event) => {
+      ensureTerminalEventBridge()
+      const workspaceId = resolveSenderWorkspace(event)
+      if (!workspaceId || (args?.workspaceId && args.workspaceId !== workspaceId)) return []
+      const ownerWindowId = resolveOwnerWindowId(event.sender)
+      const sessions = terminalSessions.list(workspaceId)
+      return sessions.filter((session) => {
+        const owner = terminalWindowIds.get(session.id)
+        return owner?.windowId === ownerWindowId && owner.workspaceId === workspaceId
+      })
+    }
+  )
 }
 
 export async function getTerminalSessionSnapshot(
   id: string
 ): Promise<TerminalSessionListEntry | undefined> {
-  ensureNativeTerminalEventBridge()
-  const result = await getNativeWorker().request<NativeTerminalSnapshotResult>(
-    'terminal/get',
-    { id },
-    30_000
-  )
-  return result.success ? (result.session ?? undefined) : undefined
+  ensureTerminalEventBridge()
+  return terminalSessions.get(id)
 }
 
 export async function writeTerminalSession(
   id: string,
   data: string
 ): Promise<{ success?: true; error?: string }> {
-  ensureNativeTerminalEventBridge()
-  const result = await getNativeWorker().request<NativeTerminalMutationResult>(
-    'terminal/input',
-    { id, data },
-    30_000
-  )
+  ensureTerminalEventBridge()
+  const result = terminalSessions.input(id, data)
   return result.success ? { success: true } : { error: result.error ?? 'Terminal input failed' }
 }
 
 export async function killTerminalSession(id: string): Promise<{ success?: true; error?: string }> {
-  ensureNativeTerminalEventBridge()
-  const result = await getNativeWorker().request<NativeTerminalMutationResult>(
-    'terminal/kill',
-    { id },
-    30_000
-  )
+  ensureTerminalEventBridge()
+  const result = terminalSessions.kill(id)
   if (result.success) {
     terminalWindowIds.delete(id)
     return { success: true }
@@ -317,9 +329,11 @@ export async function killTerminalSession(id: string): Promise<{ success?: true;
 }
 
 export function killAllTerminalSessions(): void {
-  if (!nativeTerminalEventsRegistered) return
+  if (!terminalEventsRegistered) return
   terminalWindowIds.clear()
-  void getNativeWorker()
-    .request<NativeTerminalMutationResult>('terminal/kill-all', {}, 30_000)
-    .catch((error) => console.warn('[Terminal] Native kill-all failed:', error))
+  terminalSessions.killAll()
+}
+
+export function hasActiveLocalTerminalSessions(workspaceId: string): boolean {
+  return terminalSessions.list(workspaceId).some((session) => session.exitCode === undefined)
 }
