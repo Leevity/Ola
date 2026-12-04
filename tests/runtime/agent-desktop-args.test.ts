@@ -261,26 +261,37 @@ describe('agent-desktop argv construction', () => {
       '--timeout-ms',
       '15000'
     ])
-    // Text is a positional value, so it travels after `--`: a string that starts with a dash must
-    // not be re-read as one of the flags the plan builder just appended.
-    expect(argv(DESKTOP_AX_INPUT_TEXT_TOOL, { ref: REF, text: '-5 % off' })).toEqual([
-      'type',
-      REF,
-      ...tail,
-      '--timeout-ms',
-      '15000',
-      '--',
-      '-5 % off'
-    ])
+    // Input text travels via `--stdin` rather than process argv so dashes and text stay out of cmdline.
+    const macInputPlan = buildAgentDesktopPlan(
+      DESKTOP_AX_INPUT_TEXT_TOOL,
+      { ref: REF, text: '-5 % off' },
+      scope
+    )
+    expect(macInputPlan.argv).toEqual(['type', REF, '--stdin', ...tail, '--timeout-ms', '15000'])
+    expect(macInputPlan.stdin).toBe('-5 % off')
+
     // Windows has no semantic text insert, so the same tool writes the element value instead.
-    expect(argv(DESKTOP_AX_INPUT_TEXT_TOOL, { ref: REF, text: 'hello' }, windowsScope)).toEqual([
+    const winInputPlan = buildAgentDesktopPlan(
+      DESKTOP_AX_INPUT_TEXT_TOOL,
+      { ref: REF, text: 'hello' },
+      windowsScope
+    )
+    expect(winInputPlan.argv).toEqual([
       'set-value',
       REF,
+      '--stdin',
       ...tail,
       '--timeout-ms',
-      '15000',
-      '--',
-      'hello'
+      '15000'
+    ])
+    expect(winInputPlan.stdin).toBe('hello')
+
+    expect(argv(DESKTOP_AX_ADJUST_TOOL, { ref: REF, action: 'clear' })).toEqual([
+      'clear',
+      REF,
+      ...tail,
+      '--timeout-ms',
+      '15000'
     ])
     expect(argv(DESKTOP_AX_ADJUST_TOOL, { ref: REF, action: 'toggle' })).toEqual([
       'toggle',

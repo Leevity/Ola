@@ -313,6 +313,7 @@ export type AgentDesktopRunInput = {
   timeoutMs: number
   signal: AbortSignal
   pinned: boolean
+  stdin?: string
 }
 
 /**
@@ -344,12 +345,17 @@ export async function runAgentDesktop(input: AgentDesktopRunInput): Promise<Agen
 
 async function spawnOnce(input: AgentDesktopRunInput): Promise<AgentDesktopReply> {
   return new Promise((resolve) => {
+    const hasStdin = input.stdin !== undefined
     const child = spawn(input.binaryPath, input.argv, {
       env: agentDesktopEnv(process.env, input.env),
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: hasStdin ? (['pipe', 'pipe', 'pipe'] as const) : (['ignore', 'pipe', 'pipe'] as const),
       detached: process.platform !== 'win32',
       windowsHide: true
     })
+    if (hasStdin && child.stdin) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(input.stdin, 'utf8')
+    }
     let stdout: Buffer = Buffer.alloc(0)
     let stderr: Buffer = Buffer.alloc(0)
     let overflow = false
@@ -370,13 +376,13 @@ async function spawnOnce(input: AgentDesktopRunInput): Promise<AgentDesktopReply
       input.signal.removeEventListener('abort', abort)
       resolve(reply)
     }
-    child.stdout.on('data', (chunk: Buffer) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       stdout = concat(stdout, chunk, MAX_STDOUT_BYTES, () => {
         overflow = true
         terminate(child)
       })
     })
-    child.stderr.on('data', (chunk: Buffer) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       stderr = concat(stderr, chunk, MAX_STDERR_BYTES, () => {})
     })
     child.on('error', () => {

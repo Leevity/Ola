@@ -412,7 +412,8 @@ async function runPlan(
     env: plan.env,
     timeoutMs: plan.timeoutMs,
     signal: context.signal,
-    pinned: isPinnedAgentDesktopBinary(backend.binaryPath)
+    pinned: isPinnedAgentDesktopBinary(backend.binaryPath),
+    ...(plan.stdin !== undefined ? { stdin: plan.stdin } : {})
   }
   const reply = await runAgentDesktop(run)
   // One retry, and only when the CLI itself reports the first delivery was not attempted. Upstream

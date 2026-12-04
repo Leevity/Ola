@@ -117,11 +117,11 @@ function spawnCount(dir: string): number {
   }
 }
 
-/** The argv of the most recent real spawn, as the fixture recorded it. */
-function lastArgv(): string[] {
+/** The argv and piped stdin of the most recent real spawn, as the fixture recorded it. */
+function lastCall(): { argv: string[]; stdin?: string } {
   const dir = join(stateRoot, sessionDirs()[0])
   const lines = readFileSync(join(dir, 'calls.ndjson'), 'utf8').split('\n').filter(Boolean)
-  return (JSON.parse(lines[lines.length - 1]) as { argv: string[] }).argv
+  return JSON.parse(lines[lines.length - 1]) as { argv: string[]; stdin?: string }
 }
 
 function codeOf(run: () => unknown): string {
@@ -420,11 +420,14 @@ describe('desktop_ax runtime tools', () => {
       })
     ).toBe('INVALID_TOOL_INPUT')
     // Physical input and undefined verbs are not on the menu, however the model spells them.
-    for (const action of ['press', 'hover', 'drag', 'double-click', 'key-down', 'clear']) {
+    for (const action of ['press', 'hover', 'drag', 'double-click', 'key-down']) {
       expect(
         invalid(DESKTOP_AX_ADJUST_TOOL, { app: 'TextEdit', ref: '@s8f3k2p9:e3', action })
       ).toBe('INVALID_TOOL_INPUT')
     }
+    expect(
+      invalid(DESKTOP_AX_ADJUST_TOOL, { app: 'TextEdit', ref: '@s8f3k2p9:e3', action: 'clear' })
+    ).toBe('NO_ERROR')
     expect(
       invalid(DESKTOP_AX_ADJUST_TOOL, { app: 'TextEdit', ref: '@s8f3k2p9:e3', action: 'select' })
     ).toBe('INVALID_TOOL_INPUT')
@@ -458,10 +461,11 @@ describe('desktop_ax runtime tools', () => {
       { app: 'TextEdit', ref: '@fake-verified:e1', text: '-5 % off' },
       contextFor()
     )
-    const argv = lastArgv()
-    expect(argv[0]).toBe('type')
-    // Free text is a positional value behind the option terminator, never a flag.
-    expect(argv.slice(-2)).toEqual(['--', '-5 % off'])
+    const macCall = lastCall()
+    expect(macCall.argv[0]).toBe('type')
+    expect(macCall.argv).toContain('--stdin')
+    expect(macCall.argv).not.toContain('-5 % off')
+    expect(macCall.stdin).toBe('-5 % off')
 
     const windows = toolFor(DESKTOP_AX_INPUT_TEXT_TOOL, {
       status: { ...ready, platform: 'windows' }
@@ -470,9 +474,11 @@ describe('desktop_ax runtime tools', () => {
       { app: 'TextEdit', ref: '@fake-verified:e1', text: 'hello' },
       contextFor()
     )
-    const setArgv = lastArgv()
-    expect(setArgv[0]).toBe('set-value')
-    expect(setArgv.slice(-2)).toEqual(['--', 'hello'])
+    const winCall = lastCall()
+    expect(winCall.argv[0]).toBe('set-value')
+    expect(winCall.argv).toContain('--stdin')
+    expect(winCall.argv).not.toContain('hello')
+    expect(winCall.stdin).toBe('hello')
   })
 
   againstFakeCli(

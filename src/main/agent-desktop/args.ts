@@ -30,6 +30,7 @@ export type AgentDesktopListKind = 'apps' | 'windows' | 'surfaces'
 
 /** The semantic element mutations Ola exposes. `press`, `hover`, `drag` and raw input are not here. */
 export const AGENT_DESKTOP_ACTIONS = [
+  'clear',
   'scroll',
   'select',
   'toggle',
@@ -47,6 +48,7 @@ export type AgentDesktopPlan = {
   argv: string[]
   env: Record<string, string>
   timeoutMs: number
+  stdin?: string
 }
 
 export type AgentDesktopScope = {
@@ -111,8 +113,7 @@ export const FORBIDDEN_COMMAND_NAMES = [
   'mouse-wheel',
   'key-down',
   'key-up',
-  'scroll-to',
-  'clear'
+  'scroll-to'
 ] as const
 
 const DEFAULT_TIMEOUT_MS = 15_000
@@ -299,6 +300,7 @@ const TIMEOUT_MS_COMMANDS = new Set([
   'list-apps',
   'list-windows',
   'click',
+  'clear',
   'type',
   'set-value',
   'select',
@@ -321,6 +323,8 @@ type AgentDesktopCommandParts = {
   command: string[]
   /** Free-text positionals, emitted after `--` so text that starts with a dash cannot become a flag. */
   trailing: string[]
+  /** Piped UTF-8 payload for commands invoked with `--stdin`, keeping text out of process argv. */
+  stdin?: string
 }
 
 function buildCommand(
@@ -328,9 +332,14 @@ function buildCommand(
   input: Record<string, unknown>,
   platform: AgentDesktopPlatform
 ): AgentDesktopCommandParts {
-  const parts = (command: string[], trailing: string[] = []): AgentDesktopCommandParts => ({
+  const parts = (
+    command: string[],
+    trailing: string[] = [],
+    stdin?: string
+  ): AgentDesktopCommandParts => ({
     command,
-    trailing
+    trailing,
+    ...(stdin !== undefined ? { stdin } : {})
   })
 
   if (tool === DESKTOP_AX_LAUNCH_TOOL) {
@@ -400,11 +409,11 @@ function buildCommand(
     const ref = requiredRef(input.ref)
     const text = requiredText(input.text, MAX_TYPED_CHARS)
     // macOS and Linux insert through the accessibility text path; Windows has no semantic write
-    // for most fields, so the value is set on the element instead. The two are not the same
-    // operation: `set-value` replaces, `type` inserts at the caret.
+    // for most fields, so the value is set on the element instead. Both accept `--stdin` in v1.2+
+    // so typed text stays out of OS process arguments.
     return platform === 'windows'
-      ? parts(['set-value', ref], ['--', text])
-      : parts(['type', ref], ['--', text])
+      ? parts(['set-value', ref, '--stdin'], [], text)
+      : parts(['type', ref, '--stdin'], [], text)
   }
 
   const action = actionOf(input.action)
@@ -462,7 +471,7 @@ export function buildAgentDesktopPlan(
   input: Record<string, unknown>,
   scope: AgentDesktopScope
 ): AgentDesktopPlan {
-  const { command, trailing } = buildCommand(tool, input, scope.platform)
+  const { command, trailing, stdin } = buildCommand(tool, input, scope.platform)
   const timeoutMs = budgetMs(command[0], input)
   const argv = [...command, '--session', scope.session, '--agent-id', scope.agentId]
   // The budget flag is a property of the verb, not of the tool: `launch` says `--timeout`, most
@@ -481,7 +490,8 @@ export function buildAgentDesktopPlan(
     env: { AGENT_DESKTOP_HOME: scope.home },
     // The CLI bounds its own work; the client timer only guards a process that stopped talking. An
     // unbudgeted verb still gets the full wait, because a silent process has to die sometime.
-    timeoutMs: timeoutMs + 5_000
+    timeoutMs: timeoutMs + 5_000,
+    ...(stdin !== undefined ? { stdin } : {})
   }
   assertPlanIsAllowed(plan)
   return plan

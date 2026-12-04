@@ -20,7 +20,11 @@ try {
 } catch {
   previousCalls = 0
 }
-appendFileSync(recordPath, `${JSON.stringify({ argv, home })}\n`)
+const stdin = argv.includes('--stdin') ? readFileSync(0, 'utf8') : undefined
+appendFileSync(
+  recordPath,
+  `${JSON.stringify({ argv, home, ...(stdin !== undefined ? { stdin } : {}) })}\n`
+)
 
 // Scenario token: `fake-<name>` anywhere in argv. The action verbs take no app name, so a test
 // carries the scenario inside a qualified ref instead, e.g. `@fake-unverified:e1`.

@@ -67,12 +67,12 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'ola-agent-desktop-'))
 })
 
-function calls(): Array<{ argv: string[]; home: string | null }> {
+function calls(): Array<{ argv: string[]; home: string | null; stdin?: string }> {
   try {
     return readFileSync(join(home, 'calls.ndjson'), 'utf8')
       .split('\n')
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as { argv: string[]; home: string | null })
+      .map((line) => JSON.parse(line) as { argv: string[]; home: string | null; stdin?: string })
   } catch {
     return []
   }
@@ -323,5 +323,20 @@ describe('agent-desktop CLI client', () => {
       supportedSurfaces: ['window', 'menu']
     })
     expect(parseAgentDesktopStatus(parseAgentDesktopEnvelope('{"ok":false}'))).toBeNull()
+  })
+
+  it('pipes UTF-8 stdin payload to subprocesses when stdin is provided', async () => {
+    clearCalls()
+    const reply = await runAgentDesktop({
+      ...fixtureSpawn(['type', '@s8f3k2p9:e2', '--stdin']),
+      env: { AGENT_DESKTOP_HOME: home },
+      timeoutMs: 8_000,
+      signal: new AbortController().signal,
+      pinned: false,
+      stdin: 'piped secret value'
+    })
+    expect(reply.ok).toBe(true)
+    expect(calls()).toHaveLength(1)
+    expect(calls()[0].stdin).toBe('piped secret value')
   })
 })
