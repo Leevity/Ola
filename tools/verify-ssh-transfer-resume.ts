@@ -9,6 +9,7 @@ import { assertMatch, collapseWhitespace, readSource } from './lib/source-text.t
 // site in copyRemotePath, so destroying both of uploadLocalPath's own defaults stayed green.
 const mainRaw = await readSource('src/main/ipc/ssh-handlers.ts')
 const main = collapseWhitespace(mainRaw)
+const sftpOps = collapseWhitespace(await readSource('src/main/ssh/sftp-ops.ts'))
 const store = collapseWhitespace(await readSource('src/renderer/src/stores/ssh-store.ts'))
 
 const declarations = [
@@ -29,17 +30,17 @@ assert.equal(
   'ssh-handlers resume branches'
 )
 assert.doesNotMatch(main, /getNativeWorker|NativeSshTransferProgressEvent/)
-assertMatch(main, /function\s+sftpAppendFile\s*\(/, 'sftpAppendFile')
-assertMatch(main, /function\s+sftpReadRange\s*\(/, 'sftpReadRange')
+assertMatch(sftpOps, /function\s+sftpAppendFile\s*\(/, 'sftpAppendFile')
+assertMatch(sftpOps, /function\s+sftpReadRange\s*\(/, 'sftpReadRange')
 assertMatch(functionBody('uploadLocalPath'), /resume\s*=\s*false/, 'uploadLocalPath resume')
 assertMatch(functionBody('downloadRemotePath'), /resume\s*=\s*false/, 'downloadRemotePath resume')
 assertMatch(functionBody('copyRemotePath'), /resume\s*=\s*false/, 'copyRemotePath resume')
 assertMatch(
-  main,
+  sftpOps,
   /existing\s*\.\s*size\s*>\s*0\s*&&\s*existing\s*\.\s*size\s*<\s*content\s*\.\s*byteLength/,
   'partial-file resume guard'
 )
-assertMatch(main, /content\s*\.\s*subarray\(\s*offset\s*\)/, 'resume offset slice')
+assertMatch(sftpOps, /content\s*\.\s*subarray\(\s*offset\s*\)/, 'resume offset slice')
 assertMatch(store, /request:\s*\{\s*\.\.\.args,\s*resume:\s*true\s*\}/, 'transfer request shape')
 // Both anchors are unique in the store, so this span is pinned and cannot borrow a neighbour.
 assertMatch(

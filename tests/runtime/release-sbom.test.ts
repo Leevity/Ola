@@ -211,7 +211,7 @@ describe('packaged release dependency inventory', () => {
     const component = await bundledBinaryComponents()
     expect(component).toMatchObject({
       name: 'agent-desktop',
-      versionInfo: '1.1.0',
+      versionInfo: '1.4.0',
       licenseDeclared: 'Apache-2.0'
     })
     expect(component.files.length).toBeGreaterThanOrEqual(6)
