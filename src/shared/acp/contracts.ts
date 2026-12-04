@@ -4,6 +4,7 @@ export type AcpSessionStatus =
   | 'running'
   | 'waiting_permission'
   | 'cancelling'
+  | 'hibernated'
   | 'disconnected'
   | 'closed'
 

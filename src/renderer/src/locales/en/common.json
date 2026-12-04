@@ -365,7 +365,9 @@
     "installCopied": "Install command copied",
     "thoughtLabel": "Reasoning",
     "resumeSessionId": "Resume session ID (optional)",
-    "resumePlaceholder": "Leave blank to start a fresh session"
+    "resumePlaceholder": "Leave blank to start a fresh session",
+    "hibernated": "Hibernated",
+    "hibernatedHint": "Send a prompt to auto-resume"
   },
   "billing": {
     "title": "Billing Export",

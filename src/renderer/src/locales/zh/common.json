@@ -336,7 +336,9 @@
     "installCopied": "安装命令已复制",
     "thoughtLabel": "思考过程",
     "resumeSessionId": "恢复会话 ID（可选）",
-    "resumePlaceholder": "留空则创建全新会话"
+    "resumePlaceholder": "留空则创建全新会话",
+    "hibernated": "已休眠",
+    "hibernatedHint": "发送消息即可自动唤醒恢复"
   },
   "billing": {
     "title": "账单导出",

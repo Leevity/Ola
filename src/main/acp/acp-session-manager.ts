@@ -1,36 +1,10 @@
 import { ClientApp, ndJsonStream } from '@agentclientprotocol/sdk'
-import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { BrowserWindow, type IpcMainInvokeEvent, app } from 'electron'
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { Readable, Writable } from 'node:stream'
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { app } from 'electron'
-import { materializeAcpMcpConfig, removeAcpMcpConfig } from './mcp-config-file'
-import { addUsageEvent } from '../db/usage-events-dao'
-import { getProject } from '../db/projects-dao'
-import {
-  acpUsageDelta,
-  buildExternalAcpUsageEvent,
-  mergeAcpUsageSnapshot
-} from './acp-usage-recorder'
-import { IPC } from '../../shared/ipc/contract'
-import { readAgentScanCache } from './agent-scanner'
-import { loadAgentCatalog } from './catalog-loader'
-import { sanitizeNdjson } from './ndjson-sanitizer'
-import { buildShellEnvironment } from '../ipc/shell-environment'
-import {
-  resolveMainProviderModel,
-  resolveMainProviderSecret
-} from '../providers/provider-main-store'
-import { getAcpMcpServerConfigs } from '../ipc/mcp-handlers'
-import { safeSendMessagePackToWindow } from '../window-ipc'
-import { getRegisteredWindowWorkspace } from '../window-ipc'
-import {
-  normalizeAcpToolCall,
-  normalizeAcpUsage,
-  type AcpDialectId
-} from '../../shared/acp/dialects'
 import type {
   AcpCreateSessionInput,
   AcpPermissionDecision,
@@ -38,6 +12,41 @@ import type {
   AcpSessionEvent,
   AcpSessionStatus
 } from '../../shared/acp/contracts'
+import {
+  type AcpDialectId,
+  normalizeAcpToolCall,
+  normalizeAcpUsage
+} from '../../shared/acp/dialects'
+import { IPC } from '../../shared/ipc/contract'
+import { getProject } from '../db/projects-dao'
+import { addUsageEvent } from '../db/usage-events-dao'
+import { getAcpMcpServerConfigs } from '../ipc/mcp-handlers'
+import { buildShellEnvironment } from '../ipc/shell-environment'
+import {
+  resolveMainProviderModel,
+  resolveMainProviderSecret
+} from '../providers/provider-main-store'
+import { getRegisteredWindowWorkspace, safeSendMessagePackToWindow } from '../window-ipc'
+import {
+  acpUsageDelta,
+  buildExternalAcpUsageEvent,
+  mergeAcpUsageSnapshot
+} from './acp-usage-recorder'
+import { readAgentScanCache } from './agent-scanner'
+import { loadAgentCatalog } from './catalog-loader'
+import { materializeAcpMcpConfig, removeAcpMcpConfig } from './mcp-config-file'
+import { sanitizeNdjson } from './ndjson-sanitizer'
+import { killProcessTree } from './process-tree'
+
+const DEFAULT_MAX_CONCURRENT_SESSIONS = 4
+const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000
+const DEFAULT_IDLE_SWEEP_INTERVAL_MS = 60_000
+
+export interface AcpSessionManagerOptions {
+  maxConcurrentSessions?: number
+  idleTimeoutMs?: number
+  idleSweepIntervalMs?: number
+}
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -61,10 +70,12 @@ interface ManagedSession {
   cwd: string
   agentId: string
   dialectId: AcpDialectId
+  input: AcpCreateSessionInput
   child: ChildProcessWithoutNullStreams
   connection: ReturnType<ClientApp['connect']>
   owner: BrowserWindow
   status: AcpSessionStatus
+  lastActivityAt: number
   pending: Map<string, Deferred<AcpPermissionDecision>>
   permissionRequests: Map<string, string>
   mcpConfigPath?: string
@@ -79,6 +90,14 @@ interface ManagedSession {
   persistedCostUsd?: number
 }
 
+interface HibernatedSessionRecord {
+  id: string
+  input: AcpCreateSessionInput
+  acpSessionId: string
+  owner: BrowserWindow
+  hibernatedAt: number
+}
+
 function textContent(content: unknown): string {
   if (!content || typeof content !== 'object') return ''
   const item = content as { type?: string; text?: string }
@@ -87,14 +106,44 @@ function textContent(content: unknown): string {
 
 export class AcpSessionManager {
   private readonly sessions = new Map<string, ManagedSession>()
+  private readonly hibernated = new Map<string, HibernatedSessionRecord>()
   private readonly logs = new Map<string, string[]>()
+  private readonly watchedWindows = new WeakSet<BrowserWindow>()
+  private readonly maxConcurrentSessions: number
+  private readonly idleTimeoutMs: number
+  private sweepTimer: ReturnType<typeof setInterval> | null = null
+  private readonly onProcessExit: () => void
+
+  constructor(options: AcpSessionManagerOptions = {}) {
+    this.maxConcurrentSessions = Math.max(
+      1,
+      options.maxConcurrentSessions ?? DEFAULT_MAX_CONCURRENT_SESSIONS
+    )
+    this.idleTimeoutMs = Math.max(100, options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS)
+    const sweepIntervalMs = options.idleSweepIntervalMs ?? DEFAULT_IDLE_SWEEP_INTERVAL_MS
+    if (sweepIntervalMs > 0) {
+      this.sweepTimer = setInterval(() => {
+        void this.sweepIdleSessions()
+      }, sweepIntervalMs)
+      this.sweepTimer.unref()
+    }
+    this.onProcessExit = () => {
+      this.disposeAllSync()
+    }
+    process.once('exit', this.onProcessExit)
+  }
+
+  private emitToWindow(owner: BrowserWindow, event: AcpSessionEvent): void {
+    safeSendMessagePackToWindow(owner, IPC.ACP_EVENT, event)
+  }
 
   private emit(session: ManagedSession, event: AcpSessionEvent): void {
-    safeSendMessagePackToWindow(session.owner, IPC.ACP_EVENT, event)
+    this.emitToWindow(session.owner, event)
   }
 
   private setStatus(session: ManagedSession, status: AcpSessionStatus, reason?: string): void {
     session.status = status
+    session.lastActivityAt = Date.now()
     this.emit(session, {
       type: 'acp:status',
       sessionId: session.id,
@@ -103,27 +152,59 @@ export class AcpSessionManager {
     })
   }
 
-  async create(
+  private attachWindowCleanup(owner: BrowserWindow): void {
+    if (this.watchedWindows.has(owner) || typeof owner.once !== 'function') return
+    this.watchedWindows.add(owner)
+    owner.once('closed', () => {
+      void this.closeSessionsForWindow(owner)
+    })
+  }
+
+  private async closeSessionsForWindow(owner: BrowserWindow): Promise<void> {
+    const activeIds = [...this.sessions.values()]
+      .filter((session) => session.owner === owner)
+      .map((session) => session.id)
+    const hibernatedIds = [...this.hibernated.values()]
+      .filter((record) => record.owner === owner)
+      .map((record) => record.id)
+    await Promise.allSettled([...activeIds, ...hibernatedIds].map((id) => this.close(id)))
+  }
+
+  private async ensureCapacity(): Promise<void> {
+    if (this.sessions.size < this.maxConcurrentSessions) return
+    const idleCandidate = [...this.sessions.values()]
+      .filter((session) => session.status === 'ready')
+      .sort((a, b) => a.lastActivityAt - b.lastActivityAt)[0]
+    if (!idleCandidate) {
+      throw new Error('Maximum concurrent ACP sessions reached')
+    }
+    await this.hibernate(idleCandidate.id, 'capacity_evicted')
+  }
+
+  private async spawnAndInitializeSession(
+    id: string,
     input: AcpCreateSessionInput,
-    ipcEvent: IpcMainInvokeEvent
-  ): Promise<{ sessionId: string }> {
+    owner: BrowserWindow
+  ): Promise<void> {
     if (!input || typeof input.cwd !== 'string' || !isAbsolute(input.cwd)) {
       throw new Error('ACP working directory must be an absolute path')
     }
     const canonicalCwd = await realpath(input.cwd)
-    if (!(await stat(canonicalCwd)).isDirectory())
+    if (!(await stat(canonicalCwd)).isDirectory()) {
       throw new Error('ACP working directory must be a folder')
+    }
     const entry = loadAgentCatalog().find(
       (candidate) => candidate.id === input.agentId && candidate.acp
     )
     if (!entry?.acp) throw new Error('Agent does not support ACP')
     const scan = await readAgentScanCache()
     const detected = scan?.entries[entry.id]
-    if (!detected?.found || !detected.executablePath)
+    if (!detected?.found || !detected.executablePath) {
       throw new Error('Agent executable is unavailable')
-    if (detected.acpAvailable === false)
+    }
+    if (detected.acpAvailable === false) {
       throw new Error('Installed agent version does not support ACP')
-    const owner = BrowserWindow.fromWebContents(ipcEvent.sender)
+    }
     if (!owner || owner.isDestroyed()) throw new Error('ACP owner window is unavailable')
     if (!input.workspaceId || getRegisteredWindowWorkspace(owner) !== input.workspaceId) {
       throw new Error('ACP workspace is not registered to the requesting window')
@@ -131,7 +212,9 @@ export class AcpSessionManager {
     if (input.projectId && !(await getProject(input.projectId, input.workspaceId))) {
       throw new Error('ACP project is not available in the selected workspace')
     }
-    const id = randomUUID()
+
+    await this.ensureCapacity()
+
     const command = entry.acp.mode === 'native' ? detected.executablePath : 'npx'
     const args = [...entry.acp.args]
     const env = buildShellEnvironment()
@@ -157,10 +240,12 @@ export class AcpSessionManager {
     if (mcpConfigPath && entry.capabilities.mcpConfigFlag) {
       args.push(entry.capabilities.mcpConfigFlag, mcpConfigPath)
     }
+
     const child = spawn(command, args, {
       cwd: canonicalCwd,
       env,
       shell: false,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
     })
@@ -191,6 +276,7 @@ export class AcpSessionManager {
     const client = new ClientApp({ name: 'Ola' })
     client.onNotification('session/update', ({ params }) => {
       if (!managed || params.sessionId !== managed.acpSessionId) return
+      managed.lastActivityAt = Date.now()
       const update = params.update
       if (
         update.sessionUpdate === 'agent_message_chunk' ||
@@ -262,8 +348,10 @@ export class AcpSessionManager {
       }
     })
     client.onRequest('session/request_permission', async ({ params }) => {
-      if (!managed || params.sessionId !== managed.acpSessionId)
+      if (!managed || params.sessionId !== managed.acpSessionId) {
         return { outcome: { outcome: 'cancelled' } }
+      }
+      managed.lastActivityAt = Date.now()
       if (input.permissionMode === 'full-access') {
         const allow = params.options.find(
           (option) => option.kind === 'allow_once' || option.kind === 'allow_always'
@@ -298,6 +386,7 @@ export class AcpSessionManager {
         ? { outcome: { outcome: 'selected', optionId: selected.optionId } }
         : { outcome: { outcome: 'cancelled' } }
     })
+
     const connection = client.connect(stream)
     const session: ManagedSession = {
       id,
@@ -305,10 +394,12 @@ export class AcpSessionManager {
       cwd: canonicalCwd,
       agentId: entry.id,
       dialectId: entry.acp.dialectId as AcpDialectId,
+      input: { ...input, cwd: canonicalCwd },
       child,
       connection,
       owner,
       status: 'starting',
+      lastActivityAt: Date.now(),
       pending,
       permissionRequests,
       workspaceId: input.workspaceId,
@@ -319,15 +410,19 @@ export class AcpSessionManager {
     }
     managed = session
     this.sessions.set(id, session)
+    this.attachWindowCleanup(owner)
+
     child.once('exit', (code, signal) => {
       for (const item of pending.values()) item.resolve('reject_once')
       pending.clear()
       permissionRequests.clear()
-      if (session.status !== 'closed')
+      if (session.status !== 'closed' && session.status !== 'hibernated') {
         this.setStatus(session, 'disconnected', `exit=${code ?? signal ?? 'unknown'}`)
+      }
       connection.close()
       void removeAcpMcpConfig(session.mcpConfigPath)
     })
+
     try {
       await connection.agent.request(
         'initialize',
@@ -382,18 +477,52 @@ export class AcpSessionManager {
         }
       }
       this.setStatus(session, 'ready')
-      return { sessionId: id }
     } catch (error) {
       await this.close(id)
       throw error
     }
   }
 
+  async create(
+    input: AcpCreateSessionInput,
+    ipcEvent: IpcMainInvokeEvent
+  ): Promise<{ sessionId: string }> {
+    const owner = BrowserWindow.fromWebContents(ipcEvent.sender)
+    if (!owner || owner.isDestroyed()) throw new Error('ACP owner window is unavailable')
+    const id = randomUUID()
+    await this.spawnAndInitializeSession(id, input, owner)
+    return { sessionId: id }
+  }
+
+  private async wakeHibernatedSession(id: string): Promise<ManagedSession> {
+    const record = this.hibernated.get(id)
+    if (!record) throw new Error('ACP session is unavailable')
+    if (record.owner.isDestroyed()) {
+      this.hibernated.delete(id)
+      throw new Error('ACP owner window is unavailable')
+    }
+    this.hibernated.delete(id)
+    try {
+      await this.spawnAndInitializeSession(
+        id,
+        { ...record.input, resumeSessionId: record.acpSessionId },
+        record.owner
+      )
+      return this.requireSession(id)
+    } catch (error) {
+      this.hibernated.set(id, record)
+      throw error
+    }
+  }
+
   async prompt(id: string, prompt: string): Promise<{ success: boolean }> {
-    const session = this.requireSession(id)
-    if (session.status !== 'ready') throw new Error('ACP session is busy')
     if (!prompt.trim()) throw new Error('Prompt must not be empty')
+    const session = this.sessions.has(id)
+      ? this.requireSession(id)
+      : await this.wakeHibernatedSession(id)
+    if (session.status !== 'ready') throw new Error('ACP session is busy')
     const startedAt = Date.now()
+    session.lastActivityAt = startedAt
     session.latestUsage = undefined
     session.latestContextTokens = undefined
     session.latestCostUsd = undefined
@@ -462,6 +591,7 @@ export class AcpSessionManager {
 
   respond(id: string, requestId: string, decision: AcpPermissionDecision): { success: boolean } {
     const session = this.requireSession(id)
+    session.lastActivityAt = Date.now()
     if (!session.permissionRequests.has(requestId))
       throw new Error('Permission request does not belong to this session')
     const deferred = session.pending.get(requestId)
@@ -472,9 +602,51 @@ export class AcpSessionManager {
     return { success: true }
   }
 
-  async close(id: string): Promise<{ success: boolean }> {
+  /**
+   * Hibernate an idle ACP session by terminating its child process tree while retaining
+   * its `acpSessionId` and creation config so a future `prompt()` can transparently cold-resume it.
+   */
+  async hibernate(id: string, reason = 'idle_timeout'): Promise<{ success: boolean }> {
     const session = this.sessions.get(id)
     if (!session) return { success: true }
+    if (session.status !== 'ready') {
+      throw new Error('Only idle ACP sessions can be hibernated')
+    }
+    this.hibernated.set(id, {
+      id: session.id,
+      input: session.input,
+      acpSessionId: session.acpSessionId,
+      owner: session.owner,
+      hibernatedAt: Date.now()
+    })
+    this.setStatus(session, 'hibernated', reason)
+    await this.teardownManagedProcess(session)
+    this.sessions.delete(id)
+    this.logs.delete(id)
+    return { success: true }
+  }
+
+  /** Hibernate any idle (`ready`) sessions whose inactivity exceeds `idleTimeoutMs`. */
+  async sweepIdleSessions(now = Date.now()): Promise<string[]> {
+    const expiredIds = [...this.sessions.values()]
+      .filter(
+        (session) =>
+          session.status === 'ready' && now - session.lastActivityAt >= this.idleTimeoutMs
+      )
+      .map((session) => session.id)
+    const hibernatedIds: string[] = []
+    for (const id of expiredIds) {
+      try {
+        await this.hibernate(id, 'idle_timeout')
+        hibernatedIds.push(id)
+      } catch {
+        // Ignore sessions that transitioned to busy before sweep executed.
+      }
+    }
+    return hibernatedIds
+  }
+
+  private async teardownManagedProcess(session: ManagedSession): Promise<void> {
     for (const item of session.pending.values()) item.resolve('reject_once')
     session.pending.clear()
     session.permissionRequests.clear()
@@ -488,18 +660,70 @@ export class AcpSessionManager {
         .catch(() => undefined)
     }
     session.connection.close()
-    session.child.kill('SIGTERM')
+    killProcessTree(session.child, 'SIGTERM')
     await removeAcpMcpConfig(session.mcpConfigPath)
-    const timer = setTimeout(() => session.child.kill('SIGKILL'), 2_000)
+    const timer = setTimeout(() => killProcessTree(session.child, 'SIGKILL'), 2_000)
     timer.unref()
+  }
+
+  async close(id: string): Promise<{ success: boolean }> {
+    const hibernated = this.hibernated.get(id)
+    if (hibernated) {
+      this.hibernated.delete(id)
+      this.emitToWindow(hibernated.owner, {
+        type: 'acp:status',
+        sessionId: id,
+        status: 'closed'
+      })
+      return { success: true }
+    }
+    const session = this.sessions.get(id)
+    if (!session) return { success: true }
+    session.status = 'closed'
+    await this.teardownManagedProcess(session)
     this.setStatus(session, 'closed')
     this.sessions.delete(id)
     this.logs.delete(id)
     return { success: true }
   }
 
+  /** Synchronously force-kill all active ACP child process trees (used on process exit). */
+  disposeAllSync(): void {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer)
+      this.sweepTimer = null
+    }
+    for (const session of this.sessions.values()) {
+      for (const item of session.pending.values()) item.resolve('reject_once')
+      session.pending.clear()
+      session.permissionRequests.clear()
+      try {
+        session.connection.close()
+      } catch {
+        // Ignore already-closed transport during shutdown.
+      }
+      killProcessTree(session.child, 'SIGKILL', true)
+    }
+    this.sessions.clear()
+    this.hibernated.clear()
+    this.logs.clear()
+  }
+
   async disposeAll(): Promise<void> {
-    await Promise.all([...this.sessions.keys()].map((id) => this.close(id)))
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer)
+      this.sweepTimer = null
+    }
+    process.off('exit', this.onProcessExit)
+    const allIds = [...new Set([...this.sessions.keys(), ...this.hibernated.keys()])]
+    await Promise.all(allIds.map((id) => this.close(id)))
+  }
+
+  getGovernanceSnapshot(): { activeCount: number; hibernatedCount: number } {
+    return {
+      activeCount: this.sessions.size,
+      hibernatedCount: this.hibernated.size
+    }
   }
 
   private requireSession(id: string): ManagedSession {
@@ -510,8 +734,18 @@ export class AcpSessionManager {
   }
 
   assertOwner(id: string, ipcEvent: IpcMainInvokeEvent): void {
-    const session = this.requireSession(id)
-    if (session.owner.webContents !== ipcEvent.sender) throw new Error('ACP session owner mismatch')
+    const active = this.sessions.get(id)
+    if (active) {
+      if (active.owner.isDestroyed()) throw new Error('ACP owner window is unavailable')
+      if (active.owner.webContents !== ipcEvent.sender)
+        throw new Error('ACP session owner mismatch')
+      return
+    }
+    const hibernated = this.hibernated.get(id)
+    if (!hibernated) throw new Error('ACP session is unavailable')
+    if (hibernated.owner.isDestroyed()) throw new Error('ACP owner window is unavailable')
+    if (hibernated.owner.webContents !== ipcEvent.sender)
+      throw new Error('ACP session owner mismatch')
   }
 }
 

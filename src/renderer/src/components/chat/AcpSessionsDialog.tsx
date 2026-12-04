@@ -448,12 +448,24 @@ export function AcpSessionsDialog(): React.JSX.Element {
               <>
                 <div className="flex items-center justify-between text-sm">
                   <div className="flex items-center gap-2">
-                    <Badge variant="outline" className="font-mono text-xs">
-                      {activeSession.status}
+                    <Badge
+                      variant={activeSession.status === 'hibernated' ? 'secondary' : 'outline'}
+                      className="font-mono text-xs"
+                    >
+                      {activeSession.status === 'hibernated'
+                        ? t('acp.hibernated', { defaultValue: 'Hibernated' })
+                        : activeSession.status}
                     </Badge>
                     <span className="font-mono text-xs text-muted-foreground">
                       {activeSessionId.slice(0, 8)}
                     </span>
+                    {activeSession.status === 'hibernated' ? (
+                      <span className="text-xs text-muted-foreground">
+                        {t('acp.hibernatedHint', {
+                          defaultValue: 'Send a prompt to auto-resume'
+                        })}
+                      </span>
+                    ) : null}
                   </div>
                   <div className="flex items-center gap-1">
                     <Button

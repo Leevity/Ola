@@ -2,7 +2,11 @@ import { create } from 'zustand'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import type { AcpSessionEvent, AcpSessionStatus } from '../../../shared/acp/contracts'
-import { projectAcpEvent, type AcpUiItem } from '@renderer/lib/acp/acp-projection'
+import {
+  type AcpUiItem,
+  projectAcpEvent,
+  resetAcpProjectionSession
+} from '@renderer/lib/acp/acp-projection'
 
 export interface AcpSessionView {
   id: string
@@ -45,6 +49,7 @@ export const useAcpStore = create<AcpStore>((set) => ({
     })),
   removeSession: (id) =>
     set((state) => {
+      resetAcpProjectionSession(id)
       const sessions = { ...state.sessions }
       delete sessions[id]
       const nextActive =
