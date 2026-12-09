@@ -61,6 +61,9 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
         }
       },
       setModelSelection: (selectionKey, selection) => {
+        // An empty model id can never form a valid ModelSource. Rejecting it here
+        // keeps a stale/disabled model catalog from crashing the whole surface.
+        if (!selection.providerId || !selection.modelId) return
         let workspaceId = selectionKey
         if (selectionKey.startsWith('[')) {
           try {

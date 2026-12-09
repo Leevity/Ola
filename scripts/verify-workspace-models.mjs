@@ -39,6 +39,13 @@ try {
   assert.equal(state().activeWorkspaceId, 'local-personal')
   assert.deepEqual(workspaceModelProviders(), [])
   state().setModelSelection('local-personal', { providerId: 'local-vllm', modelId: 'local-model' })
+  // A disabled/empty model catalog must never create a binding with an empty
+  // modelId: parseModelSource rejects it and the whole surface crashes (draw).
+  state().setModelSelection('local-personal', { providerId: 'local-vllm', modelId: '' })
+  assert.deepEqual(state().modelSelections['local-personal'], {
+    providerId: 'local-vllm',
+    modelId: 'local-model'
+  })
   state().replaceOlaWorkspaces([
     { id: 'team-a', kind: 'ola-team', name: 'A' },
     { id: 'team-b', kind: 'ola-team', name: 'B' }

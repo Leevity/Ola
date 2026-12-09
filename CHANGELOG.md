@@ -29,7 +29,7 @@ All notable changes to this project will be documented in this file.
 - Adds a model hub with quick setup (API key, OAuth, Ola Cloud), dynamic provider/model catalog
   sync with ETag and announcements, and a request-feedback flow; settings strings are localized
   across all 16 locales. GPT-6 and GPT-6 Mini presets are added while legacy GPT-5 entries default
-  to off.
+  to off; GPT-Image 2 stays enabled so a fresh install has a working Draw surface.
 
 ### Conversation experience
 
@@ -40,7 +40,9 @@ All notable changes to this project will be documented in this file.
 ### Packaging and quality
 
 - Customizes the Windows NSIS installer/uninstaller visuals and preserves `~/.ola` workspace data
-  on uninstall.
+  on uninstall; avoids redefining electron-builder's header macros so Windows packaging succeeds.
+- Rejects empty model bindings that could crash a surface when the model catalog has no enabled
+  entry; adds a regression assertion to the workspace model gate.
 - Adds runtime tests for ACP self-hosting, catalog sync, CLI auth and doctor, and remote RPC
   dispatch; updates the Mesh capability contract test.
 

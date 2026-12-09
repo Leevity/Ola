@@ -807,12 +807,13 @@ export const openaiPreset: BuiltinProviderPreset = {
       enableSystemPromptCache: true,
       type: 'openai-responses'
     },
-    // Image generation models
+    // Image generation models — keep one enabled so the Draw surface has a
+    // usable default on a fresh install; the rest stay opt-in.
     {
       id: 'gpt-image-2',
       name: 'GPT-Image 2',
       icon: 'openai',
-      enabled: false,
+      enabled: true,
       category: 'image',
       type: 'openai-images',
       supportsVision: true,

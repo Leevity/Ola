@@ -11,5 +11,6 @@
 !endif
 
 !define MUI_ABORTWARNING
-!define MUI_HEADERIMAGE
-!define MUI_HEADERIMAGE_RIGHT
+; electron-builder already defines MUI_HEADERIMAGE / MUI_HEADERIMAGE_RIGHT and the
+; bitmap paths from the nsis.installerHeader / installerSidebar config. Re-defining
+; them here makes makensis fail with "already defined" during Windows packaging.

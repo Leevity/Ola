@@ -41,10 +41,13 @@ export function useWorkspaceModelRoute(route: WorkspaceModelRoute) {
     setProvider: (id: string) => {
       const provider = providers.find((item) => item.id === id)
       const category = route === 'image' || route === 'speech' ? route : 'chat'
-      const model = provider?.models.find(
-        (item) => item.enabled && (item.category ?? 'chat') === category
-      )
-      workspace.setModelSelection(key, { providerId: id, modelId: model?.id ?? '' })
+      const candidates = provider?.models.filter((item) => (item.category ?? 'chat') === category)
+      if (!provider || !candidates?.length) return
+      // Fall back to a disabled model of the right category rather than writing an
+      // empty binding: an empty modelId is rejected by parseModelSource and crashes
+      // the whole surface (e.g. DrawPage) before the user can fix the selection.
+      const model = candidates.find((item) => item.enabled) ?? candidates[0]
+      workspace.setModelSelection(key, { providerId: id, modelId: model.id })
     },
     setModel: (id: string) => {
       const current = useWorkspaceStore.getState().getModelSelection(key)
