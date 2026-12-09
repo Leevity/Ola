@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
-import { PermissionPanel } from './PermissionPanel'
 import { ChannelPanel } from './PluginPanel'
 import { CapabilityCenterPanel } from './CapabilityCenterPanel'
+import { IntegrationsHub, SecurityAndPermissionsHub } from './SettingsHubTabs'
 import { McpPanel } from './McpPanel'
 import { WebSearchPanel } from './WebSearchPanel'
 import { SkillsMarketPanel } from './SkillsMarketPanel'
@@ -23,10 +23,10 @@ export type SettingsPanelComponent = ComponentType
  */
 const EXTERNAL_PANEL_BINDINGS: Partial<Record<SettingsPageId, SettingsPanelComponent>> = {
   workModes: WorkModesPanel,
-  permission: PermissionPanel,
+  permission: SecurityAndPermissionsHub,
   desktopAutomation: DesktopAutomationPanel,
   credentials: CredentialsPanel,
-  plugin: CapabilityCenterPanel,
+  plugin: IntegrationsHub,
   extension: CapabilityCenterPanel,
   mcp: McpPanel,
   skillsmarket: SkillsMarketPanel,

@@ -28,12 +28,14 @@ export function desktopMeshPlatform(): MeshNodePlatform {
 
 export function desktopMeshCapabilities(): MeshCapability[] {
   // The remote workspace owns the authenticated event inbox while it is open.
-  // task.execute lets a peer enqueue an Agent task for this desktop; it is not
-  // permission to run one. Every dispatch still goes through the attended
-  // confirmation or the unattended auto-approval quota before anything executes.
+  // Interactive capabilities remain gated by capability tickets and local
+  // remote access mode (attended confirmation or unattended quota).
   return [
     { id: 'mesh.event.receive', risk: 'low', version: '1' },
-    { id: 'task.execute', risk: 'high', version: '1' }
+    { id: 'task.execute', risk: 'high', version: '1' },
+    { id: 'terminal.attach', risk: 'high', version: '1' },
+    { id: 'acp.attach', risk: 'medium', version: '1' },
+    { id: 'workspace.read', risk: 'medium', version: '1' }
   ]
 }
 

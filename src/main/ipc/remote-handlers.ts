@@ -66,6 +66,25 @@ import {
   startRemoteMeshTask
 } from '../remote/task-dispatch'
 import { listRemoteAudit, recordRemoteAudit } from '../remote/remote-audit'
+import { IPC } from '../../shared/ipc/contract'
+import { safeSendMessagePackToWindow } from '../window-ipc'
+import {
+  createTerminalSession,
+  getTerminalSessionSnapshot,
+  listAllTerminalSessions,
+  onTerminalSessionExit,
+  onTerminalSessionOutput,
+  resizeTerminalSession,
+  writeTerminalSession
+} from './terminal-handlers'
+import { createLocalWorkspaceAdapter, RemoteRpcDispatcher } from '../remote/rpc-dispatcher'
+import { createDesktopAcpAdapter } from '../remote/desktop-acp-adapter'
+import { listProjects } from '../db/projects-dao'
+import type {
+  RemoteRpcMessage,
+  RemoteTerminalSummary,
+  RemoteWorkspaceProject
+} from '../../shared/remote-terminal-protocol'
 
 function isTrustedRemoteIpcSender(event: IpcMainInvokeEvent): boolean {
   const ownerWindow = BrowserWindow.fromWebContents(event.sender)
@@ -710,4 +729,164 @@ export function registerRemoteHandlers(): void {
       })
       .catch(() => callback({}))
   })
+
+  const rpcSessionOwners = new Map<string, number>()
+
+  const getDesktopProjects = async (): Promise<RemoteWorkspaceProject[]> => {
+    const rows = await listProjects('local-personal').catch(() => [])
+    const projects: RemoteWorkspaceProject[] = rows
+      .filter(
+        (row) => typeof row.working_folder === 'string' && row.working_folder.trim().length > 0
+      )
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        rootPath: row.working_folder as string
+      }))
+    if (projects.length === 0) {
+      projects.push({ id: 'default', name: 'Home', rootPath: process.cwd() })
+    }
+    return projects
+  }
+
+  const rpcDispatcher = new RemoteRpcDispatcher({
+    terminal: {
+      list: (): RemoteTerminalSummary[] =>
+        listAllTerminalSessions().map((session) => ({
+          id: session.id,
+          workspaceId: session.workspaceId,
+          title: session.title,
+          cwd: session.cwd,
+          shell: session.shell,
+          cols: session.cols,
+          rows: session.rows,
+          exited: session.exitCode !== undefined
+        })),
+      create: async (args) => {
+        const created = await createTerminalSession({
+          workspaceId: args.workspaceId ?? 'local-personal',
+          cwd: args.cwd,
+          title: args.title,
+          cols: args.cols,
+          rows: args.rows
+        })
+        if (created.error || !created.id) {
+          throw new Error(created.error ?? 'Failed to create terminal session')
+        }
+        return {
+          id: created.id,
+          workspaceId: created.workspaceId ?? 'local-personal',
+          title: created.title ?? 'shell',
+          cwd: created.cwd ?? process.cwd(),
+          shell: created.shell ?? 'shell',
+          cols: created.cols ?? 80,
+          rows: created.rows ?? 24,
+          exited: false
+        }
+      },
+      getSnapshot: async (terminalId) => {
+        const snap = await getTerminalSessionSnapshot(terminalId)
+        if (!snap) return undefined
+        return {
+          terminal: {
+            id: snap.id,
+            workspaceId: snap.workspaceId,
+            title: snap.title,
+            cwd: snap.cwd,
+            shell: snap.shell,
+            cols: snap.cols,
+            rows: snap.rows,
+            exited: snap.exitCode !== undefined
+          },
+          buffer: snap.buffer ?? []
+        }
+      },
+      input: (terminalId, data) => writeTerminalSession(terminalId, data),
+      resize: (terminalId, cols, rows) => resizeTerminalSession(terminalId, cols, rows),
+      onOutput: onTerminalSessionOutput,
+      onExit: (listener) =>
+        onTerminalSessionExit((ev) => listener({ id: ev.id, exitCode: ev.exitCode }))
+    },
+    acp: createDesktopAcpAdapter(async () => {
+      const projects = await getDesktopProjects()
+      return projects[0]?.rootPath ?? process.cwd()
+    }),
+    workspace: createLocalWorkspaceAdapter(getDesktopProjects),
+    send: (remoteSessionId, frame: RemoteRpcMessage) => {
+      const ownerWebContentsId = rpcSessionOwners.get(remoteSessionId)
+      if (ownerWebContentsId === undefined) return
+      const senderContents = webContents.fromId(ownerWebContentsId)
+      const ownerWindow =
+        senderContents && !senderContents.isDestroyed()
+          ? BrowserWindow.fromWebContents(senderContents)
+          : null
+      if (!ownerWindow || ownerWindow.isDestroyed()) return
+      safeSendMessagePackToWindow(ownerWindow, IPC.REMOTE_RPC_EVENT, {
+        sessionId: remoteSessionId,
+        frame
+      })
+    }
+  })
+
+  registerTrustedRemoteMessagePackHandler<
+    { sessionId: string; peerDeviceId?: string | null; message: unknown },
+    { success: boolean; error?: string }
+  >('remote:rpc:dispatch', async (args, event) => {
+    const value = requireExactObject(
+      args,
+      ['sessionId', 'peerDeviceId', 'message'],
+      'remote rpc dispatch request'
+    )
+    if (typeof value.sessionId !== 'string' || !value.sessionId || value.sessionId.length > 128) {
+      throw new Error('Invalid remote session ID')
+    }
+    const ownerWebContentsId = getRemoteSessionOwner(event)
+    if (!remoteControlEngine.sessions.isOwnedBy(value.sessionId, ownerWebContentsId)) {
+      try {
+        remoteControlEngine.createIncomingOlaDeviceSession(
+          value.sessionId,
+          ownerWebContentsId,
+          typeof value.peerDeviceId === 'string' && value.peerDeviceId.trim()
+            ? value.peerDeviceId
+            : 'Ola device'
+        )
+      } catch (error) {
+        return { success: false, error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+    if (!rpcSessionOwners.has(value.sessionId)) {
+      event.sender.once('destroyed', () => {
+        for (const [sid, ownerId] of rpcSessionOwners.entries()) {
+          if (ownerId === ownerWebContentsId) {
+            rpcSessionOwners.delete(sid)
+            rpcDispatcher.closeSession(sid)
+          }
+        }
+      })
+    }
+    rpcSessionOwners.set(value.sessionId, ownerWebContentsId)
+    await rpcDispatcher.dispatch(value.sessionId, value.message)
+    return { success: true }
+  })
+
+  registerTrustedRemoteMessagePackHandler<{ sessionId: string }, { success: boolean }>(
+    'remote:rpc:close',
+    (args, event) => {
+      const value = requireExactObject(args, ['sessionId'], 'remote rpc close request')
+      if (typeof value.sessionId !== 'string' || !value.sessionId || value.sessionId.length > 128) {
+        throw new Error('Invalid remote session ID')
+      }
+      const ownerWebContentsId = getRemoteSessionOwner(event)
+      if (
+        remoteControlEngine.sessions.isOwnedBy(value.sessionId, ownerWebContentsId) ||
+        rpcSessionOwners.get(value.sessionId) === ownerWebContentsId
+      ) {
+        rpcSessionOwners.delete(value.sessionId)
+        rpcDispatcher.closeSession(value.sessionId)
+        remoteControlEngine.disconnectIncomingOlaDeviceSession(value.sessionId, ownerWebContentsId)
+        return { success: true }
+      }
+      return { success: false }
+    }
+  )
 }

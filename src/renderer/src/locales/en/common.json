@@ -26,7 +26,8 @@
     "showMore": "Show more",
     "showLess": "Show less",
     "more": "More",
-    "generate": "Generate"
+    "generate": "Generate",
+    "edit": "Edit"
   },
   "status": {
     "running": "running",

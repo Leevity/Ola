@@ -10,10 +10,11 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node24',
+  banner: { js: '#!/usr/bin/env node' },
   // ws is a CommonJS package with Node built-in imports. Keep it external so
   // the ESM CLI loads its supported wrapper instead of an invalid inlined
-  // dynamic require shim.
-  external: ['ws'],
+  // dynamic require shim. node-pty ships a native addon and must also stay external.
+  external: ['ws', 'node-pty'],
   sourcemap: true
 })
 await copyFile('src/runtime/storage/journal-worker.mjs', 'out/runtime/journal-worker.mjs')

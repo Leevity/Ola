@@ -19,6 +19,7 @@ const [
   capabilityCenter,
   capabilityLifecycle,
   settingsResolver,
+  settingsHubTabs,
   settingsRegistry,
   workspaceSidebar,
   remotePage,
@@ -56,6 +57,7 @@ const [
   read('src/renderer/src/components/settings/CapabilityCenterPanel.tsx'),
   read('src/shared/capability-lifecycle.ts'),
   read('src/renderer/src/components/settings/settings-panel-resolver.tsx'),
+  read('src/renderer/src/components/settings/SettingsHubTabs.tsx'),
   read('src/renderer/src/components/settings/settings-registry.ts'),
   read('src/renderer/src/components/layout/WorkspaceSidebar.tsx'),
   read('src/renderer/src/components/remote/RemotePage.tsx'),
@@ -325,7 +327,9 @@ assert(
     settingsPage.includes('provider: AiModelsPanel') &&
     settingsPage.includes('modelManagement: AiModelsPanel') &&
     settingsPage.includes('model: AiModelsPanel') &&
-    settingsResolver.includes('plugin: CapabilityCenterPanel'),
+    settingsResolver.includes('plugin: IntegrationsHub') &&
+    settingsHubTabs.includes("tab === 'plugin' ?") &&
+    settingsHubTabs.includes('<CapabilityCenterPanel />'),
   'AI model routes or capability center integration is incomplete'
 )
 assert(

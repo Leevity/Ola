@@ -35,9 +35,11 @@ import {
 import { Input } from '@renderer/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { MessageList } from '@renderer/components/chat/MessageList'
+import { ActivityCapsule } from '@renderer/components/chat/ActivityCapsule'
 import { ContextCompressionPreviewDialog } from '@renderer/components/chat/ContextCompressionPreviewDialog'
 import { ImageEditDialog } from '@renderer/components/chat/ImageEditDialog'
 import { InputArea } from '@renderer/components/chat/InputArea'
+import { InteractionPanel } from '@renderer/components/chat/InteractionPanel'
 import { ProjectTerminalDock } from '@renderer/components/terminal/ProjectTerminalDock'
 import { WorkingFolderSelectorDialog } from '@renderer/components/chat/WorkingFolderSelectorDialog'
 import { getProjectTerminalDockLayout } from '@renderer/lib/workbench/project-terminal-dock-layout'
@@ -512,10 +514,11 @@ export function SessionConversationPane({
         <div
           key={conversationRoot}
           className={cn(
-            'flex min-h-0 min-w-0 flex-1 flex-col',
+            'relative flex min-h-0 min-w-0 flex-1 flex-col',
             terminalDockLayout.effectiveArea === 'right' && 'min-w-[220px]'
           )}
         >
+          <ActivityCapsule sessionId={resolvedSessionId} />
           <MessageList
             sessionId={resolvedSessionId}
             fullWidth={conversationPanelFullWidth}
@@ -540,6 +543,7 @@ export function SessionConversationPane({
             }}
             onConfirm={() => void handleApplyContextCompressionPreview()}
           />
+          <InteractionPanel sessionId={resolvedSessionId} fullWidth={conversationPanelFullWidth} />
           <InputArea
             sessionId={resolvedSessionId}
             onSend={(text, images, options) =>

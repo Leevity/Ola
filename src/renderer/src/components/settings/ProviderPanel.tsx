@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import {
@@ -1656,6 +1656,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
   const [fetchingModels, setFetchingModels] = useState(false)
   const [testing, setTesting] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
+  const [showDisabledModels, setShowDisabledModels] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(!provider.builtinId)
   const [editingThinkingModel, setEditingThinkingModel] = useState<AIModelConfig | null>(null)
   const [testModelId, setTestModelId] = useState(
@@ -1901,12 +1902,17 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
   const hasDisabledModels = enabledModelCount < provider.models.length
 
   const filteredModels = useMemo(() => {
-    if (!modelSearch) return provider.models
-    const q = modelSearch.toLowerCase()
-    return provider.models.filter(
-      (m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)
-    )
-  }, [provider.models, modelSearch])
+    const q = modelSearch.trim().toLowerCase()
+    if (q) {
+      return provider.models.filter(
+        (m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)
+      )
+    }
+    if (!showDisabledModels && enabledModelCount > 0) {
+      return provider.models.filter((model) => model.enabled)
+    }
+    return provider.models
+  }, [provider.models, modelSearch, showDisabledModels, enabledModelCount])
 
   const handleSetAllModelsEnabled = (enabled: boolean): void => {
     setProviderModels(
@@ -3337,6 +3343,23 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                       >
                         {t('provider.disableAllModels')}
                       </Button>
+                      {hasDisabledModels && enabledModelCount > 0 && !modelSearch.trim() && (
+                        <Button
+                          variant={showDisabledModels ? 'secondary' : 'outline'}
+                          size="sm"
+                          className="h-8 rounded-full px-3 text-xs"
+                          onClick={() => setShowDisabledModels((prev) => !prev)}
+                        >
+                          {showDisabledModels
+                            ? t('provider.hideDisabledModels', {
+                                defaultValue: 'Hide disabled'
+                              })
+                            : t('provider.showDisabledModels', {
+                                count: provider.models.length - enabledModelCount,
+                                defaultValue: 'Show disabled ({{count}})'
+                              })}
+                        </Button>
+                      )}
                     </>
                   )}
                   <Button
@@ -4496,7 +4519,11 @@ function ThinkingConfigDialog({
 
 // --- Main ProviderPanel ---
 
-export function ProviderPanel(): React.JSX.Element {
+export function ProviderPanel({
+  initialSelectedProviderId
+}: {
+  initialSelectedProviderId?: string | null
+} = {}): React.JSX.Element {
   const { t } = useTranslation('settings')
   const providers = useProviderStore((s) => s.providers)
   const removeProvider = useProviderStore((s) => s.removeProvider)
@@ -4507,8 +4534,15 @@ export function ProviderPanel(): React.JSX.Element {
   const activeFastModelId = useProviderStore((s) => s.activeFastModelId)
 
   const [selectedId, setSelectedId] = useState<string | null>(
-    () => providers.find((p) => p.enabled)?.id ?? providers[0]?.id ?? null
+    () =>
+      initialSelectedProviderId ?? providers.find((p) => p.enabled)?.id ?? providers[0]?.id ?? null
   )
+
+  useEffect(() => {
+    if (initialSelectedProviderId) {
+      setSelectedId(initialSelectedProviderId)
+    }
+  }, [initialSelectedProviderId])
   const [searchQuery, setSearchQuery] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [credentialVaultUnavailable, setCredentialVaultUnavailable] = useState(false)

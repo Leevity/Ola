@@ -2070,5 +2070,12 @@
   },
   "rightPanelAction": {
     "closePanel": "关闭面板"
+  },
+  "activityCapsule": {
+    "tasks": "任务",
+    "agents": "子智能体",
+    "terminals": "终端",
+    "label": "会话活动",
+    "panelTitle": "进行中的工作"
   }
 }

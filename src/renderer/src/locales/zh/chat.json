@@ -270,7 +270,9 @@
     "sendTooltipWhileRunning": "当前运行结束后发送",
     "fileSuggestions": "文件建议",
     "loadingFiles": "正在搜索文件...",
-    "noFilesFound": "未找到匹配文件"
+    "noFilesFound": "未找到匹配文件",
+    "queueHeader": "排队中（{{count}}）",
+    "queuePromote": "插队发送"
   },
   "planReview": {
     "awaitingReview": "待审阅",
@@ -341,7 +343,28 @@
         "title": "这是右侧执行面板",
         "description": "这里用来盯执行过程和上下文：Steps 看当前步骤，Files 看文件树，Artifacts 看改动产物，Context 看目录、模型、token 和后台命令。"
       },
-      "rightPanelDescCurrent": "在右侧面板查看变更审查、执行详情、文件预览、子代理、终端与浏览器视图。"
+      "rightPanelDescCurrent": "在右侧面板查看变更审查、执行详情、文件预览、子代理、终端与浏览器视图。",
+      "models": {
+        "title": "配置 AI 模型与 Ola 账号",
+        "description": "你可以在「设置 → AI 服务商」配置自己的 API Key，或登录 Ola 账号直接使用个人与团队空间托管模型（桌面端与服务器 CLI 均可共用）。",
+        "action": "打开模型设置"
+      },
+      "docs": {
+        "title": "快捷键与官网帮助",
+        "description": "随时访问 lbxai.cn 获取使用教程、CLI 与 Mesh 节点接入指南、MCP 扩展文档与版本更新说明。"
+      },
+      "highlights": {
+        "modes": "Clarify 先理清需求，Cowork / Code 模式执行代码与工具",
+        "sessions": "按项目隔离工作目录、规则记忆与历史会话",
+        "attachments": "支持直接拖拽图片、代码或文档进入输入框",
+        "modelSwitch": "随时切换本地服务商模型或个人/团队托管模型",
+        "atMention": "输入 @ 快速引用当前项目目录中的文件",
+        "slashCommand": "输入 / 触发已安装的 Skill、自定义命令与工作流",
+        "diffReview": "执行前后均可直接查看文件变更 Diff 与代码预览",
+        "liveTools": "实时监控后台终端、子代理与生成的产物文件",
+        "shortcuts": "Cmd/Ctrl+K 快速搜索 · Cmd/Ctrl+, 打开设置",
+        "cliSupport": "在服务器终端运行 ola login 即可共用账号与团队模型"
+      }
     },
     "sections": {
       "leftSidebar": {
@@ -566,7 +589,12 @@
     },
     "envLocal": "本机",
     "allowOnce": "仅本次允许",
-    "allowForSession": "本会话允许"
+    "allowForSession": "本会话允许",
+    "addRuleTitle": "添加命令允许规则",
+    "rulePlaceholder": "例如 git status*",
+    "saveAndAllow": "保存规则并允许",
+    "deny": "拒绝",
+    "allowSession": "本次会话允许"
   },
   "toolCall": {
     "output": "输出",
@@ -1481,5 +1509,12 @@
   "pendingQueue": {
     "persistFailed": "待发送队列保存失败，请保持 Ola 打开后重试。",
     "restoreFailed": "无法恢复待发送队列中的消息。"
+  },
+  "activityCapsule": {
+    "tasks": "任务",
+    "agents": "子智能体",
+    "terminals": "终端",
+    "label": "会话活动",
+    "panelTitle": "进行中的工作"
   }
 }

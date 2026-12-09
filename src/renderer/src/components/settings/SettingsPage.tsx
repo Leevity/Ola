@@ -1,7 +1,6 @@
 import { useWorkspaceProviders, useWorkspaceModelRoute } from '@renderer/hooks/use-workspace-models'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import {
-  ArrowLeft,
   Settings,
   Info,
   Server,
@@ -34,7 +33,8 @@ import {
   SlidersHorizontal,
   UserRound,
   FlaskConical,
-  ChevronDown
+  ChevronDown,
+  X
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -76,6 +76,12 @@ import {
   useProviderStore
 } from '@renderer/stores/provider-store'
 import { ModelManagementPanel, ProviderPanel } from './ProviderPanel'
+import { SimpleModelsHub } from './SimpleModelsHub'
+import {
+  GeneralAndAboutHub,
+  PreferencesAndMemoryHub,
+  requestSettingsHubSubTab
+} from './SettingsHubTabs'
 import { AdvancedSettingsPanel } from './AdvancedSettingsPanel'
 import { OlaBrand } from '@renderer/components/brand/OlaBrand'
 import { SettingsPageHeader } from './settings-primitives'
@@ -117,13 +123,15 @@ import {
   DEFAULT_APP_THEME_PRESET,
   DEFAULT_SSH_TERMINAL_THEME_PRESET
 } from '@renderer/lib/theme-presets'
-import { WindowControls } from '@renderer/components/layout/WindowControls'
 import { isSettingsFullPanelTab } from './settings-nav'
 import {
   getPagesForSection,
+  getSettingsPage,
+  matchSettingsRows,
   SETTINGS_SECTIONS,
   type SettingsIcon,
-  type SettingsPageId
+  type SettingsPageId,
+  type SettingsSearchRow
 } from './settings-registry'
 import { renderSettingsPanel, type SettingsPanelComponent } from './settings-panel-resolver'
 import {
@@ -3456,7 +3464,11 @@ function AiModelsPanel(): React.JSX.Element {
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-1">
         {activeTab === 'provider' ? (
-          <ProviderPanel />
+          <SimpleModelsHub
+            renderAdvancedPanel={(selectedId) => (
+              <ProviderPanel initialSelectedProviderId={selectedId} />
+            )}
+          />
         ) : activeTab === 'modelManagement' ? (
           <ModelManagementPanel />
         ) : (
@@ -3467,14 +3479,22 @@ function AiModelsPanel(): React.JSX.Element {
   )
 }
 
+function GeneralHubPanel(): React.JSX.Element {
+  return <GeneralAndAboutHub generalPanel={<GeneralPanel />} aboutPanel={<AboutPanel />} />
+}
+
+function MemoryHubPanel(): React.JSX.Element {
+  return <PreferencesAndMemoryHub memoryPanel={<MemoryPanel />} />
+}
+
 const localSettingsPanelBindings: Partial<Record<SettingsPageId, SettingsPanelComponent>> = {
-  general: GeneralPanel,
+  general: GeneralHubPanel,
   about: AboutPanel,
   provider: AiModelsPanel,
   modelManagement: AiModelsPanel,
   model: AiModelsPanel,
   system: SystemPanel,
-  memory: MemoryPanel
+  memory: MemoryHubPanel
 }
 
 export function SettingsPage(): React.JSX.Element {
@@ -3482,7 +3502,6 @@ export function SettingsPage(): React.JSX.Element {
   const settingsTab = useUIStore((s) => s.settingsTab)
   const setSettingsTab = useUIStore((s) => s.setSettingsTab)
   const closeSettingsPage = useUIStore((s) => s.closeSettingsPage)
-  const isMac = useMemo(() => /Mac/.test(navigator.userAgent), [])
   const [settingsSearch, setSettingsSearch] = useState('')
   const [saveStatus, setSaveStatus] = useState(getSettingsWriteStatus)
 
@@ -3492,12 +3511,50 @@ export function SettingsPage(): React.JSX.Element {
     return unsubscribe
   }, [])
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      const target = event.target
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) &&
+        settingsSearch.trim()
+      ) {
+        event.preventDefault()
+        setSettingsSearch('')
+        return
+      }
+      event.preventDefault()
+      closeSettingsPage()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [closeSettingsPage, settingsSearch])
+
   const retrySettingsSave = useCallback(() => {
     useSettingsStore.setState((state) => ({ ...state }))
   }, [])
 
   const effectiveSettingsTab = settingsTab
   const activePanelContent = renderSettingsPanel(effectiveSettingsTab, localSettingsPanelBindings)
+  const matchedSearchRows = useMemo(
+    () => matchSettingsRows(settingsSearch, (key, defaultValue) => t(key, { defaultValue })),
+    [settingsSearch, t]
+  )
+  const handleSelectSearchRow = useCallback(
+    (row: SettingsSearchRow) => {
+      if (row.page === 'provider' && (row.subTab === 'modelManagement' || row.subTab === 'model')) {
+        setSettingsTab(row.subTab)
+      } else {
+        setSettingsTab(row.page)
+        if (row.subTab) {
+          requestSettingsHubSubTab(row.page, row.subTab)
+        }
+      }
+      setSettingsSearch('')
+    },
+    [setSettingsTab]
+  )
   const visibleMenuGroups = useMemo(() => {
     const query = settingsSearch.trim().toLocaleLowerCase()
     return SETTINGS_SECTIONS.map((section) => ({
@@ -3510,58 +3567,30 @@ export function SettingsPage(): React.JSX.Element {
     })).filter((group) => group.items.length > 0)
   }, [settingsSearch, t])
 
-  return (
-    <div className="settings-page flex h-full min-h-0 w-full flex-col bg-muted/10">
-      <header
-        className={`titlebar-drag relative flex h-10 shrink-0 items-center gap-3 border-b bg-background/90 px-3 backdrop-blur ${isMac ? 'pl-[104px]' : 'pr-[132px]'}`}
-        style={{ paddingRight: isMac ? undefined : 'calc(132px + 0.75rem)' }}
-      >
-        <Button
-          variant="ghost"
-          size="icon"
-          className="titlebar-no-drag size-8 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
-          onClick={closeSettingsPage}
-          title={t('page.back', { defaultValue: 'Back' })}
-          aria-label={t('page.back', { defaultValue: 'Back' })}
-        >
-          <ArrowLeft className="size-4" />
-        </Button>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-foreground/92">{t('page.title')}</div>
-          <div className="hidden truncate text-xs text-muted-foreground sm:block">
-            {t('page.subtitle')}
-          </div>
-        </div>
-        <div
-          className="titlebar-no-drag flex shrink-0 items-center gap-1.5 text-xs"
-          aria-live="polite"
-        >
-          <span className="hidden text-muted-foreground sm:inline">{t('page.globalScope')} ·</span>
-          {saveStatus === 'failed' ? (
-            <button
-              type="button"
-              className="flex min-h-8 items-center gap-1 rounded px-1 text-destructive hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onClick={retrySettingsSave}
-              title={t('page.retrySave')}
-              aria-label={t('page.retrySave')}
-            >
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-              {t('page.failed')}
-            </button>
-          ) : (
-            <span className="text-muted-foreground">{t(`page.${saveStatus}`)}</span>
-          )}
-        </div>
-        {!isMac ? (
-          <div className="absolute right-0 top-0 z-10">
-            <WindowControls />
-          </div>
-        ) : null}
-      </header>
+  const activePageDef = useMemo(() => getSettingsPage(effectiveSettingsTab), [effectiveSettingsTab])
 
-      <div className="flex min-h-0 flex-1">
-        <div className="flex w-14 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground sm:w-[236px]">
-          <div className="hidden px-3 pt-3 sm:block">
+  return (
+    <div
+      className="titlebar-no-drag fixed inset-0 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('page.title')}
+    >
+      <div
+        className="absolute inset-0 bg-black/20 backdrop-blur-[2px]"
+        onClick={closeSettingsPage}
+      />
+
+      <div className="settings-page relative flex h-[min(720px,calc(100vh-2rem))] w-[min(1040px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border/70 bg-background/95 shadow-2xl ring-1 ring-black/5 backdrop-blur-2xl dark:ring-white/10">
+        <aside className="flex w-14 shrink-0 flex-col border-r border-border/50 bg-muted/25 text-sidebar-foreground sm:w-[200px]">
+          <div className="hidden h-11 shrink-0 items-center justify-between px-3.5 sm:flex">
+            <span className="text-[13px] font-semibold text-foreground">{t('page.title')}</span>
+            <kbd className="rounded bg-muted px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-muted-foreground">
+              Esc
+            </kbd>
+          </div>
+
+          <div className="hidden px-2.5 pb-2 sm:block">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -3569,14 +3598,42 @@ export function SettingsPage(): React.JSX.Element {
                 onChange={(event) => setSettingsSearch(event.target.value)}
                 placeholder={t('page.searchPlaceholder')}
                 aria-label={t('page.searchLabel')}
-                className="h-8 bg-background/55 pl-8 text-sm"
+                className="h-8 border-border/50 bg-background/70 pl-8 text-[12.5px]"
               />
             </div>
           </div>
-          <nav className="flex-1 space-y-3 overflow-y-auto px-1 pb-2 pt-3 sm:space-y-5 sm:px-2.5 sm:pt-4">
+
+          <nav className="flex-1 space-y-3 overflow-y-auto px-1 pb-2 pt-2 sm:space-y-3.5 sm:px-2 sm:pt-1">
+            {settingsSearch.trim() && matchedSearchRows.length > 0 ? (
+              <div className="hidden space-y-0.5 sm:block">
+                <p className="mb-1 px-2 text-[11px] font-medium text-muted-foreground/75">
+                  {t('page.matchingSettings', { defaultValue: 'Matching settings' })}
+                </p>
+                {matchedSearchRows.map((row) => {
+                  const parentPage = getSettingsPage(row.page)
+                  return (
+                    <button
+                      key={`${row.page}-${row.subTab ?? row.titleKey}`}
+                      type="button"
+                      onClick={() => handleSelectSearchRow(row)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent/65 hover:text-sidebar-foreground"
+                    >
+                      <span className="min-w-0 flex-1 truncate">
+                        {t(row.titleKey, { defaultValue: row.defaultTitle })}
+                      </span>
+                      {parentPage ? (
+                        <span className="shrink-0 text-[10.5px] text-muted-foreground/75">
+                          {t(parentPage.titleKey)}
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
             {visibleMenuGroups.map((group) => (
               <div key={group.id} className="space-y-0.5">
-                <p className="mb-1 hidden px-2.5 text-[11px] font-medium text-muted-foreground/75 sm:block">
+                <p className="mb-1 hidden px-2 text-[11px] font-medium text-muted-foreground/75 sm:block">
                   {t(group.labelKey)}
                 </p>
                 {group.items.map((item) => {
@@ -3589,22 +3646,22 @@ export function SettingsPage(): React.JSX.Element {
                       aria-label={t(item.titleKey)}
                       onClick={() => setSettingsTab(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`group flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-2.5 ${
+                      className={`group flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2 text-left text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-2 ${
                         active
-                          ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                          : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/55 hover:text-sidebar-foreground'
+                          ? 'bg-background text-foreground shadow-xs'
+                          : 'text-sidebar-foreground/75 hover:bg-background/55 hover:text-sidebar-foreground'
                       }`}
                     >
                       <span
                         className={`flex shrink-0 items-center justify-center transition-colors ${
                           active
-                            ? 'text-sidebar-accent-foreground'
-                            : 'text-sidebar-foreground/75 group-hover:text-sidebar-foreground'
+                            ? 'text-foreground'
+                            : 'text-sidebar-foreground/70 group-hover:text-sidebar-foreground'
                         }`}
                       >
                         {(() => {
                           const Icon = settingsIcons[item.icon]
-                          return <Icon className="size-4" />
+                          return <Icon className="size-3.5" />
                         })()}
                       </span>
                       <span className="hidden min-w-0 flex-1 truncate sm:block">
@@ -3617,22 +3674,52 @@ export function SettingsPage(): React.JSX.Element {
             ))}
           </nav>
 
-          <div className="hidden border-t border-sidebar-border/60 px-4 py-3 text-xs text-muted-foreground/75 sm:block">
-            {t('page.poweredBy')}
+          <div
+            className="hidden items-center justify-between gap-2 border-t border-border/50 px-3 py-2.5 text-[11px] text-muted-foreground/80 sm:flex"
+            aria-live="polite"
+          >
+            <span className="truncate">{t('page.globalScope')}</span>
+            {saveStatus === 'failed' ? (
+              <button
+                type="button"
+                className="flex items-center gap-1 text-destructive hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={retrySettingsSave}
+                title={t('page.retrySave')}
+                aria-label={t('page.retrySave')}
+              >
+                <RefreshCw className="size-3" aria-hidden="true" />
+                {t('page.failed')}
+              </button>
+            ) : (
+              <span>{t(`page.${saveStatus}`)}</span>
+            )}
           </div>
-        </div>
+        </aside>
 
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-3 py-3 sm:px-5 sm:py-5">
-          {/* Content */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+          <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/50 px-5">
+            <div className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground">
+              {activePageDef ? t(activePageDef.titleKey) : t('page.title')}
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+              onClick={closeSettingsPage}
+              title={t('page.close', { defaultValue: 'Close' })}
+              aria-label={t('page.close', { defaultValue: 'Close' })}
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+
           {isSettingsFullPanelTab(effectiveSettingsTab) ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-5 py-4 text-[13px]">
               {activePanelContent}
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto">
-              <div className="w-full px-2 pb-10 pt-5 sm:px-6 sm:pb-16 sm:pt-10">
-                {activePanelContent}
-              </div>
+              <div className="w-full px-6 py-5 text-[13px]">{activePanelContent}</div>
             </div>
           )}
         </div>

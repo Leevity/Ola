@@ -10,10 +10,14 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useTeamStore, type ActiveTeam } from '@renderer/stores/team-store'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
-import { cn } from '@renderer/lib/utils'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { MessageItem } from './MessageItem'
 import { LiveCompressionStatus } from './CompressionStatusMessage'
+import {
+  TurnNavigationRail,
+  type TurnNavigationRailItem,
+  type TurnRailMarkerKind
+} from './TurnNavigationRail'
 import {
   buildChatRenderableMessageMetaFromAnalysis,
   buildTranscriptStaticAnalysis,
@@ -222,17 +226,8 @@ interface MessageLocatorSource {
   source?: UnifiedMessage['source']
 }
 
-type AssistantRailMarkerKind = 'assistant' | 'streaming' | 'summary' | 'user'
-
-interface AssistantReplyRailItem {
-  id: string
-  index: number
-  preview: string
-  summary: string
-  sortOrder: number
-  kind: AssistantRailMarkerKind
-  messageIds: string[]
-}
+type AssistantRailMarkerKind = TurnRailMarkerKind
+type AssistantReplyRailItem = TurnNavigationRailItem
 
 interface AssistantReplyRailLayout {
   items: AssistantReplyRailItem[]
@@ -283,7 +278,6 @@ const PROGRAMMATIC_SCROLL_GUARD_MS = 160
 const STREAMING_AUTO_SCROLL_POLL_MS = 500
 const ASSISTANT_RAIL_PREVIEW_LIMIT = 120
 const ASSISTANT_RAIL_SCROLL_OFFSET = 28
-const ASSISTANT_RAIL_DENSE_THRESHOLD = 80
 const USER_LOCATOR_HIGHLIGHT_MS = 1400
 const OLDER_MESSAGE_LOAD_SCROLL_THRESHOLD = 72
 const MIN_RENDERABLE_HISTORY_ROWS = 3
@@ -737,194 +731,6 @@ function appendAssistantRailSummary(current: string, next: string): string {
     .map((value) => normalizeLocatorPreview(value))
     .filter((value, index, values) => value.length > 0 && values.indexOf(value) === index)
   return truncateAssistantRailPreview(parts.join(' | '))
-}
-
-function getCompactRailGapPx(total: number): number {
-  return Math.max(3.5, Math.min(9, 176 / (Math.max(2, total) - 1)))
-}
-
-function getCompactRailMarkerTop(index: number, total: number): string {
-  const safeTotal = Math.max(1, total)
-  const offsetPx = (index - (safeTotal - 1) / 2) * getCompactRailGapPx(safeTotal)
-  return `calc(50% + ${Number(offsetPx.toFixed(2))}px)`
-}
-
-function AssistantReplyRail({
-  items,
-  activeMessageIds,
-  onJump
-}: {
-  items: AssistantReplyRailItem[]
-  activeMessageIds: Set<string>
-  onJump: (item: AssistantReplyRailItem) => void
-}): React.JSX.Element | null {
-  const { t } = useTranslation('chat')
-  const [previewMessageId, setPreviewMessageId] = React.useState<string | null>(null)
-  const dense = items.length >= ASSISTANT_RAIL_DENSE_THRESHOLD
-  if (items.length < 2) return null
-
-  const previewItem = previewMessageId
-    ? (items.find((item) => item.id === previewMessageId) ?? null)
-    : null
-  const previewIndex = previewItem ? items.findIndex((item) => item.id === previewItem.id) : -1
-  const previewCopy = previewItem
-    ? { title: previewItem.preview, detail: previewItem.summary || null }
-    : null
-  const nearestItem = (clientY: number, target: HTMLElement): AssistantReplyRailItem | null => {
-    const rect = target.getBoundingClientRect()
-    if (rect.height <= 0) return null
-
-    let nearest = items[0] ?? null
-    let nearestDistance = Number.POSITIVE_INFINITY
-    for (let index = 0; index < items.length; index += 1) {
-      const markerY =
-        rect.top +
-        rect.height / 2 +
-        (index - (items.length - 1) / 2) * getCompactRailGapPx(items.length)
-      const distance = Math.abs(markerY - clientY)
-      if (distance < nearestDistance) {
-        nearestDistance = distance
-        nearest = items[index] ?? null
-      }
-    }
-    return nearest
-  }
-
-  const label = (item: AssistantReplyRailItem): string => {
-    const key = activeMessageIds.has(item.id)
-      ? 'currentLabel'
-      : item.kind === 'user'
-        ? 'userLabel'
-        : item.kind === 'streaming'
-          ? 'streamingLabel'
-          : item.kind === 'summary'
-            ? 'summaryLabel'
-            : 'jumpLabel'
-    return t(`messageList.assistantRail.${key}`, {
-      index: item.index,
-      preview: item.preview,
-      defaultValue: 'Jump to message {{index}}: {{preview}}'
-    })
-  }
-
-  return (
-    <div className="pointer-events-none absolute bottom-5 left-2 top-5 z-20 hidden md:block">
-      <div className="pointer-events-none relative h-full w-[min(320px,calc(100vw-3rem))]">
-        {previewItem && previewCopy ? (
-          <div
-            className="absolute left-7 w-[min(276px,calc(100vw-5rem))] -translate-y-1/2 animate-in fade-in-0 slide-in-from-left-1 duration-150"
-            style={{ top: getCompactRailMarkerTop(previewIndex, items.length) }}
-          >
-            <div className="overflow-hidden rounded-xl border border-border/70 bg-popover/95 px-3 py-2.5 text-popover-foreground shadow-xl backdrop-blur-xl">
-              <div className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    'h-1.5 w-1.5 shrink-0 rounded-full',
-                    previewItem.kind === 'summary'
-                      ? 'bg-amber-500/80'
-                      : previewItem.kind === 'user' || previewItem.kind === 'streaming'
-                        ? 'bg-primary/80'
-                        : 'bg-muted-foreground/70'
-                  )}
-                />
-                <div className="min-w-0 flex-1 line-clamp-1 text-[12px] font-semibold leading-5">
-                  {previewCopy.title}
-                </div>
-              </div>
-              {previewCopy.detail ? (
-                <div className="mt-0.5 line-clamp-2 text-[11px] leading-[18px] text-muted-foreground">
-                  {previewCopy.detail}
-                </div>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-
-        <div
-          className={cn(
-            'pointer-events-auto absolute left-0 top-0 h-full w-6',
-            dense && 'cursor-pointer'
-          )}
-          onPointerMove={(event) => {
-            if (!dense) return
-            setPreviewMessageId(nearestItem(event.clientY, event.currentTarget)?.id ?? null)
-          }}
-          onPointerLeave={() => dense && setPreviewMessageId(null)}
-          onClick={
-            dense
-              ? (event) => {
-                  const item = nearestItem(event.clientY, event.currentTarget)
-                  if (item) onJump(item)
-                }
-              : undefined
-          }
-        >
-          {items.map((item, index) => {
-            const previewing = previewMessageId === item.id
-            const marker = (
-              <span
-                className={cn(
-                  'block h-0.5 w-3 origin-left rounded-full transition-all duration-100',
-                  item.kind === 'summary'
-                    ? 'bg-amber-500/55'
-                    : item.kind === 'user' || item.kind === 'streaming'
-                      ? 'bg-primary/65'
-                      : 'bg-muted-foreground/35',
-                  item.kind === 'streaming' && 'animate-pulse',
-                  activeMessageIds.has(item.id)
-                    ? 'scale-x-150 bg-foreground/85 opacity-100'
-                    : 'opacity-65',
-                  previewing && 'scale-x-[1.8] bg-foreground/95 opacity-100'
-                )}
-              />
-            )
-            return dense ? (
-              <span
-                key={item.id}
-                className="absolute left-0 flex h-3 w-6 -translate-y-1/2 items-center justify-start"
-                style={{ top: getCompactRailMarkerTop(index, items.length) }}
-              >
-                {marker}
-              </span>
-            ) : (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={activeMessageIds.has(item.id) ? 'true' : undefined}
-                aria-label={label(item)}
-                title={item.preview}
-                className="pointer-events-auto absolute left-0 flex h-4 w-6 -translate-y-1/2 items-center justify-start rounded-sm outline-none"
-                style={{ top: getCompactRailMarkerTop(index, items.length) }}
-                onPointerEnter={() => setPreviewMessageId(item.id)}
-                onPointerLeave={() => setPreviewMessageId(null)}
-                onFocus={() => setPreviewMessageId(item.id)}
-                onBlur={() => setPreviewMessageId(null)}
-                onClick={() => onJump(item)}
-              >
-                {marker}
-              </button>
-            )
-          })}
-        </div>
-        {dense ? (
-          <div className="sr-only">
-            {items.map((item) => (
-              <button
-                key={`assistant-rail-${item.id}`}
-                type="button"
-                aria-label={label(item)}
-                onFocus={() => setPreviewMessageId(item.id)}
-                onBlur={() => setPreviewMessageId(null)}
-                onClick={() => onJump(item)}
-              >
-                {item.preview}
-              </button>
-            ))}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  )
 }
 
 const MessageRow = React.memo(function MessageRow({
@@ -2433,7 +2239,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
         </div>
       </div>
 
-      <AssistantReplyRail
+      <TurnNavigationRail
         items={assistantRailItems}
         activeMessageIds={activeAssistantRailMessageIds}
         onJump={(item) =>

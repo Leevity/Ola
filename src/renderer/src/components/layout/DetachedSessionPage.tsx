@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { FolderOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { PermissionDialog } from '@renderer/components/cowork/PermissionDialog'
 import { Button } from '@renderer/components/ui/button'
 import {
   Tooltip,
@@ -10,7 +9,6 @@ import {
   TooltipTrigger,
   TooltipProvider
 } from '@renderer/components/ui/tooltip'
-import { useAgentStore } from '@renderer/stores/agent-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { cn } from '@renderer/lib/utils'
@@ -19,7 +17,6 @@ import { WorkingFolderSheet } from './WorkingFolderSheet'
 import { WindowControls } from './WindowControls'
 import { RightPanel } from './RightPanel'
 import { setSessionForegroundVisibility } from '@renderer/lib/agent/session-runtime-router'
-import { selectSessionPendingApproval } from '@renderer/lib/agent/session-scoped-agent-state'
 
 interface DetachedSessionPageProps {
   sessionId: string
@@ -41,10 +38,6 @@ export function DetachedSessionPage({ sessionId }: DetachedSessionPageProps): Re
       }
     })
   )
-  const { pendingApproval } = useAgentStore(
-    useShallow((state) => selectSessionPendingApproval(state, sessionId))
-  )
-  const resolveApproval = useAgentStore((state) => state.resolveApproval)
   const workingFolderSheetOpen = useUIStore((state) => state.workingFolderSheetOpen)
   const toggleWorkingFolderSheet = useUIStore((state) => state.toggleWorkingFolderSheet)
   const isMac = /Mac/.test(navigator.userAgent)
@@ -124,12 +117,6 @@ export function DetachedSessionPage({ sessionId }: DetachedSessionPageProps): Re
           <WorkingFolderSheet sessionId={sessionId} />
           <RightPanel sessionId={sessionId} />
         </div>
-
-        <PermissionDialog
-          toolCall={pendingApproval}
-          onAllow={() => pendingApproval && resolveApproval(pendingApproval.id, true)}
-          onDeny={() => pendingApproval && resolveApproval(pendingApproval.id, false)}
-        />
       </div>
     </TooltipProvider>
   )

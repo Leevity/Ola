@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.0] - 2026-12-09
+
+### Ola CLI and ACP self-hosting
+
+- Ships an `ola` executable backed by the staged TypeScript runtime, with device-code login,
+  local key-pair identity, `whoami`, `workspace`, `model`, `node`, `doctor`, `chat`/`interactive`,
+  `print` and isolation-bound `serve` commands. Secrets stay in the data directory and are never
+  passed as CLI arguments.
+- Adds `ola --acp`, a stdio ACP JSON-RPC 2.0 server with pure NDJSON output, and registers Ola CLI
+  in the ACP agent catalog with permission-mode mapping so the desktop can discover and drive it.
+- Adds a CLI daemon that reuses the remote RPC dispatcher and a smart-device bridge with Home
+  Assistant and demo-device support.
+
+### Unified remote RPC
+
+- Introduces the `ola-remote-rpc/v1` contract for terminal, ACP, workspace and device messages,
+  shared by Desktop, CLI, Web and mobile.
+- Adds `RemoteRpcDispatcher` with owner-bound desktop sessions, cleanup on sender destruction and
+  capability-ticket gated `terminal.attach`, `acp.attach` and `workspace.read` Mesh capabilities.
+
+### Settings and model catalog
+
+- Reworks Settings into a centered dialog with searchable pages and individual setting rows,
+  deep-linkable sub-tabs, and Esc/backdrop dismissal.
+- Adds a model hub with quick setup (API key, OAuth, Ola Cloud), dynamic provider/model catalog
+  sync with ETag and announcements, and a request-feedback flow; settings strings are localized
+  across all 16 locales. GPT-6 and GPT-6 Mini presets are added while legacy GPT-5 entries default
+  to off.
+
+### Conversation experience
+
+- Adds an activity capsule, a focused approval/interaction panel with reusable permission rules,
+  a pending-message queue with edit/resend/delete, and an extracted turn-navigation rail.
+- Expands the first-run guide with model setup, shortcuts and official documentation links.
+
+### Packaging and quality
+
+- Customizes the Windows NSIS installer/uninstaller visuals and preserves `~/.ola` workspace data
+  on uninstall.
+- Adds runtime tests for ACP self-hosting, catalog sync, CLI auth and doctor, and remote RPC
+  dispatch; updates the Mesh capability contract test.
+
 ## [Unreleased]
 
 ### MCP tool exposure, identity, and preflight

@@ -26,7 +26,8 @@
     "showMore": "显示更多",
     "showLess": "收起",
     "more": "更多",
-    "generate": "生成"
+    "generate": "生成",
+    "edit": "编辑"
   },
   "status": {
     "running": "运行中",

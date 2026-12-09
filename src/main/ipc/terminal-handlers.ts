@@ -337,3 +337,17 @@ export function killAllTerminalSessions(): void {
 export function hasActiveLocalTerminalSessions(workspaceId: string): boolean {
   return terminalSessions.list(workspaceId).some((session) => session.exitCode === undefined)
 }
+
+export function listAllTerminalSessions(): TerminalSessionListEntry[] {
+  ensureTerminalEventBridge()
+  return terminalSessions.list()
+}
+
+export function resizeTerminalSession(
+  id: string,
+  cols: number,
+  rows: number
+): { success: boolean; error?: string } {
+  ensureTerminalEventBridge()
+  return terminalSessions.resize(id, cols, rows)
+}

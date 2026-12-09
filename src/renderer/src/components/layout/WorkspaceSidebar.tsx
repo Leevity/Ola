@@ -9,9 +9,12 @@ import {
   ArrowDownAZ,
   BookOpen,
   BriefcaseBusiness,
+  Building2,
   CalendarDays,
+  Check,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   CloudSync,
   Code2,
   Copy,
@@ -22,6 +25,7 @@ import {
   FolderInput,
   FolderOpen,
   GitBranch,
+  Home,
   Image,
   Languages,
   ListFilter,
@@ -1501,27 +1505,64 @@ export function WorkspaceSidebar(): React.JSX.Element {
           </div>
         </div>
 
-        {workspaces.length < 2 && (
-          <div className="shrink-0 px-2 pb-1.5">
-            <label className="sr-only" htmlFor="ola-workspace-switcher">
-              {t('sidebar.workspaceSwitcher')}
-            </label>
-            <select
-              id="ola-workspace-switcher"
-              value={activeWorkspaceId}
-              onChange={(event) => handleWorkspaceChange(event.target.value)}
-              className="h-8 w-full rounded-lg border border-border/70 bg-muted/35 px-2 text-xs font-medium text-sidebar-foreground outline-none transition-colors hover:bg-muted/60 focus:ring-2 focus:ring-primary/30"
+        <div className="shrink-0 px-2 pb-1.5">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                id="ola-workspace-switcher"
+                type="button"
+                aria-label={t('sidebar.workspaceSwitcher', { defaultValue: 'Switch workspace' })}
+                className="flex h-8 w-full items-center gap-2 rounded-lg border border-border/50 bg-background/60 px-2.5 text-left text-[12.5px] font-medium text-sidebar-foreground transition-colors hover:border-border/80 hover:bg-background/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {(() => {
+                  const currentWorkspace =
+                    workspaces.find((w) => w.id === activeWorkspaceId) ?? LOCAL_PERSONAL_WORKSPACE
+                  const isPersonal = currentWorkspace.kind === 'local-personal'
+                  const SpaceIcon = isPersonal ? Home : Building2
+                  return (
+                    <>
+                      <SpaceIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {isPersonal
+                          ? t('sidebar.localWorkspace', { defaultValue: 'Personal Space' })
+                          : currentWorkspace.name}
+                      </span>
+                      <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/70" />
+                    </>
+                  )
+                })()}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-52"
             >
-              {workspaces.map((workspace) => (
-                <option key={workspace.id} value={workspace.id}>
-                  {workspace.kind === 'local-personal'
-                    ? t('sidebar.localWorkspace')
-                    : workspace.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+              <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                {t('workspaceTabs.workspaces', { defaultValue: 'Workspaces' })}
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {workspaces.map((workspace) => {
+                const isPersonal = workspace.kind === 'local-personal'
+                const selected = workspace.id === activeWorkspaceId
+                const SpaceIcon = isPersonal ? Home : Building2
+                const label = isPersonal
+                  ? t('sidebar.localWorkspace', { defaultValue: 'Personal Space' })
+                  : workspace.name
+                return (
+                  <DropdownMenuItem
+                    key={workspace.id}
+                    onSelect={() => void handleWorkspaceChange(workspace.id)}
+                    className="flex items-center gap-2 text-xs"
+                  >
+                    <SpaceIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{label}</span>
+                    {selected ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
+                  </DropdownMenuItem>
+                )
+              })}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
 
         <div className="shrink-0 px-2 pb-1.5">
           <div

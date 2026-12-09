@@ -27,7 +27,6 @@ import {
 import { workspaceLayoutStorageKey } from '@renderer/lib/workbench/workspace-layout'
 import { SessionConversationPane } from './SessionConversationPane'
 import { SessionTabStrip } from './SessionTabStrip'
-import { WorkspaceTabStrip } from './WorkspaceTabStrip'
 import { ExtensionWorkbenchViewDialog } from './ExtensionWorkbenchViewDialog'
 import { ErrorBoundary } from '@renderer/components/error-boundary'
 import { useUIStore, type AppMode } from '@renderer/stores/ui-store'
@@ -1046,8 +1045,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [activeSessionId, resolvedTheme, streamingMessageId, t])
 
-  const showEmbeddedSidebar =
-    leftSidebarOpen && !settingsPageOpen && !usagePageOpen && !petStudioPageOpen
+  const showEmbeddedSidebar = leftSidebarOpen && !usagePageOpen && !petStudioPageOpen
   const mainContent = accountAuthPageOpen ? (
     <div className="h-screen overflow-hidden bg-background">
       <PageTransition
@@ -1055,14 +1053,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         className="h-full min-h-0 w-full overflow-hidden"
       >
         <AccountAuthPage />
-      </PageTransition>
-    </div>
-  ) : settingsPageOpen ? (
-    <div className="h-screen overflow-hidden bg-background">
-      <PageTransition key="settings-page-shell" className="h-full min-h-0 w-full overflow-hidden">
-        <Suspense fallback={<LazyPageFallback />}>
-          <SettingsPage />
-        </Suspense>
       </PageTransition>
     </div>
   ) : usagePageOpen ? (
@@ -1102,7 +1092,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
           insetForMacTrafficLights={!showEmbeddedSidebar}
         />
 
-        {activeSurface === 'workspace' && <WorkspaceTabStrip />}
         {activeSurface === 'workspace' && <SessionTabStrip />}
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1320,6 +1309,34 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     </div>
   )
 
+  const isConversationPaneVisible =
+    !accountAuthPageOpen &&
+    !settingsPageOpen &&
+    !usagePageOpen &&
+    !petStudioPageOpen &&
+    !tasksPageOpen &&
+    !resourcesPageOpen &&
+    !skillsPageOpen &&
+    !soulsPageOpen &&
+    !syncPageOpen &&
+    !drawPageOpen &&
+    !translatePageOpen &&
+    chatView !== 'home' &&
+    chatView !== 'project' &&
+    chatView !== 'archive' &&
+    chatView !== 'channels' &&
+    chatView !== 'git' &&
+    Boolean(activeSessionId)
+
+  const modalFallbackApproval =
+    pendingApproval &&
+    (!isConversationPaneVisible ||
+      (pendingApproval.sessionId &&
+        pendingApproval.sessionId !== activeSessionId &&
+        pendingApproval.sessionId !== splitSession?.id))
+      ? pendingApproval
+      : null
+
   return (
     <TooltipProvider delayDuration={0}>
       {mainContent}
@@ -1356,10 +1373,15 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         open={conversationGuideOpen}
         onOpenChange={setConversationGuideOpen}
       />
+      {settingsPageOpen ? (
+        <Suspense fallback={null}>
+          <SettingsPage />
+        </Suspense>
+      ) : null}
       <PermissionDialog
-        toolCall={pendingApproval}
-        onAllow={() => pendingApproval && resolveApproval(pendingApproval.id, true)}
-        onDeny={() => pendingApproval && resolveApproval(pendingApproval.id, false)}
+        toolCall={modalFallbackApproval}
+        onAllow={() => modalFallbackApproval && resolveApproval(modalFallbackApproval.id, true)}
+        onDeny={() => modalFallbackApproval && resolveApproval(modalFallbackApproval.id, false)}
       />
     </TooltipProvider>
   )

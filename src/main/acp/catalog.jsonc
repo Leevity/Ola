@@ -318,5 +318,41 @@
       "supportsAdditionalDirs": false,
       "supportsMcpConfig": false
     }
+  },
+  {
+    "schemaVersion": 1,
+    "id": "ola",
+    "name": "Ola CLI",
+    "verified": true,
+    "detect": {
+      "executables": ["ola"],
+      "versionArgs": ["--version"],
+      "versionRegex": "([0-9]+\\.[0-9]+\\.[0-9]+)"
+    },
+    "capabilities": {
+      "supportsAcp": true,
+      "supportsResume": true,
+      "supportsModelSelect": true,
+      "supportsEffort": false,
+      "supportsAdditionalDirs": false,
+      "supportsMcpConfig": false
+    },
+    "acp": {
+      "mode": "native",
+      "args": ["--acp"],
+      "dialectId": "default",
+      "permissionModes": {
+        "standard": "default",
+        "approve-edits": "acceptEdits",
+        "read-only": "plan",
+        "full-access": "fullAccess"
+      }
+    },
+    "providerMapping": {
+      "protocol": "openai",
+      "apiKeyEnv": ["OLA_API_KEY", "OPENAI_API_KEY"],
+      "baseUrlEnv": "OLA_BASE_URL",
+      "modelEnv": "OLA_MODEL"
+    }
   }
 ]

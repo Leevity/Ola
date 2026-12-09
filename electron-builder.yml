@@ -135,6 +135,14 @@ nsis:
   createDesktopShortcut: always
   oneClick: false
   allowToChangeInstallationDirectory: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  installerHeader: build/installer-header.bmp
+  installerSidebar: build/installer-sidebar.bmp
+  uninstallerSidebar: build/uninstaller-sidebar.bmp
+  include: build/installer.nsh
+  deleteAppDataOnUninstall: false
 mac:
   icon: resources/icon-mac.png
   entitlements: build/entitlements.mac.plist

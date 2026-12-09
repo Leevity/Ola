@@ -71,6 +71,7 @@ export interface SettingsPageDefinition {
   layout: SettingsLayout
   /** Existing component key. Kept data-only so routing has no component imports. */
   component: SettingsPageId
+  hidden?: boolean
   legacyIds?: readonly string[]
 }
 
@@ -99,7 +100,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'workModes.subtitle',
     icon: 'briefcase',
     layout: 'full',
-    component: 'workModes'
+    component: 'workModes',
+    hidden: true
   },
   {
     id: 'about',
@@ -108,7 +110,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'about.subtitle',
     icon: 'info',
     layout: 'standard',
-    component: 'about'
+    component: 'about',
+    hidden: true
   },
   {
     id: 'provider',
@@ -126,7 +129,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'architecture.pages.modelManagement.description',
     icon: 'layers',
     layout: 'full',
-    component: 'modelManagement'
+    component: 'modelManagement',
+    hidden: true
   },
   {
     id: 'model',
@@ -135,7 +139,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'architecture.pages.model.description',
     icon: 'sliders',
     layout: 'full',
-    component: 'model'
+    component: 'model',
+    hidden: true
   },
   {
     id: 'olaAccount',
@@ -144,7 +149,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'architecture.pages.olaAccount.description',
     icon: 'cloud',
     layout: 'standard',
-    component: 'olaAccount'
+    component: 'olaAccount',
+    hidden: true
   },
   {
     id: 'permission',
@@ -171,7 +177,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'desktopAutomation.subtitle',
     icon: 'mouse',
     layout: 'full',
-    component: 'desktopAutomation'
+    component: 'desktopAutomation',
+    hidden: true
   },
   {
     id: 'credentials',
@@ -180,7 +187,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'credentials.subtitle',
     icon: 'key',
     layout: 'full',
-    component: 'credentials'
+    component: 'credentials',
+    hidden: true
   },
   {
     id: 'plugin',
@@ -198,7 +206,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'extension.subtitle',
     icon: 'blocks',
     layout: 'full',
-    component: 'extension'
+    component: 'extension',
+    hidden: true
   },
   {
     id: 'mcp',
@@ -207,7 +216,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'mcp.subtitle',
     icon: 'cable',
     layout: 'full',
-    component: 'mcp'
+    component: 'mcp',
+    hidden: true
   },
   {
     id: 'skillsmarket',
@@ -216,7 +226,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'skillsmarket.subtitle',
     icon: 'wand',
     layout: 'full',
-    component: 'skillsmarket'
+    component: 'skillsmarket',
+    hidden: true
   },
   {
     id: 'channel',
@@ -225,7 +236,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'channel.subtitle',
     icon: 'messages',
     layout: 'standard',
-    component: 'channel'
+    component: 'channel',
+    hidden: true
   },
   {
     id: 'websearch',
@@ -234,7 +246,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'websearch.subtitle',
     icon: 'globe',
     layout: 'standard',
-    component: 'websearch'
+    component: 'websearch',
+    hidden: true
   },
   {
     id: 'projectIntelligence',
@@ -244,6 +257,7 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'network',
     layout: 'full',
     component: 'projectIntelligence',
+    hidden: true,
     legacyIds: ['wiki']
   },
   {
@@ -253,7 +267,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     descriptionKey: 'profile.subtitle',
     icon: 'user',
     layout: 'standard',
-    component: 'profile'
+    component: 'profile',
+    hidden: true
   },
   {
     id: 'memory',
@@ -300,7 +315,7 @@ export function getSettingsPage(id: string | null | undefined): SettingsPageDefi
 }
 
 export function getPagesForSection(section: SettingsSectionId): readonly SettingsPageDefinition[] {
-  return SETTINGS_REGISTRY.filter((page) => page.section === section)
+  return SETTINGS_REGISTRY.filter((page) => page.section === section && !page.hidden)
 }
 
 export function resolveSettingsNavigationTarget(
@@ -313,4 +328,220 @@ export function resolveSettingsNavigationTarget(
     legacySectionTargets[target] ??
     DEFAULT_SETTINGS_PAGE_ID
   )
+}
+
+export interface SettingsSearchRow {
+  page: SettingsPageId
+  subTab?: string
+  titleKey: string
+  defaultTitle: string
+  keywords: readonly string[]
+}
+
+export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
+  {
+    page: 'general',
+    subTab: 'general',
+    titleKey: 'general.language',
+    defaultTitle: 'Language & Appearance',
+    keywords: [
+      'language',
+      'theme',
+      'dark',
+      'light',
+      'font',
+      'appearance',
+      '语言',
+      '主题',
+      '外观',
+      '字体'
+    ]
+  },
+  {
+    page: 'general',
+    subTab: 'general',
+    titleKey: 'general.startup',
+    defaultTitle: 'Startup & Window Behavior',
+    keywords: ['startup', 'tray', 'launch', 'window', 'zoom', '启动', '托盘', '窗口', '缩放']
+  },
+  {
+    page: 'general',
+    subTab: 'about',
+    titleKey: 'about.title',
+    defaultTitle: 'About & Updates',
+    keywords: ['about', 'update', 'version', 'changelog', '关于', '更新', '版本']
+  },
+  {
+    page: 'provider',
+    subTab: 'provider',
+    titleKey: 'provider.title',
+    defaultTitle: 'AI Providers & API Keys',
+    keywords: [
+      'provider',
+      'api key',
+      'openai',
+      'anthropic',
+      'claude',
+      'gemini',
+      'oauth',
+      '模型供应商',
+      '密钥'
+    ]
+  },
+  {
+    page: 'provider',
+    subTab: 'modelManagement',
+    titleKey: 'provider.modelManagement',
+    defaultTitle: 'Model Management',
+    keywords: [
+      'model',
+      'default model',
+      'fast model',
+      'vision',
+      'reasoning',
+      '模型管理',
+      '默认模型',
+      '推理'
+    ]
+  },
+  {
+    page: 'provider',
+    subTab: 'model',
+    titleKey: 'model.title',
+    defaultTitle: 'Model Parameters',
+    keywords: ['temperature', 'max tokens', 'context', 'streaming', '参数', '上下文']
+  },
+  {
+    page: 'permission',
+    subTab: 'permission',
+    titleKey: 'permission.title',
+    defaultTitle: 'Tool Permissions & Rules',
+    keywords: [
+      'permission',
+      'approve',
+      'whitelist',
+      'bash',
+      'sandbox',
+      'security',
+      '权限',
+      '白名单',
+      '安全'
+    ]
+  },
+  {
+    page: 'permission',
+    subTab: 'credentials',
+    titleKey: 'credentials.title',
+    defaultTitle: 'Credentials & Secrets',
+    keywords: ['credential', 'secret', 'token', 'keychain', '凭据', '密钥']
+  },
+  {
+    page: 'permission',
+    subTab: 'desktopAutomation',
+    titleKey: 'desktopAutomation.title',
+    defaultTitle: 'Desktop Automation',
+    keywords: ['desktop', 'mouse', 'keyboard', 'screen', 'automation', '桌面自动化', '屏幕控制']
+  },
+  {
+    page: 'system',
+    titleKey: 'system.title',
+    defaultTitle: 'System, Proxy & Storage',
+    keywords: [
+      'proxy',
+      'network',
+      'storage',
+      'data',
+      'export',
+      'import',
+      'backup',
+      '代理',
+      '网络',
+      '数据',
+      '导入',
+      '导出'
+    ]
+  },
+  {
+    page: 'plugin',
+    subTab: 'plugin',
+    titleKey: 'plugin.title',
+    defaultTitle: 'Plugins & Extensions',
+    keywords: ['plugin', 'extension', 'marketplace', '插件', '扩展']
+  },
+  {
+    page: 'plugin',
+    subTab: 'skillsmarket',
+    titleKey: 'skillsmarket.title',
+    defaultTitle: 'Skills Market',
+    keywords: ['skill', 'skills', 'workflow', '技能', '工作流']
+  },
+  {
+    page: 'plugin',
+    subTab: 'mcp',
+    titleKey: 'mcp.title',
+    defaultTitle: 'MCP Servers',
+    keywords: ['mcp', 'model context protocol', 'stdio', 'sse', '工具服务']
+  },
+  {
+    page: 'plugin',
+    subTab: 'websearch',
+    titleKey: 'websearch.title',
+    defaultTitle: 'Web Search',
+    keywords: ['search', 'web search', 'tavily', 'serper', 'exa', '联网搜索']
+  },
+  {
+    page: 'plugin',
+    subTab: 'channel',
+    titleKey: 'channel.title',
+    defaultTitle: 'Messaging Channels',
+    keywords: ['channel', 'feishu', 'dingtalk', 'discord', 'qq', 'bot', '机器人', '飞书', '钉钉']
+  },
+  {
+    page: 'plugin',
+    subTab: 'projectIntelligence',
+    titleKey: 'architecture.pages.projectIntelligence.title',
+    defaultTitle: 'Code Intelligence',
+    keywords: ['codegraph', 'wiki', 'index', 'intelligence', '代码图谱', '项目索引']
+  },
+  {
+    page: 'memory',
+    subTab: 'memory',
+    titleKey: 'memory.title',
+    defaultTitle: 'Memory & Context',
+    keywords: ['memory', 'remember', 'facts', '记忆', '上下文']
+  },
+  {
+    page: 'memory',
+    subTab: 'profile',
+    titleKey: 'profile.title',
+    defaultTitle: 'User Profile & Instructions',
+    keywords: ['profile', 'persona', 'prompt', 'system prompt', '画像', '人设', '偏好']
+  },
+  {
+    page: 'memory',
+    subTab: 'workModes',
+    titleKey: 'workModes.title',
+    defaultTitle: 'Work Modes',
+    keywords: ['mode', 'chat', 'cowork', 'code', 'clarify', '工作模式']
+  },
+  {
+    page: 'pet',
+    titleKey: 'pet.title',
+    defaultTitle: 'Desktop Pet',
+    keywords: ['pet', 'companion', 'avatar', '桌面宠物']
+  }
+]
+
+export function matchSettingsRows(
+  query: string,
+  translate: (key: string, defaultValue: string) => string
+): SettingsSearchRow[] {
+  const normalized = query.trim().toLocaleLowerCase()
+  if (!normalized) return []
+  const tokens = normalized.split(/\s+/).filter(Boolean)
+  return SETTINGS_SEARCH_ROWS.filter((row) => {
+    const title = translate(row.titleKey, row.defaultTitle).toLocaleLowerCase()
+    const haystack = `${title} ${row.keywords.join(' ').toLocaleLowerCase()}`
+    return tokens.every((token) => haystack.includes(token))
+  })
 }

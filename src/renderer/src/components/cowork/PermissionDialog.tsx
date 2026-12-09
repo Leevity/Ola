@@ -33,7 +33,7 @@ import { useChatStore } from '@renderer/stores/chat-store'
 import { approvalRememberKey } from '@renderer/hooks/use-runtime-approval'
 import type { ToolCallState } from '@renderer/lib/agent/types'
 
-const toolMeta: Record<
+export const toolMeta: Record<
   string,
   { icon: React.ReactNode; label: string; risk: 'low' | 'medium' | 'high' }
 > = {
@@ -176,7 +176,7 @@ const toolMeta: Record<
   }
 }
 
-function formatToolSummary(name: string, input: Record<string, unknown>): string | null {
+export function formatToolSummary(name: string, input: Record<string, unknown>): string | null {
   if (name === 'Bash' || name === 'Shell' || name === 'PowerShell')
     return String(input.command ?? '')
   if (name === 'Write') return `Create/overwrite: ${input.file_path ?? input.path ?? ''}`

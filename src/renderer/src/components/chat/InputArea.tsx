@@ -12,12 +12,9 @@ import {
   Sparkles,
   X,
   Trash2,
-  ImagePlus,
   ClipboardList,
   Globe,
   Wand2,
-  CornerDownRight,
-  Ellipsis,
   Command,
   Target,
   Puzzle,
@@ -34,7 +31,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
-import { Textarea } from '@renderer/components/ui/textarea'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import {
@@ -101,6 +97,7 @@ import {
 } from '@renderer/lib/select-file-editor'
 import { SkillsMenu } from './SkillsMenu'
 import { ModelSwitcher } from './ModelSwitcher'
+import { PendingQueue } from './PendingQueue'
 import { ModelIcon } from '@renderer/components/settings/provider-icons'
 import { FileAwareEditor, type FileAwareEditorHandle } from './FileAwareEditor'
 import { listCommands, type CommandCatalogItem } from '@renderer/lib/commands/command-loader'
@@ -123,6 +120,7 @@ import {
   getPendingSessionMessages,
   hydratePendingSessionQueue,
   isPendingSessionDispatchPaused,
+  promotePendingSessionMessageForImmediateDispatch,
   quotePendingSessionMessageIntoConversation,
   removePendingSessionMessage,
   subscribePendingSessionMessages,
@@ -1292,6 +1290,14 @@ export function InputArea({
     if (!activeSessionId) return
     dispatchNextQueuedMessageForSession(activeSessionId)
   }, [activeSessionId])
+
+  const promoteQueuedMessage = React.useCallback(
+    (id: string) => {
+      if (!activeSessionId) return
+      promotePendingSessionMessageForImmediateDispatch(activeSessionId, id)
+    },
+    [activeSessionId]
+  )
 
   React.useEffect(() => {
     textRef.current = text
@@ -2914,275 +2920,35 @@ export function InputArea({
     </Tooltip>
   )
 
-  const queuedMessagesPanel =
-    queuedMessages.length > 0 ? (
-      <>
-        <div
-          className={cn(
-            composerWidthClass,
-            'mb-2 overflow-hidden rounded-lg border border-border/50 bg-muted/20 shadow-sm backdrop-blur'
-          )}
-        >
-          <div className="pending-session-queue-list max-h-40 overflow-y-auto py-1">
-            {queuedMessages.map((msg, index) => {
-              const isEditing = editingQueueItemId === msg.id
-              const summaryText = summarizeQueuedMessage(msg.text)
-              const commandLabel = msg.command ? `/${msg.command.name}` : ''
-              const fallbackText =
-                summaryText ||
-                commandLabel ||
-                t('input.queueImageOnly', { defaultValue: '[Images only]' })
-              const quoteLabel = t('input.queueQuote', { defaultValue: 'Quote' })
-              const resumeLabel =
-                msg.recoveryState === 'needs_review'
-                  ? t('input.queueRetry', { defaultValue: 'Retry' })
-                  : t('input.queueResume', { defaultValue: 'Resume' })
-
-              return (
-                <div
-                  key={msg.id}
-                  className={cn(
-                    'border-b border-border/35 last:border-b-0',
-                    isEditing ? 'px-3 py-2' : 'group flex min-h-8 items-center gap-2 px-3 py-1'
-                  )}
-                >
-                  {isEditing ? (
-                    <div className="w-full space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] font-medium text-muted-foreground">
-                          {t('input.queueEditing', { defaultValue: 'Edit queued message' })}
-                        </span>
-                        <div className="flex items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                            onClick={() => saveQueuedMessage(msg.id)}
-                          >
-                            {t('action.save', { ns: 'common' })}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                            onClick={cancelEditQueuedMessage}
-                          >
-                            {t('action.cancel', { ns: 'common' })}
-                          </Button>
-                        </div>
-                      </div>
-                      {msg.command && (
-                        <div className="rounded-md border border-violet-500/20 bg-violet-500/5 px-2.5 py-1.5 text-[10px] font-medium text-violet-700 dark:text-violet-300">
-                          /{msg.command.name}
-                        </div>
-                      )}
-                      <Textarea
-                        value={editingQueueText}
-                        onChange={(e) => setEditingQueueText(e.target.value)}
-                        onPaste={handleQueueEditPaste}
-                        className="composer-aux-textarea min-h-[56px] max-h-36 resize-none text-xs"
-                        rows={2}
-                      />
-                      {editingQueueImages.length > 0 && (
-                        <div className="flex gap-2 overflow-x-auto pb-1">
-                          {editingQueueImages.map((img) => (
-                            <div key={img.id} className="relative group/img shrink-0">
-                              <button
-                                type="button"
-                                className="block cursor-zoom-in rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                aria-label={t('userMessage.imagePreview')}
-                                title={t('userMessage.imagePreview')}
-                                onClick={() => setPreviewImage(img)}
-                              >
-                                <img
-                                  src={img.dataUrl}
-                                  alt=""
-                                  className="composer-image-thumb size-12 rounded-lg object-cover transition-transform group-hover/img:scale-[1.03]"
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-destructive text-destructive-foreground shadow-sm opacity-0 transition-opacity group-hover/img:opacity-100"
-                                aria-label={t('userMessage.removeImage')}
-                                title={t('userMessage.removeImage')}
-                                onClick={() => removeQueuedImage(img.id)}
-                              >
-                                <X className="size-2.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        {editingQueueImages.length > 0 ? (
-                          <p className="text-[10px] text-muted-foreground">
-                            {t('input.queueImageCount', {
-                              defaultValue: '{{count}} images',
-                              count: editingQueueImages.length
-                            })}
-                          </p>
-                        ) : (
-                          <span />
-                        )}
-                        {supportsVision && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                            onClick={() => queueFileInputRef.current?.click()}
-                          >
-                            <ImagePlus className="size-3" />
-                            {t('input.attachImages')}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      {msg.recoveryState === 'needs_review' ? (
-                        <span className="shrink-0 rounded border border-amber-500/30 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
-                          {t('input.queueNeedsReview', { defaultValue: 'Check before retry' })}
-                        </span>
-                      ) : null}
-                      <CornerDownRight className="size-3 shrink-0 text-muted-foreground/65" />
-                      <button
-                        type="button"
-                        className="min-w-0 flex-1 text-left"
-                        title={fallbackText}
-                        onClick={() => startEditQueuedMessage(msg)}
-                      >
-                        <span className="block truncate text-xs leading-5 text-muted-foreground/90 group-hover:text-foreground">
-                          {fallbackText}
-                        </span>
-                      </button>
-                      {commandLabel && summaryText ? (
-                        <span className="hidden shrink-0 rounded border border-violet-500/20 px-1.5 py-0.5 text-[10px] text-violet-700 sm:inline-flex dark:text-violet-300">
-                          {commandLabel}
-                        </span>
-                      ) : null}
-                      {msg.images.length > 0 ? (
-                        <span className="hidden shrink-0 rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground sm:inline-flex">
-                          {t('input.queueImageCount', {
-                            defaultValue: '{{count}} images',
-                            count: msg.images.length
-                          })}
-                        </span>
-                      ) : null}
-                      <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
-                        {isQueueDispatchPaused && index === 0 ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-7 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                            onClick={resumeQueuedMessages}
-                            title={resumeLabel}
-                            aria-label={resumeLabel}
-                          >
-                            <Send className="size-3" />
-                            <span className="hidden sm:inline">{resumeLabel}</span>
-                          </Button>
-                        ) : null}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 rounded-md px-2 text-[10px] text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                          onClick={() => quoteQueuedMessage(msg.id)}
-                          title={quoteLabel}
-                          aria-label={quoteLabel}
-                        >
-                          <CornerDownRight className="size-3" />
-                          <span className="hidden sm:inline">{quoteLabel}</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="size-7 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          onClick={() => removeQueuedMessage(msg.id)}
-                          title={t('action.delete', { ns: 'common' })}
-                          aria-label={t('action.delete', { ns: 'common' })}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 rounded-md text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                              title={t('action.more', { ns: 'common' })}
-                              aria-label={t('action.more', { ns: 'common' })}
-                            >
-                              <Ellipsis className="size-3.5" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="min-w-36">
-                            {isQueueDispatchPaused ? (
-                              <DropdownMenuItem onSelect={resumeQueuedMessages}>
-                                <Send className="size-3.5" />
-                                {resumeLabel}
-                              </DropdownMenuItem>
-                            ) : null}
-                            <DropdownMenuItem onSelect={() => quoteQueuedMessage(msg.id)}>
-                              <CornerDownRight className="size-3.5" />
-                              {quoteLabel}
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onSelect={handleClearQueuedMessages}
-                            >
-                              <Trash2 className="size-3.5" />
-                              {t('action.clear', { ns: 'common' })}
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        <AlertDialog open={queueClearConfirmOpen} onOpenChange={setQueueClearConfirmOpen}>
-          <AlertDialogContent size="sm">
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {t('input.queueClearConfirmTitle', {
-                  defaultValue: 'Clear queued messages?'
-                })}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {t('input.queueClearConfirmDesc', {
-                  defaultValue:
-                    'This will delete {{count}} pending messages in the current session.',
-                  count: queuedMessages.length
-                })}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel size="sm">
-                {t('action.cancel', { ns: 'common' })}
-              </AlertDialogCancel>
-              <AlertDialogAction
-                variant="destructive"
-                size="sm"
-                onClick={clearQueuedMessagesForActiveSession}
-              >
-                {t('action.clear', { ns: 'common' })}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </>
-    ) : null
+  const queuedMessagesPanel = (
+    <PendingQueue
+      items={queuedMessages}
+      isDispatchPaused={isQueueDispatchPaused}
+      isStreaming={isStreaming}
+      composerWidthClass={composerWidthClass}
+      editingQueueItemId={editingQueueItemId}
+      editingQueueText={editingQueueText}
+      editingQueueImages={editingQueueImages}
+      supportsVision={supportsVision}
+      clearConfirmOpen={queueClearConfirmOpen}
+      onClearConfirmOpenChange={setQueueClearConfirmOpen}
+      onStartEdit={startEditQueuedMessage}
+      onChangeEditText={setEditingQueueText}
+      onSaveEdit={saveQueuedMessage}
+      onCancelEdit={cancelEditQueuedMessage}
+      onPasteEditImages={handleQueueEditPaste}
+      onOpenAttachImages={() => queueFileInputRef.current?.click()}
+      onPreviewImage={setPreviewImage}
+      onRemoveEditImage={removeQueuedImage}
+      onPromote={promoteQueuedMessage}
+      onQuote={quoteQueuedMessage}
+      onRemove={removeQueuedMessage}
+      onResume={resumeQueuedMessages}
+      onRequestClearAll={handleClearQueuedMessages}
+      onConfirmClearAll={clearQueuedMessagesForActiveSession}
+      summarizeText={summarizeQueuedMessage}
+    />
+  )
 
   return (
     <div

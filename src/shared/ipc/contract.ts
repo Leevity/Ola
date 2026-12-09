@@ -437,6 +437,9 @@ export const IPC = {
   REMOTE_CAPTURE_SOURCES: 'remote:capture:sources',
   REMOTE_CAPTURE_SELECT: 'remote:capture:select',
   REMOTE_CAPTURE_OPEN_PRIVACY_SETTINGS: 'remote:capture:open-privacy-settings',
+  REMOTE_RPC_DISPATCH: 'remote:rpc:dispatch',
+  REMOTE_RPC_CLOSE: 'remote:rpc:close',
+  REMOTE_RPC_EVENT: 'remote:rpc:event',
 
   // SSH Management
   SSH_GROUP_LIST: 'ssh:group:list',

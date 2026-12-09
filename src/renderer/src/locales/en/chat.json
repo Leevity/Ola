@@ -270,7 +270,9 @@
     "sendTooltipWhileRunning": "Send after current run",
     "fileSuggestions": "File suggestions",
     "loadingFiles": "Searching files...",
-    "noFilesFound": "No matching files"
+    "noFilesFound": "No matching files",
+    "queueHeader": "Queued ({{count}})",
+    "queuePromote": "Steer"
   },
   "planReview": {
     "awaitingReview": "Awaiting Review",
@@ -341,7 +343,28 @@
         "title": "This is the execution panel",
         "description": "Use it to monitor progress and context: Steps shows what is running, Files shows the tree, Artifacts shows changed files, and Context shows folder, model, tokens, and background commands."
       },
-      "rightPanelDescCurrent": "Review changes, execution details, file previews, sub-agents, terminals, and browser views in the right panel."
+      "rightPanelDescCurrent": "Review changes, execution details, file previews, sub-agents, terminals, and browser views in the right panel.",
+      "models": {
+        "title": "Configure Models & Ola Account",
+        "description": "Connect your own API keys under Settings -> AI Providers, or sign in to your Ola Account to use Personal and Team managed models across Desktop and CLI.",
+        "action": "Open Model Settings"
+      },
+      "docs": {
+        "title": "Shortcuts & Official Documentation",
+        "description": "Visit lbxai.cn anytime for tutorials, CLI & Mesh setup, MCP guides, and release updates."
+      },
+      "highlights": {
+        "modes": "Clarify to align scope, Cowork/Code to execute with tools",
+        "sessions": "Projects keep files, instructions, and session history isolated",
+        "attachments": "Drag & drop images or documents directly into the input box",
+        "modelSwitch": "Pick local AI providers or Ola Account Personal/Team models",
+        "atMention": "@ searches files in your active project folder",
+        "slashCommand": "/ runs installed Skills, custom commands, and agent workflows",
+        "diffReview": "Inspect file edits and diffs before or after execution",
+        "liveTools": "Monitor background terminals, sub-agents, and artifacts",
+        "shortcuts": "Cmd/Ctrl+K quick search · Cmd/Ctrl+, open Settings",
+        "cliSupport": "Use `ola login` in terminal to share account models on servers"
+      }
     },
     "sections": {
       "leftSidebar": {
@@ -566,7 +589,12 @@
     },
     "envLocal": "Local",
     "allowForSession": "Allow for this session",
-    "allowOnce": "Allow once"
+    "allowOnce": "Allow once",
+    "addRuleTitle": "Add command allow rule",
+    "rulePlaceholder": "e.g. git status*",
+    "saveAndAllow": "Save rule & Allow",
+    "deny": "Deny",
+    "allowSession": "Allow for session"
   },
   "toolCall": {
     "output": "Output",
@@ -1481,5 +1509,12 @@
     "video": "Video generation",
     "codegraph": "CodeGraph search",
     "desktop": "Desktop control"
+  },
+  "activityCapsule": {
+    "tasks": "Tasks",
+    "agents": "Subagents",
+    "terminals": "Shells",
+    "label": "Session activity",
+    "panelTitle": "Active work"
   }
 }

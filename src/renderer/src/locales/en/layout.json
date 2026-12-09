@@ -1889,5 +1889,12 @@
   "profile": {
     "code": "Code",
     "work": "Work"
+  },
+  "activityCapsule": {
+    "tasks": "Tasks",
+    "agents": "Subagents",
+    "terminals": "Shells",
+    "label": "Session activity",
+    "panelTitle": "Active work"
   }
 }

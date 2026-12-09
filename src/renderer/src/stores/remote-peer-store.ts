@@ -72,6 +72,7 @@ type RemotePeerStore = {
 let peer: RTCPeerConnection | null = null
 let dataChannel: RTCDataChannel | null = null
 let signalUnsubscribe: (() => void) | null = null
+let rpcEventUnsubscribe: (() => void) | null = null
 let localDeviceId: string | null = null
 let allowIncomingControl = false
 let queuedCandidates: RTCIceCandidateInit[] = []
@@ -93,9 +94,14 @@ function sendSignal(message: Omit<RemoteSignalMessage, 'from' | 'sentAt'>): void
   useRemoteSignalingStore.getState().send(message)
 }
 
-function cleanupPeer(): void {
+function cleanupPeer(preserveRpcSession = false): void {
   const retiredSessionId = useRemotePeerStore.getState().sessionId
   void ipcClient.invoke(IPC.REMOTE_INPUT_SET_SESSION, { sessionId: null, retiredSessionId })
+  if (!preserveRpcSession && retiredSessionId) {
+    void ipcClient
+      .invoke(IPC.REMOTE_RPC_CLOSE, { sessionId: retiredSessionId })
+      .catch(() => undefined)
+  }
   const channelToClose = dataChannel
   const peerToClose = peer
   dataChannel = null
@@ -263,10 +269,28 @@ function attachDataChannel(
   channel.onmessage = (event) => {
     const text = String(event.data)
     try {
-      const message = JSON.parse(text) as { kind?: string; envelope?: RemoteInputEnvelope }
+      const message = JSON.parse(text) as {
+        version?: string
+        kind?: string
+        envelope?: RemoteInputEnvelope
+      }
       const state = useRemotePeerStore.getState()
       if (message.kind === 'input' && message.envelope && state.role === 'controlled') {
         void ipcClient.invoke(IPC.REMOTE_INPUT_DISPATCH, message.envelope)
+        return
+      }
+      if (
+        message.version === 'ola-remote-rpc/v1' &&
+        state.role === 'controlled' &&
+        state.sessionId
+      ) {
+        void ipcClient
+          .invoke(IPC.REMOTE_RPC_DISPATCH, {
+            sessionId: state.sessionId,
+            peerDeviceId: state.peerDeviceId,
+            message
+          })
+          .catch(() => undefined)
         return
       }
     } catch {
@@ -286,9 +310,10 @@ function createPeer(
   targetDeviceId: string,
   sessionId: string,
   iceServers: IceServer[] | undefined,
-  set: (patch: Partial<RemotePeerStore>) => void
+  set: (patch: Partial<RemotePeerStore>) => void,
+  preserveRpcSession = false
 ): RTCPeerConnection {
-  cleanupPeer()
+  cleanupPeer(preserveRpcSession)
   const pc = new RTCPeerConnection({ iceServers: iceServers ?? [] })
   peer = pc
   pc.onicecandidate = (event) => {
@@ -351,6 +376,37 @@ async function handleIncomingSignal(
 
   const payload = normalizePayload(message.payload)
 
+  if (message.type === 'control-open') {
+    if (!allowIncomingControl) return
+    cleanupPeer()
+    set({
+      status: 'connected',
+      role: 'controlled',
+      sessionId: message.sessionId,
+      peerDeviceId: message.from,
+      peerDeviceName: message.peerName?.trim() || null,
+      error: null,
+      startedAt: Date.now(),
+      connectedAt: Date.now(),
+      lastMessage: 'rpc-only',
+      remoteStream: null,
+      quality: null
+    })
+    return
+  }
+
+  if (message.type === 'rpc') {
+    if (get().sessionId !== message.sessionId || get().role !== 'controlled') return
+    void ipcClient
+      .invoke(IPC.REMOTE_RPC_DISPATCH, {
+        sessionId: message.sessionId,
+        peerDeviceId: message.from,
+        message: message.payload
+      })
+      .catch(() => undefined)
+    return
+  }
+
   if (message.type === 'offer') {
     if (!allowIncomingControl || !payload.description) return
     const isRenegotiation =
@@ -368,7 +424,8 @@ async function handleIncomingSignal(
       })
       return
     }
-    const pc = createPeer(message.from, message.sessionId, payload.iceServers, set)
+    const preserveRpc = get().sessionId === message.sessionId && get().role === 'controlled'
+    const pc = createPeer(message.from, message.sessionId, payload.iceServers, set, preserveRpc)
     let captureStream = getRemoteCaptureStream()
     if (!captureStream) {
       // A controller can arrive while nobody is at the machine. The permission
@@ -478,6 +535,30 @@ export const useRemotePeerStore = create<RemotePeerStore>((set, get) => ({
         void handleIncomingSignal(message, set, get).catch((error) => {
           set({ status: 'error', error: error instanceof Error ? error.message : String(error) })
         })
+      })
+    }
+    if (!rpcEventUnsubscribe) {
+      rpcEventUnsubscribe = ipcClient.on(IPC.REMOTE_RPC_EVENT, (payload) => {
+        const data = payload as { sessionId?: string; frame?: unknown } | undefined
+        if (!data?.sessionId || !data.frame) return
+        const state = get()
+        if (state.role !== 'controlled' || state.sessionId !== data.sessionId) return
+        if (dataChannel && dataChannel.readyState === 'open') {
+          dataChannel.send(JSON.stringify(data.frame))
+          return
+        }
+        if (state.peerDeviceId) {
+          try {
+            sendSignal({
+              type: 'rpc',
+              to: state.peerDeviceId,
+              sessionId: state.sessionId,
+              payload: data.frame
+            })
+          } catch {
+            // Signaling socket may be reconnecting.
+          }
+        }
       })
     }
     set({ status: get().status === 'idle' ? 'listening' : get().status })
