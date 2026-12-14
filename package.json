@@ -30,6 +30,7 @@
     "verify:workbench-registry": "esbuild tools/verify-workbench-registry.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/ola-verify-workbench-registry.mjs && node node_modules/.cache/ola-verify-workbench-registry.mjs",
     "verify:chat-experience": "esbuild tools/verify-chat-experience.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/ola-verify-chat-experience.mjs && node node_modules/.cache/ola-verify-chat-experience.mjs",
     "verify:run-lifecycle": "node --experimental-strip-types tools/verify-run-lifecycle.ts",
+    "verify:renderer-cycles": "node --experimental-strip-types tools/verify-renderer-cycles.ts",
     "verify:settings-routes": "esbuild tools/verify-settings-routes.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/ola-verify-settings-routes.mjs && node node_modules/.cache/ola-verify-settings-routes.mjs",
     "verify:product-experience": "esbuild tools/verify-product-experience.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/ola-verify-product-experience.mjs && node node_modules/.cache/ola-verify-product-experience.mjs",
     "verify:task-profile": "esbuild tools/verify-task-profile.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/ola-verify-task-profile.mjs && node node_modules/.cache/ola-verify-task-profile.mjs",

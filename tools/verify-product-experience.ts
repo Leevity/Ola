@@ -50,7 +50,7 @@ const [
   webContentsViewService
 ] = await Promise.all([
   read('src/renderer/src/stores/ui-store.ts'),
-  read('src/renderer/src/stores/chat-store.ts'),
+  read('src/renderer/src/stores/chat/chat-types.ts'),
   read('src/renderer/src/components/layout/Layout.tsx'),
   read('src/renderer/src/components/chat/WorkspaceHome.tsx'),
   read('src/renderer/src/components/settings/SettingsPage.tsx'),

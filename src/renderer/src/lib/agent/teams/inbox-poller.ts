@@ -1,24 +1,25 @@
 import type { ToolCallState } from '../types'
 import type {
   TeamRuntimePermissionUpdatePayload,
-  TeamRuntimePlanApprovalRequestPayload,
-  TeamRuntimePlanApprovalResponsePayload
+  TeamRuntimePlanApprovalRequestPayload
 } from '../../../../../shared/team-runtime-types'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useTeamStore } from '../../../stores/team-store'
 import type { TeamMessage } from './types'
+import { consumeTeamRuntimeMessages, getTeamRuntimeSnapshot } from './runtime-client'
 import {
-  appendTeamRuntimeMessage,
-  consumeTeamRuntimeMessages,
-  getTeamRuntimeSnapshot
-} from './runtime-client'
+  approvalRequestToToolCallId,
+  sendApprovalResponse,
+  sendPlanApprovalResponse
+} from './team-approval-ipc'
+
+export { sendApprovalResponse, sendPlanApprovalResponse }
 
 let pollerTimer: ReturnType<typeof setInterval> | null = null
 let lastLeadMessageTimestamp = 0
 let lastTeamKey = ''
 let pollInFlight = false
 const seenMessageIds = new Set<string>()
-const approvalRequestToToolCallId = new Map<string, string>()
 
 function parseToolCall(content: string): ToolCallState | null {
   try {
@@ -59,59 +60,7 @@ function registerPendingApproval(requestId: string, toolCallId: string, replyTo:
   useAgentStore.getState().registerApprovalSource(toolCallId, { requestId, replyTo })
 }
 
-export async function sendApprovalResponse(params: {
-  requestId: string
-  approved: boolean
-  to: string
-  summary?: string
-}): Promise<void> {
-  const team = useTeamStore.getState().activeTeam
-  if (!team) return
 
-  approvalRequestToToolCallId.delete(params.requestId)
-
-  await appendTeamRuntimeMessage({
-    teamName: team.name,
-    message: {
-      id: `perm-res-${params.requestId}-${Date.now()}`,
-      from: 'lead',
-      to: params.to,
-      type: 'permission_response',
-      content: JSON.stringify({ approved: params.approved, requestId: params.requestId }),
-      summary: params.summary,
-      timestamp: Date.now()
-    }
-  })
-}
-
-export async function sendPlanApprovalResponse(params: {
-  requestId: string
-  approved: boolean
-  to: string
-  feedback?: string
-}): Promise<void> {
-  const team = useTeamStore.getState().activeTeam
-  if (!team) return
-
-  const payload: TeamRuntimePlanApprovalResponsePayload = {
-    requestId: params.requestId,
-    approved: params.approved,
-    ...(params.feedback ? { feedback: params.feedback } : {})
-  }
-
-  await appendTeamRuntimeMessage({
-    teamName: team.name,
-    message: {
-      id: `plan-res-${params.requestId}-${Date.now()}`,
-      from: 'lead',
-      to: params.to,
-      type: 'plan_approval_response',
-      content: JSON.stringify(payload),
-      summary: params.approved ? 'Leader approved plan' : 'Leader rejected plan',
-      timestamp: Date.now()
-    }
-  })
-}
 
 async function handleLeadMessage(message: TeamMessage): Promise<void> {
   if (seenMessageIds.has(message.id)) return

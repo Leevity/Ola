@@ -25,7 +25,7 @@ import {
 import { parseSubAgentMeta, TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
 import { abortAllTeammates } from '@renderer/lib/agent/teams/team-native-control'
 import { teamEvents } from '@renderer/lib/agent/teams/events'
-import { useTeamStore, type ActiveTeam } from '@renderer/stores/team-store'
+import { useTeamStore } from '@renderer/stores/team-store'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { TS_RUNTIME_CANCELLED_MESSAGE } from '@renderer/lib/ipc/ts-runtime-projection'
@@ -82,11 +82,65 @@ import {
 } from '@renderer/lib/mcp/mcp-tools'
 import { selectAutoModel } from '@renderer/lib/api/auto-model-selector'
 import { ensureDefaultChatWorkingFolder } from '@renderer/lib/chat-working-folder'
+import { goalStatusLabel, validateGoalObjective } from '@renderer/lib/agent/goal-context'
 import {
-  escapeGoalXmlText,
-  goalStatusLabel,
-  validateGoalObjective
-} from '@renderer/lib/agent/goal-context'
+  areAllTasksCompleted,
+  buildDeletedMessagesWithPredicate,
+  buildGoalMessageSystemReminder,
+  canAutoGenerateSessionTitle,
+  CONTINUE_TOOL_TAIL_WINDOW_MESSAGES,
+  DEFAULT_AGENT_MAX_ITERATIONS,
+  ensureRequestContainsExpectedUserMessage as ensureRequestContainsExpectedUserMessageCore,
+  evaluateLongRunningAutoContinue,
+  extractToolResultText,
+  formatGoalSummaryMarkdown,
+  formatTaskProgressSnapshot,
+  formatTeamLeadDrainMessage,
+  hasUnresolvedTailToolUseInMessages,
+  latestUserMessageContainsImage,
+  messageContainsImage,
+  NATIVE_GOAL_TOOL_NAMES,
+  normalizeContinuationErrorMessage,
+  PERSISTED_TASK_TOOL_NAMES,
+  QUEUED_MESSAGE_SYSTEM_REMIND,
+  requestLikelyRequiresExecute,
+  RUNTIME_CONTEXT_SOURCE_MAX_MESSAGES,
+  shouldSuppressTransientRuntimeError as shouldSuppressTransientRuntimeErrorCore
+} from '../../../../runtime/turn/turn-policy'
+import {
+  buildUserMessageContentBlocks,
+  extractPluginChatId,
+  findProviderModelInCatalog,
+  formatReadError,
+  formatSelectedFileSection,
+  formatSelectedFilesContextReminder,
+  getBaseNameFromPath,
+  isAbsoluteFilePath,
+  normalizeFilePath,
+  normalizeFilePathKey,
+  resolvePreviewPath,
+  resolveSessionWorkingFolderFromRecords,
+  sanitizeSelectedFileReference,
+  SELECTED_FILE_READ_MAX_LINES,
+  summarizeActiveTeamForPromptCache
+} from '../../../../runtime/turn/prompt-context-builder'
+
+export {
+  buildGoalMessageSystemReminder,
+  canAutoGenerateSessionTitle,
+  CONTINUE_TOOL_TAIL_WINDOW_MESSAGES,
+  DEFAULT_AGENT_MAX_ITERATIONS,
+  extractPluginChatId,
+  latestUserMessageContainsImage,
+  messageContainsImage,
+  NATIVE_GOAL_TOOL_NAMES,
+  normalizeContinuationErrorMessage,
+  PERSISTED_TASK_TOOL_NAMES,
+  QUEUED_MESSAGE_SYSTEM_REMIND,
+  requestLikelyRequiresExecute,
+  RUNTIME_CONTEXT_SOURCE_MAX_MESSAGES,
+  summarizeActiveTeamForPromptCache
+}
 import {
   getTailToolExecutionState,
   type TailToolExecutionState
@@ -113,23 +167,7 @@ export const stopAfterCurrentRequestSessions = new Set<string>()
 export const continuingToolExecutionSessions = new Set<string>()
 const pendingGoalContinuationSessions = new Set<string>()
 const scheduledGoalContinuationSessions = new Set<string>()
-export const RUNTIME_CONTEXT_SOURCE_MAX_MESSAGES = 160
-export const CONTINUE_TOOL_TAIL_WINDOW_MESSAGES = 120
 
-export function requestLikelyRequiresExecute(input: string): boolean {
-  const normalized = input.trim().toLowerCase()
-  if (!normalized) return false
-  if (
-    /\b(how (?:do|can|to)|explain|what is|show me how)\b|(?:怎么|如何|是什么|解释一下)/i.test(
-      normalized
-    )
-  ) {
-    return false
-  }
-  return /\b(create|write|edit|modify|delete|remove|rename|move|copy|run|execute|install|uninstall|build|test|commit|push|pull|merge|deploy|publish|send|post|order|upload|download)\b|(?:帮我|请|直接).*(?:创建|新建|写入|修改|编辑|删除|移除|重命名|移动|复制|运行|执行|安装|卸载|构建|测试|提交|推送|拉取|合并|部署|发布|发送|下单|上传|下载)/i.test(
-    normalized
-  )
-}
 
 export function refreshTsRuntimePlan(sessionId: string, toolName: string, status: string): void {
   if (status !== 'completed' || !['EnterPlanMode', 'ExitPlanMode'].includes(toolName)) return
@@ -191,15 +229,7 @@ export function buildUserMessageContent(
   images?: ImageAttachment[],
   prefixBlocks: Array<Extract<ContentBlock, { type: 'text' }>> = []
 ): UnifiedMessage['content'] {
-  const blocks = [...prefixBlocks]
-  if (text) blocks.push({ type: 'text', text })
-
-  if (images && images.length > 0) {
-    return [...blocks, ...images.map(imageAttachmentToContentBlock)]
-  }
-
-  if (blocks.length === 1 && blocks[0]) return blocks[0].text
-  return blocks
+  return buildUserMessageContentBlocks(text, images, prefixBlocks, imageAttachmentToContentBlock)
 }
 
 export function setStreamingMessageIdWithSync(sessionId: string, messageId: string | null): void {
@@ -274,27 +304,15 @@ export async function ensureSshSessionReadyForRequest(
   return null
 }
 
-export function extractPluginChatId(externalChatId?: string): string | undefined {
-  if (!externalChatId) return undefined
-  const match = externalChatId.match(/^plugin:[^:]+:chat:(.+?)(?::message:.+)?$/)
-  if (!match?.[1]) return undefined
-  try {
-    return decodeURIComponent(match[1])
-  } catch {
-    return match[1]
-  }
-}
-
 export function resolveSessionWorkingFolder(
   session?: { projectId?: string; workingFolder?: string | null } | null,
   fallbackWorkingFolder?: string | null
 ): string | undefined {
-  const direct = session?.workingFolder?.trim() || fallbackWorkingFolder?.trim()
-  if (direct) return direct
-  const projectId = session?.projectId
-  if (!projectId) return undefined
-  const project = useChatStore.getState().projects.find((item) => item.id === projectId)
-  return project?.workingFolder?.trim() || undefined
+  return resolveSessionWorkingFolderFromRecords(
+    session,
+    useChatStore.getState().projects,
+    fallbackWorkingFolder
+  )
 }
 
 export async function ensureChatSessionWorkingFolder(sessionId: string): Promise<void> {
@@ -340,79 +358,7 @@ export function resolveActiveMcpContext(projectId?: string | null): {
   return { activeMcps, activeMcpTools }
 }
 
-export function summarizeActiveTeamForPromptCache(activeTeam: ActiveTeam | null | undefined): {
-  name: string
-  permissionMode?: string
-  defaultBackend?: string
-  members: string[]
-} | null {
-  if (!activeTeam) return null
-  return {
-    name: activeTeam.name,
-    permissionMode: activeTeam.permissionMode,
-    defaultBackend: activeTeam.defaultBackend,
-    members: activeTeam.members.map((member) => member.name)
-  }
-}
 
-const SELECTED_FILE_READ_MAX_LINES = 1_000
-
-export const QUEUED_MESSAGE_SYSTEM_REMIND = `<system-reminder>
-A new user message was queued while you were still processing the previous request.
-This message was inserted after that run finished.
-Treat the following user query as the latest instruction and respond to it directly.
-</system-reminder>`
-
-export function buildGoalMessageSystemReminder(objective: string): string {
-  return (
-    `<system-reminder>\n` +
-    `The user has started a goal pursuit. Treat the current user message as the goal objective and continue working toward it across turns until the goal is completed, paused, or cleared.\n` +
-    `Goal objective:\n${escapeGoalXmlText(objective)}\n` +
-    `</system-reminder>`
-  )
-}
-
-function normalizeFilePath(value: string): string {
-  return value.replace(/\\/g, '/').trim()
-}
-
-function normalizeFilePathKey(value: string): string {
-  return normalizeFilePath(value).toLowerCase()
-}
-
-function isAbsoluteFilePath(value: string): boolean {
-  return /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\') || value.startsWith('/')
-}
-
-function getBaseNameFromPath(value: string): string {
-  const normalized = normalizeFilePath(value)
-  const parts = normalized.split('/').filter(Boolean)
-  return parts[parts.length - 1] || normalized || 'file'
-}
-
-function resolvePreviewPath(sendPath: string, workingFolder?: string): string {
-  const normalized = normalizeFilePath(sendPath)
-  if (!normalized || isAbsoluteFilePath(normalized) || !workingFolder) return normalized
-  return `${normalizeFilePath(workingFolder).replace(/\/+$/, '')}/${normalized.replace(/^\/+/, '')}`
-}
-
-function sanitizeSelectedFileReference(value: SelectedFileReference): SelectedFileReference | null {
-  const sendPath = normalizeFilePath(value.sendPath)
-  const previewPath = normalizeFilePath(value.previewPath || value.originalPath || sendPath)
-  const originalPath = normalizeFilePath(value.originalPath || previewPath || sendPath)
-  const name = value.name.trim() || getBaseNameFromPath(sendPath || previewPath || originalPath)
-
-  if (!sendPath && !previewPath && !originalPath) return null
-
-  return {
-    id: value.id,
-    name,
-    originalPath,
-    sendPath,
-    previewPath,
-    isWorkspaceFile: Boolean(value.isWorkspaceFile)
-  }
-}
 
 function resolveSelectedFileReferences(
   text: string,
@@ -456,14 +402,7 @@ type ReadTextFileLinesResult = {
   error?: string
 }
 
-function formatReadError(error: unknown): string {
-  if (error instanceof Error) return error.message
-  return String(error || 'Failed to read file')
-}
 
-function sanitizeSelectedFileContextContent(content: string): string {
-  return content.replace(/<\/system-reminder>/gi, '<\\/system-reminder>')
-}
 
 export async function buildSelectedFileReadContext(args: {
   text: string
@@ -529,15 +468,7 @@ export async function buildSelectedFileReadContext(args: {
         truncated
       })
 
-      contextSections.push(
-        [
-          `## ${displayPath}`,
-          sanitizeSelectedFileContextContent(content),
-          truncated ? `[Only the first ${lineCount} lines were read.]` : ''
-        ]
-          .filter(Boolean)
-          .join('\n')
-      )
+      contextSections.push(formatSelectedFileSection(displayPath, content, lineCount, truncated))
     } catch (error) {
       metaFiles.push({ ...baseMeta, error: formatReadError(error) })
     }
@@ -548,136 +479,20 @@ export async function buildSelectedFileReadContext(args: {
     files: metaFiles
   }
 
-  const contextText =
-    contextSections.length > 0
-      ? [
-          '<system-reminder>',
-          'The user selected file references in this message. The application read the following file contents directly before sending. Use this as user-provided context.',
-          '<selected_files>',
-          ...contextSections,
-          '</selected_files>',
-          '</system-reminder>'
-        ].join('\n')
-      : undefined
-
+  const contextText = formatSelectedFilesContextReminder(contextSections)
   return { meta, contextText }
 }
 
 export function getTaskProgressSnapshot(sessionId: string): string {
-  const tasks = useTaskStore.getState().getTasksBySession(sessionId)
-  const pending = tasks.filter((task) => task.status === 'pending').length
-  const inProgress = tasks.filter((task) => task.status === 'in_progress').length
-  const completed = tasks.filter((task) => task.status === 'completed').length
-  return `${tasks.length}:${pending}:${inProgress}:${completed}`
+  return formatTaskProgressSnapshot(useTaskStore.getState().getTasksBySession(sessionId))
 }
 
 export function shouldClearCompletedSessionTasks(sessionId: string): boolean {
-  const tasks = useTaskStore.getState().getTasksBySession(sessionId)
-  return tasks.length > 0 && tasks.every((task) => task.status === 'completed')
-}
-
-function extractMessagePlainText(message?: UnifiedMessage): string {
-  if (!message) return ''
-  if (typeof message.content === 'string') return message.content
-  if (!Array.isArray(message.content)) return ''
-  return message.content
-    .filter((block) => block.type === 'text')
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .join('\n')
-    .trim()
-}
-
-function extractToolResultText(content?: ToolResultContent): string {
-  if (!content) return ''
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .filter(
-      (block): block is Extract<ToolResultContent[number], { type: 'text' }> =>
-        block.type === 'text'
-    )
-    .map((block) => block.text)
-    .join('\n')
-    .trim()
-}
-
-function extractApiErrorMessage(payload: unknown): string | null {
-  if (!payload || typeof payload !== 'object') return null
-
-  const record = payload as Record<string, unknown>
-  if (typeof record.message === 'string' && record.message.trim()) {
-    return record.message.trim()
-  }
-
-  const error = record.error
-  if (typeof error === 'string' && error.trim()) {
-    return error.trim()
-  }
-
-  if (error && typeof error === 'object') {
-    const nestedError = error as Record<string, unknown>
-    if (typeof nestedError.message === 'string' && nestedError.message.trim()) {
-      return nestedError.message.trim()
-    }
-    if (typeof nestedError.error === 'string' && nestedError.error.trim()) {
-      return nestedError.error.trim()
-    }
-  }
-
-  return null
-}
-
-function parseJsonErrorCandidate(candidate: string): unknown | null {
-  const trimmed = candidate.trim()
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return null
-
-  try {
-    return JSON.parse(trimmed)
-  } catch {
-    return null
-  }
-}
-
-export function normalizeContinuationErrorMessage(message: string): string {
-  const trimmed = message.trim()
-  if (!trimmed) return 'Tool continuation failed'
-
-  const withoutHttpPrefix = trimmed.replace(/^HTTP\s+\d{3}:\s*/i, '').trim()
-  const withoutProviderPrefix = withoutHttpPrefix
-    .replace(/^(?:OpenAI response error|Response error|API error):\s*/i, '')
-    .trim()
-
-  for (const candidate of [withoutProviderPrefix, withoutHttpPrefix, trimmed]) {
-    const parsed = parseJsonErrorCandidate(candidate)
-    const extracted = extractApiErrorMessage(parsed)
-    if (!extracted) continue
-    if (/No tool output found for function call/i.test(extracted)) {
-      return 'Model requests previous function call tool output, but no matching result in current session'
-    }
-    return extracted
-  }
-
-  if (/No tool output found for function call/i.test(withoutProviderPrefix)) {
-    return 'Model requests previous function call tool output, but no matching result in current session'
-  }
-
-  return withoutProviderPrefix || withoutHttpPrefix || trimmed
+  return areAllTasksCompleted(useTaskStore.getState().getTasksBySession(sessionId))
 }
 
 export function shouldSuppressTransientRuntimeError(message: string | null | undefined): boolean {
-  const normalized = message?.trim()
-  if (!normalized) return false
-
-  // A cancelled run is what the user asked for, not a provider failure: the turn ends without
-  // a failure card, a red toast or a background inbox entry. The projection owns this exact
-  // message, so matching it cannot swallow a real upstream error.
-  if (normalized === TS_RUNTIME_CANCELLED_MESSAGE) return true
-
-  return (
-    /CancellationTokenSource has been disposed/i.test(normalized) ||
-    (/Cannot access a disposed object\./i.test(normalized) &&
-      /CancellationTokenSource/i.test(normalized))
-  )
+  return shouldSuppressTransientRuntimeErrorCore(message, TS_RUNTIME_CANCELLED_MESSAGE)
 }
 
 export function reconcileSubAgentCompletionFromTaskToolCall(
@@ -737,21 +552,6 @@ export function reconcileSubAgentCompletionFromTaskToolCall(
   )
 }
 
-const LONG_RUNNING_COMPLETION_RE =
-  /(全部(?:任务|工作|事项).{0,12}(?:完成|已完成)|任务(?:已|已经)?全部完成|all tasks? (?:are )?(?:complete|completed)|work is complete|completed successfully|finished successfully|no further action(?:s)? needed)/i
-export const PERSISTED_TASK_TOOL_NAMES = new Set([
-  'TaskCreate',
-  'TaskGet',
-  'TaskUpdate',
-  'TaskDelete',
-  'TaskList'
-])
-export const NATIVE_GOAL_TOOL_NAMES = new Set(['get_goal', 'create_goal', 'update_goal'])
-
-function assistantLooksComplete(message?: UnifiedMessage): boolean {
-  return LONG_RUNNING_COMPLETION_RE.test(extractMessagePlainText(message))
-}
-
 function hasLiveToolOrBackgroundWork(sessionId: string): boolean {
   const agentState = useAgentStore.getState()
   const toolCalls =
@@ -791,71 +591,41 @@ export function shouldAutoContinueLongRunningRun(options: {
     verificationPassIndex
   } = options
 
-  if (loopEndReason === 'aborted' || loopEndReason === 'error') return false
-  if (hasPendingSessionMessages(sessionId) || isPendingSessionDispatchPaused(sessionId))
-    return false
-  const activeStatus = useAgentStore.getState().runningSessions[sessionId]
-  if (activeStatus === 'running' || activeStatus === 'retrying') return false
-
   const messages = useChatStore.getState().getSessionMessages(sessionId)
   const assistantMessage = messages.find((message) => message.id === assistantMessageId)
-  const taskSnapshotChanged = getTaskProgressSnapshot(sessionId) !== preRunTaskSnapshot
   const tasks = useTaskStore.getState().getTasksBySession(sessionId)
-  const hasUnfinishedTasks = tasks.some(
-    (task) => task.status === 'pending' || task.status === 'in_progress'
-  )
   const tailToolExecution = getTailToolExecutionState(messages)
-  const hasPendingToolExecution = Boolean(
-    tailToolExecution?.toolUseBlocks.some(
-      (toolUse) => !tailToolExecution.toolResultMap.has(toolUse.id)
-    )
-  )
-  const completeBySelfReport = assistantLooksComplete(assistantMessage)
 
-  if (hasUnfinishedTasks || hasPendingToolExecution || hasLiveToolOrBackgroundWork(sessionId)) {
-    return true
-  }
-
-  if (loopEndReason !== 'completed') {
-    return true
-  }
-
-  // Tool usage alone is too weak a signal to keep auto-continuing for multiple
-  // long-running verification passes. Read-only Bash checks in particular can
-  // make the run look stuck while it re-verifies the same state repeatedly.
-  if (taskSnapshotChanged) {
-    return !completeBySelfReport && verificationPassIndex < 2
-  }
-
-  if (runUsedTools) {
-    return !completeBySelfReport && verificationPassIndex < 1
-  }
-
-  if (!completeBySelfReport) {
-    return verificationPassIndex < 2
-  }
-
-  return false
+  return evaluateLongRunningAutoContinue({
+    loopEndReason,
+    hasPendingSessionMessages: hasPendingSessionMessages(sessionId),
+    isPendingSessionDispatchPaused: isPendingSessionDispatchPaused(sessionId),
+    activeRunStatus: useAgentStore.getState().runningSessions[sessionId],
+    assistantMessage,
+    taskSnapshotChanged: getTaskProgressSnapshot(sessionId) !== preRunTaskSnapshot,
+    hasUnfinishedTasks: tasks.some(
+      (task) => task.status === 'pending' || task.status === 'in_progress'
+    ),
+    hasPendingToolExecution: Boolean(
+      tailToolExecution?.toolUseBlocks.some(
+        (toolUse) => !tailToolExecution.toolResultMap.has(toolUse.id)
+      )
+    ),
+    hasLiveToolOrBackgroundWork: hasLiveToolOrBackgroundWork(sessionId),
+    runUsedTools,
+    verificationPassIndex
+  })
 }
 
 export function findProviderModel(
   providerId: string | null | undefined,
   modelId: string | null | undefined
 ): { providerName?: string; modelName?: string; modelConfig: AIModelConfig | null } {
-  if (!providerId || !modelId) {
-    return { modelConfig: null }
-  }
-
-  const provider = [...useProviderStore.getState().providers, ...workspaceModelProviders()].find(
-    (item) => item.id === providerId
+  return findProviderModelInCatalog(
+    [...useProviderStore.getState().providers, ...workspaceModelProviders()],
+    providerId,
+    modelId
   )
-  const model = provider?.models.find((item) => item.id === modelId) ?? null
-
-  return {
-    providerName: provider?.name,
-    modelName: model?.name ?? modelId,
-    modelConfig: model
-  }
 }
 
 export function estimateCurrentIterationContextTokens(args: {
@@ -1084,18 +854,7 @@ export async function resolveHealthyAutoProvider(options: {
   }
 }
 
-export function messageContainsImage(message: UnifiedMessage): boolean {
-  return Array.isArray(message.content) && message.content.some((block) => block.type === 'image')
-}
 
-export function latestUserMessageContainsImage(messages: UnifiedMessage[]): boolean {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message?.role !== 'user') continue
-    return messageContainsImage(message)
-  }
-  return false
-}
 
 export function hasActiveSessionRun(sessionId: string): boolean {
   const hasAbortController = hasSessionAbortController(sessionId)
@@ -1109,71 +868,14 @@ export function hasActiveSessionRunForSession(sessionId: string): boolean {
   return hasActiveSessionRun(sessionId)
 }
 
-function collectMessageToolUseIds(message: UnifiedMessage | undefined): Set<string> {
-  const ids = new Set<string>()
-  if (!message || !Array.isArray(message.content)) return ids
-
-  for (const block of message.content) {
-    if (block.type !== 'tool_use' || !block.id) continue
-    ids.add(block.id)
-  }
-  return ids
-}
-
-function collectMessageToolResultIds(message: UnifiedMessage | undefined): Set<string> {
-  const ids = new Set<string>()
-  if (!message || !Array.isArray(message.content)) return ids
-
-  for (const block of message.content) {
-    if (block.type !== 'tool_result' || !block.toolUseId) continue
-    ids.add(block.toolUseId)
-  }
-  return ids
-}
-
 function hasUnresolvedTailToolUse(sessionId: string): boolean {
   const chatState = useChatStore.getState()
   const session = chatState.sessions.find((item) => item.id === sessionId)
   if (!session) return false
-
-  const streamingMessageId = chatState.streamingMessages[sessionId] ?? null
-  const preferredAssistantIndex = streamingMessageId
-    ? session.messages.findIndex((message) => message.id === streamingMessageId)
-    : -1
-  const startIndex =
-    preferredAssistantIndex >= 0 ? preferredAssistantIndex : session.messages.length - 1
-
-  for (let index = startIndex; index >= 0; index -= 1) {
-    const message = session.messages[index]
-    if (message?.role !== 'assistant') continue
-
-    const toolUseIds = collectMessageToolUseIds(message)
-    if (toolUseIds.size === 0) {
-      return false
-    }
-
-    const pairedToolUseIds = new Set<string>()
-    for (
-      let candidateIndex = index + 1;
-      candidateIndex < session.messages.length;
-      candidateIndex += 1
-    ) {
-      const candidate = session.messages[candidateIndex]
-      if (candidate?.role !== 'user') break
-
-      const resultIds = collectMessageToolResultIds(candidate)
-      if (resultIds.size === 0) break
-
-      for (const resultId of resultIds) {
-        if (toolUseIds.has(resultId)) pairedToolUseIds.add(resultId)
-      }
-      if (pairedToolUseIds.size === toolUseIds.size) return false
-    }
-
-    return true
-  }
-
-  return false
+  return hasUnresolvedTailToolUseInMessages(
+    session.messages,
+    chatState.streamingMessages[sessionId] ?? null
+  )
 }
 
 function requestStopAfterCurrentRequest(sessionId: string): boolean {
@@ -1320,16 +1022,7 @@ export interface ResolvedUserCommand {
   titleInput: string
 }
 
-export function canAutoGenerateSessionTitle(currentTitle: string | undefined): boolean {
-  const title = (currentTitle ?? '').trim()
-  return (
-    title.length === 0 ||
-    title === 'New Conversation' ||
-    title === 'New Chat' ||
-    /^oc_/i.test(title) ||
-    /^Plugin\s+/i.test(title)
-  )
-}
+
 
 export async function resolveUserCommand(
   rawText: string,
@@ -1375,29 +1068,7 @@ export async function resolveUserCommand(
 }
 
 function formatGoalSummary(goal: SessionGoal): string {
-  const lines = [
-    '**Goal**',
-    `Status: ${goalStatusLabel(goal.status)}`,
-    `Objective: ${goal.objective}`,
-    `Time used: ${goal.timeUsedSeconds}s`,
-    `Tokens used: ${goal.tokensUsed}`
-  ]
-  if (goal.tokenBudget !== undefined && goal.tokenBudget !== null) {
-    lines.push(`Token budget: ${goal.tokenBudget}`)
-  }
-  const commands =
-    goal.status === 'active'
-      ? '/goal edit, /goal pause, /goal clear'
-      : goal.status === 'complete'
-        ? '/goal edit, /goal clear'
-        : goal.status === 'paused' ||
-            goal.status === 'blocked' ||
-            goal.status === 'usage_limited' ||
-            goal.status === 'budget_limited'
-          ? '/goal edit, /goal resume, /goal clear'
-          : '/goal edit, /goal clear'
-  lines.push('', `Commands: ${commands}`)
-  return lines.join('\n')
+  return formatGoalSummaryMarkdown(goal, goalStatusLabel(goal.status))
 }
 
 function appendGoalCommandMessages(
@@ -1564,13 +1235,7 @@ export function findEditableUserMessageById(
   }
 }
 
-function isToolResultOnlyUserMessage(message: UnifiedMessage): boolean {
-  return (
-    message.role === 'user' &&
-    Array.isArray(message.content) &&
-    message.content.every((block) => block.type === 'tool_result')
-  )
-}
+
 
 export function findRetryAssistantTarget(
   messages: UnifiedMessage[],
@@ -1635,46 +1300,16 @@ export function buildDeletedMessages(
   messages: UnifiedMessage[],
   messageId: string
 ): UnifiedMessage[] | null {
-  const targetIndex = messages.findIndex((message) => message.id === messageId)
-  if (targetIndex < 0) return null
-
-  const target = messages[targetIndex]
-  let deleteEnd = targetIndex + 1
-
-  if (target.role === 'assistant') {
-    while (deleteEnd < messages.length && isToolResultOnlyUserMessage(messages[deleteEnd])) {
-      deleteEnd += 1
-    }
-  } else if (isEditableUserMessage(target)) {
-    while (deleteEnd < messages.length && !isEditableUserMessage(messages[deleteEnd])) {
-      deleteEnd += 1
-    }
-  } else {
-    return null
-  }
-
-  return [...messages.slice(0, targetIndex), ...messages.slice(deleteEnd)]
+  return buildDeletedMessagesWithPredicate(messages, messageId, isEditableUserMessage)
 }
 
 export function ensureRequestContainsExpectedUserMessage(
   messages: UnifiedMessage[],
   expectedUserMessage?: UnifiedMessage | null
 ): UnifiedMessage[] {
-  if (!expectedUserMessage || expectedUserMessage.role !== 'user') {
-    return messages
-  }
-
-  if (messages.some((message) => message.id === expectedUserMessage.id)) {
-    return messages
-  }
-
-  console.warn('[ChatActions] Restoring missing user message in request payload', {
-    messageId: expectedUserMessage.id,
-    role: expectedUserMessage.role,
-    existingMessageIds: messages.map((message) => message.id)
+  return ensureRequestContainsExpectedUserMessageCore(messages, expectedUserMessage, (info) => {
+    console.warn('[ChatActions] Restoring missing user message in request payload', info)
   })
-
-  return [...messages, expectedUserMessage]
 }
 
 function extractToolErrorMessage(output: unknown): string | undefined {
@@ -1915,8 +1550,7 @@ let _teamLeadListenerActive = false
 /** Counter for consecutive auto-triggered turns (reset on user-initiated sendMessage) */
 let _autoTriggerCount = 0
 const MAX_AUTO_TRIGGERS = 10
-// 0 => unlimited iterations (run until loop_end by completion/error/abort)
-export const DEFAULT_AGENT_MAX_ITERATIONS = 0
+
 
 /** Debounce timer for batching teammate reports before draining */
 let _drainTimer: ReturnType<typeof setTimeout> | null = null
@@ -2053,26 +1687,8 @@ function drainLeadMessages(): void {
 
   // Batch all pending messages into one combined message
   const batch = pendingLeadMessages.splice(0, pendingLeadMessages.length)
-  const parts = batch.map((msg) => `[Team message from ${msg.from}]:\n${msg.content}`)
-
-  // Append team progress summary so the lead can decide whether to wait or summarize
   const team = useTeamStore.getState().activeTeam
-  if (team) {
-    const total = team.tasks.length
-    const completed = team.tasks.filter((t) => t.status === 'completed').length
-    const inProgress = team.tasks.filter((t) => t.status === 'in_progress').length
-    const pending = team.tasks.filter((t) => t.status === 'pending').length
-    parts.push(
-      `\n---\n**Team Progress**: ${completed}/${total} tasks completed` +
-        (inProgress > 0 ? `, ${inProgress} in progress` : '') +
-        (pending > 0 ? `, ${pending} pending` : '') +
-        (completed < total
-          ? '. Other teammates are still working — review the report(s) above, then end your turn and wait for remaining reports unless immediate action is needed.'
-          : '. All tasks completed — compile the final summary from all reports and then call TeamDelete to clean up the team.')
-    )
-  }
-
-  const text = parts.join('\n\n')
+  const text = formatTeamLeadDrainMessage(batch, team)
   _autoTriggerCount++
   _sendMessageFn(text, undefined, 'team')
 }

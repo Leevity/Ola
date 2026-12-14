@@ -25,7 +25,10 @@ import { IPC } from '../lib/ipc/channels'
 import { emitAgentRuntimeSync, isAgentRuntimeSyncSuppressed } from '../lib/agent-runtime-sync'
 import { useTeamStore } from './team-store'
 import { useWorkspaceStore } from './workspace-store'
-import { sendApprovalResponse, sendPlanApprovalResponse } from '../lib/agent/teams/inbox-poller'
+import {
+  sendApprovalResponse,
+  sendPlanApprovalResponse
+} from '../lib/agent/teams/team-approval-ipc'
 import { compactBashToolResultContent } from '../lib/tools/bash-output'
 import { summarizeToolInputForHistory } from '../lib/tools/tool-input-sanitizer'
 import { calculateCacheReadRatio } from '../lib/agent/cache-shape'

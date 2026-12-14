@@ -3,9 +3,6 @@ import { Loader2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { useTranslation } from 'react-i18next'
 import { Layout } from './components/layout/Layout'
-import { DetachedSessionPage } from './components/layout/DetachedSessionPage'
-import { FirstRunAccessPage } from './components/onboarding/FirstRunAccessPage'
-import { OnboardingPage } from './components/onboarding/OnboardingPage'
 import { Toaster } from './components/ui/sonner'
 import { Button } from './components/ui/button'
 import { ConfirmDialogProvider } from './components/ui/confirm-dialog'
@@ -67,7 +64,6 @@ import {
 import { nanoid } from 'nanoid'
 import type { UnifiedMessage } from './lib/api/types'
 import { NotifyToastContainer } from './components/notify/NotifyWindow'
-import { ChangelogDialog } from './components/changelog/ChangelogDialog'
 import {
   installAgentRuntimeSyncListener,
   withAgentRuntimeSyncSuppressed,
@@ -75,8 +71,7 @@ import {
 } from './lib/agent-runtime-sync'
 import { installSessionRuntimeSyncListener } from './lib/session-runtime-sync'
 import { installRendererMemoryMonitor } from './lib/renderer-memory-monitor'
-import { installAcpEventListener } from './stores/acp-store'
-import { AcpSessionsDialog } from './components/chat/AcpSessionsDialog'
+import { installAcpEventListener, useAcpStore } from './stores/acp-store'
 import {
   getGlobalMemorySnapshot,
   loadGlobalMemorySnapshot,
@@ -89,6 +84,31 @@ import {
 const RemotePage = lazy(async () => {
   const mod = await import('./components/remote/RemotePage')
   return { default: mod.RemotePage }
+})
+
+const DetachedSessionPage = lazy(async () => {
+  const mod = await import('./components/layout/DetachedSessionPage')
+  return { default: mod.DetachedSessionPage }
+})
+
+const FirstRunAccessPage = lazy(async () => {
+  const mod = await import('./components/onboarding/FirstRunAccessPage')
+  return { default: mod.FirstRunAccessPage }
+})
+
+const OnboardingPage = lazy(async () => {
+  const mod = await import('./components/onboarding/OnboardingPage')
+  return { default: mod.OnboardingPage }
+})
+
+const ChangelogDialog = lazy(async () => {
+  const mod = await import('./components/changelog/ChangelogDialog')
+  return { default: mod.ChangelogDialog }
+})
+
+const AcpSessionsDialog = lazy(async () => {
+  const mod = await import('./components/chat/AcpSessionsDialog')
+  return { default: mod.AcpSessionsDialog }
 })
 
 // Register synchronous viewers immediately at startup
@@ -210,6 +230,7 @@ function App(): React.JSX.Element {
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
   const [updateDialogOpen, setUpdateDialogOpen] = useState(false)
   const changelogDialogOpen = useUIStore((s) => s.changelogDialogOpen)
+  const acpDialogOpen = useAcpStore((s) => s.dialogOpen)
   const [updateDownloadPending, setUpdateDownloadPending] = useState(false)
   const [updateDownloadProgress, setUpdateDownloadProgress] = useState<number | null>(null)
   const [updateDownloadBytes, setUpdateDownloadBytes] = useState({ transferred: 0, total: 0 })
@@ -1060,7 +1081,15 @@ function App(): React.JSX.Element {
       <ErrorBoundary>
         <ThemeProvider defaultTheme={theme}>
           <ThemeRuntimeSync />
-          <DetachedSessionPage sessionId={detachedSessionId} />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            }
+          >
+            <DetachedSessionPage sessionId={detachedSessionId} />
+          </Suspense>
           <Toaster position="bottom-left" theme="system" richColors />
           <ConfirmDialogProvider />
           <NotifyToastContainer />
@@ -1122,7 +1151,15 @@ function App(): React.JSX.Element {
       <ErrorBoundary>
         <ThemeProvider defaultTheme={theme}>
           <ThemeRuntimeSync />
-          {onboardingAccessMode ? <OnboardingPage /> : <FirstRunAccessPage />}
+          <Suspense
+            fallback={
+              <div className="flex min-h-screen items-center justify-center bg-background">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            }
+          >
+            {onboardingAccessMode ? <OnboardingPage /> : <FirstRunAccessPage />}
+          </Suspense>
           <Toaster position="bottom-left" theme="system" richColors />
         </ThemeProvider>
       </ErrorBoundary>
@@ -1146,7 +1183,11 @@ function App(): React.JSX.Element {
           }
           onOpenUpdateDialog={() => setUpdateDialogOpen(true)}
         />
-        <AcpSessionsDialog />
+        {acpDialogOpen ? (
+          <Suspense fallback={null}>
+            <AcpSessionsDialog />
+          </Suspense>
+        ) : null}
 
         <Dialog
           open={!!(availableUpdate || downloadedUpdateVersion) && updateDialogOpen}
@@ -1262,10 +1303,14 @@ function App(): React.JSX.Element {
           </DialogContent>
         </Dialog>
 
-        <ChangelogDialog
-          open={changelogDialogOpen}
-          onOpenChange={(open) => useUIStore.getState().setChangelogDialogOpen(open)}
-        />
+        {changelogDialogOpen ? (
+          <Suspense fallback={null}>
+            <ChangelogDialog
+              open={changelogDialogOpen}
+              onOpenChange={(open) => useUIStore.getState().setChangelogDialogOpen(open)}
+            />
+          </Suspense>
+        ) : null}
 
         <Toaster position="bottom-left" theme="system" richColors />
         <ConfirmDialogProvider />

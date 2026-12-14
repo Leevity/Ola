@@ -16,6 +16,7 @@ import {
   type RuntimeProjectionPatch
 } from '@renderer/stores/runtime-projection-store'
 import { mergeUsageSnapshot } from './usage-merge'
+import { registerSessionVisibilityBridge } from '@renderer/stores/chat/session-visibility-bridge'
 
 /**
  * Strip any <think>...</think> markers streamed by providers that wrap thinking in pseudo-tags.
@@ -159,6 +160,11 @@ export function getVisibleSessionIds(): Set<string> {
 export function isSessionForeground(sessionId: string): boolean {
   return getVisibleSessionIds().has(sessionId)
 }
+
+registerSessionVisibilityBridge({
+  isSessionForeground,
+  invalidateVisibleSessionCache
+})
 
 // --- RAF-batched foreground mutations ---
 // During agent execution, multiple store mutations arrive per frame (updateMessage,

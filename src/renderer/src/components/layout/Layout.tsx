@@ -8,17 +8,10 @@ import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { TitleBar } from './TitleBar'
 import { WorkspaceSidebar } from './WorkspaceSidebar'
 import { RightPanel } from './RightPanel'
-import { SubAgentExecutionDetail } from './SubAgentExecutionDetail'
 import { WorkspaceHome } from '@renderer/components/chat/WorkspaceHome'
-import { ProjectArchivePage } from '@renderer/components/chat/ProjectArchivePage'
-import { GitPage } from '@renderer/components/chat/GitPage'
-import { KeyboardShortcutsDialog } from '@renderer/components/settings/KeyboardShortcutsDialog'
 import { PermissionDialog } from '@renderer/components/cowork/PermissionDialog'
-import { ConversationGuideDialog } from '@renderer/components/chat/ConversationGuideDialog'
 import { RemoteControlHost } from '@renderer/components/remote/RemoteControlHost'
 import { RemoteMeshTaskInbox } from '@renderer/components/remote/RemoteMeshTaskInbox'
-import { AccountAuthPage } from '@renderer/components/account/AccountAuthPage'
-import { CommandPalette } from './CommandPalette'
 import {
   initializeWorkbenchRegistry,
   registerWorkbenchAction,
@@ -27,7 +20,6 @@ import {
 import { workspaceLayoutStorageKey } from '@renderer/lib/workbench/workspace-layout'
 import { SessionConversationPane } from './SessionConversationPane'
 import { SessionTabStrip } from './SessionTabStrip'
-import { ExtensionWorkbenchViewDialog } from './ExtensionWorkbenchViewDialog'
 import {
   project,
   resolveActiveDrawer,
@@ -109,6 +101,46 @@ const DrawPage = lazy(async () => {
 const TasksPage = lazy(async () => {
   const mod = await import('../tasks/TasksPage')
   return { default: mod.TasksPage }
+})
+
+const ProjectArchivePage = lazy(async () => {
+  const mod = await import('@renderer/components/chat/ProjectArchivePage')
+  return { default: mod.ProjectArchivePage }
+})
+
+const GitPage = lazy(async () => {
+  const mod = await import('@renderer/components/chat/GitPage')
+  return { default: mod.GitPage }
+})
+
+const AccountAuthPage = lazy(async () => {
+  const mod = await import('@renderer/components/account/AccountAuthPage')
+  return { default: mod.AccountAuthPage }
+})
+
+const SubAgentExecutionDetail = lazy(async () => {
+  const mod = await import('./SubAgentExecutionDetail')
+  return { default: mod.SubAgentExecutionDetail }
+})
+
+const CommandPalette = lazy(async () => {
+  const mod = await import('./CommandPalette')
+  return { default: mod.CommandPalette }
+})
+
+const KeyboardShortcutsDialog = lazy(async () => {
+  const mod = await import('@renderer/components/settings/KeyboardShortcutsDialog')
+  return { default: mod.KeyboardShortcutsDialog }
+})
+
+const ConversationGuideDialog = lazy(async () => {
+  const mod = await import('@renderer/components/chat/ConversationGuideDialog')
+  return { default: mod.ConversationGuideDialog }
+})
+
+const ExtensionWorkbenchViewDialog = lazy(async () => {
+  const mod = await import('./ExtensionWorkbenchViewDialog')
+  return { default: mod.ExtensionWorkbenchViewDialog }
 })
 
 function LazyPageFallback({ label }: { label: string }): React.JSX.Element {
@@ -560,6 +592,9 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const accountAuthPageOpen = activeSurface === 'account'
   const conversationGuideOpen = useUIStore((s) => s.conversationGuideOpen)
   const setConversationGuideOpen = useUIStore((s) => s.setConversationGuideOpen)
+  const commandPaletteOpen = useUIStore((s) => s.commandPaletteOpen)
+  const shortcutsOpen = useUIStore((s) => s.shortcutsOpen)
+  const extensionWorkbenchViewOpen = useUIStore((s) => Boolean(s.extensionWorkbenchView))
   const skillsPageOpen = activeSurface === 'capabilities'
   const soulsPageOpen = activeSurface === 'personalization'
   const syncRetiredNoticePending = useUIStore((s) => s.syncRetiredNoticePending)
@@ -1309,7 +1344,15 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         key="account-auth-page-shell"
         className="h-full min-h-0 w-full overflow-hidden"
       >
-        <AccountAuthPage />
+        <Suspense
+          fallback={
+            <LazyPageFallback
+              label={t('surfaceState.pages.account', { defaultValue: 'Account' })}
+            />
+          }
+        >
+          <AccountAuthPage />
+        </Suspense>
       </PageTransition>
     </div>
   ) : usagePageOpen ? (
@@ -1495,14 +1538,30 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key={chatView === 'channels' ? 'project-channels' : 'project-archive'}
                 className="flex flex-1 min-w-0 flex-col overflow-hidden"
               >
-                <ProjectArchivePage />
+                <Suspense
+                  fallback={
+                    <LazyPageFallback
+                      label={t('sidebar.projectArchive', { defaultValue: 'Project archive' })}
+                    />
+                  }
+                >
+                  <ProjectArchivePage />
+                </Suspense>
               </PageTransition>
             ) : chatView === 'git' ? (
               <PageTransition
                 key={`project-git-${activeProjectId ?? 'unfiled'}`}
                 className="flex flex-1 min-w-0 flex-col overflow-hidden"
               >
-                <GitPage />
+                <Suspense
+                  fallback={
+                    <LazyPageFallback
+                      label={t('sidebar.projectGit', { defaultValue: 'Git' })}
+                    />
+                  }
+                >
+                  <GitPage />
+                </Suspense>
               </PageTransition>
             ) : (
               <PageTransition
@@ -1733,23 +1792,43 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
               {t('subAgentsPanel.executionDetailTitle', { defaultValue: 'Execution details' })}
             </DialogTitle>
           </DialogHeader>
-          <SubAgentExecutionDetail
-            toolUseId={subAgentExecutionDetailToolUseId}
-            inlineText={subAgentExecutionDetailInlineText ?? undefined}
-            onClose={closeSubAgentExecutionDetail}
-          />
+          {subAgentExecutionDetailOpen ? (
+            <Suspense fallback={null}>
+              <SubAgentExecutionDetail
+                toolUseId={subAgentExecutionDetailToolUseId}
+                inlineText={subAgentExecutionDetailInlineText ?? undefined}
+                onClose={closeSubAgentExecutionDetail}
+              />
+            </Suspense>
+          ) : null}
         </DialogContent>
       </Dialog>
 
-      <CommandPalette />
-      <KeyboardShortcutsDialog />
+      {commandPaletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      ) : null}
+      {shortcutsOpen ? (
+        <Suspense fallback={null}>
+          <KeyboardShortcutsDialog />
+        </Suspense>
+      ) : null}
       <RemoteControlHost />
       <RemoteMeshTaskInbox />
-      <ExtensionWorkbenchViewDialog />
-      <ConversationGuideDialog
-        open={conversationGuideOpen}
-        onOpenChange={setConversationGuideOpen}
-      />
+      {extensionWorkbenchViewOpen ? (
+        <Suspense fallback={null}>
+          <ExtensionWorkbenchViewDialog />
+        </Suspense>
+      ) : null}
+      {conversationGuideOpen ? (
+        <Suspense fallback={null}>
+          <ConversationGuideDialog
+            open={conversationGuideOpen}
+            onOpenChange={setConversationGuideOpen}
+          />
+        </Suspense>
+      ) : null}
       {settingsPageOpen ? (
         <Suspense fallback={null}>
           <SettingsPage />
