@@ -14,6 +14,7 @@ import {
   Save,
   Target,
   Trash2,
+  X,
   Zap
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -802,6 +803,176 @@ export function GoalPanelCard({
         </div>
       </div>
       <GoalManagerDialog goal={goal} events={events} actions={actions} />
+    </>
+  )
+}
+
+export function GoalFooterPill({
+  sessionId,
+  pendingObjective,
+  onPendingObjectiveChange,
+  className
+}: {
+  sessionId: string | null
+  pendingObjective?: string
+  onPendingObjectiveChange?: (value: string) => void
+  className?: string
+}): React.JSX.Element | null {
+  const { t } = useTranslation('chat')
+  const { goal, events } = useGoalSession(sessionId)
+  const actions = useGoalActions(sessionId, goal)
+  const [pendingDialogOpen, setPendingDialogOpen] = React.useState(false)
+  const [pendingDraft, setPendingDraft] = React.useState('')
+
+  const isPendingMode = !sessionId && Boolean(onPendingObjectiveChange)
+  if (!sessionId && !isPendingMode) return null
+
+  const trimmedObjective = isPendingMode
+    ? (pendingObjective?.trim() ?? '')
+    : (goal?.objective?.trim() ?? '')
+  const isActive = isPendingMode ? Boolean(trimmedObjective) : Boolean(goal && trimmedObjective)
+  const statusDotClass = isPendingMode
+    ? isActive
+      ? 'text-primary'
+      : 'text-muted-foreground'
+    : goal?.status === 'active'
+      ? 'text-primary'
+      : goal?.status === 'complete'
+        ? 'text-sky-500'
+        : goal?.status === 'paused'
+          ? 'text-amber-500'
+          : 'text-muted-foreground'
+
+  const handleOpen = (): void => {
+    if (isPendingMode) {
+      setPendingDraft(pendingObjective ?? '')
+      setPendingDialogOpen(true)
+      return
+    }
+    actions.openManager()
+  }
+
+  const handleClear = (): void => {
+    if (isPendingMode) {
+      onPendingObjectiveChange?.('')
+      return
+    }
+    void actions.clearGoal()
+  }
+
+  const handleSavePending = (): void => {
+    const trimmed = pendingDraft.trim()
+    if (!trimmed) {
+      onPendingObjectiveChange?.('')
+      setPendingDialogOpen(false)
+      return
+    }
+    const validationError = validateGoalObjective(trimmed)
+    if (validationError) {
+      toast.error(validationError)
+      return
+    }
+    onPendingObjectiveChange?.(trimmed)
+    setPendingDialogOpen(false)
+  }
+
+  return (
+    <>
+      <div
+        className={cn(
+          'inline-flex h-6 max-w-[200px] items-center rounded-full border text-[11px] transition-colors',
+          isActive
+            ? 'border-primary/25 bg-primary/8 text-foreground'
+            : 'border-border/60 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
+          className
+        )}
+      >
+        <button
+          type="button"
+          onClick={handleOpen}
+          title={isActive ? trimmedObjective : t('goal.set', { defaultValue: 'Set goal' })}
+          data-testid="goal-footer-pill"
+          className={cn(
+            'inline-flex min-w-0 items-center gap-1 px-2 py-0.5 text-left',
+            isActive ? 'pr-1' : 'pr-2'
+          )}
+        >
+          <Target className={cn('size-3 shrink-0', statusDotClass)} aria-hidden="true" />
+          <span className="truncate">
+            {isActive ? trimmedObjective : t('goal.label', { defaultValue: 'Goal' })}
+          </span>
+        </button>
+        {isActive ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation()
+              handleClear()
+            }}
+            title={t('goal.clear', { defaultValue: 'Clear goal' })}
+            aria-label={t('goal.clear', { defaultValue: 'Clear goal' })}
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+          >
+            <X className="size-3" aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      {isPendingMode ? (
+        <Dialog open={pendingDialogOpen} onOpenChange={setPendingDialogOpen}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-base">
+                <Target className="size-4 text-primary" />
+                {t('goal.set', { defaultValue: 'Set goal' })}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-2 py-1">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  {t('goal.objectiveLabel')}
+                </span>
+                <Textarea
+                  className="min-h-28 resize-y text-sm"
+                  value={pendingDraft}
+                  onChange={(event) => setPendingDraft(event.target.value)}
+                  placeholder={t('goal.objectivePlaceholder')}
+                  autoFocus
+                />
+              </label>
+            </div>
+            <DialogFooter className="gap-2">
+              {isActive ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="mr-auto text-destructive"
+                  onClick={() => {
+                    onPendingObjectiveChange?.('')
+                    setPendingDialogOpen(false)
+                  }}
+                >
+                  {t('goal.clear')}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPendingDialogOpen(false)}
+              >
+                {t('action.cancel', { ns: 'common', defaultValue: 'Cancel' })}
+              </Button>
+              <Button type="button" size="sm" onClick={handleSavePending}>
+                <Save className="mr-1.5 size-3.5" />
+                {t('action.save', { ns: 'common', defaultValue: 'Save' })}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <GoalManagerDialog goal={goal} events={events} actions={actions} />
+      )}
     </>
   )
 }

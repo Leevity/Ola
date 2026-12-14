@@ -128,7 +128,7 @@ function PresetCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="truncate text-sm font-semibold text-foreground">{t(preset.labelKey)}</div>
+          <div className="text-sm font-semibold text-foreground">{t(preset.labelKey)}</div>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(preset.descriptionKey)}</p>
         </div>
         {active ? (

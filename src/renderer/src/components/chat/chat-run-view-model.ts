@@ -45,12 +45,14 @@ export function buildChatRunPresentation({
   runs,
   changeSet,
   tasks = [],
-  usage
+  usage,
+  hasRunError = false
 }: {
   runs: readonly ToolExecutionRun[]
   changeSet?: AgentRunChangeSet
   tasks?: readonly TaskItem[]
   usage?: TokenUsage
+  hasRunError?: boolean
 }): ChatRunPresentation | null {
   if (runs.length === 0 && !changeSet) return null
 
@@ -98,7 +100,7 @@ export function buildChatRunPresentation({
     pendingTaskCount
 
   return {
-    status: runs.length > 0 ? mergedRunStatus(runs) : 'completed',
+    status: hasRunError ? 'failed' : runs.length > 0 ? mergedRunStatus(runs) : 'completed',
     stepCount,
     ...(hasDuration ? { durationMs } : {}),
     categoryCounts,

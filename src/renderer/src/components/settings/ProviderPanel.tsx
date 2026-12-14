@@ -2279,18 +2279,40 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
         applyHeaderOverrides(model)
         body = JSON.stringify({
           model,
-          max_tokens: 1,
+          max_completion_tokens: 1,
           messages: [{ role: 'user', content: 'Hi' }],
           ...(activeProvider.requestOverrides?.body ?? {})
         })
       }
-      const result = await invokeApiRequest({
+      let result = await invokeApiRequest({
         url,
         method,
         headers,
         ...(body ? { body } : {}),
         useSystemProxy: activeProvider.useSystemProxy
       })
+      if (
+        method === 'POST' &&
+        !isAnthropic &&
+        !isResponses &&
+        !isSeedanceVideo &&
+        result?.statusCode === 400 &&
+        /max_completion_tokens/i.test(result.body ?? '')
+      ) {
+        body = JSON.stringify({
+          model,
+          max_tokens: 1,
+          messages: [{ role: 'user', content: 'Hi' }],
+          ...(activeProvider.requestOverrides?.body ?? {})
+        })
+        result = await invokeApiRequest({
+          url,
+          method,
+          headers,
+          body,
+          useSystemProxy: activeProvider.useSystemProxy
+        })
+      }
       if (result?.error) {
         toast.error(t('provider.connectionFailed'), { description: result.error })
       } else {
@@ -2351,13 +2373,13 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div className="w-full min-w-0">
       {/* Header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
           <ProviderIcon builtinId={provider.builtinId} size={24} />
-          <div>
-            <h3 className="text-sm font-semibold">{provider.name}</h3>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold [overflow-wrap:anywhere]">{provider.name}</h3>
             <p className="text-xs text-muted-foreground">
               {provider.type === 'anthropic'
                 ? 'Anthropic Messages API'
@@ -2387,7 +2409,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
       </div>
 
       {/* Config body */}
-      <div className="flex flex-1 min-h-0 flex-col overflow-y-auto overflow-x-hidden px-5 pt-4 pb-20">
+      <div className="flex min-w-0 flex-col px-3 py-4 sm:px-4">
         {isApiKeyAuth && (
           <section className="space-y-2">
             <div className="flex items-center justify-between">
@@ -3389,7 +3411,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
             </div>
           </div>
 
-          <div className="flex min-h-[320px] max-h-[420px] flex-col overflow-hidden rounded-xl border bg-background">
+          <div className="rounded-xl border bg-background">
             {filteredModels.length === 0 ? (
               <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
                 {provider.models.length === 0
@@ -3397,7 +3419,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   : t('provider.noMatchResults')}
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto">
+              <div>
                 {filteredModels.map((model) => {
                   const capabilityIndicators: Array<{
                     key: string
@@ -3463,7 +3485,8 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                   return (
                     <div
                       key={model.id}
-                      className="group flex items-center gap-3 border-b border-border/60 px-4 py-3 transition-colors last:border-b-0 hover:bg-muted/30"
+                      data-provider-model-row
+                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-border/60 px-3 py-3 transition-colors last:border-b-0 hover:bg-muted/30"
                     >
                       <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/50 ring-1 ring-border/50">
                         <ModelIcon
@@ -3474,13 +3497,13 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                           className="shrink-0 opacity-70"
                         />
                       </div>
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-medium truncate">{model.name}</p>
-                          <span className="truncate rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      <div className="min-w-0 space-y-1">
+                        <p className="text-sm font-medium [overflow-wrap:anywhere]">{model.name}</p>
+                        {model.name !== model.id && (
+                          <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                             {model.id}
-                          </span>
-                        </div>
+                          </p>
+                        )}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground/70">
                           {model.contextLength && (
                             <span className="rounded-full bg-muted/45 px-2 py-0.5">
@@ -3551,12 +3574,12 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                           )}
                         </div>
                       </div>
-                      <div className="ml-auto flex items-center gap-1.5 self-start pl-2">
+                      <div className="col-span-2 flex flex-wrap items-center justify-end gap-1.5">
                         <Tooltip>
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              className="flex size-7 items-center justify-center rounded-full border border-transparent text-muted-foreground/40 transition-all hover:border-border hover:bg-background hover:text-foreground group-hover:opacity-100 sm:opacity-0"
+                              className="flex size-7 items-center justify-center rounded-full border border-transparent text-muted-foreground/40 transition-all hover:border-border hover:bg-background hover:text-foreground"
                               onClick={() => setEditingModel(model)}
                             >
                               <Pencil className="size-3.5" />
@@ -3570,7 +3593,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              className={`flex size-7 items-center justify-center rounded-full border border-transparent transition-all hover:border-border hover:bg-background group-hover:opacity-100 sm:opacity-0 ${
+                              className={`flex size-7 items-center justify-center rounded-full border border-transparent transition-all hover:border-border hover:bg-background ${
                                 model.supportsThinking
                                   ? 'text-violet-500 hover:text-violet-500'
                                   : 'text-muted-foreground/40 hover:text-foreground'
@@ -3589,7 +3612,7 @@ function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-7 w-7 rounded-full p-0 text-muted-foreground/40 transition-all hover:bg-background hover:text-destructive group-hover:opacity-100 sm:opacity-0"
+                          className="h-7 w-7 rounded-full p-0 text-muted-foreground/40 transition-all hover:bg-background hover:text-destructive"
                           onClick={() => removeModel(provider.id, model.id)}
                         >
                           <Trash2 className="size-3.5" />
@@ -4544,6 +4567,7 @@ export function ProviderPanel({
     }
   }, [initialSelectedProviderId])
   const [searchQuery, setSearchQuery] = useState('')
+  const [showProviderList, setShowProviderList] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [credentialVaultUnavailable, setCredentialVaultUnavailable] = useState(false)
   const [syncingCatalog, setSyncingCatalog] = useState(false)
@@ -4708,7 +4732,11 @@ export function ProviderPanel({
     const item = (
       <button
         type="button"
-        onClick={() => setSelectedId(provider.id)}
+        onClick={() => {
+          setSelectedId(provider.id)
+          setShowProviderList(false)
+        }}
+        aria-pressed={resolvedSelectedId === provider.id}
         className={`group/provider relative mt-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
           resolvedSelectedId === provider.id
             ? 'bg-primary/10 text-foreground ring-1 ring-primary/15'
@@ -4768,7 +4796,7 @@ export function ProviderPanel({
   }
 
   return (
-    <div className="provider-settings-container flex h-full min-h-0 flex-col overflow-hidden bg-background">
+    <div className="provider-settings-container min-w-0 bg-background">
       {credentialVaultUnavailable && (
         <div
           role="alert"
@@ -4823,14 +4851,22 @@ export function ProviderPanel({
           </Button>
         </div>
       </div>
-      <ProviderHealthPanel />
       <div
-        className="provider-settings-panels flex min-h-0 flex-1 overflow-hidden"
+        className="provider-settings-panels flex min-w-0"
         // Credentials are unreadable, so any edit here would drop the stored secrets.
         inert={credentialVaultUnavailable}
       >
-        {/* Left: Provider list */}
-        <div className="provider-settings-list flex min-h-0 shrink-0 flex-col bg-muted/10">
+        <div className="provider-settings-picker flex flex-wrap items-center gap-2 border-b px-3 py-2">
+          <Button type="button" variant="outline" size="sm" aria-expanded={showProviderList} aria-controls="settings-provider-list" onClick={() => setShowProviderList((shown) => !shown)}>
+            {t('provider.searchProviders').replace(/(?:\.{3}|…)$/, '')}
+            <ChevronDown className={`size-3.5 ${showProviderList ? 'rotate-180' : ''}`} />
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setDialogOpen(true)}>
+            <Plus className="size-3.5" />
+            {t('provider.addCustomProvider')}
+          </Button>
+        </div>
+        <div id="settings-provider-list" data-expanded={showProviderList} className="provider-settings-list min-w-0 shrink-0 flex-col bg-muted/10">
           {/* Search + Add */}
           <div className="flex items-center gap-1.5 border-b p-2.5">
             <div className="relative flex-1">
@@ -4854,8 +4890,8 @@ export function ProviderPanel({
           </div>
 
           {/* List */}
-          <div className="flex-1 overflow-y-auto py-2">
-            <div className="pb-20">
+          <div className="max-h-72 overflow-y-auto py-2">
+            <div className="pb-2">
               {enabledProviders.length > 0 && (
                 <div className="px-2 pb-1 pt-1">
                   <p className="px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground/55">
@@ -4885,7 +4921,7 @@ export function ProviderPanel({
         {/* Right: Config panel */}
         <div className="flex min-h-0 min-w-0 flex-1">
           {selectedProvider ? (
-            <ProviderConfigPanel provider={selectedProvider} />
+            <ProviderConfigPanel key={selectedProvider.id} provider={selectedProvider} />
           ) : (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
               {t('provider.selectToConfig')}
@@ -4894,6 +4930,7 @@ export function ProviderPanel({
         </div>
       </div>
 
+      <ProviderHealthPanel />
       {/* Add provider dialog */}
       <AddProviderDialog open={dialogOpen} onOpenChange={setDialogOpen} />
     </div>

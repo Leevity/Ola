@@ -10,7 +10,6 @@ import {
   Settings2,
   Check,
   Cable,
-  ClipboardList,
   Target,
   Puzzle,
   Shapes
@@ -91,7 +90,10 @@ export function SkillsMenu({
           data-tour="composer-plus"
           variant="ghost"
           size="icon-sm"
-          className={cn('size-8 shrink-0 rounded-lg', triggerClassName)}
+          className={cn(
+            'size-8 shrink-0 rounded-full bg-muted/65 text-foreground/80 transition-colors hover:bg-muted hover:text-foreground',
+            triggerClassName
+          )}
           disabled={disabled}
           aria-label={t('skills.addActions')}
           title={t('skills.addActions')}
@@ -132,11 +134,11 @@ function SkillsMenuContent({
   showChannels = true,
   menuClassName,
   showModeToggles = true,
-  planModeEnabled = false,
+  planModeEnabled: _planModeEnabled = false,
   goalModeEnabled = false,
-  planModeDisabled = false,
+  planModeDisabled: _planModeDisabled = false,
   goalModeDisabled = false,
-  onPlanModeChange,
+  onPlanModeChange: _onPlanModeChange,
   onGoalModeChange,
   setOpen
 }: SkillsMenuProps & { setOpen: (open: boolean) => void }): React.JSX.Element {
@@ -243,7 +245,8 @@ function SkillsMenuContent({
   const loadExtensions = useExtensionStore((s) => s.loadExtensions)
 
   const openSettingsPage = useUIStore((s) => s.openSettingsPage)
-  const showModeSection = showModeToggles && Boolean(onPlanModeChange || onGoalModeChange)
+  // Plan mode is now exclusively controlled by ConversationModeMenu; keep Goal as a task constraint.
+  const showModeSection = showModeToggles && Boolean(onGoalModeChange)
 
   React.useEffect(() => {
     loadSkills()
@@ -304,28 +307,6 @@ function SkillsMenuContent({
       {showModeSection && (
         <>
           <DropdownMenuGroup>
-            {onPlanModeChange && (
-              <DropdownMenuItem
-                disabled={planModeDisabled}
-                onSelect={(event) => {
-                  event.preventDefault()
-                  onPlanModeChange(!planModeEnabled)
-                }}
-                className="justify-between"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <ClipboardList className="size-4" />
-                  <span>{t('input.planModeMenu', { defaultValue: 'Plan Mode' })}</span>
-                </span>
-                <Switch
-                  size="sm"
-                  checked={planModeEnabled}
-                  disabled={planModeDisabled}
-                  tabIndex={-1}
-                  className="pointer-events-none ml-3"
-                />
-              </DropdownMenuItem>
-            )}
             {onGoalModeChange && (
               <DropdownMenuItem
                 disabled={goalModeDisabled}

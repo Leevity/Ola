@@ -3,7 +3,7 @@ import { AlertTriangle, Info } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 
 export const SETTINGS_PANEL_CLASS = 'w-full space-y-6'
-export const SETTINGS_CARD_CLASS = 'rounded-xl border border-border/50 bg-card/40 p-4'
+export const SETTINGS_CARD_CLASS = 'rounded-[14px] border border-border/60 bg-card/50 p-4'
 
 export function SettingGroup({
   title,

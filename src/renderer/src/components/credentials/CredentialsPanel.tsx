@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SettingsPageHeader } from '@renderer/components/settings/settings-primitives'
 import { toast } from 'sonner'
 import {
   AlertTriangle,
@@ -87,7 +88,7 @@ export function CredentialsPanel(): React.JSX.Element {
 
   return (
     <div
-      className={`grid h-full min-h-[600px] gap-4 p-4 transition-all ${
+      className={`grid h-full min-h-[600px] gap-4 transition-all ${
         browserCollapsed
           ? 'grid-cols-1'
           : 'grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]'
@@ -96,13 +97,7 @@ export function CredentialsPanel(): React.JSX.Element {
       {/* Left column: list / form / templates */}
       <div className="flex min-h-0 flex-col overflow-hidden">
         <div className="flex shrink-0 items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <KeyRound className="size-4 text-primary" />
-              <h2 className="text-lg font-semibold">{t('title')}</h2>
-            </div>
-            <p className="mt-0.5 text-sm text-muted-foreground">{t('subtitle')}</p>
-          </div>
+          <SettingsPageHeader title={t('title')} description={t('subtitle')} icon={KeyRound} />
           <div className="flex shrink-0 items-center gap-1">
             <Button
               variant="outline"

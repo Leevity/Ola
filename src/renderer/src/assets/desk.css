@@ -1,0 +1,174 @@
+/*
+ * 墨纸 (Ink-Paper) semantic tokens for the desktop workbench.
+ * Scoped to the default/connected presets; custom presets bridge one-way from
+ * existing root CSS variables without circular references.
+ */
+
+:root:not([data-theme-preset]),
+:root[data-theme-preset='connected'] {
+  --desk-shell: #f2f1ec;
+  --desk-paper: #fffefa;
+  --desk-raised: #ffffff;
+  --desk-ink: #202a25;
+  --desk-muted: #57645d;
+  --desk-line: #dadfd8;
+  --desk-hover: #e8ebe5;
+  --desk-action: #12604d;
+  --desk-on-action: #ffffff;
+  --desk-selected: #dcefe5;
+  --desk-on-selected: #124d3d;
+  --desk-success: #28653e;
+  --desk-warning: #86500a;
+  --desk-danger: #ac3040;
+  --desk-info: #275d89;
+  --desk-shadow-floating: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+:root.dark:not([data-theme-preset]),
+:root.dark[data-theme-preset='connected'] {
+  --desk-shell: #151916;
+  --desk-paper: #1b211e;
+  --desk-raised: #252d28;
+  --desk-ink: #edf2ed;
+  --desk-muted: #b2c0b7;
+  --desk-line: #36413b;
+  --desk-hover: #2d3832;
+  --desk-action: #87d8b7;
+  --desk-on-action: #10291f;
+  --desk-selected: #203f34;
+  --desk-on-selected: #aeedd1;
+  --desk-success: #98dda6;
+  --desk-warning: #f3c47a;
+  --desk-danger: #ff9ba4;
+  --desk-info: #9fcfff;
+  --desk-shadow-floating: 0 8px 24px rgb(0 0 0 / 32%);
+}
+
+/*
+ * Map root semantic variables on `body` for default/connected presets so both
+ * main/detached windows and Radix Portals resolve to --desk-* even when
+ * ThemeRuntimeSync applies inline preset variables on :root.
+ */
+:root:not([data-theme-preset]) body,
+:root[data-theme-preset='connected'] body {
+  --background: var(--desk-paper);
+  --foreground: var(--desk-ink);
+  --card: var(--desk-raised);
+  --card-foreground: var(--desk-ink);
+  --popover: var(--desk-raised);
+  --popover-foreground: var(--desk-ink);
+  --primary: var(--desk-action);
+  --primary-foreground: var(--desk-on-action);
+  --secondary: var(--desk-hover);
+  --secondary-foreground: var(--desk-ink);
+  --muted: var(--desk-hover);
+  --muted-foreground: var(--desk-muted);
+  --accent: var(--desk-selected);
+  --accent-foreground: var(--desk-on-selected);
+  --destructive: var(--desk-danger);
+  --destructive-foreground: var(--desk-on-action);
+  --border: var(--desk-line);
+  --input: var(--desk-line);
+  --ring: var(--desk-action);
+  --sidebar: var(--desk-shell);
+  --sidebar-foreground: var(--desk-ink);
+  --sidebar-primary: var(--desk-action);
+  --sidebar-primary-foreground: var(--desk-on-action);
+  --sidebar-accent: var(--desk-selected);
+  --sidebar-accent-foreground: var(--desk-on-selected);
+  --sidebar-border: var(--desk-line);
+  --sidebar-ring: var(--desk-action);
+  --app-background: var(--workbench-background-override, var(--desk-shell));
+}
+
+:root:not([data-theme-preset]) [data-workbench-shell],
+:root[data-theme-preset='connected'] [data-workbench-shell] {
+  --workbench-ground: var(--workbench-background-override, var(--desk-shell));
+  --workbench-canvas: var(--desk-paper);
+  --workbench-sidebar: var(--desk-shell);
+  --workbench-chrome: var(--desk-shell);
+  --workbench-section: var(--desk-hover);
+  --workbench-divider: var(--desk-line);
+  --workbench-stroke: var(--desk-line);
+  --workbench-hover: var(--desk-hover);
+  --workbench-selected: var(--desk-selected);
+  --workbench-fg: var(--desk-ink);
+  --workbench-fg-muted: var(--desk-muted);
+  --workbench-focus: var(--desk-action);
+  --workbench-send-bg: var(--desk-action);
+  --workbench-send-fg: var(--desk-on-action);
+  --workspace-titlebar-bg: var(--desk-paper);
+  --workspace-titlebar-border: var(--desk-line);
+  --workspace-titlebar-button-hover: var(--desk-hover);
+  --workspace-titlebar-toolgroup-bg: var(--desk-shell);
+  --workspace-titlebar-toolgroup-border: var(--desk-line);
+  --workspace-titlebar-toolbutton-hover: var(--desk-hover);
+  --workspace-titlebar-toolbutton-active: var(--desk-selected);
+  --workspace-sidebar-divider: var(--desk-line);
+  --workspace-sidebar-section-border: var(--desk-line);
+  --workspace-sidebar-row-hover-bg: var(--desk-hover);
+  --workspace-sidebar-row-hover-border: transparent;
+  --workspace-sidebar-row-active-bg: var(--desk-selected);
+  --workspace-sidebar-row-active-border: transparent;
+  --workspace-sidebar-row-active-shadow: none;
+}
+
+:root:not([data-theme-preset])
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='popover-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='context-menu-content']
+  ),
+:root[data-theme-preset='connected']
+  :is(
+    [data-slot='dialog-content'],
+    [data-slot='popover-content'],
+    [data-slot='dropdown-menu-content'],
+    [data-slot='dropdown-menu-sub-content'],
+    [data-slot='select-content'],
+    [data-slot='context-menu-content']
+  ) {
+  --popover: var(--desk-raised);
+  --popover-foreground: var(--desk-ink);
+  --border: var(--desk-line);
+  --ring: var(--desk-action);
+  box-shadow: var(--desk-shadow-floating);
+}
+
+/* One-way bridge for custom presets: reads existing tokens without redefining them. */
+:root[data-theme-preset]:not([data-theme-preset='connected']) {
+  --desk-shell: var(--sidebar, var(--background));
+  --desk-paper: var(--background);
+  --desk-raised: var(--popover, var(--card));
+  --desk-ink: var(--foreground);
+  --desk-muted: var(--muted-foreground);
+  --desk-line: var(--border);
+  --desk-hover: var(--muted);
+  --desk-action: var(--primary);
+  --desk-on-action: var(--primary-foreground);
+  --desk-selected: var(--accent);
+  --desk-on-selected: var(--accent-foreground);
+  --desk-success: var(--ola-success, #28653e);
+  --desk-warning: var(--ola-warning, #86500a);
+  --desk-danger: var(--destructive);
+  --desk-info: var(--ola-info, #275d89);
+  --desk-shadow-floating: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+:root.dark[data-theme-preset]:not([data-theme-preset='connected']) {
+  --desk-success: var(--ola-success, #98dda6);
+  --desk-warning: var(--ola-warning, #f3c47a);
+  --desk-info: var(--ola-info, #9fcfff);
+  --desk-shadow-floating: 0 8px 24px rgb(0 0 0 / 32%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-desk-surface],
+  [data-workbench-shell] * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

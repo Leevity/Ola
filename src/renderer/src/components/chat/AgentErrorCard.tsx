@@ -17,6 +17,7 @@ import type { AgentErrorCode } from '@renderer/lib/api/types'
 import { Button } from '@renderer/components/ui/button'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { explainUserFacingError } from '@renderer/lib/user-facing-error'
+import { cn } from '@renderer/lib/utils'
 
 interface AgentErrorCardProps {
   code: AgentErrorCode
@@ -145,6 +146,11 @@ function classify(code: AgentErrorCode, message: string, errorType?: string): Ca
   return 'unknown'
 }
 
+/**
+ * The default view is one compact row: icon, the real short reason the runtime persisted and
+ * the single most useful action. The full raw response, stack trace and copy live behind the
+ * diagnostics disclosure, so a failure never fills the transcript with a red panel.
+ */
 export function AgentErrorCard({
   code,
   message,
@@ -160,13 +166,15 @@ export function AgentErrorCard({
   const category = useMemo(() => classify(code, message, errorType), [code, message, errorType])
   const view = CATEGORY_VIEW[category]
   const Icon = view.icon
+  // A cancelled run is the user's own outcome. It keeps the neutral row even if a legacy
+  // message still reaches this card.
+  const cancelled = category === 'aborted'
   const explanation = useMemo(
     () => explainUserFacingError(errorType, message),
     [errorType, message]
   )
-  const displayMessage = useMemo(() => {
-    if (explanation.messageKey) return t(explanation.messageKey)
-    if (errorType !== 'transport_circuit_open') return message
+  const reason = useMemo(() => {
+    if (errorType !== 'transport_circuit_open') return message?.trim() ? message : ''
 
     const seconds = message.match(/\b(\d+)s\b/i)?.[1]
     const lastError = message.match(/last error:\s*(.+)$/i)?.[1]?.trim()
@@ -177,9 +185,19 @@ export function AgentErrorCard({
     return lastError
       ? `${base} ${t('assistantMessage.agentError.lastErrorLabel')}: ${lastError}`
       : base
-  }, [errorType, explanation.messageKey, message, t])
+  }, [errorType, message, t])
 
-  const hasDetails = Boolean(errorType || details || stackTrace)
+  const resolvedAction =
+    explanation.action ??
+    (category === 'auth' || category === 'quota' ? 'openProvider' : undefined)
+  const canRetry =
+    Boolean(onRetry) &&
+    (category === 'network' ||
+      category === 'timeout' ||
+      category === 'rateLimit' ||
+      category === 'server' ||
+      category === 'temporaryPause')
+  const hasDetails = Boolean(errorType || details || stackTrace || explanation.messageKey)
 
   const handleCopy = async (): Promise<void> => {
     const payload = [
@@ -200,108 +218,108 @@ export function AgentErrorCard({
   }
 
   return (
-    <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-4">
-      <div className="flex gap-3">
-        <div className="mt-0.5 shrink-0 rounded-md bg-destructive/15 p-1.5">
-          <Icon className="size-4 text-destructive" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-sm font-medium text-destructive/90">{t(view.titleKey)}</p>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground/80 hover:bg-background/60 hover:text-foreground"
-              aria-label={t('assistantMessage.agentError.copy')}
-            >
-              {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-              {copied
-                ? t('assistantMessage.agentError.copied')
-                : t('assistantMessage.agentError.copy')}
-            </button>
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t(view.descKey)}</p>
-          {displayMessage ? (
-            <p className="mt-2 break-words rounded-md bg-background/60 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-foreground/80">
-              {displayMessage}
-            </p>
+    <div
+      role="alert"
+      className="group/row flex min-h-[26px] items-start gap-2 py-1 pl-[21px] pr-1"
+    >
+      <Icon
+        className={cn(
+          'mt-[3px] size-[13px] shrink-0',
+          cancelled ? 'text-muted-foreground' : 'text-destructive'
+        )}
+        aria-hidden="true"
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-start gap-x-2 gap-y-1">
+          <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-5">
+            <span className="text-muted-foreground">{t(view.titleKey)}</span>
+            {reason ? (
+              <span className={cn('ml-1.5 break-words', cancelled ? 'text-muted-foreground' : 'text-foreground')}>
+                {reason}
+              </span>
+            ) : null}
+          </p>
+          {canRetry || resolvedAction ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {canRetry && (
+                <Button size="xs" variant="ghost" onClick={onRetry}>
+                  {t('assistantMessage.agentError.action.retry', { defaultValue: 'Retry' })}
+                </Button>
+              )}
+              {resolvedAction && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    if (resolvedAction === 'refreshStatus') {
+                      window.location.reload()
+                      return
+                    }
+                    openSettingsPage(
+                      resolvedAction === 'openProvider'
+                        ? 'provider'
+                        : resolvedAction === 'openModel'
+                          ? 'model'
+                          : 'system'
+                    )
+                  }}
+                >
+                  {t(`assistantMessage.agentError.action.${resolvedAction}`)}
+                </Button>
+              )}
+            </div>
           ) : null}
-          {(() => {
-            const resolvedAction =
-              explanation.action ??
-              (category === 'auth' || category === 'quota' ? 'openProvider' : undefined)
-            const canRetry =
-              Boolean(onRetry) &&
-              (category === 'network' ||
-                category === 'timeout' ||
-                category === 'rateLimit' ||
-                category === 'server' ||
-                category === 'temporaryPause')
-            if (!resolvedAction && !canRetry) return null
-            return (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {canRetry && (
-                  <Button size="sm" variant="default" onClick={onRetry}>
-                    {t('assistantMessage.agentError.action.retry', { defaultValue: 'Retry' })}
-                  </Button>
-                )}
-                {resolvedAction && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      if (resolvedAction === 'refreshStatus') {
-                        window.location.reload()
-                        return
-                      }
-                      openSettingsPage(
-                        resolvedAction === 'openProvider'
-                          ? 'provider'
-                          : resolvedAction === 'openModel'
-                            ? 'model'
-                            : 'system'
-                      )
-                    }}
-                  >
-                    {t(`assistantMessage.agentError.action.${resolvedAction}`)}
-                  </Button>
-                )}
-              </div>
-            )
-          })()}
-          {hasDetails ? (
-            <details className="mt-2 group">
-              <summary className="cursor-pointer select-none text-xs text-muted-foreground/80 hover:text-foreground">
-                {t('assistantMessage.agentError.details')}
-              </summary>
-              <div className="mt-1 space-y-2 rounded-md bg-background/80 px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
-                {errorType ? (
-                  <p className="break-words">
-                    <span className="text-foreground/70">
-                      {t('assistantMessage.agentError.errorType')}:
-                    </span>{' '}
-                    {errorType}
+        </div>
+        {hasDetails ? (
+          <details className="group mt-0.5">
+            <summary className="cursor-pointer select-none text-[11px] text-muted-foreground/80 hover:text-foreground">
+              {t('assistantMessage.agentError.details')}
+            </summary>
+            <div className="mt-1 space-y-2 rounded-md border border-border/60 bg-muted/20 px-2 py-1.5 text-[11px] text-muted-foreground">
+              <p className="font-sans leading-relaxed">{t(view.descKey)}</p>
+              {explanation.messageKey ? (
+                <p className="font-sans leading-relaxed">{t(explanation.messageKey)}</p>
+              ) : null}
+              {errorType ? (
+                <p className="break-words font-mono">
+                  <span className="text-foreground/70">
+                    {t('assistantMessage.agentError.errorType')}:
+                  </span>{' '}
+                  {errorType}
+                </p>
+              ) : null}
+              {message ? (
+                <p className="break-words font-mono leading-relaxed text-foreground/80">{message}</p>
+              ) : null}
+              {details ? (
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono">
+                  {details}
+                </pre>
+              ) : null}
+              {stackTrace ? (
+                <div>
+                  <p className="mb-1 font-sans text-foreground/70">
+                    {t('assistantMessage.agentError.stackTrace')}
                   </p>
-                ) : null}
-                {details ? (
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words">
-                    {details}
+                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono">
+                    {stackTrace}
                   </pre>
-                ) : null}
-                {stackTrace ? (
-                  <div>
-                    <p className="mb-1 text-foreground/70">
-                      {t('assistantMessage.agentError.stackTrace')}
-                    </p>
-                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words">
-                      {stackTrace}
-                    </pre>
-                  </div>
-                ) : null}
-              </div>
-            </details>
-          ) : null}
-        </div>
+                </div>
+              ) : null}
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground/80 hover:bg-foreground/5 hover:text-foreground"
+                aria-label={t('assistantMessage.agentError.copy')}
+              >
+                {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                {copied
+                  ? t('assistantMessage.agentError.copied')
+                  : t('assistantMessage.agentError.copy')}
+              </button>
+            </div>
+          </details>
+        ) : null}
       </div>
     </div>
   )

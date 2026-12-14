@@ -190,7 +190,8 @@ export function InteractionPanel({
 
   return (
     <div
-      className={cn('mx-auto w-full px-3 pb-2', fullWidth ? 'max-w-none' : 'max-w-[46rem]')}
+      data-interaction-panel-session={sessionId}
+      className={cn('mx-auto w-full px-4 pb-2', fullWidth ? 'max-w-none' : 'max-w-[820px]')}
       aria-live="polite"
     >
       <div className="overflow-hidden rounded-xl border border-border/70 bg-popover/95 shadow-md backdrop-blur-md">
@@ -317,7 +318,13 @@ export function InteractionPanel({
               <ShieldCheck className="mr-1 size-3.5" />
               {t('permission.allowWhitelist', { defaultValue: 'Always allow' })}
             </Button>
-            <Button type="button" size="sm" onClick={handleAllow} className="h-7 text-xs">
+            <Button
+              type="button"
+              size="sm"
+              data-interaction-primary="true"
+              onClick={handleAllow}
+              className="h-7 text-xs"
+            >
               {t('permission.allowOnce', { defaultValue: 'Allow' })}
               <kbd className="ml-1.5 text-[10px] opacity-75">Y</kbd>
             </Button>

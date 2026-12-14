@@ -1,4 +1,4 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useShallow } from 'zustand/react/shallow'
@@ -12,6 +12,7 @@ import { useTeamStore, type ActiveTeam } from '@renderer/stores/team-store'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { MessageItem } from './MessageItem'
+import { RunStatusLine } from './RunStatusLine'
 import { LiveCompressionStatus } from './CompressionStatusMessage'
 import {
   TurnNavigationRail,
@@ -52,8 +53,14 @@ import {
   VIEWPORT
 } from './message-list-viewport'
 import { EXECUTION_RESIZE_EVENT } from './CollapsibleHeightPanel'
+import { toast } from 'sonner'
 import { useMessageListViewport } from './use-message-list-viewport'
 import { DB_MESSAGES_LIST_LOCATOR_MSGPACK_CHANNEL } from '../../../../shared/messagepack/binary-ipc'
+import {
+  subscribeDetachedMessageTarget,
+  useMessageTargetStore,
+  type Target as MessageTarget
+} from '@renderer/stores/message-target-store'
 
 const modeHints = {
   chat: {
@@ -201,7 +208,7 @@ function hasEmptyAssistantContent(message: UnifiedMessage): boolean {
 
 interface ConversationJumpTarget {
   messageId: string
-  sortOrder: number
+  sortOrder?: number
   runId?: string
   changeId?: string | null
 }
@@ -286,7 +293,7 @@ const VIRTUAL_ROW_OVERSCAN = 8
 const INITIAL_TAIL_RENDER_COUNT = 12
 const TURN_SPACER_MIN_HEIGHT = 24
 const EMPTY_ORCHESTRATION_STATE = { runs: [], byId: new Map(), byMessageId: new Map() }
-const MESSAGE_COLUMN_CLASS = 'mx-auto w-full max-w-[820px] px-5'
+const MESSAGE_COLUMN_CLASS = 'mx-auto w-full max-w-[760px] px-5'
 const MESSAGE_COLUMN_COMPACT_CLASS = 'mx-auto w-full max-w-[720px] px-5'
 const MESSAGE_COLUMN_FULL_WIDTH_CLASS = 'mx-auto w-full max-w-none px-5'
 const EMPTY_MESSAGE_LOCATOR_ROWS: MessageLocatorIndexRow[] = []
@@ -1306,6 +1313,13 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
         data: message
       }))
   }, [inlineCompactSummaryState.summaryIds, renderableMessages])
+  const rowsRef = React.useRef<MessageListRow[]>(rows)
+  rowsRef.current = rows
+  const currentWorkspaceId = sessionSelection.workspaceId ?? 'local-personal'
+  const activeSessionRef = React.useRef<string | null>(activeSessionId)
+  const activeWorkspaceRef = React.useRef<string>(currentWorkspaceId)
+  activeSessionRef.current = activeSessionId
+  activeWorkspaceRef.current = currentWorkspaceId
   const hasLoadOlderRow = loadedRangeStart > 0
   const virtualRowCount = rows.length + (hasLoadOlderRow ? 1 : 0)
   const lastUserMessageId = React.useMemo(
@@ -1357,7 +1371,8 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   // viewport; bottom-following remains owned by the chat scroll state machine.
   rowVirtualizer.shouldAdjustScrollPositionOnItemSizeChange =
     shouldAdjustScrollPositionOnItemSizeChange
-  const virtualListTotalSize = rowVirtualizer.getTotalSize()
+  // Spacer changes are an output of measurement, not a reason to measure again.
+  const virtualContentSize = rowVirtualizer.getTotalSize() - turnSpacerHeight
   const virtualItems = rowVirtualizer.getVirtualItems()
   const virtualItemsSignature = virtualItems.map((item) => `${item.index}:${item.key}`).join('|')
 
@@ -1381,7 +1396,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
   React.useLayoutEffect(() => {
     syncTurnSpacer()
-  }, [lastUserMessageId, rows.length, syncTurnSpacer, virtualListTotalSize])
+  }, [syncTurnSpacer, virtualContentSize, virtualItemsSignature])
   const pendingAskUserQuestion = React.useMemo(
     () => findPendingAskUserQuestion(rows, toolResultsLookup, messageLookup),
     [messageLookup, rows, toolResultsLookup]
@@ -1492,7 +1507,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   }, [syncActiveAssistantRail])
 
   const handleJumpToConversationTarget = React.useCallback(
-    async (target: ConversationJumpTarget): Promise<void> => {
+    async (target: ConversationJumpTarget): Promise<boolean> => {
       const messageId = target.messageId
       autoScrollModeRef.current = 'off'
 
@@ -1534,19 +1549,19 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
         return true
       }
 
-      if (scrollToTarget()) return
-      if (!activeSessionId) return
+      if (scrollToTarget()) return true
+      if (!activeSessionId) return false
       await useChatStore
         .getState()
         .loadMessageWindowAround(activeSessionId, { messageId, sortOrder: target.sortOrder }, 30)
       await new Promise<void>((resolve) => {
         window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
       })
-      if (scrollToTarget()) return
+      if (scrollToTarget()) return true
 
       // `rows` excludes tool-result and compact-summary messages. The session message index
       // therefore cannot be passed to the virtualizer: it points at a different visible row.
-      const targetRowIndex = rows.findIndex((row) => row.data.messageId === messageId)
+      const targetRowIndex = rowsRef.current.findIndex((row) => row.data.messageId === messageId)
       if (targetRowIndex >= 0) {
         const targetSession = useChatStore
           .getState()
@@ -1556,18 +1571,81 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
           { align: 'center' }
         )
         await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
-        scrollToTarget('auto')
+        return scrollToTarget('auto')
       }
+      return false
     },
     [
       activeSessionId,
       markProgrammaticScroll,
       requestAssistantRailSync,
       rowVirtualizer,
-      rows,
       setActiveAssistantRailIds
     ]
   )
+
+  const locateMessageTarget = React.useCallback(
+    async (target: MessageTarget): Promise<void> => {
+      if (
+        activeSessionRef.current !== target.sessionId ||
+        activeWorkspaceRef.current !== target.workspaceId
+      ) {
+        return
+      }
+      const located = await handleJumpToConversationTarget({
+        messageId: target.messageId,
+        sortOrder: target.sortOrder
+      })
+      if (
+        activeSessionRef.current !== target.sessionId ||
+        activeWorkspaceRef.current !== target.workspaceId
+      ) {
+        return
+      }
+      if (!located) {
+        toast.info(
+          t('commandPalette.targetUnavailable', {
+            ns: 'layout',
+            defaultValue: 'Message is no longer visible in this session'
+          })
+        )
+      }
+    },
+    [handleJumpToConversationTarget, t]
+  )
+
+  const pendingMessageTarget = useMessageTargetStore((state) => state.pending)
+  const consumeMessageTarget = useMessageTargetStore((state) => state.consume)
+
+  React.useEffect(() => {
+    if (!activeSessionId || !pendingMessageTarget) return
+    if (
+      pendingMessageTarget.sessionId !== activeSessionId ||
+      pendingMessageTarget.workspaceId !== currentWorkspaceId
+    ) {
+      return
+    }
+    const consumed = consumeMessageTarget(pendingMessageTarget.nonce)
+    if (!consumed) return
+    void locateMessageTarget(consumed)
+  }, [
+    activeSessionId,
+    consumeMessageTarget,
+    currentWorkspaceId,
+    locateMessageTarget,
+    pendingMessageTarget
+  ])
+
+  React.useEffect(() => {
+    if (!isDetachedSessionView || !activeSessionId) return
+    return subscribeDetachedMessageTarget({
+      workspaceId: currentWorkspaceId,
+      sessionId: activeSessionId,
+      onTarget: (target) => {
+        void locateMessageTarget(target)
+      }
+    })
+  }, [activeSessionId, currentWorkspaceId, isDetachedSessionView, locateMessageTarget])
 
   React.useEffect(() => {
     return subscribeToConversationNavigation((target: ConversationNavigationTarget) => {
@@ -2114,23 +2192,13 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
   const messageListContent = (
     <div ref={containerRef} className="relative flex-1" data-message-list>
-      {hasProjectedRuntime && runtimeProjection ? (
-        <div
-          className="pointer-events-none absolute right-4 top-2 z-20 rounded-full border border-border/60 bg-background/90 px-2.5 py-1 text-[11px] font-medium text-foreground/75 shadow-sm backdrop-blur"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        >
-          {t(`runOutcome.phase.${runtimeProjection.status}`)}
-        </div>
-      ) : null}
       <div
         ref={listRef}
         className="absolute inset-0 overflow-y-auto pl-7 md:pl-9"
         data-message-content
         data-viewport-phase={viewport.phase}
         data-viewport-mode={viewport.mode}
-        style={{ overflowAnchor: 'none' }}
+        style={{ overflowAnchor: 'none', scrollbarGutter: 'stable' }}
         onScroll={handleListScroll}
       >
         <div className="relative w-full" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
@@ -2237,6 +2305,14 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
             )
           })}
         </div>
+        {/* Tail run feedback sits at the end of the transcript, not in the top-right corner:
+            that corner belongs to the activity capsule. */}
+        <div className={getMessageColumnClass(fullWidth)}>
+          <RunStatusLine
+            sessionId={activeSessionId}
+            active={isMainChatSession || isDetachedSessionView}
+          />
+        </div>
       </div>
 
       <TurnNavigationRail
@@ -2251,11 +2327,13 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
       {!isAtBottom && messages.length > 0 && (
         <button
+          type="button"
           onClick={scrollToBottom}
-          className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-lg backdrop-blur-sm transition-all duration-200 hover:-translate-y-0.5 hover:text-foreground hover:shadow-xl"
+          aria-label={t('messageList.scrollToBottom')}
+          title={t('messageList.scrollToBottom')}
+          className="absolute bottom-4 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
-          <ArrowDown className="size-3" />
-          {t('messageList.scrollToBottom')}
+          <ArrowDown className="size-4" aria-hidden="true" />
         </button>
       )}
     </div>

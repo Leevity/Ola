@@ -30,6 +30,9 @@
     "older": "更早",
     "pluginSessions": "插件会话",
     "pinned": "已置顶",
+    "recent": "最近",
+    "recentConversations": "最近对话",
+    "pending": "待处理",
     "renameSession": "重命名会话：",
     "renameSessionPrompt": "重命名会话：",
     "newChat": "新建对话",
@@ -116,6 +119,8 @@
     "sshProject": "SSH 项目",
     "localLabel": "本地",
     "searchLabel": "搜索",
+    "workspaceMore": "更多",
+    "workspaceNavigation": "工作区导航",
     "pluginsLabel": "能力中心",
     "automationLabel": "任务与自动化",
     "chats": "对话",
@@ -137,6 +142,7 @@
     },
     "editProjectModel": "修改项目默认模型",
     "waitingApproval": "待确认",
+    "running": "运行中",
     "pendingInbox": "待处理审批",
     "switchProfile": "工作 / 代码",
     "advancedRuntime": "高级运行时",
@@ -162,6 +168,8 @@
     "pinned": "已置顶",
     "unpinned": "已取消置顶",
     "conversationCopied": "对话已复制到剪贴板",
+    "toggleGlobalToolApproval": "切换全局工具自动批准",
+    "globalToolApprovalConfirm": "启用全局工具自动批准？这会影响各会话的工具批准，但不会改变权限策略或会话模式。适用的工具授权规则仍然有效。",
     "autoApproveConfirm": "启用自动批准？所有工具调用将自动执行，无需确认。",
     "autoApproveOff": "自动批准 已关闭",
     "autoApproveOn": "自动批准 已开启（危险）",
@@ -181,6 +189,8 @@
     "reloadApp": "重新加载",
     "copyError": "复制错误",
     "errorDetails": "错误详情",
+    "copyPath": "复制路径",
+    "pathCopied": "路径已复制",
     "modeTooltip": {
       "solvesTitle": "适合解决",
       "current": "当前模式",
@@ -249,6 +259,9 @@
     "sessionPinned": "已置顶会话"
   },
   "topbar": {
+    "backToConversation": "返回原对话",
+    "unfiledProject": "未归项目",
+    "gitCommit": "提交变更…",
     "togglePanel": "切换面板",
     "clarifyAutoAcceptShort": "推荐答",
     "clarifyAutoAcceptOn": "澄清模式已开启自动接受推荐项 — 遇到 AskUserQuestion 会自动选择并提交推荐答案",
@@ -343,7 +356,8 @@
     "openInspector": "打开检查器",
     "closeRuntimeStatus": "收起上下文与进度",
     "openRuntimeStatus": "打开上下文与进度",
-    "help": "打开引导"
+    "help": "打开引导",
+    "moreActions": "更多操作"
   },
   "runtimeStatus": {
     "contextTitle": "环境信息",
@@ -672,6 +686,14 @@
     "description": "搜索命令、操作和会话",
     "placeholder": "输入命令或搜索会话...",
     "noResults": "未找到结果",
+    "searchingHistory": "正在搜索历史消息…",
+    "historySearchFailed": "历史消息搜索失败",
+    "openedWithoutLocator": "已打开会话（历史命中不含消息锚点）",
+    "detachedLocatorTimeout": "已聚焦独立窗口，未能定位到目标消息",
+    "targetUnavailable": "该消息已删除或不可见",
+    "viewAll": "全部",
+    "viewBookmarks": "收藏夹",
+    "navigationGroup": "视图",
     "actions": "操作",
     "extensions": "扩展命令",
     "openTasks": "打开任务日历和看板",
@@ -686,6 +708,9 @@
     "noAvailableModels": "暂无可用模型，请先在设置中配置服务商",
     "modelSelected": "已切换到 {{model}}",
     "switchProfile": "切换工作方式",
+    "modeActivePlan": "请先完成当前计划，再切换模式",
+    "modeProjectRequired": "计划模式需要项目会话",
+    "modeSessionRequired": "请打开单个会话以切换其模式",
     "switchMode": "切换模式",
     "switchToChat": "切换到对话模式",
     "switchToClarify": "切换到澄清模式",
@@ -872,6 +897,8 @@
     "subtitle": "运行中置顶，历史按日期分组，结果优先展示",
     "running": "运行中",
     "completed": "已完成",
+    "cancelled": "已取消",
+    "noResult": "未记录结果",
     "runningShort": "运行中",
     "completedShort": "已完成",
     "queued": "排队中",
@@ -2035,11 +2062,27 @@
     "local": "暂不登录，本机使用",
     "localDescription": "本机模式的数据保留在此设备。调用外部模型服务仍需要网络与模型配置。"
   },
+  "toolLibrary": {
+    "title": "工具库",
+    "groups": {
+      "tasksAndContent": "任务与内容",
+      "capabilities": "能力与扩展",
+      "connections": "连接与设备"
+    },
+    "items": {
+      "tasks": "任务与自动化",
+      "petStudio": "宠物工作室"
+    }
+  },
   "workspaceTabs": {
     "label": "打开的会话",
     "home": "首页",
+    "newChat": "新建对话",
+    "unfiled": "未归属项目",
+    "unavailableProject": "项目不可用",
     "untitled": "未命名会话",
     "close": "关闭 {{title}} 标签页",
+    "closeCurrent": "关闭会话",
     "busy": "工作区正忙",
     "workspaces": "工作区",
     "personal": "个人"
@@ -2074,8 +2117,141 @@
   "activityCapsule": {
     "tasks": "任务",
     "agents": "子智能体",
+    "bash": "Bash",
     "terminals": "终端",
     "label": "会话活动",
-    "panelTitle": "进行中的工作"
+    "panelTitle": "进行中的工作",
+    "summaryTasks": "任务 {{done}}/{{total}}",
+    "summaryAgents": "{{count}} 个子智能体运行中",
+    "summaryBash": "{{count}} 条后台命令运行中",
+    "taskProgress": "已完成 {{done}}/{{total}} 项任务",
+    "emptyTasks": "本会话暂无任务",
+    "emptyAgents": "本会话暂无子智能体",
+    "emptyBash": "本会话暂无后台命令",
+    "running": "运行中",
+    "done": "已完成",
+    "failed": "失败",
+    "stopped": "已停止",
+    "exited": "已退出",
+    "fullRecord": "完整记录",
+    "output": "输出",
+    "hideOutput": "收起输出",
+    "noOutput": "暂无输出",
+    "stop": "停止"
+  },
+  "surfaceState": {
+    "loading": "正在加载页面…",
+    "continue": "继续",
+    "retry": "重试",
+    "pages": {
+      "usage": "用量与统计",
+      "petStudio": "桌面宠物工坊"
+    }
+  },
+  "runCue": {
+    "needsInput": "需要确认 — 请查看下方审批操作",
+    "failed": "执行失败 — 请查看执行记录了解详情",
+    "partial": "部分完成 — 请先检查当前输出后再继续",
+    "preparing": "正在准备运行…",
+    "thinking": "正在思考…",
+    "executing": "正在执行工具…",
+    "summarizing": "正在总结结果…",
+    "focusApproval": "定位审批",
+    "stop": "停止",
+    "executionRecord": "执行记录"
+  },
+  "hotFile": {
+    "localSource": "本地文件",
+    "tabHint": "Tab 引用"
+  },
+  "assistConsent": {
+    "noActiveProvider": "当前未配置可用模型供应商",
+    "inlineTitle": "输入行内续写",
+    "inlineDesc": "开启后，在输入草稿时会把未发送的文本发送给 {{provider}}，并可能产生接口费用。",
+    "nextTitle": "下一步输入建议",
+    "nextDesc": "开启后，会在单轮成功完成后把最近可见对话发送给 {{provider}}，并可能产生接口费用。"
+  },
+  "bookmarkIndex": {
+    "openCommand": "浏览工作区收藏消息",
+    "searchPlaceholder": "筛选当前工作区收藏…",
+    "loading": "正在加载工作区收藏…",
+    "empty": "当前工作区暂无收藏消息。",
+    "malformedWarning": "已跳过 {{count}} 个会话中损坏的收藏记录。",
+    "staleTag": "已失效",
+    "remove": "移除",
+    "removeStaleAria": "移除失效收藏",
+    "confirmRemoveText": "确认移除“{{title}}”中的失效收藏吗？",
+    "confirmRemove": "确认移除",
+    "cancel": "取消"
+  },
+  "resumePoint": {
+    "setMenu": "设为接续点",
+    "clearMenu": "取消接续点",
+    "resumeLastPosition": "继续上次位置",
+    "clear": "清除",
+    "setToast": "已标记为接续点",
+    "replacedToast": "已更新会话接续点",
+    "undo": "撤销",
+    "undoStale": "接续点已在其他窗口更新，无法撤销",
+    "deletedCleared": "原消息已删除，已清除失效接续点",
+    "storageFailed": "本地保存接续点失败"
+  },
+  "promptTemplates": {
+    "openButton": "输入模板",
+    "saveMenu": "存为模板",
+    "saveTitle": "保存为输入模板",
+    "modalTitle": "工作区输入模板",
+    "plaintextDisclosure": "模板以明文保存在当前设备的工作区本地存储中（不参与同步），保存前请先手工脱敏。插入模板仅写入草稿，不会自动发送或触发模型请求。",
+    "nameLabel": "模板名称",
+    "namePlaceholder": "例如：日报总结模板",
+    "bodyLabel": "模板正文（使用 {{name}} 标记参数）",
+    "bodyPlaceholder": "编写正文并使用 {{variable}} 作为参数…",
+    "variablesCount": "参数（{{count}}/{{max}}）：",
+    "noVariables": "无",
+    "saveLocal": "保存到本地",
+    "savedToast": "模板已保存到本地",
+    "limitReached": "当前工作区模板已达上限（最多 {{max}} 条）",
+    "bodyTooLong": "模板正文超过 {{max}} 字上限",
+    "tooManyVars": "单个模板最多支持 {{max}} 个不重复参数",
+    "storageFailed": "本地存储空间不足或不可用，模板未保存",
+    "invalidDraft": "请填写 1–60 字名称与有效正文（≤4000 字，≤12 个参数）",
+    "newButton": "新建模板",
+    "empty": "当前工作区暂无模板",
+    "editAria": "编辑模板",
+    "deleteAria": "删除模板",
+    "overwriteConflict": "该模板已在另一窗口修改，请重新加载或确认覆盖",
+    "reloadLatest": "加载最新版本",
+    "overwriteMine": "仍然覆盖",
+    "varPlaceholder": "输入 {{name}} 的值",
+    "previewLabel": "替换预览",
+    "fillAllVariables": "请先为所有参数填写有效内容后再插入",
+    "draftConflictNotice": "当前输入框已有草稿，仅支持明确追加或取消",
+    "appendToDraft": "追加到草稿末尾",
+    "insertDraft": "插入输入框",
+    "selectOrCreate": "选择一个模板或新建模板"
+  },
+  "projectTabs": {
+    "ariaLabel": "项目标签栏",
+    "closeProject": "关闭项目标签",
+    "moreProjects": "更多项目",
+    "searchProjects": "搜索项目...",
+    "openOrCreate": "打开或新建项目",
+    "newProject": "新建项目"
+  },
+  "projectActions": {
+    "open": "打开项目",
+    "newSession": "在此项目中新建对话",
+    "rename": "重命名项目",
+    "bindFolder": "绑定本地目录",
+    "revealFolder": "在访达中显示目录",
+    "export": "导出项目",
+    "clearSessions": "清空项目对话",
+    "togglePin": "置顶 / 取消置顶",
+    "delete": "删除项目"
+  },
+  "workspaceHome": {
+    "results": "成果",
+    "wiki": "Wiki",
+    "codegraph": "代码图谱"
   }
 }

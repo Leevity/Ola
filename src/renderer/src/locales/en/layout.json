@@ -116,6 +116,8 @@
     "sshProject": "SSH project",
     "localLabel": "Local",
     "searchLabel": "Search",
+    "workspaceMore": "More",
+    "workspaceNavigation": "Workspace navigation",
     "pluginsLabel": "Capabilities",
     "automationLabel": "Tasks & automation",
     "chats": "Chats",
@@ -142,6 +144,7 @@
     "deleteProject": "Delete project",
     "renameProject": "Rename project",
     "waitingApproval": "Pending approval",
+    "running": "Running",
     "pendingInbox": "Pending approvals"
   },
   "layout": {
@@ -162,6 +165,8 @@
     "pinned": "Pinned",
     "unpinned": "Unpinned",
     "conversationCopied": "Conversation copied to clipboard",
+    "toggleGlobalToolApproval": "Toggle global tool auto-approval",
+    "globalToolApprovalConfirm": "Enable global tool auto-approval? This changes approval settings across conversations but does not change the permission policy or conversation mode. Applicable tool authorization rules still apply.",
     "autoApproveConfirm": "Enable auto-approve? All tool calls will execute without confirmation.",
     "autoApproveOff": "Auto-approve OFF",
     "autoApproveOn": "Auto-approve ON (Dangerous)",
@@ -181,6 +186,8 @@
     "reloadApp": "Reload App",
     "copyError": "Copy Error",
     "errorDetails": "Error details",
+    "copyPath": "Copy path",
+    "pathCopied": "Path copied",
     "modeTooltip": {
       "solvesTitle": "Best for",
       "current": "Current mode",
@@ -249,6 +256,9 @@
     "sessionPinned": "Session pinned"
   },
   "topbar": {
+    "backToConversation": "Back to conversation",
+    "unfiledProject": "Unfiled",
+    "gitCommit": "Commit changes…",
     "togglePanel": "Toggle Panel",
     "clarifyAutoAcceptShort": "Auto Q",
     "clarifyAutoAcceptOn": "Clarify auto-accept is enabled — AskUserQuestion recommended answers are selected and submitted automatically",
@@ -343,7 +353,8 @@
     "openInspector": "Open inspector",
     "closeRuntimeStatus": "Hide context and progress",
     "openRuntimeStatus": "Show context and progress",
-    "help": "Open guide"
+    "help": "Open guide",
+    "moreActions": "More actions"
   },
   "runtimeStatus": {
     "contextTitle": "Environment",
@@ -672,6 +683,14 @@
     "description": "Search commands, actions, and sessions",
     "placeholder": "Type a command or search sessions...",
     "noResults": "No results found.",
+    "searchingHistory": "Searching message history…",
+    "historySearchFailed": "Could not search message history",
+    "openedWithoutLocator": "Opened session (message anchor unavailable)",
+    "detachedLocatorTimeout": "Focused session window; message could not be located",
+    "targetUnavailable": "Message is no longer visible in this session",
+    "viewAll": "All",
+    "viewBookmarks": "Bookmarks",
+    "navigationGroup": "Views",
     "actions": "Actions",
     "extensions": "Extensions",
     "openTasks": "Open task calendar and board",
@@ -686,6 +705,9 @@
     "noAvailableModels": "No models available. Configure a provider in Settings first",
     "modelSelected": "Switched to {{model}}",
     "switchProfile": "Switch work mode",
+    "modeActivePlan": "Finish the active plan before switching mode",
+    "modeProjectRequired": "Plan mode requires a project session",
+    "modeSessionRequired": "Open a single session to switch its mode",
     "switchMode": "Switch Mode",
     "switchToChat": "Switch to Chat Mode",
     "switchToClarify": "Switch to Clarify Mode",
@@ -871,6 +893,8 @@
     "subtitle": "Pin running items, group history by day, and prioritize results.",
     "running": "Running",
     "completed": "Completed",
+    "cancelled": "Cancelled",
+    "noResult": "No result recorded",
     "runningShort": "Running",
     "completedShort": "Done",
     "queued": "Queued",
@@ -1880,8 +1904,11 @@
   "workspaceTabs": {
     "label": "Open conversations",
     "home": "Home",
+    "unfiled": "No project",
+    "unavailableProject": "Unavailable project",
     "untitled": "Untitled",
     "close": "Close {{title}} tab",
+    "closeCurrent": "Close conversation",
     "busy": "Workspace is busy",
     "workspaces": "Workspaces",
     "personal": "Personal"
@@ -1893,8 +1920,141 @@
   "activityCapsule": {
     "tasks": "Tasks",
     "agents": "Subagents",
+    "bash": "Bash",
     "terminals": "Shells",
     "label": "Session activity",
-    "panelTitle": "Active work"
+    "panelTitle": "Active work",
+    "summaryTasks": "{{done}}/{{total}} tasks",
+    "summaryAgents": "{{count}} subagents running",
+    "summaryBash": "{{count}} background commands running",
+    "taskProgress": "{{done}} of {{total}} tasks done",
+    "emptyTasks": "No tasks in this session",
+    "emptyAgents": "No subagents in this session",
+    "emptyBash": "No background commands in this session",
+    "running": "Running",
+    "done": "Done",
+    "failed": "Failed",
+    "stopped": "Stopped",
+    "exited": "Exited",
+    "fullRecord": "Full record",
+    "output": "Output",
+    "hideOutput": "Hide output",
+    "noOutput": "No output yet",
+    "stop": "Stop"
+  },
+  "surfaceState": {
+    "loading": "Loading view…",
+    "continue": "Continue",
+    "retry": "Try again",
+    "pages": {
+      "usage": "Usage & Analytics",
+      "petStudio": "Pet Studio"
+    }
+  },
+  "runCue": {
+    "needsInput": "Action required — approval needed below",
+    "failed": "Run failed — inspect the execution record for details",
+    "partial": "Partially completed — review the output before continuing",
+    "preparing": "Preparing run…",
+    "thinking": "Thinking…",
+    "executing": "Running tools…",
+    "summarizing": "Summarizing results…",
+    "focusApproval": "Review approval",
+    "stop": "Stop",
+    "executionRecord": "Execution record"
+  },
+  "hotFile": {
+    "localSource": "Local file",
+    "tabHint": "Tab to reference"
+  },
+  "assistConsent": {
+    "noActiveProvider": "No active model provider configured",
+    "inlineTitle": "Inline draft continuation",
+    "inlineDesc": "Sends unsent draft text while typing to {{provider}}. May incur provider usage charges.",
+    "nextTitle": "Next-step prompt prediction",
+    "nextDesc": "Sends recent visible conversation text after a completed run to {{provider}}. May incur provider usage charges."
+  },
+  "bookmarkIndex": {
+    "openCommand": "Browse workspace bookmarks",
+    "searchPlaceholder": "Filter bookmarks in this workspace…",
+    "loading": "Loading workspace bookmarks…",
+    "empty": "No bookmarks in this workspace yet.",
+    "malformedWarning": "Skipped unreadable bookmark data in {{count}} session(s).",
+    "staleTag": "Missing",
+    "remove": "Remove",
+    "removeStaleAria": "Remove invalid bookmark",
+    "confirmRemoveText": "Remove missing bookmark from \"{{title}}\"?",
+    "confirmRemove": "Remove",
+    "cancel": "Cancel"
+  },
+  "resumePoint": {
+    "setMenu": "Set as resume point",
+    "clearMenu": "Clear resume point",
+    "resumeLastPosition": "Resume last position",
+    "clear": "Clear",
+    "setToast": "Marked as resume point",
+    "replacedToast": "Updated resume point",
+    "undo": "Undo",
+    "undoStale": "Resume point was updated elsewhere and cannot be undone.",
+    "deletedCleared": "Original message was deleted; resume point cleared.",
+    "storageFailed": "Could not save resume point locally."
+  },
+  "promptTemplates": {
+    "openButton": "Prompt templates",
+    "saveMenu": "Save as template",
+    "saveTitle": "Save as prompt template",
+    "modalTitle": "Prompt templates",
+    "plaintextDisclosure": "Stored locally as unencrypted plain text per workspace (excluded from sync). Remove any sensitive paths or secrets before saving. Inserting only updates the draft and never sends automatically.",
+    "nameLabel": "Template name",
+    "namePlaceholder": "e.g. Daily standup summary",
+    "bodyLabel": "Template text (use {{name}} for parameters)",
+    "bodyPlaceholder": "Write prompt text with {{variable}} placeholders…",
+    "variablesCount": "Parameters ({{count}}/{{max}}):",
+    "noVariables": "None",
+    "saveLocal": "Save locally",
+    "savedToast": "Saved prompt template locally",
+    "limitReached": "Limit reached: up to {{max}} templates per workspace.",
+    "bodyTooLong": "Template body exceeds {{max}} characters.",
+    "tooManyVars": "Up to {{max}} unique variables allowed.",
+    "storageFailed": "Local storage is full or unavailable. Template was not saved.",
+    "invalidDraft": "Provide a name (1–60 chars) and valid body (≤4000 chars, ≤12 params).",
+    "newButton": "New template",
+    "empty": "No templates in this workspace yet.",
+    "editAria": "Edit template",
+    "deleteAria": "Delete template",
+    "overwriteConflict": "This template was updated in another window. Reload latest or overwrite it.",
+    "reloadLatest": "Reload latest",
+    "overwriteMine": "Overwrite anyway",
+    "varPlaceholder": "Value for {{name}}",
+    "previewLabel": "Preview",
+    "fillAllVariables": "Fill in all required parameters with valid text before inserting.",
+    "draftConflictNotice": "Your composer already has a draft. Templates can only be appended or canceled.",
+    "appendToDraft": "Append to draft",
+    "insertDraft": "Insert into composer",
+    "selectOrCreate": "Select a template or create a new one."
+  },
+  "projectTabs": {
+    "ariaLabel": "Project tabs",
+    "closeProject": "Close project tab",
+    "moreProjects": "More projects",
+    "searchProjects": "Search projects...",
+    "openOrCreate": "Open or create project",
+    "newProject": "New project"
+  },
+  "projectActions": {
+    "open": "Open project",
+    "newSession": "New chat in this project",
+    "rename": "Rename project",
+    "bindFolder": "Bind local folder",
+    "revealFolder": "Reveal folder in Finder",
+    "export": "Export project",
+    "clearSessions": "Clear project chats",
+    "togglePin": "Pin / Unpin",
+    "delete": "Delete project"
+  },
+  "workspaceHome": {
+    "results": "Results",
+    "wiki": "Wiki",
+    "codegraph": "Code Graph"
   }
 }

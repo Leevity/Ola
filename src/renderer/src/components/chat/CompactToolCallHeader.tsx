@@ -1,7 +1,8 @@
 import * as React from 'react'
-import { Check, ChevronDown, ChevronRight, Loader2, X } from 'lucide-react'
+import { Check, Loader2, X } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
 import type { ToolCallStatus } from '@renderer/lib/agent/types'
+import { RowChevron, RowIcon } from './ExecutionSurface'
 
 export type CompactBadgeTone = 'default' | 'blue' | 'amber' | 'green' | 'red'
 
@@ -31,70 +32,25 @@ interface CompactToolCallHeaderProps {
   open: boolean
 }
 
-function compactBadgeClassName(tone: CompactBadgeTone = 'default'): string {
-  switch (tone) {
-    case 'blue':
-      return 'border-sky-500/20 bg-sky-500/[0.08] text-sky-700 dark:text-sky-300'
-    case 'amber':
-      return 'border-amber-500/20 bg-amber-500/[0.08] text-amber-700 dark:text-amber-300'
-    case 'green':
-      return 'border-emerald-500/20 bg-emerald-500/[0.08] text-emerald-700 dark:text-emerald-300'
-    case 'red':
-      return 'border-destructive/25 bg-destructive/[0.08] text-destructive'
-    default:
-      return 'border-border/55 bg-background/70 text-muted-foreground dark:bg-white/[0.035]'
-  }
-}
-
-function compactStatusBadgeClassName(status: ToolCallStatus | 'completed'): string {
-  if (status === 'error') return compactBadgeClassName('red')
-  if (status === 'pending_approval') return compactBadgeClassName('amber')
-  if (status === 'running') return compactBadgeClassName('blue')
-  if (status === 'streaming') return compactBadgeClassName('default')
-  return compactBadgeClassName('green')
-}
-
-function compactHeaderStateClassName(status: ToolCallStatus | 'completed', open: boolean): string {
-  if (status === 'error') {
-    return cn('text-destructive/85 hover:bg-destructive/[0.035]', open && 'bg-destructive/[0.025]')
-  }
-  if (status === 'running') {
-    return cn('text-sky-600 dark:text-sky-300', open && 'bg-sky-500/[0.025]')
-  }
-  if (status === 'streaming') {
-    return cn('text-violet-600 dark:text-violet-300', open && 'bg-violet-500/[0.025]')
-  }
-  if (status === 'pending_approval') {
-    return cn('text-amber-600 dark:text-amber-300', open && 'bg-amber-500/[0.035]')
-  }
-  return cn('text-muted-foreground', open && 'bg-muted/25 dark:bg-white/[0.025]')
-}
-
-function compactIconShellClassName(status: ToolCallStatus | 'completed'): string {
-  if (status === 'error') return 'border-destructive/25 bg-transparent text-destructive'
-  if (status === 'running') return 'border-sky-500/25 bg-transparent text-sky-600 dark:text-sky-300'
-  if (status === 'streaming') {
-    return 'border-violet-500/25 bg-transparent text-violet-600 dark:text-violet-300'
-  }
-  if (status === 'pending_approval') {
-    return 'border-amber-500/30 bg-transparent text-amber-600 dark:text-amber-300'
-  }
-  return 'border-lime-500/25 bg-transparent text-lime-600 dark:text-lime-400'
-}
-
 function CompactLifecycleGlyph({
   status
 }: {
   status: ToolCallStatus | 'completed'
 }): React.JSX.Element | null {
   if (status === 'running' || status === 'streaming' || status === 'pending_approval') {
-    return <Loader2 className="size-3 animate-spin" />
+    return <Loader2 className="size-[13px] animate-spin" />
   }
-  if (status === 'error') return <X className="size-3" />
-  if (status === 'completed') return <Check className="size-3" />
+  if (status === 'error') return <X className="size-[13px]" />
+  if (status === 'completed') return <Check className="size-[13px]" />
   return null
 }
 
+/**
+ * The compact tool row, on the shared borderless grammar: 26px minimum height, the common
+ * `pl-[21px]` indent, a 13px glyph, no coloured shell and no nested border. Tool categories
+ * used to carry a rainbow of status colours; a failure now tints only the action verb, so a
+ * long chain reads as one quiet surface.
+ */
 export function CompactToolCallHeader({
   model,
   status,
@@ -128,23 +84,18 @@ export function CompactToolCallHeader({
     <div className="min-w-0">
       <div
         className={cn(
-          'flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-[12px] transition-colors duration-200 hover:bg-muted/35 hover:text-foreground dark:hover:bg-white/[0.035]',
-          compactHeaderStateClassName(status, open),
-          'group-hover:text-foreground'
+          'group/row flex min-h-[26px] min-w-0 items-center gap-2 bg-transparent py-0.5 pl-[21px] pr-1 text-left transition-colors',
+          open && 'bg-foreground/[0.03]'
         )}
         title={model.title}
       >
-        <span
-          className={cn(
-            'relative flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
-            compactIconShellClassName(status)
-          )}
-          aria-hidden="true"
-        >
+        <RowIcon className="text-muted-foreground" aria-hidden="true">
           {lifecycleGlyph ?? (
-            <span className="flex size-3 items-center justify-center">{model.icon}</span>
+            <span className="flex size-[13px] items-center justify-center [&_svg]:size-[13px]">
+              {model.icon}
+            </span>
           )}
-        </span>
+        </RowIcon>
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           {model.namespace ? (
             <>
@@ -154,9 +105,10 @@ export function CompactToolCallHeader({
               <span className="shrink-0 text-muted-foreground/40">&gt;</span>
             </>
           ) : null}
+          {/* Action verb: muted by default, and the only thing a failure tints. */}
           <span
             className={cn(
-              'shrink-0 font-mono text-[12px] font-medium',
+              'shrink-0 font-mono text-[12px]',
               shouldPulseToolName
                 ? [
                     'tool-name-live-pulse',
@@ -164,24 +116,20 @@ export function CompactToolCallHeader({
                       ? 'tool-name-live-pulse--running'
                       : 'tool-name-live-pulse--streaming'
                   ]
-                : 'text-foreground/82'
+                : hasError
+                  ? 'text-destructive'
+                  : 'text-muted-foreground'
             )}
           >
             {toolLabel}
           </span>
+          {/* Target: the main text of the row, never tinted by a failure. */}
           {detailText ? (
-            <span className="min-w-0 truncate text-[12px] text-muted-foreground/55">
-              ({detailText})
-            </span>
+            <span className="min-w-0 truncate text-[12px] text-foreground">{detailText}</span>
           ) : null}
         </span>
         {statusLabel ? (
-          <span
-            className={cn(
-              'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium sm:inline-flex',
-              compactStatusBadgeClassName(status)
-            )}
-          >
+          <span className="hidden shrink-0 text-[11px] text-muted-foreground/70 sm:inline-flex">
             {statusLabel}
           </span>
         ) : null}
@@ -189,34 +137,21 @@ export function CompactToolCallHeader({
         {model.badges.slice(0, 2).map((badge) => (
           <span
             key={badge.label}
-            className={cn(
-              'hidden shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium md:inline-flex',
-              compactBadgeClassName(badge.tone)
-            )}
+            className="hidden shrink-0 text-[11px] text-muted-foreground/60 md:inline-flex"
           >
             {badge.label}
           </span>
         ))}
-        {hasError ? (
-          <span
-            className="size-1.5 shrink-0 rounded-full bg-red-500 dark:bg-red-400"
-            title={errorTitle ?? undefined}
-          />
-        ) : null}
         {elapsed ? (
-          <span className="shrink-0 text-[9px] tabular-nums text-muted-foreground/60">
+          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/60">
             {elapsed}
           </span>
         ) : null}
-        {open ? (
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground/60" />
-        ) : (
-          <ChevronRight className="size-3 shrink-0 text-muted-foreground/60" />
-        )}
+        <RowChevron expanded={open} />
       </div>
       {firstErrorLine ? (
         <div
-          className="truncate pl-8 pr-2 pb-0.5 font-mono text-[11px] leading-4 text-destructive/85"
+          className="truncate pb-0.5 pl-[21px] pr-2 font-mono text-[11px] leading-4 text-destructive/85"
           title={errorTitle ?? undefined}
         >
           {firstErrorLine}

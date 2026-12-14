@@ -2,6 +2,7 @@ import type React from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CalendarDays, Edit3, ImageOff, Loader2, Save, Upload, UserRound, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { SETTINGS_PANEL_CLASS, SettingsPageHeader } from './settings-primitives'
 import { Avatar, AvatarFallback, AvatarImage } from '@renderer/components/ui/avatar'
 import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
@@ -313,11 +314,11 @@ function StatTile({
   detail?: string | null
 }): React.JSX.Element {
   return (
-    <div className="min-w-0 border-border/50 px-4 py-3 sm:border-l first:sm:border-l-0">
-      <div className="truncate text-lg font-semibold tabular-nums">{value}</div>
-      <div className="mt-0.5 truncate text-xs text-muted-foreground">{label}</div>
+    <div className="min-w-0 rounded-lg border border-border/60 bg-background/70 px-3 py-3">
+      <div className="text-lg font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</div>
+      <div className="mt-0.5 text-xs text-muted-foreground">{label}</div>
       {detail ? (
-        <div className="mt-1 truncate text-xs text-muted-foreground/70">{detail}</div>
+        <div className="mt-1 text-xs text-muted-foreground/70">{detail}</div>
       ) : null}
     </div>
   )
@@ -466,23 +467,29 @@ function ActivityHeatmap({
         </Badge>
       </div>
 
-      <div className="overflow-x-auto pb-1">
-        <div className="relative w-max min-w-full pt-5">
+      <div className="@container">
+        <div className="relative pt-6">
           <div
-            className="absolute left-0 top-0 grid gap-1 text-xs text-muted-foreground/70"
-            style={{ gridTemplateColumns: `repeat(${weeks.length}, 0.75rem)` }}
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 grid gap-px text-xs text-muted-foreground/70 @md:gap-0.5"
+            style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}
           >
-            {monthLabels.map((item) => (
+            {monthLabels.map((item, index) => (
               <span
                 key={`${item.weekIndex}-${item.label}`}
-                className="whitespace-nowrap"
-                style={{ gridColumnStart: item.weekIndex + 1 }}
+                className={`whitespace-nowrap ${index % 2 === 0 ? '' : 'hidden @xl:block'}`}
+                style={item.weekIndex > weeks.length - 5
+                  ? { gridColumnEnd: -1, justifySelf: 'end' }
+                  : { gridColumnStart: item.weekIndex + 1 }}
               >
                 {item.label}
               </span>
             ))}
           </div>
-          <div className="grid grid-flow-col grid-rows-7 gap-1">
+          <div
+            className="grid grid-flow-col grid-rows-7 gap-px @md:gap-0.5"
+            style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0, 1fr))` }}
+          >
             {weeks.flatMap((week) =>
               week.map((cell) => {
                 const level = cell.inRange
@@ -529,7 +536,7 @@ function ActivityHeatmap({
                     }}
                     onBlur={() => setActivityTooltip(null)}
                     tabIndex={cell.inRange && !cell.isFuture ? 0 : undefined}
-                    className={`size-3 rounded-[3px] border transition-transform duration-150 ${
+                    className={`aspect-square min-w-0 rounded-[2px] transition-transform duration-150 @md:border ${
                       cell.isFuture ? 'opacity-0' : 'hover:scale-125'
                     } ${getActivityTone(level)}`}
                   />
@@ -703,18 +710,14 @@ export function ProfilePanel(): React.JSX.Element {
   }, [draftAvatar, settings.userAvatar, t])
 
   return (
-    <div className="space-y-8">
+    <div className={SETTINGS_PANEL_CLASS}>
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold">
-            {t('profile.title', { defaultValue: 'Profile' })}
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            {t('profile.subtitle', {
-              defaultValue: 'Local identity and token activity.'
-            })}
-          </p>
-        </div>
+        <SettingsPageHeader
+          title={t('profile.title', { defaultValue: 'Profile' })}
+          description={t('profile.subtitle', {
+            defaultValue: 'Local identity and token activity.'
+          })}
+        />
         {editing ? (
           <div className="flex items-center gap-2">
             <Button
@@ -833,7 +836,7 @@ export function ProfilePanel(): React.JSX.Element {
         </section>
       ) : null}
 
-      <section className="grid overflow-hidden rounded-xl border border-border/60 bg-background/70 shadow-[0_0_0_1px_rgba(255,255,255,0.02)] sm:grid-cols-5">
+      <section className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2">
         <StatTile
           label={t('profile.stats.totalTokens', { defaultValue: 'Total Tokens' })}
           value={formatTokenCompact(summary.totalTokens, tokenLocale)}

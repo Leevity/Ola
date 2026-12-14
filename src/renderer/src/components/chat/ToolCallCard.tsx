@@ -2617,6 +2617,11 @@ function StructuredInput({
   )
 }
 
+/**
+ * Status dot for a tool row. Completed is the quiet default, running is the only state that
+ * moves, and only failure and a pending approval carry a hue — a fluorescent success dot would
+ * be the brightest thing in an otherwise neutral execution stream.
+ */
 export function ToolStatusDot({
   status
 }: {
@@ -2626,14 +2631,14 @@ export function ToolStatusDot({
     case 'completed':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="size-2.5 rounded-full bg-green-500" />
+          <span className="size-2.5 rounded-full bg-muted-foreground/45" />
         </span>
       )
     case 'running':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="absolute size-2.5 rounded-full bg-blue-500/30 animate-ping" />
-          <span className="size-2.5 rounded-full bg-blue-500" />
+          <span className="absolute size-2.5 rounded-full bg-foreground/20 animate-ping" />
+          <span className="size-2.5 rounded-full bg-foreground/70" />
         </span>
       )
     case 'error':
@@ -2645,15 +2650,15 @@ export function ToolStatusDot({
     case 'pending_approval':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="absolute size-2.5 rounded-full bg-amber-500/30 animate-ping" />
-          <span className="size-2.5 rounded-full bg-amber-500" />
+          <span className="absolute size-2.5 rounded-full bg-amber-500/25 animate-ping" />
+          <span className="size-2.5 rounded-full bg-amber-500/70" />
         </span>
       )
     case 'streaming':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="absolute size-2.5 rounded-full bg-violet-500/30 animate-ping" />
-          <span className="size-2.5 rounded-full bg-violet-500" />
+          <span className="absolute size-2.5 rounded-full bg-foreground/15 animate-ping" />
+          <span className="size-2.5 rounded-full bg-muted-foreground/70" />
         </span>
       )
     default:
@@ -3402,8 +3407,9 @@ function ToolCallCardInner({
           <div
             className={cn(
               'space-y-2 pb-0.5',
-              useCompactToolHeader &&
-                'rounded-lg border border-border/55 bg-background/55 px-3 py-3 dark:border-white/[0.08] dark:bg-[#0d0d0e]'
+              // The left rail above is the detail's single boundary: a second frame around the
+              // content would stack two borders on one row.
+              useCompactToolHeader && 'py-1'
             )}
           >
             {hideLivePayload ? (

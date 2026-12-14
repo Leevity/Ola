@@ -373,6 +373,24 @@ export function GitPage(): React.JSX.Element {
     | null
   >(null)
   const [branchNameInput, setBranchNameInput] = useState('')
+  const commitSectionRef = React.useRef<HTMLDivElement>(null)
+
+  // Switching projects must never carry a draft commit message into another repository.
+  useEffect(() => {
+    setCommitMessage('')
+  }, [activeProjectId])
+
+  // "Commit…" from the title bar lands directly in the existing staging/commit area.
+  useEffect(() => {
+    if (typeof sessionStorage === 'undefined') return
+    if (sessionStorage.getItem('ola:focus-git-commit') !== '1') return
+    sessionStorage.removeItem('ola:focus-git-commit')
+    const frame = requestAnimationFrame(() => {
+      commitSectionRef.current?.scrollIntoView({ block: 'nearest' })
+      commitSectionRef.current?.querySelector('textarea')?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [activeProjectId])
 
   const {
     scmWidth,
@@ -1169,7 +1187,7 @@ export function GitPage(): React.JSX.Element {
                   )}
                 </ScmSectionHeader>
 
-                <div className="border-t border-border p-2">
+                <div ref={commitSectionRef} data-git-commit-section className="border-t border-border p-2">
                   <div className="relative">
                     <Textarea
                       value={commitMessage}

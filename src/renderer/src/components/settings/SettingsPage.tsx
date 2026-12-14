@@ -49,6 +49,7 @@ import {
   type ShellExecutionEndpoint,
   useSettingsStore
 } from '@renderer/stores/settings-store'
+import { normalizeAssistConsent } from '@renderer/lib/recommendation/consent'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
@@ -84,7 +85,7 @@ import {
 } from './SettingsHubTabs'
 import { AdvancedSettingsPanel } from './AdvancedSettingsPanel'
 import { OlaBrand } from '@renderer/components/brand/OlaBrand'
-import { SettingsPageHeader } from './settings-primitives'
+import { SETTINGS_PANEL_CLASS, SettingsPageHeader } from './settings-primitives'
 
 import { GlobalThemePanel } from './GlobalThemePanel'
 import { AnalyticsOverview } from './AnalyticsOverview'
@@ -680,11 +681,8 @@ function GeneralPanel(): React.JSX.Element {
   }, [effectiveProjectDirectory, settings])
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-xl font-semibold">{t('general.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('general.subtitle')}</p>
-      </div>
+    <div className={SETTINGS_PANEL_CLASS}>
+      <SettingsPageHeader title={t('general.title')} description={t('general.subtitle')} />
 
       <section className="space-y-3 rounded-lg border border-border/60 bg-muted/30 p-4">
         <div className="flex flex-col gap-1 text-sm">
@@ -1383,11 +1381,8 @@ function SystemPanel(): React.JSX.Element {
   })
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-xl font-semibold">{t('system.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('system.subtitle')}</p>
-      </div>
+    <div className={SETTINGS_PANEL_CLASS}>
+      <SettingsPageHeader title={t('system.title')} description={t('system.subtitle')} />
 
       <section className="space-y-4 rounded-xl border border-border/60 bg-muted/15 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1867,11 +1862,8 @@ function MemoryPanel(): React.JSX.Element {
   }, [files.soul, getBuiltinSoulTemplateName, selectedBuiltinSoulTemplate, t])
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-xl font-semibold">{t('memory.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('memory.subtitle')}</p>
-      </div>
+    <div className={SETTINGS_PANEL_CLASS}>
+      <SettingsPageHeader title={t('memory.title')} description={t('memory.subtitle')} />
 
       <section className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1895,8 +1887,6 @@ function MemoryPanel(): React.JSX.Element {
         <p className="text-[0.8125rem] text-muted-foreground">{t('memory.effectiveHint')}</p>
       </section>
 
-      <AutoMemoryPanel variant="global" />
-
       <section className="space-y-4">
         <div className="flex flex-wrap gap-2">
           {(Object.keys(files) as GlobalMemoryTabId[]).map((id) => {
@@ -1908,6 +1898,7 @@ function MemoryPanel(): React.JSX.Element {
                 type="button"
                 size="sm"
                 variant={isActive ? 'default' : 'outline'}
+                aria-pressed={isActive}
                 className="h-8 text-sm"
                 onClick={() => setActiveTab(id)}
               >
@@ -2071,6 +2062,7 @@ function MemoryPanel(): React.JSX.Element {
           </div>
         </div>
       </section>
+      <AutoMemoryPanel variant="global" />
     </div>
   )
 }
@@ -2339,10 +2331,7 @@ export function AnalyticsPanel(): React.JSX.Element {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold">{t('analytics.title')}</h2>
-          <p className="text-sm text-muted-foreground">{t('analytics.subtitle')}</p>
-        </div>
+        <SettingsPageHeader title={t('analytics.title')} description={t('analytics.subtitle')} />
         <div className="flex flex-wrap items-center gap-2">
           {([1, 7, 30] as const).map((days) => (
             <Button
@@ -2756,11 +2745,8 @@ function ModelPanel(): React.JSX.Element {
   const noProviders = enabledProviders.length === 0
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-xl font-semibold">{t('model.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('model.subtitle')}</p>
-      </div>
+    <div className={SETTINGS_PANEL_CLASS}>
+      <SettingsPageHeader title={t('model.title')} description={t('model.subtitle')} />
 
       {noProviders ? (
         <div className="rounded-lg border border-dashed p-6 text-center space-y-2">
@@ -3013,6 +2999,86 @@ function ModelPanel(): React.JSX.Element {
                 {t('model.promptRecommendationDesc')}
               </p>
             </div>
+            {(() => {
+              const assistConsent = normalizeAssistConsent(settings.assistConsent)
+              const resolvedModelId = activeFastModelId || fastProviderEnabledModels[0]?.id || ''
+              const providerSummary = fastProvider
+                ? `${fastProvider.name}${resolvedModelId ? ` (${resolvedModelId})` : ''}`
+                : t('assistConsent.noActiveProvider', {
+                    ns: 'layout',
+                    defaultValue: 'No active model provider configured'
+                  })
+              return (
+                <div className="space-y-2 rounded-lg border p-3">
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium">
+                        {t('assistConsent.inlineTitle', {
+                          ns: 'layout',
+                          defaultValue: 'Inline draft continuation'
+                        })}
+                      </p>
+                      <p className="text-[0.8125rem] text-muted-foreground">
+                        {t('assistConsent.inlineDesc', {
+                          ns: 'layout',
+                          defaultValue:
+                            'Sends unsent draft text while typing to {{provider}}. May incur provider usage charges.',
+                          provider: providerSummary
+                        })}
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label={t('assistConsent.inlineTitle', {
+                        ns: 'layout',
+                        defaultValue: 'Inline draft continuation'
+                      })}
+                      checked={assistConsent.inline}
+                      onCheckedChange={(checked) =>
+                        settings.updateSettings({
+                          assistConsent: {
+                            ...assistConsent,
+                            inline: checked === true
+                          }
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-start justify-between gap-4 border-t pt-2">
+                    <div className="space-y-1">
+                      <p className="text-sm font-medium">
+                        {t('assistConsent.nextTitle', {
+                          ns: 'layout',
+                          defaultValue: 'Next-step prompt prediction'
+                        })}
+                      </p>
+                      <p className="text-[0.8125rem] text-muted-foreground">
+                        {t('assistConsent.nextDesc', {
+                          ns: 'layout',
+                          defaultValue:
+                            'Sends recent visible conversation text after a completed run to {{provider}}. May incur provider usage charges.',
+                          provider: providerSummary
+                        })}
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label={t('assistConsent.nextTitle', {
+                        ns: 'layout',
+                        defaultValue: 'Next-step prompt prediction'
+                      })}
+                      checked={assistConsent.next}
+                      onCheckedChange={(checked) =>
+                        settings.updateSettings({
+                          assistConsent: {
+                            ...assistConsent,
+                            next: checked === true
+                          }
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              )
+            })()}
             {chatProviderGroups.length > 0 ? (
               <div className="grid gap-3 md:grid-cols-2">
                 {recommendationModeDefs.map(({ mode, labelKey, descKey }) => {
@@ -3535,7 +3601,11 @@ export function SettingsPage(): React.JSX.Element {
     useSettingsStore.setState((state) => ({ ...state }))
   }, [])
 
-  const effectiveSettingsTab = settingsTab
+  const effectiveSettingsTab = settingsTab === 'extension' ? 'plugin' : settingsTab
+  const activeNavigationTab =
+    effectiveSettingsTab === 'model' || effectiveSettingsTab === 'modelManagement'
+      ? 'provider'
+      : effectiveSettingsTab
   const activePanelContent = renderSettingsPanel(effectiveSettingsTab, localSettingsPanelBindings)
   const matchedSearchRows = useMemo(
     () => matchSettingsRows(settingsSearch, (key, defaultValue) => t(key, { defaultValue })),
@@ -3582,7 +3652,7 @@ export function SettingsPage(): React.JSX.Element {
       />
 
       <div className="settings-page relative flex h-[min(720px,calc(100vh-2rem))] w-[min(1040px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border/70 bg-background/95 shadow-2xl ring-1 ring-black/5 backdrop-blur-2xl dark:ring-white/10">
-        <aside className="flex w-14 shrink-0 flex-col border-r border-border/50 bg-muted/25 text-sidebar-foreground sm:w-[200px]">
+        <aside className="flex min-h-0 w-[clamp(8.5rem,24vw,12.5rem)] shrink-0 flex-col border-r border-border/50 bg-muted/25 text-sidebar-foreground max-[480px]:w-14">
           <div className="hidden h-11 shrink-0 items-center justify-between px-3.5 sm:flex">
             <span className="text-[13px] font-semibold text-foreground">{t('page.title')}</span>
             <kbd className="rounded bg-muted px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-muted-foreground">
@@ -3603,7 +3673,7 @@ export function SettingsPage(): React.JSX.Element {
             </div>
           </div>
 
-          <nav className="flex-1 space-y-3 overflow-y-auto px-1 pb-2 pt-2 sm:space-y-3.5 sm:px-2 sm:pt-1">
+          <nav className="min-h-0 flex-1 space-y-1 overflow-y-auto px-1.5 py-1 sm:px-2 [@media(min-height:640px)]:space-y-3">
             {settingsSearch.trim() && matchedSearchRows.length > 0 ? (
               <div className="hidden space-y-0.5 sm:block">
                 <p className="mb-1 px-2 text-[11px] font-medium text-muted-foreground/75">
@@ -3616,13 +3686,13 @@ export function SettingsPage(): React.JSX.Element {
                       key={`${row.page}-${row.subTab ?? row.titleKey}`}
                       type="button"
                       onClick={() => handleSelectSearchRow(row)}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent/65 hover:text-sidebar-foreground"
+                      className="flex w-full flex-col items-start gap-0.5 rounded-lg px-2 py-1.5 text-left text-[12.5px] text-sidebar-foreground/85 transition-colors hover:bg-sidebar-accent/65 hover:text-sidebar-foreground"
                     >
-                      <span className="min-w-0 flex-1 truncate">
+                      <span className="max-w-full [overflow-wrap:anywhere]">
                         {t(row.titleKey, { defaultValue: row.defaultTitle })}
                       </span>
                       {parentPage ? (
-                        <span className="shrink-0 text-[10.5px] text-muted-foreground/75">
+                        <span className="max-w-full text-[12px] text-muted-foreground">
                           {t(parentPage.titleKey)}
                         </span>
                       ) : null}
@@ -3633,11 +3703,11 @@ export function SettingsPage(): React.JSX.Element {
             ) : null}
             {visibleMenuGroups.map((group) => (
               <div key={group.id} className="space-y-0.5">
-                <p className="mb-1 hidden px-2 text-[11px] font-medium text-muted-foreground/75 sm:block">
+                <p className="mb-1 hidden px-2 text-[11px] font-medium text-muted-foreground/75 [@media(min-width:481px)_and_(min-height:640px)]:block">
                   {t(group.labelKey)}
                 </p>
                 {group.items.map((item) => {
-                  const active = effectiveSettingsTab === item.id
+                  const active = activeNavigationTab === item.id
                   return (
                     <button
                       key={item.id}
@@ -3646,7 +3716,7 @@ export function SettingsPage(): React.JSX.Element {
                       aria-label={t(item.titleKey)}
                       onClick={() => setSettingsTab(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`group flex h-8 w-full items-center justify-center gap-2.5 rounded-lg px-2 text-left text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:justify-start sm:px-2 ${
+                      className={`group flex min-h-8 w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[480px]:justify-center ${
                         active
                           ? 'bg-background text-foreground shadow-xs'
                           : 'text-sidebar-foreground/75 hover:bg-background/55 hover:text-sidebar-foreground'
@@ -3664,9 +3734,7 @@ export function SettingsPage(): React.JSX.Element {
                           return <Icon className="size-3.5" />
                         })()}
                       </span>
-                      <span className="hidden min-w-0 flex-1 truncate sm:block">
-                        {t(item.titleKey)}
-                      </span>
+                      <span className="min-w-0 flex-1 max-[480px]:hidden">{t(item.titleKey)}</span>
                     </button>
                   )
                 })}
@@ -3714,12 +3782,18 @@ export function SettingsPage(): React.JSX.Element {
           </div>
 
           {isSettingsFullPanelTab(effectiveSettingsTab) ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-5 py-4 text-[13px]">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden text-[13px]">
               {activePanelContent}
             </div>
           ) : (
-            <div className="flex-1 overflow-y-auto">
-              <div className="w-full px-6 py-5 text-[13px]">{activePanelContent}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto text-[13px]">
+              {effectiveSettingsTab === 'general' ||
+              effectiveSettingsTab === 'permission' ||
+              effectiveSettingsTab === 'memory' ? (
+                activePanelContent
+              ) : (
+                <div className="w-full px-5 py-5">{activePanelContent}</div>
+              )}
             </div>
           )}
         </div>

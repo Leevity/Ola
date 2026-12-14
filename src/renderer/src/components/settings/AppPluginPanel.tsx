@@ -1,6 +1,7 @@
 import { useWorkspaceProviders, useWorkspaceModelRoute } from '@renderer/hooks/use-workspace-models'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SettingsPageHeader } from './settings-primitives'
 import {
   CheckCircle2,
   CircleAlert,
@@ -217,11 +218,6 @@ export function AppPluginPanel({ embedded = false }: { embedded?: boolean }): Re
   const { t } = useTranslation('settings')
   const [selectedPluginId, setSelectedPluginId] = useState<AppPluginId>(IMAGE_PLUGIN_ID)
   const pluginTabRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const pluginContentRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    // Each plugin starts at its own heading instead of inheriting the previous form's position.
-    pluginContentRef.current?.scrollTo({ top: 0, behavior: 'instant' })
-  }, [selectedPluginId])
   const [clearingCookies, setClearingCookies] = useState(false)
   const [exportingCookies, setExportingCookies] = useState(false)
   const [cookieProfiles, setCookieProfiles] = useState<BrowserCookieProfile[]>([])
@@ -478,15 +474,12 @@ export function AppPluginPanel({ embedded = false }: { embedded?: boolean }): Re
   }
 
   return (
-    <div className="app-plugin-panel flex h-full min-h-0 flex-col gap-4">
+    <div className="app-plugin-panel flex min-w-0 flex-col gap-3">
       {!embedded ? (
-        <div>
-          <h2 className="text-lg font-semibold">{t('plugin.title')}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{t('plugin.subtitle')}</p>
-        </div>
+        <SettingsPageHeader title={t('plugin.title')} description={t('plugin.subtitle')} />
       ) : null}
       <div
-        className="app-plugin-tab-list flex min-h-12 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60"
+        className="app-plugin-tab-list flex flex-wrap gap-1 border-b border-border/60"
         role="tablist"
         aria-label={t('plugin.title')}
       >
@@ -538,11 +531,10 @@ export function AppPluginPanel({ embedded = false }: { embedded?: boolean }): Re
 
       <div
         id="app-plugin-panel-content"
-        ref={pluginContentRef}
         role="tabpanel"
         aria-labelledby={`app-plugin-tab-${selectedPluginId}`}
         tabIndex={0}
-        className="app-plugin-content min-h-0 min-w-0 flex-1 overflow-y-auto rounded-xl border border-border/60 bg-background p-6"
+        className="app-plugin-content min-w-0 rounded-xl border border-border/60 bg-background p-3 sm:p-4"
       >
         {selectedPlugin && selectedDescriptor ? (
           <div className="space-y-6">
@@ -792,12 +784,12 @@ export function AppPluginPanel({ embedded = false }: { embedded?: boolean }): Re
 
             {selectedPlugin.id === BROWSER_PLUGIN_ID ? (
               <section className="space-y-4 rounded-xl border p-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-[1_1_14rem]">
                     <p className="text-sm font-medium">{t('plugin.browser.title')}</p>
                     <p className="text-xs text-muted-foreground">{t('plugin.browser.desc')}</p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="outline"
                       size="sm"

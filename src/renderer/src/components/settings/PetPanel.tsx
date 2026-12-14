@@ -7,6 +7,7 @@ import {
   syncLegacyPetToDefaultPet
 } from '@renderer/lib/pet/default-pet-sync'
 import { usePetsStore } from '@renderer/stores/pets-store'
+import { SETTINGS_PANEL_CLASS, SettingsPageHeader } from './settings-primitives'
 
 /**
  * Top-level "Desktop Pet" panel. The 6-tab layout has been collapsed to a
@@ -37,12 +38,9 @@ export function PetPanel({ embedded = false }: { embedded?: boolean }): React.JS
   useEffect(() => installDefaultPetSync(), [])
 
   return (
-    <div className="space-y-5">
+    <div className={embedded ? SETTINGS_PANEL_CLASS : `${SETTINGS_PANEL_CLASS} px-5 py-5`}>
       {!embedded ? (
-        <div>
-          <h2 className="text-lg font-semibold">{t('title')}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p>
-        </div>
+        <SettingsPageHeader title={t('title')} description={t('subtitle')} />
       ) : null}
       <PetListTab />
     </div>

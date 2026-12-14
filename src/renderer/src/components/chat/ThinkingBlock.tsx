@@ -1,8 +1,9 @@
 import { memo, useState, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { BrainCircuit, ChevronRight, ChevronDown } from 'lucide-react'
+import { BrainCircuit } from 'lucide-react'
 import Markdown from 'react-markdown'
 import { MONO_FONT } from '@renderer/lib/constants'
+import { cn } from '@renderer/lib/utils'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import {
   getLiveOutputComponentClass,
@@ -20,6 +21,7 @@ import {
 } from '@renderer/lib/preview/viewers/markdown-components'
 import { useStreamingRenderPool } from '@renderer/hooks/use-typewriter'
 import { CollapsibleHeightPanel } from './CollapsibleHeightPanel'
+import { ExecutionSurface, RowChevron, RowIcon, RowText } from './ExecutionSurface'
 
 interface ThinkingBlockProps {
   thinking: string
@@ -88,36 +90,33 @@ export const ThinkingBlock = memo(function ThinkingBlock({
     liveElapsed > 0 ? t('thinking.elapsedSeconds', { seconds: liveElapsed }) : ''
 
   return (
-    <div className={`my-4 min-w-0${liveComponentClassName ? ` ${liveComponentClassName}` : ''}`}>
+    <ExecutionSurface className={cn('my-1', liveComponentClassName)}>
       <button
+        type="button"
         onClick={() => {
           if (isThinking) return
           setCollapsed((v) => !v)
         }}
         title={durationLabel}
-        className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-0.5 py-1 text-left text-[13px] text-muted-foreground/70 transition-colors hover:text-foreground"
+        aria-expanded={expanded}
+        className="group/row flex min-h-[26px] w-full items-center gap-2 bg-transparent py-0.5 pl-[21px] pr-1 text-left transition-colors hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
-        <span
-          className={`flex size-4 shrink-0 items-center justify-center text-muted-foreground/70 transition-colors group-hover:text-foreground ${
-            isThinking ? 'animate-pulse text-foreground/85' : ''
-          }`}
-        >
-          <BrainCircuit className="size-3.5" />
-        </span>
-        <span className="min-w-0 truncate font-medium">{headerLabel}</span>
-        {expanded ? (
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground/55 transition-colors group-hover:text-foreground" />
-        ) : (
-          <ChevronRight className="size-3 shrink-0 text-muted-foreground/55 transition-colors group-hover:text-foreground" />
-        )}
+        <RowIcon className={cn('text-muted-foreground', isThinking && 'animate-pulse text-foreground')}>
+          <BrainCircuit className="size-[13px]" />
+        </RowIcon>
+        <RowText tone="action" className="min-w-0 flex-1 truncate">
+          {headerLabel}
+        </RowText>
+        <RowChevron expanded={expanded} />
       </button>
 
       <CollapsibleHeightPanel
         open={expanded}
         collapseMotion="scroll-up"
-        className="mt-2 overflow-hidden"
+        className="mt-1 overflow-hidden"
       >
-        <div className="max-w-full px-0.5 pb-1 text-sm leading-7 text-muted-foreground/75">
+        {/* The one border thinking keeps: a thin vertical rule that separates it from the answer. */}
+        <div className="max-w-full border-l border-(--workbench-stroke) pb-1 pl-3 text-sm leading-7 text-muted-foreground/75">
           {hasThinkingContent ? (
             <div ref={contentRef} className="max-h-80 overflow-y-auto">
               {isThinking ? (
@@ -225,7 +224,7 @@ export const ThinkingBlock = memo(function ThinkingBlock({
           )}
         </div>
       </CollapsibleHeightPanel>
-    </div>
+    </ExecutionSurface>
   )
 })
 

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  Bot,
   ChevronDown,
   ChevronRight,
   GitFork,
@@ -19,7 +18,6 @@ import {
   CollapsibleTrigger
 } from '@renderer/components/ui/collapsible'
 import { Input } from '@renderer/components/ui/input'
-import { useAcpStore } from '@renderer/stores/acp-store'
 import { useGitStore } from '@renderer/stores/git-store'
 import type { GitWorktreeEntry, WorktreeCleanupAudit } from '../../../../shared/git/worktree'
 
@@ -297,20 +295,6 @@ export function GitWorktreePanel({
                     </div>
 
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-6"
-                        disabled={busy}
-                        title={t('worktree.openAcp', { defaultValue: 'Open in external agent' })}
-                        aria-label={t('worktree.openAcp', {
-                          defaultValue: 'Open in external agent'
-                        })}
-                        onClick={() => useAcpStore.getState().openDialogWithCwd(entry.path)}
-                      >
-                        <Bot className="size-3" />
-                      </Button>
                       {!entry.isMain && entry.branch ? (
                         <>
                           <Button

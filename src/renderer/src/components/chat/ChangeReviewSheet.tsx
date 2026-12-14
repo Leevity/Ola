@@ -9,6 +9,7 @@ import { cn } from '@renderer/lib/utils'
 import type { AgentRunChangeSet } from '@renderer/stores/agent-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { CodeDiffViewer } from './CodeDiffViewer'
+import { DiffStat } from './ExecutionSurface'
 import {
   type LoadedChangeContent,
   type DiffSummaryStats,
@@ -331,12 +332,13 @@ function ChangeRow({
               <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-sky-600 dark:text-sky-300">
                 {fileName(change.filePath)}
               </span>
-              <span className="shrink-0 text-[10px] font-medium text-emerald-600 dark:text-emerald-300">
-                +{summary.added}
-              </span>
-              <span className="shrink-0 text-[10px] font-medium text-red-600 dark:text-red-300">
-                -{summary.deleted}
-              </span>
+              <DiffStat
+                added={summary.added}
+                removed={summary.deleted}
+                className="text-[10px] font-medium"
+                addedClassName="text-emerald-600 dark:text-emerald-300"
+                removedClassName="text-red-600 dark:text-red-300"
+              />
             </div>
             <div
               className="mt-0.5 overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-muted-foreground"
@@ -510,12 +512,13 @@ export function ChangeReviewPanelContent({
               <span className="text-[11px] text-muted-foreground dark:text-zinc-400">
                 {t('fileChange.filesChanged', { count: aggregatedChanges.length })}
               </span>
-              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-300">
-                +{summary.added}
-              </span>
-              <span className="text-xs font-semibold text-red-600 dark:text-red-300">
-                -{summary.deleted}
-              </span>
+              <DiffStat
+                added={summary.added}
+                removed={summary.deleted}
+                className="text-xs font-semibold"
+                addedClassName="text-emerald-600 dark:text-emerald-300"
+                removedClassName="text-red-600 dark:text-red-300"
+              />
             </div>
             <p className="mt-2 text-xs leading-5 text-muted-foreground">
               {t('fileChange.reviewPanelDescription', {

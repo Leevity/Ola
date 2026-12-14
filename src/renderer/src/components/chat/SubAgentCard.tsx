@@ -12,14 +12,23 @@ import { parseSubAgentMeta } from '@renderer/lib/agent/sub-agents/create-tool'
 import { subAgentRegistry } from '@renderer/lib/agent/sub-agents/registry'
 import { agentBridge } from '@renderer/lib/ipc/agent-bridge'
 import { useAgentStore } from '@renderer/stores/agent-store'
+import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
 import { cn } from '@renderer/lib/utils'
 import type { ToolResultContent } from '@renderer/lib/api/types'
+import type { AgentCategory } from '@renderer/lib/agent/sub-agents/profile'
 import {
   findSubAgentInSelection,
   selectSessionScopedAgentState
 } from '@renderer/lib/agent/session-scoped-agent-state'
+import {
+  ExecutionRow,
+  ExecutionSurface,
+  RowChevron,
+  RowIcon,
+  RowText
+} from './ExecutionSurface'
 
 interface SubAgentCardProps {
   name: string
@@ -40,17 +49,44 @@ function getSubAgentIcon(agentName: string): React.ReactNode {
   return <Brain className="size-4" />
 }
 
+/**
+ * Role identification colours. They may only tint the 13px icon and the role name: a row
+ * never gets a coloured background or border for the sake of telling roles apart.
+ */
+const ROLE_TONE_BY_NAME: Record<string, string> = {
+  'code-analyst': 'text-sky-600 dark:text-sky-400',
+  'code-reviewer': 'text-amber-600 dark:text-amber-400'
+}
+
+const ROLE_TONE_BY_CATEGORY: Partial<Record<AgentCategory, string>> = {
+  research: 'text-sky-600 dark:text-sky-400',
+  data: 'text-sky-600 dark:text-sky-400',
+  'project-intelligence': 'text-sky-600 dark:text-sky-400',
+  quality: 'text-amber-600 dark:text-amber-400',
+  security: 'text-amber-600 dark:text-amber-400',
+  testing: 'text-amber-600 dark:text-amber-400'
+}
+
+function resolveRoleTone(agentName: string): string | null {
+  const byName = ROLE_TONE_BY_NAME[agentName.trim().toLowerCase()]
+  if (byName) return byName
+  const category = subAgentRegistry.get(agentName)?.profileMeta.category
+  return category ? (ROLE_TONE_BY_CATEGORY[category] ?? null) : null
+}
+
+const RECENT_ACTIVITY_LIMIT = 5
+
+interface RecentActivityItem {
+  id: string
+  name: string
+  status: string
+}
+
 function formatElapsed(ms: number): string {
   if (ms < 1000) return `${ms}ms`
   const secs = ms / 1000
   if (secs < 60) return `${secs.toFixed(1)}s`
   return `${Math.floor(secs / 60)}m${Math.round(secs % 60)}s`
-}
-
-function formatOrderLabel(toolUseId: string): string {
-  const digitSuffix = toolUseId.match(/\d+$/)?.[0]
-  if (digitSuffix) return digitSuffix.slice(-2).padStart(2, '0')
-  return toolUseId.slice(-2).toUpperCase().padStart(2, '0')
 }
 
 function extractToolResultText(content?: ToolResultContent): string {
@@ -64,48 +100,6 @@ function extractToolResultText(content?: ToolResultContent): string {
     .map((block) => block.text)
     .join('\n')
     .trim()
-}
-
-function DotMatrix({
-  filled,
-  tone
-}: {
-  filled: number
-  tone: 'active' | 'complete' | 'failed' | 'idle' | 'queued'
-}): React.JSX.Element {
-  const total = 24
-  const clampedFilled = Math.max(0, Math.min(total, filled))
-
-  return (
-    <div
-      className="grid gap-[2px]"
-      style={{ gridTemplateColumns: 'repeat(12, 3px)' }}
-      aria-hidden="true"
-    >
-      {Array.from({ length: total }).map((_, index) => {
-        const isFilled = index < clampedFilled
-        return (
-          <span
-            key={index}
-            className={cn(
-              'block size-[3px] rounded-[1px] transition-colors',
-              !isFilled && 'bg-white/[0.08]',
-              isFilled &&
-                tone === 'failed' &&
-                'bg-destructive/80 shadow-[0_0_5px_rgba(248,113,113,0.35)]',
-              isFilled &&
-                tone === 'queued' &&
-                'bg-amber-400/80 shadow-[0_0_5px_rgba(251,191,36,0.35)]',
-              isFilled &&
-                tone !== 'failed' &&
-                tone !== 'queued' &&
-                'bg-[#8cff72] shadow-[0_0_5px_rgba(140,255,114,0.45)]'
-            )}
-          />
-        )
-      })}
-    </div>
-  )
 }
 
 function SubAgentHoverContent({
@@ -204,6 +198,7 @@ function SubAgentCardInner({
         toolCallCount: item.toolCalls.length,
         toolCalls: item.toolCalls,
         usage: item.usage ?? null,
+        requestModel: item.requestModel ?? null,
         startedAt: item.startedAt,
         completedAt: item.completedAt
       }
@@ -222,7 +217,6 @@ function SubAgentCardInner({
   const isQueued = tracked?.isQueued ?? false
   const reportStatus = tracked?.reportStatus
   const isRunning = (tracked?.isRunning ?? false) && !isQueued
-  const isCompleted = !isRunning && !isQueued && (!!output || !!tracked)
   const historicalErrorMessage = outputStr
     ? (() => {
         const parsedOutput = decodeStructuredToolResult(outputStr)
@@ -290,35 +284,24 @@ function SubAgentCardInner({
           ? t('subAgent.doneSynthesized', { defaultValue: 'Done (synthesized)' })
           : t('subAgent.done')
   const previewText = descriptionText || promptText.replace(/\s+/g, ' ').trim() || statusText
-  const orderLabel = formatOrderLabel(toolUseId)
   const icon = getSubAgentIcon(displayName)
-  const meterFill = isQueued
-    ? 4
-    : isError
-      ? 18
-      : isRunning
-        ? Math.max(8, Math.min(22, (callCount || iterationCount || 8) + 8))
-        : isCompleted
-          ? 24
-          : 6
-  const meterTone = isQueued
-    ? 'queued'
-    : isError
-      ? 'failed'
-      : isRunning
-        ? 'active'
-        : isCompleted
-          ? 'complete'
-          : 'idle'
-  const metaText = [
-    statusText,
-    elapsed != null ? formatElapsed(elapsed) : '',
+  const roleTone = resolveRoleTone(displayName)
+  const modelName =
+    tracked?.requestModel?.modelName?.trim() || tracked?.requestModel?.modelId?.trim() || ''
+  const summaryText = descriptionText || promptText || histText
+  const detailMetaText = [
     iterationCount > 0 ? t('subAgent.iter', { count: iterationCount }) : '',
     callCount > 0 ? t('subAgent.calls', { count: callCount }) : '',
     totalTokens ? `${totalTokens} tok` : ''
   ]
     .filter(Boolean)
     .join(' · ')
+  const recentActivity = React.useMemo<RecentActivityItem[]>(() => {
+    const calls = tracked?.toolCalls ?? histMeta?.toolCalls ?? []
+    return calls
+      .slice(-RECENT_ACTIVITY_LIMIT)
+      .map((call) => ({ id: call.id, name: call.name, status: String(call.status) }))
+  }, [tracked?.toolCalls, histMeta])
 
   const handleOpenPanel = (): void => {
     useUIStore
@@ -326,14 +309,21 @@ function SubAgentCardInner({
       .openSubAgentExecutionDetail(toolUseId, histText || undefined, displayName, sessionId)
   }
 
-  const currentLoopId = useAgentStore((s) => s.currentLoopId)
+  // The stop control may only ever target the run this row belongs to. A run id borrowed from
+  // another split pane could stop someone else's work, so a row without a resolvable parent
+  // run simply offers no stop button.
+  const parentRunId = useRuntimeProjectionStore((s) =>
+    sessionId ? (s.projections[sessionId]?.runId ?? null) : null
+  )
   const [cancelPending, setCancelPending] = React.useState(false)
-  const canCancel = isRunning && Boolean(currentLoopId) && !cancelPending
+  const [expanded, setExpanded] = React.useState(false)
+  const contentId = `sub-agent-detail-${toolUseId}`
+  const canCancel = isRunning && Boolean(parentRunId) && !cancelPending
   const handleCancel = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
       event.stopPropagation()
       event.preventDefault()
-      const runId = currentLoopId
+      const runId = parentRunId
       if (!runId || cancelPending) return
       setCancelPending(true)
       const target = agentBridge.cancelAgent(runId, toolUseId)
@@ -350,108 +340,123 @@ function SubAgentCardInner({
           window.setTimeout(() => setCancelPending(false), 1200)
         })
     },
-    [cancelPending, currentLoopId, toolUseId]
+    [cancelPending, parentRunId, toolUseId]
   )
 
   const card = (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={handleOpenPanel}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          handleOpenPanel()
-        }
-      }}
-      title={`${t('subAgent.viewDetails')} · ${metaText}${errorText ? ` · ${errorText}` : ''}`}
-      className={cn(
-        'group relative my-2 w-full rounded-[9px] px-3 py-2.5 text-left transition-colors',
-        'hover:bg-[#242424] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/35',
-        isRunning && 'bg-[#1f1f1f]',
-        isError && 'bg-[#241919] hover:bg-[#2a1c1c]',
-        !isRunning && !isError && 'bg-[#1f1f1f]'
-      )}
-    >
-      <div className="grid grid-cols-[32px_minmax(0,1fr)_auto] gap-x-3 gap-y-1">
-        <div
-          className={cn(
-            'row-span-2 flex size-7 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-[#141414] text-white/82',
-            isRunning && 'border-emerald-400/35 bg-emerald-400/10',
-            isError && 'border-destructive/35 bg-destructive/10 text-destructive'
-          )}
+    <ExecutionSurface className="my-1">
+      {/* Two columns: the disclosure owns the row, the action column is a sibling, so no
+          control is ever nested inside another button. */}
+      <ExecutionRow className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 hover:bg-foreground/5">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={contentId}
+          onClick={() => setExpanded((value) => !value)}
+          className="flex min-w-0 items-center gap-2 bg-transparent text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
         >
-          {icon}
-        </div>
-
-        <div className="min-w-0 self-center">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[13px] font-medium text-white/82">{displayName}</span>
-            <span
-              className={cn(
-                'shrink-0 rounded-full border px-1.5 py-0.5 text-[9px] font-medium',
-                isQueued
-                  ? 'border-amber-400/25 bg-amber-400/10 text-amber-100'
-                  : isRunning
-                    ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-100'
-                    : isError
-                      ? 'border-destructive/35 bg-destructive/10 text-destructive'
-                      : 'border-white/10 bg-white/[0.05] text-white/60'
-              )}
-            >
-              {statusText}
-            </span>
-            {elapsed != null ? (
-              <span className="shrink-0 text-[10px] tabular-nums text-white/45">
-                {formatElapsed(elapsed)}
+          <RowIcon
+            className={cn(
+              '[&_svg]:size-[13px]',
+              roleTone ?? (isRunning ? 'text-foreground' : 'text-muted-foreground')
+            )}
+          >
+            {icon}
+          </RowIcon>
+          {/* The identification colour stays on the icon and the role name; a failure tints the
+              status in the action column instead, never the role itself. */}
+          <RowText
+            tone="target"
+            className={cn('shrink-0 truncate text-[13px] font-medium', roleTone)}
+          >
+            {displayName}
+          </RowText>
+          {modelName ? (
+            <>
+              <span aria-hidden="true" className="shrink-0 text-muted-foreground/40">
+                ·
               </span>
-            ) : null}
-          </div>
+              <RowText tone="meta" className="shrink-0 truncate">
+                {modelName}
+              </RowText>
+            </>
+          ) : null}
+          <RowText tone="meta" className="min-w-0 flex-1 truncate text-[12px]">
+            {previewText}
+          </RowText>
+        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <RowText tone="action" failed={isError} className="text-[11px]">
+            {statusText}
+          </RowText>
+          {elapsed != null ? (
+            <span className="text-[11px] tabular-nums text-muted-foreground/60">
+              {formatElapsed(elapsed)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={handleOpenPanel}
+            className="text-[11px] text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {t('subAgent.fullRecord', { defaultValue: 'Full record' })}
+          </button>
+          {canCancel || cancelPending ? (
+            <button
+              type="button"
+              onClick={handleCancel}
+              aria-label={t('subAgent.cancel', { defaultValue: 'Cancel sub-agent' })}
+              title={t('subAgent.cancel', { defaultValue: 'Cancel sub-agent' })}
+              className={cn(
+                'inline-flex size-6 items-center justify-center rounded-full transition-colors',
+                'text-muted-foreground hover:bg-foreground/5 hover:text-foreground',
+                'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+                !canCancel && 'pointer-events-none opacity-60'
+              )}
+              data-testid="sub-agent-cancel-button"
+            >
+              {cancelPending ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <StopCircle className="size-3" />
+              )}
+            </button>
+          ) : null}
+          <RowChevron expanded={expanded} />
         </div>
-
-        <span className="self-center pl-3 text-[12px] font-semibold tabular-nums tracking-wide text-white/72">
-          {orderLabel}
-        </span>
-
-        <div className="min-w-0 self-end">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="-mt-1 h-4 w-3 shrink-0 rounded-bl-[5px] border-b border-l border-white/[0.14]" />
-            <p className="truncate text-[12px] leading-5 text-white/55">{previewText}</p>
-          </div>
-        </div>
-
-        <div className="self-end pb-1 pl-3">
-          <DotMatrix filled={meterFill} tone={meterTone} />
-        </div>
-      </div>
+      </ExecutionRow>
       {errorText ? (
-        <div className="mt-2 flex items-start gap-1.5 pl-10 text-[11px] leading-4 text-red-200/85">
+        <div className="flex items-start gap-1.5 pl-[21px] text-[11px] leading-4 text-destructive">
           <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
           <span className="line-clamp-2 break-words">{errorText}</span>
         </div>
       ) : null}
-      {canCancel || cancelPending ? (
-        <button
-          type="button"
-          onClick={handleCancel}
-          aria-label={t('subAgent.cancel', { defaultValue: 'Cancel sub-agent' })}
-          title={t('subAgent.cancel', { defaultValue: 'Cancel sub-agent' })}
-          className={cn(
-            'absolute right-2 top-2 inline-flex size-7 items-center justify-center rounded-full border transition-colors',
-            'border-rose-400/45 bg-rose-500/10 text-rose-100 hover:border-rose-300/65 hover:bg-rose-500/20',
-            'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-rose-300/55',
-            !canCancel && 'pointer-events-none opacity-60'
-          )}
-          data-testid="sub-agent-cancel-button"
-        >
-          {cancelPending ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <StopCircle className="size-3.5" />
-          )}
-        </button>
+      {expanded ? (
+        <div id={contentId} className="pb-1 pl-[21px] pr-1">
+          {summaryText ? (
+            <p className="line-clamp-6 whitespace-pre-wrap break-words text-[12px] leading-5 text-muted-foreground">
+              {summaryText}
+            </p>
+          ) : null}
+          {detailMetaText ? (
+            <p className="mt-1 text-[11px] text-muted-foreground/60">{detailMetaText}</p>
+          ) : null}
+          {recentActivity.length > 0 ? (
+            <ul className="mt-1 space-y-0.5">
+              {recentActivity.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground/60"
+                >
+                  <span className="truncate">{item.name}</span>
+                  <span className="shrink-0">{item.status}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
-    </div>
+    </ExecutionSurface>
   )
 
   return descriptionText || promptText ? (

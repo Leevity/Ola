@@ -1,8 +1,20 @@
 ﻿import * as React from 'react'
-import { Check, ChevronDown, ChevronRight, CircleAlert, Loader2, X } from 'lucide-react'
+import { Check, CircleAlert, Loader2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { cn } from '@renderer/lib/utils'
 import type { ToolExecutionRun } from './execution-outline'
+import {
+  buildExecutionSummaryView,
+  executionSummaryGroupKey,
+  formatExecutionSummary,
+  toExecutionSummaryItems
+} from './execution-summary'
+import {
+  ExecutionRow,
+  ExecutionSurface,
+  RowChevron,
+  RowIcon,
+  RowText
+} from './ExecutionSurface'
 import { CollapsibleHeightPanel } from './CollapsibleHeightPanel'
 
 interface ExecutionRunSummaryProps {
@@ -20,37 +32,6 @@ function durationLabel(durationMs: number | undefined): string | null {
   return `${Math.floor(durationMs / 60_000)}m ${Math.round((durationMs % 60_000) / 1000)}s`
 }
 
-function categorySummaries(
-  run: ToolExecutionRun,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string[] {
-  const categories = run.categoryCounts
-  const candidates: Array<[number, string]> = [
-    [categories['file-change'] ?? 0, 'executionRun.fileChanges'],
-    [categories.context ?? 0, 'executionRun.reviewedContext'],
-    [categories.command ?? 0, 'executionRun.ranCommands'],
-    [categories.mcp ?? 0, 'executionRun.externalTools'],
-    [(categories.browser ?? 0) + (categories.desktop ?? 0), 'executionRun.browserActions'],
-    [categories.orchestration ?? 0, 'executionRun.subTasks']
-  ]
-  const summaries = candidates
-    .filter(([count]) => count > 0)
-    .sort(([leftCount], [rightCount]) => rightCount - leftCount)
-    .slice(0, 3)
-    .map(([count, key]) => t(key, { count }))
-
-  return summaries.length > 0
-    ? summaries
-    : [t('executionRun.completedSteps', { count: run.visibleItems.length })]
-}
-
-function completedSummary(
-  run: ToolExecutionRun,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string {
-  return categorySummaries(run, t)[0]
-}
-
 export function ExecutionRunSummary({
   run,
   expanded,
@@ -60,6 +41,10 @@ export function ExecutionRunSummary({
 }: ExecutionRunSummaryProps): React.JSX.Element {
   const { t } = useTranslation('chat')
   const duration = durationLabel(run.durationMs)
+  const summaryView = buildExecutionSummaryView(toExecutionSummaryItems(run.visibleItems), {
+    ...(run.durationMs === undefined ? {} : { durationMs: run.durationMs })
+  })
+  const { text, hiddenGroups } = formatExecutionSummary(summaryView, t)
   const statusLabel =
     run.status === 'running'
       ? t('executionRun.running')
@@ -69,76 +54,81 @@ export function ExecutionRunSummary({
           ? t('executionRun.canceled')
           : run.status === 'pending-approval'
             ? t('executionRun.needsAttention')
-            : completedSummary(run, t)
-  const summary =
-    run.status === 'completed'
-      ? `${statusLabel}${duration ? ` · ${duration}` : ''}`
-      : t('executionRun.summary', {
-          count: run.visibleItems.length,
-          status: statusLabel,
-          duration: duration ? ` · ${duration}` : ''
-        })
+            : null
+  const summary = text || t('executionRun.completedSteps', { count: run.visibleItems.length })
+  const failed = run.status === 'failed'
+  const contentId = `execution-run-${run.id}`
+
   return (
     <section className="my-1" data-run-id={run.id} aria-label={t('executionRun.title')}>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className={cn(
-          'group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground',
-          run.status === 'failed' && 'bg-destructive/5 text-destructive hover:bg-destructive/10',
-          run.status === 'pending-approval' &&
-            'bg-amber-500/5 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300'
-        )}
-      >
-        <span className="flex size-4 shrink-0 items-center justify-center">
-          {run.status === 'running' ? (
-            <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
-          ) : run.status === 'failed' ? (
-            <X className="size-3.5 text-destructive" aria-hidden="true" />
-          ) : run.status === 'pending-approval' ? (
-            <CircleAlert className="size-3.5 text-amber-500" aria-hidden="true" />
-          ) : run.status === 'canceled' ? (
-            <X className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
-          ) : (
-            <Check className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
-          )}
-        </span>
-        <span className="min-w-0 flex-1 truncate">{summary}</span>
-        {run.status === 'failed' || run.status === 'pending-approval' ? (
-          <span
-            className={cn(
-              'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium',
-              run.status === 'failed'
-                ? 'bg-destructive/10 text-destructive'
-                : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+      <ExecutionSurface>
+        <ExecutionRow>
+          <RowIcon>
+            {run.status === 'running' ? (
+              <Loader2 className="size-[13px] animate-spin text-muted-foreground" aria-hidden="true" />
+            ) : failed ? (
+              <X className="size-[13px] text-destructive" aria-hidden="true" />
+            ) : run.status === 'pending-approval' ? (
+              <CircleAlert className="size-[13px] text-amber-500" aria-hidden="true" />
+            ) : run.status === 'canceled' ? (
+              <X className="size-[13px] text-muted-foreground/70" aria-hidden="true" />
+            ) : (
+              <Check className="size-[13px] text-muted-foreground/70" aria-hidden="true" />
             )}
+          </RowIcon>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={contentId}
+            onClick={onToggle}
+            className="flex min-w-0 flex-1 items-center gap-2 bg-transparent text-left"
           >
-            {statusLabel}
+            <RowText tone="action" failed={failed} className="shrink-0">
+              {statusLabel ?? t('executionRun.title')}
+            </RowText>
+            <RowText tone="target" className="truncate">
+              {summary}
+            </RowText>
+            {duration ? (
+              <RowText tone="meta" className="shrink-0 tabular-nums">
+                {duration}
+              </RowText>
+            ) : null}
+          </button>
+          {summaryView.failedCount > 0 ? (
+            <span className="shrink-0 text-[11px] text-destructive">
+              {t('executionSummary.failedCount', { count: summaryView.failedCount })}
+            </span>
+          ) : null}
+          {summaryView.pendingApprovalCount > 0 ? (
+            <span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-400">
+              {t('executionSummary.pendingApproval', { count: summaryView.pendingApprovalCount })}
+            </span>
+          ) : null}
+          <RowChevron expanded={expanded} />
+          <span className="sr-only">
+            {expanded ? t('executionRun.collapseDetails') : t('executionRun.expandDetails')}
           </span>
-        ) : null}
-        <span className="sr-only">
-          {expanded ? t('executionRun.collapseDetails') : t('executionRun.expandDetails')}
-        </span>
-        {expanded ? (
-          <ChevronDown
-            className="size-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100"
-            aria-hidden="true"
-          />
-        ) : (
-          <ChevronRight
-            className="size-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100"
-            aria-hidden="true"
-          />
-        )}
-      </button>
+        </ExecutionRow>
+      </ExecutionSurface>
       <CollapsibleHeightPanel
         open={expanded}
         collapseMotion="scroll-up"
-        className="ml-3 overflow-hidden border-l border-border/50 pl-4"
-        contentClassName="mt-1.5"
+        className="overflow-hidden"
+        contentClassName="mt-1"
       >
-        {children}
+        <div id={contentId}>
+          {hiddenGroups.length > 0 ? (
+            <p className="pl-[21px] text-[11px] text-muted-foreground/60">
+              {hiddenGroups
+                .map((group) =>
+                  t(`executionSummary.${executionSummaryGroupKey(group)}`, { count: group.count })
+                )
+                .join(' · ')}
+            </p>
+          ) : null}
+          {children}
+        </div>
       </CollapsibleHeightPanel>
       {!expanded && collapsedContent ? <div className="mt-1.5">{collapsedContent}</div> : null}
     </section>

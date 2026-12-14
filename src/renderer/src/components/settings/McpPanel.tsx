@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SettingsPageHeader } from './settings-primitives'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import {
   Plus,
@@ -1326,10 +1327,11 @@ export function McpPanel({
   return (
     <div className="mcp-settings-container flex h-full min-h-0 flex-col">
       {showHeader && (
-        <div className="mb-3 shrink-0">
-          <h2 className="text-lg font-semibold">{t('mcp.title')}</h2>
-          <p className="text-sm text-muted-foreground">{t('mcp.subtitle')}</p>
-        </div>
+        <SettingsPageHeader
+          title={t('mcp.title')}
+          description={t('mcp.subtitle')}
+          className="mb-3 shrink-0"
+        />
       )}
 
       <div className="mcp-settings-panels flex min-h-0 flex-1 overflow-hidden">

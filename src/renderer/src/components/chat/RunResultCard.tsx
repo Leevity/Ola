@@ -3,6 +3,7 @@ import { Check, CircleAlert, Copy, FileOutput, GitFork, Loader2, ScanSearch, X }
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
 import type { ChatRunPresentation } from './chat-run-view-model'
+import { DiffStat } from './ExecutionSurface'
 
 interface RunResultCardProps {
   presentation: ChatRunPresentation | null
@@ -82,12 +83,13 @@ export function RunResultCard({
         {presentation.changeSummary.fileCount > 0 ? (
           <span className="font-medium text-foreground/80">
             {t('runResult.filesChanged', { count: presentation.changeSummary.fileCount })}
-            <span className="ml-1 text-emerald-600 dark:text-emerald-300">
-              +{presentation.changeSummary.added}
-            </span>
-            <span className="ml-1 text-red-600 dark:text-red-300">
-              -{presentation.changeSummary.deleted}
-            </span>
+            <DiffStat
+              added={presentation.changeSummary.added}
+              removed={presentation.changeSummary.deleted}
+              className="ml-1"
+              addedClassName="text-emerald-600 dark:text-emerald-300"
+              removedClassName="text-red-600 dark:text-red-300"
+            />
           </span>
         ) : null}
         {presentation.attentionCount > 0 ? (

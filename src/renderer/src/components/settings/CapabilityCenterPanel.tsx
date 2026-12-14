@@ -10,6 +10,10 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { CAPABILITY_LIFECYCLE } from '../../../../shared/capability-lifecycle'
 import { CapabilityHealthSummary } from './CapabilityHealthSummary'
 
+// The two routes mount this panel under different parents. Carry keyboard focus
+// across that remount without focusing a tab on ordinary route entry.
+let keyboardFocusTarget: 'builtin' | 'custom' | null = null
+
 export function CapabilityCenterPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
   const setSettingsTab = useUIStore((state) => state.setSettingsTab)
@@ -29,8 +33,14 @@ export function CapabilityCenterPanel(): React.JSX.Element {
     }
   ]
 
+  React.useLayoutEffect(() => {
+    if (keyboardFocusTarget !== activeTab) return
+    keyboardFocusTarget = null
+    tabRefs.current[activeTab === 'builtin' ? 0 : 1]?.focus()
+  }, [activeTab])
+
   return (
-    <div className="capability-center flex h-full min-h-0 flex-col gap-5">
+    <div className="capability-center flex min-w-0 flex-col gap-3">
       <section aria-labelledby="capability-center-title" className="shrink-0">
         <SettingsPageHeader
           titleId="capability-center-title"
@@ -47,7 +57,7 @@ export function CapabilityCenterPanel(): React.JSX.Element {
             id="capability-center-overview-toggle"
             type="button"
             variant="outline"
-            className="capability-center-overview-toggle h-auto w-full justify-between whitespace-normal text-left"
+            className="h-auto w-full justify-between whitespace-normal text-left"
             aria-controls="capability-center-overview"
             aria-expanded={overviewExpanded}
             onClick={() => setOverviewExpanded((expanded) => !expanded)}
@@ -61,10 +71,7 @@ export function CapabilityCenterPanel(): React.JSX.Element {
               <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
             )}
           </Button>
-          <div
-            id="capability-center-overview"
-            className={`capability-center-overview space-y-5 ${overviewExpanded ? 'is-expanded' : ''}`}
-          >
+          <div id="capability-center-overview" hidden={!overviewExpanded} className="space-y-4">
             <CapabilityHealthSummary />
 
             <section className="shrink-0 rounded-lg border border-border/60 bg-muted/10 p-3">
@@ -136,8 +143,9 @@ export function CapabilityCenterPanel(): React.JSX.Element {
               else return
               event.preventDefault()
               const nextTab = tabs[nextIndex]
+              if (nextTab.id === activeTab) return
+              keyboardFocusTarget = nextTab.id
               setSettingsTab(nextTab.id === 'custom' ? 'extension' : 'plugin')
-              tabRefs.current[nextIndex]?.focus()
             }}
             onClick={() => setSettingsTab(tab.id === 'custom' ? 'extension' : 'plugin')}
             className={`shrink-0 border-b-2 px-3 py-2.5 text-sm transition-colors ${

@@ -18,6 +18,7 @@ import { useSettingsStore } from '@renderer/stores/settings-store'
 import {
   SETTINGS_CARD_CLASS,
   SETTINGS_PANEL_CLASS,
+  SettingsInfoNotice,
   SettingsPageHeader
 } from './settings-primitives'
 import {
@@ -73,8 +74,10 @@ export function PermissionPanel(): React.JSX.Element {
       <section className={SETTINGS_CARD_CLASS}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold">{t('permission.master.title')}</h3>
-            <p className="mt-1 text-sm text-muted-foreground">
+            <h3 className="text-[13px] font-semibold text-foreground">
+              {t('permission.master.title')}
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               {t('permission.master.description')}
             </p>
           </div>
@@ -85,18 +88,18 @@ export function PermissionPanel(): React.JSX.Element {
         </div>
       </section>
 
-      <div className={`${SETTINGS_CARD_CLASS} text-sm text-muted-foreground`}>
-        <p>{t('permission.precedence.description')}</p>
-        <p className="mt-2">{t('permission.wildcardHelp')}</p>
-      </div>
+      <SettingsInfoNotice>
+        <span className="block">{t('permission.precedence.description')}</span>
+        <span className="mt-1.5 block">{t('permission.wildcardHelp')}</span>
+      </SettingsInfoNotice>
 
       <section className={SETTINGS_CARD_CLASS}>
         <div className="flex items-center gap-2">
           <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
-          <h3 className="text-sm font-semibold">{t('permission.tools.title')}</h3>
+          <h3 className="text-[13px] font-semibold text-foreground">{t('permission.tools.title')}</h3>
           <Badge variant="secondary">{policy.whitelistedTools.length}</Badge>
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">{t('permission.tools.description')}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('permission.tools.description')}</p>
         {hasCommandToolWhitelisted && (
           <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
             {t('permission.tools.commandToolWarning')}
@@ -104,7 +107,7 @@ export function PermissionPanel(): React.JSX.Element {
         )}
         <div className="mt-3 flex flex-wrap gap-2">
           {policy.whitelistedTools.length === 0 && (
-            <span className="text-sm text-muted-foreground">{t('permission.tools.empty')}</span>
+            <span className="text-xs text-muted-foreground">{t('permission.tools.empty')}</span>
           )}
           {policy.whitelistedTools.map((name) => (
             <Badge key={name} variant="outline" className="gap-1 pr-1 font-mono">
@@ -196,7 +199,7 @@ function RuleListSection(props: {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {props.icon}
-          <h3 className="text-sm font-semibold">{props.title}</h3>
+          <h3 className="text-[13px] font-semibold text-foreground">{props.title}</h3>
           <Badge variant="secondary">{props.rules.length}</Badge>
         </div>
         <Button variant="outline" size="sm" onClick={addRule}>
@@ -204,10 +207,10 @@ function RuleListSection(props: {
           {t('permission.rules.add')}
         </Button>
       </div>
-      <p className="mt-1 text-sm text-muted-foreground">{props.description}</p>
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{props.description}</p>
       <div className="mt-3 flex flex-col divide-y">
         {props.rules.length === 0 && (
-          <span className="py-2 text-sm text-muted-foreground">{t('permission.rules.empty')}</span>
+          <span className="py-2 text-xs text-muted-foreground">{t('permission.rules.empty')}</span>
         )}
         {props.rules.map((rule) => (
           <RuleRow key={rule.id} rule={rule} onChange={updateRule} onDelete={deleteRule} />

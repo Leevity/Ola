@@ -1,4 +1,4 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import { useState, useCallback, useMemo, useEffect, useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,7 +24,8 @@ import {
   GitFork,
   CircleHelp,
   Info,
-  Archive
+  Archive,
+  BookmarkCheck
 } from 'lucide-react'
 import { FadeIn, ScaleIn } from '@renderer/components/animate-ui'
 import { ImageGeneratingLoader } from './ImageGeneratingLoader'
@@ -52,12 +53,12 @@ import {
   isConversationBookmarked,
   toggleConversationBookmark
 } from '@renderer/lib/conversation-bookmarks'
-import { exportSessionResultReportFromDb } from '@renderer/lib/utils/export-chat'
+import { useMessageResumePoint } from './ResumeAction'
 import { ToolCallCard, WidgetOutputBlock } from './ToolCallCard'
 import { ToolCallGroup } from './ToolCallGroup'
 import { ExecutionRunSummary } from './ExecutionRunSummary'
-import { RunResultCard } from './RunResultCard'
-import { ExecutionTraceCard } from './ExecutionTraceCard'
+import { RowChevron, RowText } from './ExecutionSurface'
+import { FOLD_HOLD_MS, useFoldAnchor } from './useFoldAnchor'
 import { FinalOutcomeCard } from './FinalOutcomeCard'
 import { buildChatRunPresentation } from './chat-run-view-model'
 import { SessionChangeSummaryCard } from './SessionChangeSummaryCard'
@@ -380,10 +381,22 @@ function formatThroughput(value: number): string {
   return value >= 100 ? value.toFixed(1) : value.toFixed(2)
 }
 
+/** Whole-turn span for the process fold header: `41m52s`, `12s` or `850ms`. */
+function formatTurnElapsed(durationMs: number | undefined): string | null {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return null
+  if (durationMs < 1000) return `${Math.round(durationMs)}ms`
+  const totalSeconds = Math.round(durationMs / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes}m${seconds}s` : `${seconds}s`
+}
+
 function CompletionTokenSummary({
-  summary
+  summary,
+  inline = false
 }: {
   summary: CompletionSummaryData
+  inline?: boolean
 }): React.JSX.Element {
   const { t } = useTranslation('chat')
   const totalForSegments = summary.segments.reduce((sum, segment) => sum + segment.value, 0)
@@ -394,7 +407,7 @@ function CompletionTokenSummary({
   const trigger = (
     <button
       type="button"
-      className="inline-flex h-5 items-center rounded-md px-1.5 text-[10px] font-medium tabular-nums text-muted-foreground/58 transition-colors hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/50 dark:hover:bg-white/[0.045]"
+      className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground/65 transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/50"
       title={`${triggerTitle}: ${new Intl.NumberFormat().format(summary.totalTokens)}`}
     >
       {summary.estimated ? '~' : ''}
@@ -402,109 +415,108 @@ function CompletionTokenSummary({
     </button>
   )
 
-  return (
-    <div className="mt-1.5 flex justify-end">
-      {!showDetails ? (
-        trigger
-      ) : (
-        <HoverCard openDelay={120} closeDelay={120}>
-          <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
-          <HoverCardContent
-            side="top"
-            align="end"
-            sideOffset={6}
-            className="w-[280px] rounded-lg border-[#262626] bg-[#101010] p-3 text-zinc-100 shadow-2xl"
-          >
-            <div className="mb-3 flex min-w-0 items-center gap-2">
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#232323] ring-1 ring-white/8">
-                <ModelIcon
-                  icon={summary.modelIcon}
-                  modelId={summary.modelId ?? undefined}
-                  providerBuiltinId={summary.providerBuiltinId}
-                  size={18}
+  const content = !showDetails ? (
+    trigger
+  ) : (
+    <HoverCard openDelay={120} closeDelay={120}>
+      <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
+      <HoverCardContent
+        side="top"
+        align="end"
+        sideOffset={6}
+        className="w-[280px] rounded-2xl border-border/60 bg-popover p-3 text-popover-foreground shadow-lg"
+      >
+        <div className="mb-3 flex min-w-0 items-center gap-2">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted ring-1 ring-border/60">
+            <ModelIcon
+              icon={summary.modelIcon}
+              modelId={summary.modelId ?? undefined}
+              providerBuiltinId={summary.providerBuiltinId}
+              size={18}
+            />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-medium leading-4 text-foreground">
+              {summary.modelName ||
+                t('assistantMessage.tokenUsage', { defaultValue: 'Token usage' })}
+            </div>
+            {summary.providerName || summary.modelId ? (
+              <div className="truncate text-[10px] leading-3 text-muted-foreground">
+                {summary.providerName ?? summary.modelId}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {totalForSegments > 0 ? (
+          <div className="mb-2 flex h-1.5 overflow-hidden rounded-full bg-muted">
+            {summary.segments.map((segment) => {
+              const width = Math.max(0, (segment.value / totalForSegments) * 100)
+              if (width <= 0) return null
+              return (
+                <span
+                  key={segment.key}
+                  className="h-full"
+                  title={`${segment.label}: ${segment.value}`}
+                  style={{ width: `${width}%`, backgroundColor: segment.color }}
                 />
-              </span>
-              <div className="min-w-0">
-                <div className="truncate text-xs font-medium leading-4 text-zinc-100">
-                  {summary.modelName ||
-                    t('assistantMessage.tokenUsage', { defaultValue: 'Token usage' })}
-                </div>
-                {summary.providerName || summary.modelId ? (
-                  <div className="truncate text-[10px] leading-3 text-zinc-500">
-                    {summary.providerName ?? summary.modelId}
-                  </div>
+              )
+            })}
+          </div>
+        ) : null}
+
+        <div className="space-y-1">
+          {summary.tokenRows.map((row) => (
+            <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                {row.color ? (
+                  <span
+                    className="size-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: row.color }}
+                  />
                 ) : null}
-              </div>
+                <span className="truncate">{row.label}</span>
+              </span>
+              <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                {row.value}
+              </span>
             </div>
+          ))}
+        </div>
 
-            {totalForSegments > 0 ? (
-              <div className="mb-2 flex h-1.5 overflow-hidden rounded-full bg-zinc-700/85">
-                {summary.segments.map((segment) => {
-                  const width = Math.max(0, (segment.value / totalForSegments) * 100)
-                  if (width <= 0) return null
-                  return (
-                    <span
-                      key={segment.key}
-                      className="h-full"
-                      title={`${segment.label}: ${segment.value}`}
-                      style={{ width: `${width}%`, backgroundColor: segment.color }}
-                    />
-                  )
-                })}
+        {summary.metricRows.length > 0 ? (
+          <div className="mt-2 space-y-1 border-t border-border/60 pt-2">
+            {summary.metricRows.map((row) => (
+              <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
+                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                  <span className="truncate">{row.label}</span>
+                  {row.hint ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <CircleHelp
+                          className="size-3 shrink-0 text-muted-foreground/70"
+                          aria-label={row.hint}
+                        />
+                      </TooltipTrigger>
+                      <TooltipContent side="top" className="max-w-[220px] text-center text-xs">
+                        {row.hint}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : null}
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                  {row.value}
+                </span>
               </div>
-            ) : null}
-
-            <div className="space-y-1">
-              {summary.tokenRows.map((row) => (
-                <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
-                  <span className="flex min-w-0 items-center gap-1.5 text-zinc-400">
-                    {row.color ? (
-                      <span
-                        className="size-1.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: row.color }}
-                      />
-                    ) : null}
-                    <span className="truncate">{row.label}</span>
-                  </span>
-                  <span className="shrink-0 font-semibold tabular-nums text-zinc-100">
-                    {row.value}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {summary.metricRows.length > 0 ? (
-              <div className="mt-2 space-y-1 border-t border-white/9 pt-2">
-                {summary.metricRows.map((row) => (
-                  <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
-                    <span className="flex min-w-0 items-center gap-1.5 text-zinc-400">
-                      <span className="truncate">{row.label}</span>
-                      {row.hint ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <CircleHelp
-                              className="size-3 shrink-0 text-zinc-500"
-                              aria-label={row.hint}
-                            />
-                          </TooltipTrigger>
-                          <TooltipContent side="top" className="max-w-[220px] text-center text-xs">
-                            {row.hint}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : null}
-                    </span>
-                    <span className="shrink-0 font-semibold tabular-nums text-zinc-100">
-                      {row.value}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </HoverCardContent>
-        </HoverCard>
-      )}
-    </div>
+            ))}
+          </div>
+        ) : null}
+      </HoverCardContent>
+    </HoverCard>
   )
+
+  if (inline) return content
+  return <div className="mt-1.5 flex justify-end">{content}</div>
 }
 
 function RunCapabilityNotice({ toolNames }: { toolNames: string[] }): React.JSX.Element | null {
@@ -527,8 +539,14 @@ function RunCapabilityNotice({ toolNames }: { toolNames: string[] }): React.JSX.
   )
 }
 
-function CompletionSummaryBar({ summary }: { summary: CompletionSummaryData }): React.JSX.Element {
-  return <CompletionTokenSummary summary={summary} />
+function CompletionSummaryBar({
+  summary,
+  inline = false
+}: {
+  summary: CompletionSummaryData
+  inline?: boolean
+}): React.JSX.Element {
+  return <CompletionTokenSummary summary={summary} inline={inline} />
 }
 
 interface DebugToolCallEntry {
@@ -901,7 +919,7 @@ function ActionIconButton({
           aria-label={label}
           onClick={onClick}
           disabled={disabled}
-          className={`flex size-7 items-center justify-center rounded-md border border-border/50 bg-background/90 text-muted-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50 ${danger ? 'hover:text-destructive' : 'hover:text-accent-foreground'}`}
+          className={`flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 disabled:pointer-events-none disabled:opacity-50 ${danger ? 'hover:text-destructive' : 'hover:text-foreground'}`}
         >
           {icon}
         </button>
@@ -1274,7 +1292,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   p: ({ children, ...props }) => (
     <p
-      className="my-1 first:mt-0 last:mb-0 leading-snug whitespace-pre-wrap break-words"
+      className="my-1.5 first:mt-0 last:mb-0 leading-relaxed whitespace-pre-wrap break-words"
       {...props}
     >
       {children}
@@ -1290,17 +1308,17 @@ const MARKDOWN_COMPONENTS: Components = {
     />
   ),
   ul: ({ children, ...props }) => (
-    <ul className="my-1 last:mb-0 list-disc pl-4 space-y-0.5" {...props}>
+    <ul className="my-1.5 last:mb-0 list-disc pl-4 space-y-1" {...props}>
       {children}
     </ul>
   ),
   ol: ({ children, ...props }) => (
-    <ol className="my-1 last:mb-0 list-decimal pl-4 space-y-0.5" {...props}>
+    <ol className="my-1.5 last:mb-0 list-decimal pl-4 space-y-1" {...props}>
       {children}
     </ol>
   ),
   li: ({ children, ...props }) => (
-    <li className="leading-snug break-words [&>p]:m-0 [&>p]:whitespace-pre-wrap" {...props}>
+    <li className="leading-relaxed break-words [&>p]:m-0 [&>p]:whitespace-pre-wrap" {...props}>
       {children}
     </li>
   ),
@@ -1636,7 +1654,6 @@ export function AssistantMessage({
     : undefined
   const openTranslatePage = useUIStore((s) => s.openTranslatePage)
   const navigateToSession = useUIStore((s) => s.navigateToSession)
-  const openDetailPanel = useUIStore((s) => s.openDetailPanel)
   const setTranslateSourceText = useTranslateStore((s) => s.setSourceText)
   const openImageEditor = useImageEditStore((s) => s.openEditor)
   const forkSessionFromMessage = useChatStore((s) => s.forkSessionFromMessage)
@@ -1645,6 +1662,7 @@ export function AssistantMessage({
   const [bookmarked, setBookmarked] = useState(() =>
     isConversationBookmarked(sessionId, msgId ?? '')
   )
+  const { isResumePoint, toggleResumePoint } = useMessageResumePoint(sessionId, msgId)
   const sessionModelBinding = useChatStore(
     useShallow((state) => {
       const sessionIndex = sessionId ? state.sessionsById[sessionId] : undefined
@@ -1714,7 +1732,6 @@ export function AssistantMessage({
   const fallbackTokens = useMemoizedTokens(plainTextForTokens)
 
   const isLiveMode = renderMode === 'default'
-  const runOutcome = meta?.runOutcome
   const capabilityNotice = meta?.capabilityNotice
 
   const isGeneratingImage = useChatStore((s) =>
@@ -1735,6 +1752,8 @@ export function AssistantMessage({
     () => (Array.isArray(content) ? normalizeStructuredBlocks(content) : null),
     [content]
   )
+  const hasRunError = normalizedContent?.some((block) => block.type === 'agent_error') ?? false
+  const runOutcome = hasRunError ? undefined : meta?.runOutcome
   const messageToolUseIds = useMemo(() => {
     if (!normalizedContent) return []
     return normalizedContent
@@ -1851,20 +1870,83 @@ export function AssistantMessage({
         runs: executionRuns,
         changeSet: runChangeSet,
         tasks: sessionTasks,
-        usage
+        usage,
+        hasRunError
       }),
-    [executionRuns, runChangeSet, sessionTasks, usage]
+    [executionRuns, runChangeSet, sessionTasks, usage, hasRunError]
   )
-  const expandExecutionRuns = useCallback(() => {
-    if (executionRuns.length === 0) return
-    setExecutionRunState((current) => ({
-      msgId,
-      expandedByRunId: {
-        ...(current.msgId === msgId ? current.expandedByRunId : {}),
-        ...Object.fromEntries(executionRuns.map((run) => [run.id, true]))
+
+  // --- whole-turn process fold -------------------------------------------------
+  // One header collapses the entire execution chain of this turn. A manual override always
+  // wins; without one the chain folds itself once every ordinary step has succeeded.
+  const turnAnchorRef = React.useRef<HTMLDivElement | null>(null)
+  const turnFoldTopRef = React.useRef<HTMLDivElement | null>(null)
+  const turnFoldContentId = `${useId()}-turn-process`
+  const [turnFoldOverride, setTurnFoldOverride] = useState<{
+    msgId?: string
+    collapsed: boolean
+  } | null>(null)
+  const [turnAutoCollapsed, setTurnAutoCollapsed] = useState(false)
+  const turnElapsedMs = useMemo(() => {
+    let started: number | undefined
+    let completed: number | undefined
+    for (const run of executionRuns) {
+      for (const item of run.visibleItems) {
+        if (item.startedAt !== undefined) {
+          started = started === undefined ? item.startedAt : Math.min(started, item.startedAt)
+        }
+        if (item.completedAt !== undefined) {
+          completed =
+            completed === undefined ? item.completedAt : Math.max(completed, item.completedAt)
+        }
       }
-    }))
-  }, [executionRuns, msgId])
+    }
+    return started !== undefined && completed !== undefined
+      ? Math.max(0, completed - started)
+      : undefined
+  }, [executionRuns])
+  const turnRunIds = useMemo(() => executionRuns.map((run) => run.id).join('|'), [executionRuns])
+  const turnNeedsAttention = executionRuns.some(
+    (run) =>
+      run.status === 'running' || run.status === 'failed' || run.status === 'pending-approval'
+  )
+  const turnAllSucceeded =
+    executionRuns.length > 0 && executionRuns.every((run) => run.status === 'completed')
+  const turnManualOverride =
+    turnFoldOverride && turnFoldOverride.msgId === msgId ? turnFoldOverride.collapsed : undefined
+  const turnFolded = turnManualOverride ?? turnAutoCollapsed
+
+  useEffect(() => {
+    // A user decision, a density setting that keeps runs open, a running or failed or
+    // pending step, and a changed group id all cancel the pending fold.
+    if (turnManualOverride !== undefined) return
+    if (
+      !turnRunIds ||
+      !collapseExecutionRunsByDefault ||
+      isStreaming ||
+      !turnAllSucceeded ||
+      turnNeedsAttention
+    ) {
+      return
+    }
+    if (!isLiveMode) {
+      // History lands on the default state directly instead of replaying a fold.
+      setTurnAutoCollapsed(true)
+      return
+    }
+    const timer = setTimeout(() => setTurnAutoCollapsed(true), FOLD_HOLD_MS)
+    return () => clearTimeout(timer)
+  }, [
+    collapseExecutionRunsByDefault,
+    isLiveMode,
+    isStreaming,
+    turnAllSucceeded,
+    turnManualOverride,
+    turnNeedsAttention,
+    turnRunIds
+  ])
+
+  useFoldAnchor(turnAnchorRef, turnFolded, turnFoldTopRef, executionRuns.length > 0)
   const hasStructuredThinkingBlocks = useMemo(
     () => normalizedContent?.some((block) => block.type === 'thinking') ?? false,
     [normalizedContent]
@@ -2375,10 +2457,47 @@ export function AssistantMessage({
       )
     }
 
+    const turnElapsedLabel = formatTurnElapsed(turnElapsedMs)
+
     return (
-      <div className="space-y-2">
+      <div className="space-y-2" ref={turnAnchorRef}>
         {orchestrationRun && orchestrationAnchorIndex < 0 ? (
           <OrchestrationBlock run={orchestrationRun} />
+        ) : null}
+        {executionRuns.length > 0 ? (
+          <div ref={turnFoldTopRef}>
+            <button
+              type="button"
+              aria-expanded={!turnFolded}
+              aria-controls={turnFoldContentId}
+              onClick={() => setTurnFoldOverride({ msgId, collapsed: !turnFolded })}
+              className="group/row flex min-h-[26px] w-full items-center gap-2 bg-transparent py-0.5 pl-[21px] pr-1 text-left text-[13px]"
+            >
+              <RowText tone="action">
+                {turnElapsedLabel
+                  ? t('assistantMessage.turnFold.elapsed', { duration: turnElapsedLabel })
+                  : t('assistantMessage.turnFold.process')}
+              </RowText>
+              <RowChevron expanded={!turnFolded} />
+              <span className="sr-only">
+                {turnFolded
+                  ? t('assistantMessage.turnFold.expand')
+                  : t('assistantMessage.turnFold.collapse')}
+              </span>
+            </button>
+          </div>
+        ) : null}
+        {turnFolded ? (
+          <div id={turnFoldContentId} className="space-y-1">
+            {executionRuns.flatMap((run) =>
+              run.forcedItems.map((runItem) => {
+                const block = normalizedContent[runItem.blockIndex]
+                return block?.type === 'tool_use'
+                  ? renderToolBlock(block, block.id, runItem.blockIndex, 'full')
+                  : null
+              })
+            )}
+          </div>
         ) : null}
         {renderItemsWithInlineSummaries.map((item) => {
           if (item.kind === 'compact-summary') {
@@ -2556,6 +2675,9 @@ export function AssistantMessage({
 
           if (item.kind === 'execution-run') {
             const run = item.run
+            // The whole-turn fold owns the collapsed chain: it renders the forced items, so
+            // the run rows must not render the same calls a second time.
+            if (turnFolded) return null
             const expanded = expandedRunOverrides[run.id] ?? run.defaultExpanded
             const renderRunItems = (runItems: ToolExecutionItem[]): React.ReactNode =>
               runItems.map((runItem) => {
@@ -2722,23 +2844,6 @@ export function AssistantMessage({
     setBookmarked(toggleConversationBookmark(sessionId, msgId))
   }, [msgId, sessionId])
 
-  const handleExportResult = useCallback(async (): Promise<void> => {
-    if (!sessionId) return
-    const session = useChatStore.getState().sessions.find((item) => item.id === sessionId)
-    if (!session) return
-    await navigator.clipboard.writeText(await exportSessionResultReportFromDb(session))
-    toast.success(t('runResult.exported'))
-  }, [sessionId, t])
-
-  const handleOpenRunChanges = useCallback((): void => {
-    const firstChange = runChangeSet?.changes[0]
-    if (!runChangeSet || !firstChange) return
-    openDetailPanel({
-      type: 'change-review',
-      runId: runChangeSet.runId,
-      initialChangeId: firstChange.id
-    })
-  }, [openDetailPanel, runChangeSet])
 
   const handleFork = useCallback(async (): Promise<void> => {
     if (!sessionId || !msgId || forking) return
@@ -2975,9 +3080,31 @@ export function AssistantMessage({
     usage
   ])
 
+  const avatarModel = meta?.requestModel ?? completionSummary ?? thinkingModel
+  const modelLabel = avatarModel.modelName?.trim() || avatarModel.modelId?.trim() || ''
+  const providerLabel = avatarModel.providerName?.trim() || ''
+  const headerModelText =
+    providerLabel && modelLabel && providerLabel !== modelLabel
+      ? `${providerLabel} / ${modelLabel}`
+      : modelLabel
   return (
-    <div className="group/msg flex flex-col">
-      <div className="min-w-0 overflow-hidden pl-1.5 sm:pl-2">
+    <div className="group/msg min-w-0">
+      {headerModelText ? (
+        <div
+          data-testid="assistant-model-header"
+          className="mb-1.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground/70"
+        >
+          <ModelIcon
+            icon={avatarModel.modelIcon ?? undefined}
+            modelId={avatarModel.modelId ?? undefined}
+            providerBuiltinId={avatarModel.providerBuiltinId ?? undefined}
+            size={13}
+            className="shrink-0"
+          />
+          <span className="truncate">{headerModelText}</span>
+        </div>
+      ) : null}
+      <div className="min-w-0 overflow-hidden">
         {requestRetryState && (
           <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
             <RotateCcw className="mt-0.5 size-3.5 shrink-0 animate-spin" />
@@ -3025,60 +3152,35 @@ export function AssistantMessage({
           </div>
         ) : (
           <>
-            {!isStreaming && isLiveMode && runOutcome ? (
-              <>
-                <ExecutionTraceCard
-                  runOutcome={runOutcome}
-                  filesChanged={runPresentation?.changeSummary.fileCount ?? 0}
-                  onViewProcess={expandExecutionRuns}
-                />
-                {renderContent()}
-                {completionSummary ? <CompletionSummaryBar summary={completionSummary} /> : null}
-                {runPresentation?.changeSummary.fileCount ? (
-                  <SessionChangeSummaryCard
-                    sessionId={sessionId}
-                    messageId={msgId}
-                    toolUseIds={messageToolUseIds}
-                  />
-                ) : null}
-                {!plainText.trim() ? <FinalOutcomeCard outcome={runOutcome.outcome} /> : null}
-              </>
-            ) : (
-              <>
-                {!isStreaming && isLiveMode && !runOutcome ? (
-                  <RunResultCard
-                    presentation={runPresentation}
-                    onViewProcess={expandExecutionRuns}
-                    onCopyResult={plainText.trim() ? handleCopy : undefined}
-                    onReviewChanges={runChangeSet ? handleOpenRunChanges : undefined}
-                    onExportResult={sessionId ? () => void handleExportResult() : undefined}
-                    onFork={sessionId && msgId ? () => void handleFork() : undefined}
-                  />
-                ) : null}
-                {renderContent()}
-                {!isStreaming && completionSummary ? (
-                  <CompletionSummaryBar summary={completionSummary} />
-                ) : null}
-                {!isStreaming && runPresentation?.changeSummary.fileCount ? (
-                  <SessionChangeSummaryCard
-                    sessionId={sessionId}
-                    messageId={msgId}
-                    toolUseIds={messageToolUseIds}
-                  />
-                ) : null}
-              </>
-            )}
+            {renderContent()}
+            {!isStreaming && runPresentation?.changeSummary.fileCount ? (
+              <SessionChangeSummaryCard
+                sessionId={sessionId}
+                messageId={msgId}
+                toolUseIds={messageToolUseIds}
+              />
+            ) : null}
+            {!isStreaming && isLiveMode && runOutcome && !plainText.trim() ? (
+              <FinalOutcomeCard outcome={runOutcome.outcome} />
+            ) : null}
           </>
         )}
         {!isStreaming &&
           (plainText ||
+            completionSummary ||
             (isLiveMode && sessionId && msgId) ||
             (msgId && onDelete) ||
             (devMode && debugInfo) ||
             (showContinue && onContinue) ||
             (showRetry && onRetry)) && (
             <div
-              className={`mt-2 flex items-center gap-1 transition-opacity ${showContinue && onContinue ? 'opacity-100' : 'opacity-0 group-hover/msg:opacity-100'}`}
+              className={`mt-2 flex items-center gap-1 transition-opacity ${
+                showContinue && onContinue
+                  ? 'opacity-100'
+                  : isLastAssistantMessage
+                    ? 'opacity-70 hover:opacity-100'
+                    : 'opacity-0 group-hover/msg:opacity-100'
+              }`}
             >
               {plainText && (
                 <ActionIconButton
@@ -3104,7 +3206,7 @@ export function AssistantMessage({
                       aria-label={t('assistantMessage.continueToolExecution', {
                         defaultValue: 'Continue execution'
                       })}
-                      className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-background/90 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                      className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 hover:text-foreground"
                     >
                       <Play className="size-3.5" />
                     </button>
@@ -3132,7 +3234,7 @@ export function AssistantMessage({
                     type="button"
                     aria-label={t('action.showMore', { ns: 'common' })}
                     title={t('action.showMore', { ns: 'common' })}
-                    className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-background/90 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+                    className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 hover:text-foreground"
                   >
                     <Ellipsis className="size-3.5" />
                   </button>
@@ -3166,6 +3268,18 @@ export function AssistantMessage({
                   <DropdownMenuItem onSelect={handleToggleBookmark} disabled={!sessionId || !msgId}>
                     <Archive className="size-4" />
                     {bookmarked ? t('messageActions.unbookmark') : t('messageActions.bookmark')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={toggleResumePoint} disabled={!sessionId || !msgId}>
+                    <BookmarkCheck className="size-4" />
+                    {isResumePoint
+                      ? t('resumePoint.clearMenu', {
+                          ns: 'layout',
+                          defaultValue: 'Clear resume point'
+                        })
+                      : t('resumePoint.setMenu', {
+                          ns: 'layout',
+                          defaultValue: 'Set as resume point'
+                        })}
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={() => setCollapsed((value) => !value)}>
                     {collapsed ? (
@@ -3221,6 +3335,11 @@ export function AssistantMessage({
                   toolResults={toolResults}
                 />
               )}
+              {completionSummary ? (
+                <div className="ml-auto">
+                  <CompletionSummaryBar summary={completionSummary} inline />
+                </div>
+              ) : null}
             </div>
           )}
       </div>

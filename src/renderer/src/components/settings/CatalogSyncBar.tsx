@@ -197,7 +197,7 @@ export function CatalogSyncBar(): React.JSX.Element {
               <Button
                 size="sm"
                 variant="default"
-                className="h-6 gap-1 px-2 text-[11px]"
+                className="h-6 gap-1 px-2 text-xs"
                 disabled={syncing}
                 onClick={() => void dismissAnnouncement(item.id, true)}
               >
@@ -208,7 +208,7 @@ export function CatalogSyncBar(): React.JSX.Element {
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-1.5 text-[11px]"
+              className="h-6 px-1.5 text-xs"
               onClick={() => void dismissAnnouncement(item.id, false)}
             >
               <X className="size-3" />
@@ -217,7 +217,7 @@ export function CatalogSyncBar(): React.JSX.Element {
         </div>
       ))}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs sm:px-4">
         <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
           <span>
             {catalogVersion
@@ -229,17 +229,8 @@ export function CatalogSyncBar(): React.JSX.Element {
                   defaultValue: 'Using built-in catalog (sync with Ola-admin anytime)'
                 })}
           </span>
-          <span className="rounded-full border bg-background px-2 py-0.5 text-[11px] text-foreground">
-            {t('provider.modeApiKey', { defaultValue: 'API Key' })}
-          </span>
-          <span className="rounded-full border bg-background px-2 py-0.5 text-[11px] text-foreground">
-            {t('provider.modeOAuth', { defaultValue: 'OAuth Login' })}
-          </span>
-          <span className="rounded-full border bg-background px-2 py-0.5 text-[11px] text-foreground">
-            {t('provider.modeCloud', { defaultValue: 'Ola Cloud Account' })}
-          </span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
             variant="outline"
@@ -263,7 +254,7 @@ export function CatalogSyncBar(): React.JSX.Element {
       </div>
 
       <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="settings-dialog sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
               {t('provider.feedbackDialogTitle', {

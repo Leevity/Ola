@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@renderer/components/ui/button'
@@ -26,12 +26,14 @@ import {
   Share2,
   ChevronsUpDown,
   ChevronsDownUp,
+  ChevronDown,
   Sparkles,
   Loader2,
   FileText,
   AlertCircle,
   CornerDownRight,
-  Archive
+  Archive,
+  BookmarkCheck
 } from 'lucide-react'
 import { formatTokens } from '@renderer/lib/format-tokens'
 import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
@@ -60,12 +62,18 @@ import { selectFileTextToPlainText } from '@renderer/lib/select-file-tags'
 import { useTranslateStore } from '@renderer/stores/translate-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSkillsStore } from '@renderer/stores/skills-store'
+import { useChatStore } from '@renderer/stores/chat-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
+import { LOCAL_PERSONAL_WORKSPACE_ID } from '@renderer/lib/workspace-context'
 import { cn } from '@renderer/lib/utils'
 import { SystemCommandCard } from './SystemCommandCard'
 import {
   isConversationBookmarked,
   toggleConversationBookmark
 } from '@renderer/lib/conversation-bookmarks'
+import { extractPlainUserMessageText } from '@renderer/lib/prompt-templates'
+import { useMessageResumePoint } from './ResumeAction'
+import { SavePromptTemplateDialog } from './PromptTemplateDialog'
 import { SelectFileInlineText } from './SelectFileInlineText'
 
 interface UserMessageProps {
@@ -98,7 +106,7 @@ function ActionIconButton({
           type="button"
           aria-label={label}
           onClick={onClick}
-          className={`flex size-7 items-center justify-center rounded-md border border-border/50 bg-background/80 text-muted-foreground transition-colors hover:bg-muted/80 ${danger ? 'hover:text-destructive' : 'hover:text-foreground'}`}
+          className={`flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 ${danger ? 'hover:text-destructive' : 'hover:text-foreground'}`}
         >
           {icon}
         </button>
@@ -109,8 +117,12 @@ function ActionIconButton({
 }
 
 const USER_MESSAGE_WIDTH_CLASS = 'w-full max-w-[min(82%,42rem)]'
+// Neutral tint, 18px radius, no decorative border and no stacked shadow: the bubble is a
+// quiet surface, not a card.
 const USER_MESSAGE_BUBBLE_CLASS =
-  'rounded-[18px] border border-border/60 bg-muted/35 px-4 py-3 text-sm text-foreground shadow-sm dark:bg-muted/70'
+  'rounded-[18px] bg-muted/55 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-foreground dark:bg-muted/60'
+/** A prompt longer than this stops pushing the whole conversation off screen. */
+const LONG_TEXT_MAX_HEIGHT = 220
 const SKILL_DIRECTIVE_RE = /^\s*\[Skill:\s*([^\]\n]+?)\s*\]\s*(?:\r?\n)?([\s\S]*)$/
 
 interface UserSkillDirective {
@@ -490,6 +502,9 @@ export function UserMessage({
 
   const [editing, setEditing] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
+  const [textExpanded, setTextExpanded] = useState(false)
+  const [isLongText, setIsLongText] = useState(false)
+  const textRef = useRef<HTMLDivElement | null>(null)
   const [editText, setEditText] = useState(displayText)
   const [editSkillName, setEditSkillName] = useState(skillDirective?.name ?? '')
   const [editImages, setEditImages] = useState<ImageAttachment[]>(() =>
@@ -499,6 +514,14 @@ export function UserMessage({
   const [previewCopied, setPreviewCopied] = useState(false)
   const [previewImageSrc, setPreviewImageSrc] = useState<string | null>(null)
   const [bookmarked, setBookmarked] = useState(() => isConversationBookmarked(sessionId, messageId))
+  const { isResumePoint, toggleResumePoint } = useMessageResumePoint(sessionId, messageId)
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false)
+  const sessionWorkspaceId = useChatStore((state) =>
+    sessionId ? state.sessions.find((item) => item.id === sessionId)?.workspaceId : undefined
+  )
+  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
+  const templateWorkspaceId = sessionWorkspaceId ?? activeWorkspaceId ?? LOCAL_PERSONAL_WORKSPACE_ID
+  const templatePlainText = useMemo(() => extractPlainUserMessageText(content), [content])
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const compositionEndedAtRef = useRef(0)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -515,6 +538,20 @@ export function UserMessage({
       void loadSkills()
     }
   }, [editing, loadSkills])
+
+  // A long prompt folds by default. The real rendered height decides, because wrapping makes
+  // a line count a poor proxy.
+  useEffect(() => {
+    const element = textRef.current
+    if (!element) return
+    const measure = (): void =>
+      setIsLongText(displayText.length > 0 && element.scrollHeight > LONG_TEXT_MAX_HEIGHT)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [displayText])
 
   const nextDraft = useMemo<EditableUserMessageDraft>(() => {
     const skillName = editSkillName.trim()
@@ -751,8 +788,36 @@ export function UserMessage({
             {command && <SystemCommandCard command={command} />}
             {skillDirective && <UserSkillBadge name={skillDirective.name} />}
             {displayText && (
-              <div className="text-sm leading-relaxed">
-                <SelectFileInlineText text={displayText} />
+              <div>
+                <div
+                  ref={textRef}
+                  className={cn(
+                    'text-sm leading-relaxed',
+                    isLongText &&
+                      !textExpanded &&
+                      'max-h-[220px] overflow-hidden [mask-image:linear-gradient(to_bottom,black_60%,transparent)]'
+                  )}
+                >
+                  <SelectFileInlineText text={displayText} />
+                </div>
+                {isLongText ? (
+                  <div className="mt-1 flex justify-center">
+                    <button
+                      type="button"
+                      aria-expanded={textExpanded}
+                      onClick={() => setTextExpanded((value) => !value)}
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+                    >
+                      {textExpanded
+                        ? t('userMessage.collapseFullText')
+                        : t('userMessage.expandFullText')}
+                      <ChevronDown
+                        className={cn('size-3 transition-transform', textExpanded && 'rotate-180')}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+                ) : null}
               </div>
             )}
             <UserSelectedFileReadsView reads={meta?.selectedFileReads} />
@@ -844,7 +909,7 @@ export function UserMessage({
                   type="button"
                   aria-label={t('action.showMore', { ns: 'common' })}
                   title={t('action.showMore', { ns: 'common' })}
-                  className="flex size-7 items-center justify-center rounded-md border border-border/50 bg-background/80 text-muted-foreground transition-colors hover:bg-muted/80 hover:text-foreground"
+                  className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 hover:text-foreground"
                 >
                   <Ellipsis className="size-3.5" />
                 </button>
@@ -879,6 +944,28 @@ export function UserMessage({
                   <Sparkles className="size-4" />
                   {bookmarked ? t('messageActions.unbookmark') : t('messageActions.bookmark')}
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={toggleResumePoint} disabled={!sessionId}>
+                  <BookmarkCheck className="size-4" />
+                  {isResumePoint
+                    ? t('resumePoint.clearMenu', {
+                        ns: 'layout',
+                        defaultValue: 'Clear resume point'
+                      })
+                    : t('resumePoint.setMenu', {
+                        ns: 'layout',
+                        defaultValue: 'Set as resume point'
+                      })}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => setSaveTemplateOpen(true)}
+                  disabled={!templatePlainText}
+                >
+                  <FileText className="size-4" />
+                  {t('promptTemplates.saveMenu', {
+                    ns: 'layout',
+                    defaultValue: 'Save as template'
+                  })}
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setCollapsed((value) => !value)}>
                   {collapsed ? (
                     <ChevronsDownUp className="size-4" />
@@ -907,6 +994,14 @@ export function UserMessage({
           </div>
         )}
       </div>
+      {saveTemplateOpen ? (
+        <SavePromptTemplateDialog
+          open={saveTemplateOpen}
+          onOpenChange={setSaveTemplateOpen}
+          workspaceId={templateWorkspaceId}
+          initialPlainText={templatePlainText}
+        />
+      ) : null}
     </div>
   )
 }

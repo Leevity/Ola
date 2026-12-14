@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Bot,
   ChevronRight,
   Copy,
   FileCode2,
@@ -86,10 +85,6 @@ export function AcpSessionsDialog(): React.JSX.Element {
 
   const sessionList = useMemo(() => Object.values(sessions), [sessions])
   const activeSession = activeSessionId ? sessions[activeSessionId] : undefined
-  const hasWaitingPermission = sessionList.some(
-    (session) => session.status === 'waiting_permission'
-  )
-  const hasRunningSession = sessionList.some((session) => session.status === 'running')
 
   const availableAgents = useMemo(
     () =>
@@ -139,10 +134,6 @@ export function AcpSessionsDialog(): React.JSX.Element {
     if (!open || !activeSession) return
     streamEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [activeSession, open])
-
-  const openDialog = (): void => {
-    setOpen(true)
-  }
 
   const refreshCatalog = async (): Promise<void> => {
     setBusy(true)
@@ -219,19 +210,6 @@ export function AcpSessionsDialog(): React.JSX.Element {
 
   return (
     <>
-      <Button
-        className="fixed bottom-5 right-5 z-40 size-11 rounded-full shadow-lg"
-        size="icon"
-        title={t('acp.open', { defaultValue: 'External agents' })}
-        onClick={openDialog}
-      >
-        <Bot className="size-5" />
-        {hasWaitingPermission ? (
-          <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-amber-500 ring-2 ring-background" />
-        ) : hasRunningSession ? (
-          <span className="absolute top-0.5 right-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
-        ) : null}
-      </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[85vh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
           <DialogHeader className="border-b px-6 py-4">

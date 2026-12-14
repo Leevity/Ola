@@ -15,9 +15,8 @@ export function OrchestrationStagePills({
           key={stage.id}
           className={cn(
             'inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-medium transition-colors',
-            stage.status === 'completed' &&
-              'border-emerald-500/25 bg-emerald-500/10 text-emerald-400',
-            stage.status === 'active' && 'border-cyan-500/30 bg-cyan-500/12 text-cyan-300',
+            stage.status === 'completed' && 'border-border/60 bg-muted/40 text-muted-foreground',
+            stage.status === 'active' && 'border-foreground/25 bg-foreground/10 text-foreground',
             stage.status === 'pending' &&
               'border-border/60 bg-background/70 text-muted-foreground/70',
             compact && 'px-1.5 py-0.5 text-[9px]'

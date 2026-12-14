@@ -7,6 +7,7 @@ import type { AgentRunChangeSet } from '@renderer/stores/agent-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { CodeDiffViewer } from './CodeDiffViewer'
+import { DiffStat } from './ExecutionSurface'
 import {
   type LoadedChangeContent,
   isLoadedChangeContent,
@@ -238,12 +239,13 @@ export function RunChangeReviewCard({
           <h3 className="text-[11px] font-medium text-foreground">
             {t('fileChange.filesChanged', { count: aggregatedChanges.length })}
           </h3>
-          <span className="text-[12px] font-medium text-emerald-600 dark:text-emerald-300">
-            +{summary.added}
-          </span>
-          <span className="text-[12px] font-medium text-red-600 dark:text-red-300">
-            -{summary.deleted}
-          </span>
+          <DiffStat
+            added={summary.added}
+            removed={summary.deleted}
+            className="text-[12px] font-medium"
+            addedClassName="text-emerald-600 dark:text-emerald-300"
+            removedClassName="text-red-600 dark:text-red-300"
+          />
         </div>
 
         <button
@@ -311,10 +313,13 @@ export function RunChangeReviewCard({
                     >
                       {change.filePath}
                     </span>
-                    <div className="flex shrink-0 items-center gap-1.5 text-[10px] font-medium">
-                      <span className="text-emerald-600 dark:text-emerald-300">+{stats.added}</span>
-                      <span className="text-red-600 dark:text-red-300">-{stats.deleted}</span>
-                    </div>
+                    <DiffStat
+                      added={stats.added}
+                      removed={stats.deleted}
+                      className="text-[10px] font-medium"
+                      addedClassName="text-emerald-600 dark:text-emerald-300"
+                      removedClassName="text-red-600 dark:text-red-300"
+                    />
                   </button>
 
                   <div className="flex shrink-0 items-center gap-0.5 px-2">

@@ -77,7 +77,10 @@ function HubTabBar({
   onChange: (id: string) => void
 }): React.JSX.Element {
   return (
-    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-5 border-b border-border/50 bg-background/95 px-6 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    <div
+      data-settings-hub-tabs
+      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/50 bg-background px-5 py-2"
+    >
       {tabs.map((tab) => {
         const isActive = active === tab.id
         return (
@@ -85,14 +88,12 @@ function HubTabBar({
             key={tab.id}
             type="button"
             onClick={() => onChange(tab.id)}
-            className={`relative py-2.5 text-xs font-medium transition-colors ${
-              isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+            aria-pressed={isActive}
+            className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+              isActive ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
             }`}
           >
             {tab.label}
-            {isActive && (
-              <span className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-primary" />
-            )}
           </button>
         )
       })}
@@ -119,7 +120,7 @@ export function SecurityAndPermissionsHub(): React.JSX.Element {
           }
         ]}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
         {tab === 'permission' ? (
           <PermissionPanel />
         ) : tab === 'credentials' ? (
@@ -163,7 +164,7 @@ export function IntegrationsHub(): React.JSX.Element {
           }
         ]}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
         {tab === 'plugin' ? (
           <CapabilityCenterPanel />
         ) : tab === 'skillsmarket' ? (
@@ -203,7 +204,7 @@ export function GeneralAndAboutHub({
           { id: 'about', label: t('about.title', { defaultValue: 'About & Updates' }) }
         ]}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
         {tab === 'general' ? generalPanel : aboutPanel}
       </div>
     </div>
@@ -230,7 +231,7 @@ export function PreferencesAndMemoryHub({
           { id: 'workModes', label: t('workModes.title', { defaultValue: 'Work Modes' }) }
         ]}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
         {tab === 'memory' ? memoryPanel : tab === 'profile' ? <ProfilePanel /> : <WorkModesPanel />}
       </div>
     </div>

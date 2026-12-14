@@ -139,13 +139,12 @@ export function SimpleModelsHub({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <CatalogSyncBar />
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 px-5 py-2.5">
-        <div className="flex items-center gap-1 rounded-lg border border-border/50 bg-muted/25 p-0.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center gap-1" data-provider-modes>
           <Button
             size="sm"
             variant={hubMode === 'simple' ? 'default' : 'ghost'}
+            aria-pressed={hubMode === 'simple'}
             className="h-7 px-3 text-xs"
             onClick={() => setHubMode('simple')}
           >
@@ -155,6 +154,7 @@ export function SimpleModelsHub({
           <Button
             size="sm"
             variant={hubMode === 'account' ? 'default' : 'ghost'}
+            aria-pressed={hubMode === 'account'}
             className="h-7 px-3 text-xs"
             onClick={() => setHubMode('account')}
           >
@@ -164,6 +164,7 @@ export function SimpleModelsHub({
           <Button
             size="sm"
             variant={hubMode === 'advanced' ? 'default' : 'ghost'}
+            aria-pressed={hubMode === 'advanced'}
             className="h-7 px-3 text-xs"
             onClick={() => setHubMode('advanced')}
           >
@@ -185,7 +186,8 @@ export function SimpleModelsHub({
       </div>
 
       {hubMode === 'advanced' ? (
-        <div className="min-h-0 flex-1 overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <CatalogSyncBar />
           {renderAdvancedPanel(focusedProviderId)}
         </div>
       ) : hubMode === 'account' ? (
@@ -320,7 +322,7 @@ export function SimpleModelsHub({
                             defaultValue: 'Ola Cloud Account (Personal / Team)'
                           })}
                         </span>
-                        <Badge variant={account ? 'default' : 'secondary'} className="text-[10px]">
+                        <Badge variant={account ? 'default' : 'secondary'} className="text-xs">
                           {account
                             ? t('provider.simpleConnected', { defaultValue: 'Connected' })
                             : t('provider.simpleNotSignedIn', { defaultValue: 'Not signed in' })}
@@ -373,7 +375,7 @@ export function SimpleModelsHub({
                             <div className="flex items-center gap-2 text-xs font-medium text-foreground">
                               <span className="size-2 rounded-full bg-emerald-500" />
                               <span>{provider.name}</span>
-                              <Badge variant="outline" className="text-[10px]">
+                              <Badge variant="outline" className="text-xs">
                                 {isOAuth ? 'OAuth' : 'API Key'}
                               </Badge>
                             </div>
@@ -407,7 +409,7 @@ export function SimpleModelsHub({
 
       {/* Add Model Source Wizard */}
       <Dialog open={wizardOpen} onOpenChange={setWizardOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="settings-dialog max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {t('provider.wizardTitle', { defaultValue: 'Add Model Source' })}

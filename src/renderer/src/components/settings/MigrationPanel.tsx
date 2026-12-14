@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SETTINGS_PANEL_CLASS, SettingsPageHeader } from './settings-primitives'
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -276,11 +277,8 @@ export function MigrationPanel(): React.JSX.Element {
   }, [decisions, loadPreview, preview, t])
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-lg font-semibold">{t('migration.title')}</h2>
-        <p className="text-sm text-muted-foreground">{t('migration.subtitle')}</p>
-      </div>
+    <div className={SETTINGS_PANEL_CLASS}>
+      <SettingsPageHeader title={t('migration.title')} description={t('migration.subtitle')} />
 
       <section className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

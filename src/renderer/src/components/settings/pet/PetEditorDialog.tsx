@@ -66,7 +66,7 @@ export function PetEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-dialog max-h-[85vh] max-w-2xl overflow-hidden p-0">
+      <DialogContent className="settings-dialog flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl" aria-describedby={undefined}>
         <Header
           pet={pet}
           headerStats={headerStats}
@@ -94,7 +94,7 @@ export function PetEditorDialog({
           }}
         />
         <Tabs tab={tab} setTab={setTab} />
-        <div className="max-h-[55vh] overflow-y-auto px-5 pb-5">
+        <div key={tab} className="min-h-0 overflow-y-auto px-4 pb-4 pt-3 sm:px-5">
           {tab === 'overview' ? <OverviewSection pet={pet} /> : null}
           {tab === 'skin' ? <SkinSection pet={pet} /> : null}
           {tab === 'agent' ? <AgentSection pet={pet} /> : null}
@@ -201,12 +201,13 @@ function Tabs({
 }): React.JSX.Element {
   const { t } = useTranslation('pet')
   return (
-    <div className="flex flex-wrap gap-1 border-b border-border/60 bg-muted/10 px-5 py-2">
+    <div data-pet-editor-tabs className="flex shrink-0 flex-wrap gap-1 border-b border-border/60 bg-muted/10 px-4 py-2 sm:px-5">
       {EDITOR_TABS.map((id) => (
         <Button
           key={id}
           size="sm"
           variant={tab === id ? 'default' : 'ghost'}
+          aria-pressed={tab === id}
           className="h-7 text-xs"
           onClick={() => setTab(id)}
         >

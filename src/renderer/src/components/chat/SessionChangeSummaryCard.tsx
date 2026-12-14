@@ -7,6 +7,7 @@ import { useAgentStore, type AgentRunChangeSet } from '@renderer/stores/agent-st
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useAggregatedChangeSummaries } from './change-summary-utils'
+import { DiffStat } from './ExecutionSurface'
 import {
   aggregateDisplayableRunFileChanges,
   latestDisplayableRunChangeSet,
@@ -219,12 +220,13 @@ export function SessionChangeSummaryCard({
           >
             {change.filePath}
           </span>
-          <span className="shrink-0 text-[12px] font-medium text-emerald-600 dark:text-emerald-300">
-            +{stats.added}
-          </span>
-          <span className="shrink-0 text-[12px] font-medium text-red-600 dark:text-red-300">
-            -{stats.deleted}
-          </span>
+          <DiffStat
+            added={stats.added}
+            removed={stats.deleted}
+            className="text-[12px] font-medium"
+            addedClassName="text-emerald-600 dark:text-emerald-300"
+            removedClassName="text-red-600 dark:text-red-300"
+          />
         </button>
         {reverted ? (
           <span className="shrink-0 text-[11px] font-medium text-muted-foreground">
@@ -258,12 +260,13 @@ export function SessionChangeSummaryCard({
               <h3 className="text-sm font-semibold text-foreground">
                 {t('assistantMessage.editedFiles', { count: aggregatedChanges.length })}
               </h3>
-              <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-300">
-                +{summary.added}
-              </span>
-              <span className="text-sm font-semibold text-red-600 dark:text-red-300">
-                -{summary.deleted}
-              </span>
+              <DiffStat
+                added={summary.added}
+                removed={summary.deleted}
+                className="text-sm font-semibold"
+                addedClassName="text-emerald-600 dark:text-emerald-300"
+                removedClassName="text-red-600 dark:text-red-300"
+              />
             </div>
           </div>
         </div>

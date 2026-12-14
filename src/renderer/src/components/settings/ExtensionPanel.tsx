@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { SettingsPageHeader } from './settings-primitives'
 import { toast } from 'sonner'
 import {
   ChevronDown,
@@ -447,12 +448,7 @@ export function ExtensionPanel({ embedded = false }: { embedded?: boolean }): Re
     <div className="flex w-full flex-col gap-6">
       <div className="flex items-start justify-between gap-4">
         {!embedded ? (
-          <div>
-            <h2 className="text-lg font-semibold">{t('extension.title')}</h2>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-muted-foreground">
-              {t('extension.subtitle')}
-            </p>
-          </div>
+          <SettingsPageHeader title={t('extension.title')} description={t('extension.subtitle')} />
         ) : null}
         <Button className="gap-2" onClick={() => void handleInstall()}>
           <FolderPlus className="size-4" />

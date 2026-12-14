@@ -25,10 +25,13 @@ export function ThemeRuntimeSync(): null {
     applyThemePresetCssVars(root, themePreset, resolveAppThemeMode(resolvedTheme))
     root.dataset.themePreset = themePreset
 
-    if (backgroundColor && backgroundColor.trim()) {
-      root.style.setProperty('--app-background', backgroundColor.trim())
+    const customBackground = backgroundColor?.trim()
+    if (customBackground) {
+      root.style.setProperty('--app-background', customBackground)
+      root.style.setProperty('--workbench-background-override', customBackground)
     } else {
       root.style.removeProperty('--app-background')
+      root.style.removeProperty('--workbench-background-override')
     }
 
     if (fontFamily && fontFamily.trim()) {

@@ -27,6 +27,7 @@ import { Button } from '@renderer/components/ui/button'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { toMessagePackChannel } from '../../../../shared/messagepack/binary-ipc'
 import { type DiffViewerChunk, type DiffViewerLine } from './CodeDiffViewer'
+import { DiffStat } from './ExecutionSurface'
 import { LazySyntaxHighlighter } from './LazySyntaxHighlighter'
 
 // ── Types ────────────────────────────────────────────────────────
@@ -169,12 +170,13 @@ function FilePreviewShell({
           >
             {fileName(filePath) || 'file'}
           </span>
-          <span className="shrink-0 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-            +{added}
-          </span>
-          <span className="shrink-0 text-[11px] font-medium text-red-600 dark:text-red-400">
-            -{deleted}
-          </span>
+          <DiffStat
+            added={added}
+            removed={deleted}
+            className="text-[11px] font-medium"
+            addedClassName="text-emerald-600 dark:text-emerald-400"
+            removedClassName="text-red-600 dark:text-red-400"
+          />
         </div>
         <CompactDiffCopyButton text={copyText} />
       </div>
@@ -540,15 +542,15 @@ function StatusIndicator({
 }): React.JSX.Element | null {
   switch (status) {
     case 'running':
-      return <Loader2 className="size-3.5 animate-spin text-blue-500 shrink-0" />
+      return <Loader2 className="size-3.5 animate-spin text-muted-foreground shrink-0" />
     case 'error':
       return <XCircle className="size-3.5 text-destructive shrink-0" />
     case 'completed':
-      return <CheckCircle2 className="size-3.5 text-green-500 shrink-0" />
+      return <CheckCircle2 className="size-3.5 text-muted-foreground/70 shrink-0" />
     case 'pending_approval':
-      return <Loader2 className="size-3.5 animate-spin text-amber-500 shrink-0" />
+      return <Loader2 className="size-3.5 animate-spin text-amber-500/80 shrink-0" />
     case 'streaming':
-      return <Loader2 className="size-3.5 animate-spin text-violet-500 shrink-0" />
+      return <Loader2 className="size-3.5 animate-spin text-muted-foreground/70 shrink-0" />
     default:
       return null
   }
@@ -563,40 +565,40 @@ function CompactStatusDot({
     case 'completed':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="size-2 rounded-full bg-emerald-400" />
+          <span className="size-2 rounded-full bg-muted-foreground/45" />
         </span>
       )
     case 'running':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="absolute size-2 rounded-full bg-blue-500/30 animate-ping" />
-          <span className="size-2 rounded-full bg-blue-500" />
+          <span className="absolute size-2 rounded-full bg-foreground/20 animate-ping" />
+          <span className="size-2 rounded-full bg-foreground/70" />
         </span>
       )
     case 'error':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="size-2 rounded-full bg-red-400" />
+          <span className="size-2 rounded-full bg-destructive" />
         </span>
       )
     case 'pending_approval':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="absolute size-2 rounded-full bg-amber-500/30 animate-ping" />
-          <span className="size-2 rounded-full bg-amber-400" />
+          <span className="absolute size-2 rounded-full bg-amber-500/25 animate-ping" />
+          <span className="size-2 rounded-full bg-amber-500/70" />
         </span>
       )
     case 'streaming':
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="absolute size-2 rounded-full bg-violet-500/30 animate-ping" />
-          <span className="size-2 rounded-full bg-violet-400" />
+          <span className="absolute size-2 rounded-full bg-foreground/15 animate-ping" />
+          <span className="size-2 rounded-full bg-muted-foreground/70" />
         </span>
       )
     default:
       return (
         <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-          <span className="size-2 rounded-full border border-zinc-600" />
+          <span className="size-2 rounded-full border border-muted-foreground/30" />
         </span>
       )
   }
@@ -652,10 +654,13 @@ function ChangeStats({
       const lines = snapshotLineTotal(trackedChange.after)
       if (minimal) {
         return (
-          <span className="flex items-center gap-1 text-[10px]">
-            <span className="text-green-400/70">+{lines}</span>
-            <span className="text-red-400/70">-0</span>
-          </span>
+          <DiffStat
+            added={lines}
+            removed={0}
+            className="text-[10px]"
+            addedClassName="text-green-400/70"
+            removedClassName="text-red-400/70"
+          />
         )
       }
       return (
@@ -663,27 +668,38 @@ function ChangeStats({
           <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-500 font-medium">
             {t('fileChange.new')}
           </span>
-          <span className="text-green-400/70">+{lines}</span>
+          <DiffStat
+            added={lines}
+            removed={0}
+            addedClassName="text-green-400/70"
+            removedClassName="text-red-400/70"
+          />
         </span>
       )
     }
 
     if (!trackedStats) return null
     return (
-      <span className="flex items-center gap-1 text-[10px]">
-        <span className="text-green-400/70">+{trackedStats.added}</span>
-        <span className="text-red-400/70">-{trackedStats.deleted}</span>
-      </span>
+      <DiffStat
+        added={trackedStats.added}
+        removed={trackedStats.deleted}
+        className="text-[10px]"
+        addedClassName="text-green-400/70"
+        removedClassName="text-red-400/70"
+      />
     )
   }
 
   if (name === 'Write') {
     if (minimal) {
       return (
-        <span className="flex items-center gap-1 text-[10px]">
-          <span className="text-green-400/70">+{resolvedWrite.lineTotal}</span>
-          <span className="text-red-400/70">-0</span>
-        </span>
+        <DiffStat
+          added={resolvedWrite.lineTotal}
+          removed={0}
+          className="text-[10px]"
+          addedClassName="text-green-400/70"
+          removedClassName="text-red-400/70"
+        />
       )
     }
     return (
@@ -691,7 +707,12 @@ function ChangeStats({
         <span className="rounded bg-green-500/15 px-1.5 py-0.5 text-green-500 font-medium">
           {t('fileChange.new')}
         </span>
-        <span className="text-green-400/70">+{resolvedWrite.lineTotal}</span>
+        <DiffStat
+          added={resolvedWrite.lineTotal}
+          removed={0}
+          addedClassName="text-green-400/70"
+          removedClassName="text-red-400/70"
+        />
       </span>
     )
   }
@@ -1466,14 +1487,13 @@ export function FileChangeCard({
             </span>
             <span className="flex shrink-0 items-center gap-1.5">
               {compactEditDiff ? (
-                <>
-                  <span className="shrink-0 text-[10px] font-medium text-emerald-500 dark:text-emerald-400/90">
-                    +{compactEditDiff.added}
-                  </span>
-                  <span className="shrink-0 text-[10px] font-medium text-red-500/90 dark:text-red-400/90">
-                    -{compactEditDiff.deleted}
-                  </span>
-                </>
+                <DiffStat
+                  added={compactEditDiff.added}
+                  removed={compactEditDiff.deleted}
+                  className="text-[10px] font-medium"
+                  addedClassName="text-emerald-500 dark:text-emerald-400/90"
+                  removedClassName="text-red-500/90 dark:text-red-400/90"
+                />
               ) : isRealtimeWrite ? (
                 <WriteRealtimeStats
                   input={input}

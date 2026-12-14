@@ -9,12 +9,17 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { useTranslation } from 'react-i18next'
 import { Separator } from '@renderer/components/ui/separator'
 import { getWorkbenchActionsSnapshot, subscribeWorkbenchRegistry } from '@renderer/lib/workbench'
+import { formatShortcutForPlatform } from '@renderer/lib/workbench/navigation-model'
 import { useMemo, useSyncExternalStore } from 'react'
 
 const shortcutGroups = [
   {
     labelKey: 'general',
-    items: [{ keys: 'Ctrl+Shift+N', descKey: 'newConversation' }]
+    items: [
+      { keys: 'Mod+W', descKey: 'closeSessionTab' },
+      { keys: 'Ctrl+Tab', descKey: 'nextProjectTab' },
+      { keys: 'Ctrl+Shift+Tab', descKey: 'previousProjectTab' }
+    ]
   },
   {
     labelKey: 'chatGroup',
@@ -75,7 +80,7 @@ export function KeyboardShortcutsDialog(): React.JSX.Element {
                   >
                     <span className="text-muted-foreground">{t(`shortcuts.${s.descKey}`)}</span>
                     <kbd className="rounded border bg-muted px-1.5 py-0.5 text-xs font-mono text-muted-foreground">
-                      {s.keys}
+                      {s.keys.startsWith('Mod+') ? formatShortcutForPlatform(s.keys) : s.keys}
                     </kbd>
                   </div>
                 ))}
@@ -96,7 +101,7 @@ export function KeyboardShortcutsDialog(): React.JSX.Element {
                   >
                     <span className="text-muted-foreground">{action.title}</span>
                     <kbd className="rounded border bg-muted px-1.5 py-0.5 text-xs font-mono text-muted-foreground">
-                      {action.shortcut}
+                      {formatShortcutForPlatform(action.shortcut!.replace(/^Ctrl\+/, 'Mod+'))}
                     </kbd>
                   </div>
                 ))}

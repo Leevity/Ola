@@ -2,6 +2,7 @@
 @import 'tw-animate-css';
 @import 'katex/dist/katex.min.css';
 @import './ola-design-tokens.css';
+@import './desk.css';
 @plugin '@tailwindcss/typography';
 
 @custom-variant dark (&:is(.dark *));
@@ -571,6 +572,78 @@
   --app-background: var(--background);
 }
 
+/* Desktop roles paint the workbench without changing persisted presets or generated tokens. */
+:where([data-workbench-shell]) {
+  --workbench-ground: var(--workbench-background-override, var(--background));
+  --workbench-canvas: var(--card);
+  --workbench-sidebar: var(--sidebar);
+  --workbench-chrome: var(--sidebar);
+  --workbench-section: var(--muted);
+  --workbench-divider: color-mix(in srgb, var(--border) 65%, transparent);
+  --workbench-stroke: var(--border);
+  --workbench-hover: color-mix(in srgb, var(--foreground) 6%, var(--sidebar));
+  --workbench-selected: color-mix(in srgb, var(--foreground) 10%, var(--sidebar));
+  --workbench-fg: var(--foreground);
+  --workbench-fg-muted: var(--muted-foreground);
+  --workbench-focus: var(--ring);
+  --workbench-send-bg: #27272a;
+  --workbench-send-fg: #fff;
+  --workspace-titlebar-button-hover: var(--workbench-hover);
+  --workspace-titlebar-toolbutton-hover: var(--workbench-hover);
+  --workspace-titlebar-toolbutton-active: var(--workbench-selected);
+  --workspace-titlebar-toolgroup-border: var(--workbench-divider);
+  --workspace-sidebar-row-hover-bg: var(--workbench-hover);
+  --workspace-sidebar-row-hover-border: transparent;
+  --workspace-sidebar-row-active-bg: var(--workbench-selected);
+  --workspace-sidebar-row-active-border: transparent;
+  --workspace-sidebar-row-active-shadow: none;
+}
+
+:root:not([data-theme-preset]) [data-workbench-shell],
+:root[data-theme-preset='connected'] [data-workbench-shell] {
+  --workbench-ground: var(--workbench-background-override, var(--desk-shell));
+  --workbench-canvas: var(--desk-paper);
+  --workbench-sidebar: var(--desk-shell);
+  --workbench-chrome: var(--desk-shell);
+  --workbench-section: var(--desk-hover);
+  --workbench-divider: var(--desk-line);
+  --workbench-stroke: var(--desk-line);
+  --workbench-hover: var(--desk-hover);
+  --workbench-selected: var(--desk-selected);
+  --workbench-fg: var(--desk-ink);
+  --workbench-fg-muted: var(--desk-muted);
+  --workbench-focus: var(--desk-action);
+  --foreground: var(--desk-ink);
+  --muted-foreground: var(--desk-muted);
+  --sidebar-foreground: var(--desk-ink);
+  --primary: var(--desk-action);
+  --primary-foreground: var(--desk-on-action);
+  --ring: var(--desk-action);
+}
+
+:root.dark:not([data-theme-preset]) [data-workbench-shell],
+:root.dark[data-theme-preset='connected'] [data-workbench-shell] {
+  --workbench-ground: var(--workbench-background-override, var(--desk-shell));
+  --workbench-canvas: var(--desk-paper);
+  --workbench-sidebar: var(--desk-shell);
+  --workbench-chrome: var(--desk-shell);
+  --workbench-section: var(--desk-hover);
+  --workbench-divider: var(--desk-line);
+  --workbench-stroke: var(--desk-line);
+  --workbench-hover: var(--desk-hover);
+  --workbench-selected: var(--desk-selected);
+  --workbench-fg: var(--desk-ink);
+  --workbench-fg-muted: var(--desk-muted);
+  --workbench-focus: var(--desk-action);
+  --primary: var(--desk-action);
+  --primary-foreground: var(--desk-on-action);
+}
+
+.dark [data-workbench-shell] {
+  --workbench-send-bg: var(--desk-action);
+  --workbench-send-fg: var(--desk-on-action);
+}
+
 .prose {
   --tw-prose-code: var(--foreground);
   --tw-prose-pre-code: var(--foreground);
@@ -724,26 +797,11 @@
 }
 
 @layer components {
-  html:not(.dark) [data-slot='button'][data-variant='ghost']:hover,
-  html:not(.dark) [data-slot='button'][data-variant='outline']:hover,
-  html:not(.dark) [data-slot='dropdown-menu-item']:focus,
-  html:not(.dark) [data-slot='context-menu-item']:focus,
-  html:not(.dark) [data-slot='sidebar-group-action']:hover,
-  html:not(.dark) [data-slot='sidebar-menu-action']:hover,
-  html:not(.dark) [data-slot='sidebar-menu-button']:hover,
-  html:not(.dark) [data-slot='sidebar-menu-button'][data-active='true'],
-  html:not(.dark) [data-slot='sidebar-menu-sub-button']:hover,
-  html:not(.dark) [data-slot='sidebar-menu-sub-button'][data-active='true'] {
-    box-shadow:
-      inset 0 0 0 1px color-mix(in srgb, var(--foreground) 8%, var(--border)),
-      0 1px 1.5px color-mix(in srgb, var(--foreground) 5%, transparent);
-  }
-
+  /* Floating menus keep one soft elevation layer; the 1px ring is the shared border, not a
+     second shadow stacked on top of it. */
   html:not(.dark) [data-slot='dropdown-menu-content'],
   html:not(.dark) [data-slot='context-menu-content'] {
-    box-shadow:
-      0 18px 40px -24px color-mix(in srgb, var(--foreground) 20%, transparent),
-      0 0 0 1px color-mix(in srgb, var(--foreground) 5%, var(--border));
+    box-shadow: 0 18px 40px -24px color-mix(in srgb, var(--foreground) 20%, transparent);
   }
 
   .ai-live-dot {
@@ -1021,8 +1079,15 @@
     border-radius: 1.25rem;
   }
 
+  /* Session composer: a single 20px layer. The stacked drop shadows are dropped so the
+     shell never reads as two surfaces; focus keeps one ring instead. */
   .composer-shell[data-composer-variant='session'] {
-    border-radius: 1.125rem;
+    border-radius: 1.25rem;
+    box-shadow: none;
+  }
+
+  .composer-shell[data-composer-variant='session']:focus-within {
+    box-shadow: 0 0 0 1px var(--composer-shell-border-focus);
   }
 
   .composer-shell.composer-shell--attached-footer {
@@ -1051,6 +1116,48 @@
     background: transparent;
   }
 
+  /* V2: one 1px shell, a 40px toolbar, and exactly one solid action (send). */
+  .composer-shell {
+    container-type: inline-size;
+  }
+
+  .composer-shell .composer-toolbar {
+    min-height: 40px;
+  }
+
+  .composer-shell [data-slot='button'].composer-control {
+    border: 0;
+    background: transparent;
+  }
+
+  .composer-shell [data-slot='button'].composer-control[data-active='true'] {
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  .composer-shell [data-composer-group='model'] {
+    max-width: 210px;
+  }
+
+  @container (max-width: 560px) {
+    .composer-toolbar [data-composer-group='capability'] {
+      display: none;
+    }
+    .composer-shell [data-composer-group='model'] {
+      max-width: 120px;
+    }
+  }
+
+  @container (max-width: 420px) {
+    .composer-toolbar {
+      height: auto;
+      flex-wrap: wrap;
+      padding-top: 2px;
+    }
+    .composer-toolbar > div {
+      min-width: 0;
+    }
+  }
+
   @media (max-height: 600px) {
     .pending-session-composer-root {
       padding-top: 0.25rem !important;
@@ -1059,6 +1166,13 @@
 
     .pending-session-queue-list {
       max-height: 5.5rem !important;
+    }
+
+    /* Leave room for recovery controls and the send row in short workbench panes. */
+    [data-workbench-shell]
+      .pending-session-composer-root:has(.pending-session-queue-list)
+      .composer-shell {
+      max-height: 8.25rem !important;
     }
   }
 
@@ -1077,7 +1191,7 @@
   .composer-shell [data-slot='button'].composer-control {
     border: 0;
     background: var(--composer-control-bg);
-    color: color-mix(in srgb, var(--foreground) 70%, var(--muted-foreground) 30%);
+    color: var(--muted-foreground);
     box-shadow: none;
   }
 
@@ -1133,14 +1247,12 @@
 
   .composer-shell [data-slot='button'].composer-send {
     border: 0;
-    background: var(--composer-send-start);
-    color: var(--composer-send-foreground);
-    box-shadow: var(--composer-send-shadow);
+    background: var(--workbench-send-bg, var(--composer-send-start));
+    color: var(--workbench-send-fg, var(--composer-send-foreground));
   }
 
   .composer-shell [data-slot='button'].composer-send:hover:not(:disabled) {
-    box-shadow: var(--composer-send-shadow-hover);
-    filter: brightness(1.04);
+    filter: brightness(0.87);
   }
 
   .composer-status-pill {
@@ -1678,6 +1790,12 @@
     border-right-color: var(--workspace-sidebar-divider);
   }
 
+  /* Focused split pane: one 2px accent line plus a 6% primary wash, never a second border. */
+  .workbench-pane-focused {
+    background: color-mix(in srgb, var(--primary) 6%, transparent);
+    box-shadow: inset 2px 0 0 var(--primary);
+  }
+
   .workspace-sidebar-titlebar {
     background: transparent;
     border-bottom: 0;
@@ -1710,11 +1828,6 @@
   .workspace-sidebar-row-action:hover {
     background: color-mix(in srgb, var(--workspace-sidebar-row-hover-bg) 92%, transparent);
     color: var(--sidebar-foreground);
-  }
-
-  .workspace-titlebar-surface {
-    background: transparent;
-    border-bottom: 0;
   }
 
   .workspace-page-top-surface {
@@ -1773,96 +1886,6 @@
   -webkit-app-region: no-drag;
 }
 
-/* Settings contains many compact controls; keep their labels readable in Chinese. */
-.settings-page [class~='text-[10px]'] {
-  font-size: max(11px, 0.6875rem);
-}
-
-.settings-page [class~='text-[11px]'] {
-  font-size: max(12px, 0.75rem);
-}
-
-.settings-page [class~='text-[13px]'] {
-  font-size: max(14px, 0.875rem);
-}
-
-.settings-page .text-xs {
-  font-size: max(13px, 0.8125rem);
-}
-
-.settings-page .text-sm {
-  font-size: max(15px, 0.9375rem);
-}
-
-/* Settings dialogs and Radix menus render in portals outside .settings-page. */
-.settings-dialog [class~='text-[10px]'] {
-  font-size: max(12px, 0.75rem);
-}
-
-.settings-dialog [class~='text-[11px]'],
-.settings-dialog .text-xs {
-  font-size: max(14px, 0.875rem);
-}
-
-.settings-dialog [class~='h-7'] {
-  min-height: 32px;
-}
-
-.settings-menu [class~='text-[10px]'] {
-  font-size: max(12px, 0.75rem);
-}
-
-.settings-menu [class~='text-[11px]'],
-.settings-menu .text-xs {
-  font-size: max(14px, 0.875rem);
-}
-
-/* The overview entry point only exists in short windows; taller windows keep the
-   health and lifecycle sections inline. */
-.capability-center-overview-toggle {
-  display: none;
-}
-
-@media (max-width: 700px) {
-  .app-plugin-tab-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    overflow-x: visible;
-  }
-}
-
-/* Short windows (the minimum height at 125–200% display scaling) cannot fit the
-   capability header, its tabs and a usable plugin form in one screenful, so the
-   panel stops filling the viewport and the settings page scrolls as a whole. */
-@media (max-height: 500px) {
-  .capability-center-overview-toggle {
-    display: flex;
-  }
-
-  .capability-center-overview:not(.is-expanded) {
-    display: none;
-  }
-
-  .capability-center,
-  .app-plugin-panel {
-    height: auto;
-    min-height: 100%;
-  }
-
-  .capability-center-tabpanel {
-    min-height: 13rem;
-  }
-
-  .app-plugin-content {
-    overflow-y: visible;
-  }
-}
-
-body:has(.settings-page) [data-slot='select-content'] [class~='text-[11px]'],
-body:has(.settings-page) [data-slot='select-content'] .text-xs {
-  font-size: max(14px, 0.875rem);
-}
-
 .mcp-settings-container {
   container-type: inline-size;
 }
@@ -1910,9 +1933,13 @@ body:has(.settings-page) [data-slot='select-content'] .text-xs {
 }
 
 .provider-settings-list {
+  display: none;
   width: 100%;
-  max-height: 13rem;
   border-bottom: 1px solid var(--border);
+}
+
+.provider-settings-list[data-expanded='true'] {
+  display: flex;
 }
 
 .mcp-settings-panels {
@@ -1962,9 +1989,16 @@ body:has(.settings-page) [data-slot='select-content'] .text-xs {
     flex-direction: row;
   }
 
+  .provider-settings-picker {
+    display: none;
+  }
+
   .provider-settings-list {
-    width: 15rem;
-    max-height: none;
+    display: flex;
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    width: clamp(11rem, 25cqw, 14rem);
     border-right: 1px solid var(--border);
     border-bottom: 0;
   }

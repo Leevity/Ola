@@ -106,7 +106,7 @@ export function BuiltinSiteTemplates(): React.JSX.Element {
             <div className="text-xs font-medium uppercase tracking-wider text-muted-foreground/80">
               {category}
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,13rem),1fr))] gap-2">
               {items.map((profile) => {
                 const enabled = enabledDomains.has(profile.domain)
                 return (
@@ -114,9 +114,9 @@ export function BuiltinSiteTemplates(): React.JSX.Element {
                     key={profile.id}
                     className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-3 py-2"
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-medium">{profile.displayName}</div>
-                      <div className="truncate text-xs text-muted-foreground">{profile.domain}</div>
+                    <div className="min-w-0 [overflow-wrap:anywhere]">
+                      <div className="text-xs font-medium">{profile.displayName}</div>
+                      <div className="text-xs text-muted-foreground">{profile.domain}</div>
                     </div>
                     {enabled ? (
                       <Button
@@ -173,7 +173,7 @@ export function BuiltinSiteTemplates(): React.JSX.Element {
           }
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent className="settings-dialog sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
               {t('templates.dialog.title', { name: activeProfile?.displayName ?? '' })}

@@ -501,11 +501,12 @@ function ModelSettingsPopover({
     <Popover>
       <PopoverTrigger asChild>
         <button
-          className="inline-flex h-8 w-7 items-center justify-center rounded-r-lg border-l border-border/30 text-muted-foreground/50 transition-colors hover:bg-muted/50 hover:text-foreground"
+          type="button"
+          className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
           aria-label={t('topbar.modelSettings')}
           title={t('topbar.modelSettings')}
         >
-          <Settings2 className="size-3" />
+          <Settings2 className="size-3.5" />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -990,30 +991,32 @@ export function ModelSwitcher({
   }, [open, search, selectedGroup, isAutoModeActive])
 
   return (
-    <div className="inline-flex h-8 items-center rounded-lg border border-transparent hover:border-border/50 hover:bg-muted/30 transition-colors">
-      {/* Model icon trigger — opens model list */}
+    <div className="inline-flex h-8 items-center gap-0.5 rounded-full transition-colors">
+      {/* Selected model trigger — opens model list */}
       <Popover open={open} onOpenChange={handleOpenChange}>
         <HoverCard openDelay={180} closeDelay={100}>
           <HoverCardTrigger asChild>
             <PopoverTrigger asChild>
               <button
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
-                aria-label={triggerAriaLabel}
+                type="button"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
+                aria-label={isAutoModeActive && triggerAriaLabel !== triggerLabel ? `${triggerAriaLabel}: ${triggerLabel}` : triggerLabel}
               >
                 {isAutoModeActive ? (
                   autoRoutingState === 'routing' ? (
-                    <Loader2 size={16} className="animate-spin text-amber-500" />
+                    <Loader2 size={15} className="animate-spin text-amber-500" />
                   ) : (
-                    <AutoModelIcon size={18} />
+                    <AutoModelIcon size={15} />
                   )
                 ) : (
                   <ModelIcon
                     icon={displayModel?.icon}
                     modelId={displayModelId ?? undefined}
                     providerBuiltinId={displayProvider?.builtinId}
-                    size={20}
+                    size={15}
                   />
                 )}
+                <span className="max-w-32 truncate">{triggerLabel}</span>
               </button>
             </PopoverTrigger>
           </HoverCardTrigger>

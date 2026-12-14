@@ -1,8 +1,36 @@
 import type { ToolCapabilityMeta } from '@renderer/lib/tools/tool-types'
 import type { ToolExecutionCategory, ToolExecutionStatus } from './execution-outline'
 
+/**
+ * Display form of a call in the execution summary. It is deliberately narrower than the
+ * execution category: the summary only names a behaviour the user can recognize, and an
+ * unmapped tool is `other` instead of leaking its raw call name.
+ */
+export type ToolDisplayKind =
+  | 'read'
+  | 'search'
+  | 'command'
+  | 'change'
+  | 'orchestration'
+  | 'other'
+
+const DISPLAY_KINDS: Array<[RegExp, ToolDisplayKind]> = [
+  [/^Read$/i, 'read'],
+  [/^(Grep|Glob|LS)$/i, 'search'],
+  [/^(Bash|Shell|PowerShell)$/i, 'command'],
+  [/^(Edit|Write|Delete)$/i, 'change'],
+  [/^(Task|Team|SendMessage|SubAgent)/i, 'orchestration']
+]
+
+export function resolveToolDisplayKind(name: string): ToolDisplayKind {
+  const normalized = name.trim()
+  for (const [pattern, kind] of DISPLAY_KINDS) if (pattern.test(normalized)) return kind
+  return 'other'
+}
+
 export interface ToolPresentation {
   category: ToolExecutionCategory
+  displayKind: ToolDisplayKind
   title: string
   target?: string
   source: ToolCapabilityMeta['source']
@@ -40,6 +68,7 @@ function adapter(
     matches: (name) => pattern.test(name),
     present: (name, input) => ({
       category,
+      displayKind: resolveToolDisplayKind(name),
       title: name,
       target: targetFromInput(input),
       source: 'core',
@@ -106,6 +135,7 @@ export class ToolPresentationRegistry {
     if (match) return match.present(name, input, status)
     return {
       category: 'unknown',
+      displayKind: resolveToolDisplayKind(name),
       title: name || 'Unknown tool',
       target: targetFromInput(input),
       source: 'core',

@@ -13,32 +13,32 @@ interface TeamEventCardProps {
 const toolConfig: Record<string, { icon: React.ReactNode; color: string; labelKey: string }> = {
   TeamCreate: {
     icon: <Users className="size-3.5" />,
-    color: 'border-cyan-500/30 bg-cyan-500/5',
+    color: 'border-border/60 bg-muted/20',
     labelKey: 'teamEvent.teamCreated'
   },
   TaskCreate: {
     icon: <ClipboardList className="size-3.5" />,
-    color: 'border-cyan-500/20 bg-cyan-500/[0.02]',
+    color: 'border-border/40 bg-transparent',
     labelKey: 'teamEvent.taskCreated'
   },
   TaskUpdate: {
     icon: <RefreshCw className="size-3.5" />,
-    color: 'border-cyan-500/20 bg-cyan-500/[0.02]',
+    color: 'border-border/40 bg-transparent',
     labelKey: 'teamEvent.taskUpdated'
   },
   SendMessage: {
     icon: <MessageSquare className="size-3.5" />,
-    color: 'border-cyan-500/20 bg-cyan-500/[0.02]',
+    color: 'border-border/40 bg-transparent',
     labelKey: 'teamEvent.messageSent'
   },
   TeamDelete: {
     icon: <Trash2 className="size-3.5" />,
-    color: 'border-muted bg-muted/30',
+    color: 'border-border/40 bg-transparent',
     labelKey: 'teamEvent.teamDeleted'
   },
   Task: {
     icon: <UserPlus className="size-3.5" />,
-    color: 'border-cyan-500/30 bg-cyan-500/5',
+    color: 'border-border/60 bg-muted/20',
     labelKey: 'teamEvent.teammateSpawned'
   }
 }
@@ -98,8 +98,8 @@ export function TeamEventCard({ name, input, output }: TeamEventCardProps): Reac
       )}
     >
       <div className="flex items-center gap-2">
-        <span className="text-cyan-500 shrink-0">{config.icon}</span>
-        <span className="text-[11px] font-medium text-cyan-600 dark:text-cyan-400">
+        <span className="text-muted-foreground shrink-0">{config.icon}</span>
+        <span className="text-[11px] font-medium text-foreground">
           {config.labelKey ? t(config.labelKey) : name}
         </span>
         {isError && (

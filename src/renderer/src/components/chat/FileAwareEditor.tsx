@@ -764,17 +764,21 @@ export const FileAwareEditor = React.forwardRef<FileAwareEditorHandle, FileAware
 
     return (
       <div className={cn('relative flex min-h-0 min-w-0 flex-col overflow-hidden', className)}>
-        {!hasContent && placeholder && (
-          <div className="composer-editor-placeholder pointer-events-none absolute inset-0 p-2 pb-12 pr-3 text-base md:text-sm">
+        {!hasContent && placeholder && !(showSuggestion && suggestionText) && (
+          <div
+            aria-hidden="true"
+            className="composer-editor-placeholder pointer-events-none select-none absolute inset-0 p-2 pb-12 pr-3 text-base md:text-sm"
+          >
             {placeholder}
           </div>
         )}
-        {showSuggestion && suggestionText && plainText.length > 0 && (
+        {showSuggestion && suggestionText && (plainText.length > 0 || !hasContent) && (
           <div
             ref={suggestionOverlayRef}
-            className="composer-editor-suggestion pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words p-2 pb-12 pr-3 text-base md:text-sm"
+            aria-hidden="true"
+            className="composer-editor-suggestion pointer-events-none select-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words p-2 pb-12 pr-3 text-base md:text-sm"
           >
-            <span className="invisible">{plainText}</span>
+            {plainText.length > 0 && <span className="invisible">{plainText}</span>}
             <span>{suggestionText}</span>
           </div>
         )}

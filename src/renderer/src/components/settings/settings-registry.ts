@@ -72,6 +72,8 @@ export interface SettingsPageDefinition {
   /** Existing component key. Kept data-only so routing has no component imports. */
   component: SettingsPageId
   hidden?: boolean
+  parentPageId?: SettingsPageId
+  anchorId?: string
   legacyIds?: readonly string[]
 }
 
@@ -101,7 +103,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'briefcase',
     layout: 'full',
     component: 'workModes',
-    hidden: true
+    hidden: true,
+    parentPageId: 'general',
+    anchorId: 'default-mode'
   },
   {
     id: 'about',
@@ -111,7 +115,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'info',
     layout: 'standard',
     component: 'about',
-    hidden: true
+    hidden: true,
+    parentPageId: 'general',
+    anchorId: 'about'
   },
   {
     id: 'provider',
@@ -130,7 +136,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'layers',
     layout: 'full',
     component: 'modelManagement',
-    hidden: true
+    hidden: true,
+    parentPageId: 'provider',
+    anchorId: 'model-management'
   },
   {
     id: 'model',
@@ -140,7 +148,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'sliders',
     layout: 'full',
     component: 'model',
-    hidden: true
+    hidden: true,
+    parentPageId: 'provider',
+    anchorId: 'model-selection'
   },
   {
     id: 'olaAccount',
@@ -150,7 +160,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'cloud',
     layout: 'standard',
     component: 'olaAccount',
-    hidden: true
+    hidden: true,
+    parentPageId: 'provider',
+    anchorId: 'ola-account'
   },
   {
     id: 'permission',
@@ -178,7 +190,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'mouse',
     layout: 'full',
     component: 'desktopAutomation',
-    hidden: true
+    hidden: true,
+    parentPageId: 'system',
+    anchorId: 'desktop-automation'
   },
   {
     id: 'credentials',
@@ -188,7 +202,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'key',
     layout: 'full',
     component: 'credentials',
-    hidden: true
+    hidden: true,
+    parentPageId: 'permission',
+    anchorId: 'credentials'
   },
   {
     id: 'plugin',
@@ -207,7 +223,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'blocks',
     layout: 'full',
     component: 'extension',
-    hidden: true
+    hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'extensions'
   },
   {
     id: 'mcp',
@@ -217,7 +235,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'cable',
     layout: 'full',
     component: 'mcp',
-    hidden: true
+    hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'mcp'
   },
   {
     id: 'skillsmarket',
@@ -227,7 +247,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'wand',
     layout: 'full',
     component: 'skillsmarket',
-    hidden: true
+    hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'skills-market'
   },
   {
     id: 'channel',
@@ -237,7 +259,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'messages',
     layout: 'standard',
     component: 'channel',
-    hidden: true
+    hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'channels'
   },
   {
     id: 'websearch',
@@ -247,7 +271,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'globe',
     layout: 'standard',
     component: 'websearch',
-    hidden: true
+    hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'web-search'
   },
   {
     id: 'projectIntelligence',
@@ -258,6 +284,8 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     layout: 'full',
     component: 'projectIntelligence',
     hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'project-intelligence',
     legacyIds: ['wiki']
   },
   {
@@ -268,7 +296,9 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'user',
     layout: 'standard',
     component: 'profile',
-    hidden: true
+    hidden: true,
+    parentPageId: 'memory',
+    anchorId: 'profile'
   },
   {
     id: 'memory',
@@ -394,7 +424,7 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     titleKey: 'provider.modelManagement',
     defaultTitle: 'Model Management',
     keywords: [
-      'model',
+      'model management',
       'default model',
       'fast model',
       'vision',
