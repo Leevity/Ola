@@ -1615,7 +1615,9 @@
     "acp": {
       "label": "ACP（委派）",
       "description": "主代理仅只读调研并委派子代理实施与验证",
-      "unavailable": "当前会话缺少子代理委派能力，暂不可用"
+      "unavailable": "当前会话缺少子代理委派能力，暂不可用",
+      "unavailableRuntime": "当前 TS Runtime 不可用，暂无法启用 ACP 委派模式",
+      "unavailableScenario": "当前场景策略禁用了子代理委派，暂不可用"
     },
     "legacyClarify": "澄清（旧会话）",
     "lockedRunning": "当前轮次运行中，暂不可切换模式",

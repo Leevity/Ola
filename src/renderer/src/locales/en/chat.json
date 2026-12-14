@@ -1615,7 +1615,9 @@
     "acp": {
       "label": "ACP (Delegate)",
       "description": "Coordinator reads only and delegates edits and verification to sub-agents",
-      "unavailable": "Delegation is unavailable in this session"
+      "unavailable": "Delegation is unavailable in this session",
+      "unavailableRuntime": "TS Runtime is unavailable; ACP delegation cannot be enabled",
+      "unavailableScenario": "The active scenario policy disables sub-agent delegation"
     },
     "legacyClarify": "Clarify (legacy)",
     "lockedRunning": "Mode is locked while the current turn is running",

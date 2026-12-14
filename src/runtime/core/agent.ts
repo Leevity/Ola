@@ -1,4 +1,9 @@
 import { RuntimeError, type RunSpec } from '../../shared/runtime/contracts'
+import {
+  evaluateAcpDelegationEvidence,
+  extractAcpDelegationRecord,
+  type AcpDelegationRecord
+} from '../../shared/runtime/acp-delegation'
 import type { ExecutionContext } from '../scheduler/run-scheduler'
 import type { AgentToolExecutor, ToolCall } from '../tools/tool-executor'
 
@@ -22,6 +27,7 @@ export function createAgentExecutor(
   return async (run: RunSpec, context: ExecutionContext): Promise<void> => {
     const toolExecutor = typeof tools === 'function' ? await tools(run) : tools
     const executedToolIds = new Set<string>()
+    const acpDelegationRecords: AcpDelegationRecord[] = []
     const maxTurns = run.maxTurns ?? defaultMaxTurns
     const maxToolCalls = run.maxToolCalls ?? 256
     const messages: AgentMessage[] = [
@@ -131,7 +137,15 @@ export function createAgentExecutor(
             : {})
         }
       })
-      if (!toolCalls.length) return
+      if (!toolCalls.length) {
+        if (run.conversationMode === 'acp') {
+          const evidence = evaluateAcpDelegationEvidence(acpDelegationRecords)
+          if (!evidence.ok) {
+            throw new RuntimeError(evidence.reason ?? 'MISSING_VERIFICATION_EVIDENCE')
+          }
+        }
+        return
+      }
       if (executedToolIds.size + toolCalls.length > maxToolCalls)
         throw new RuntimeError('TOOL_CALL_LIMIT_EXCEEDED')
       for (const call of toolCalls) {
@@ -150,6 +164,16 @@ export function createAgentExecutor(
         },
         context.emit
       )
+      if (run.conversationMode === 'acp') {
+        const callsById = new Map(toolCalls.map((call) => [call.id, call]))
+        for (let i = 0; i < results.length; i += 1) {
+          const result = results[i]
+          const call = callsById.get(result.id) ?? toolCalls[i]
+          if (!call) continue
+          const record = extractAcpDelegationRecord(call, result)
+          if (record) acpDelegationRecords.push(record)
+        }
+      }
       messages.push({ role: 'tool', results })
     }
     throw new RuntimeError('TURN_LIMIT_EXCEEDED')

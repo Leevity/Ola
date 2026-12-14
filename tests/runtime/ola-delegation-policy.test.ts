@@ -9,7 +9,10 @@ import {
   evaluateAcpDelegationEvidence
 } from '../../src/main/runtime/conversation-mode-policy'
 import { createSubAgentRuntimeTool } from '../../src/main/runtime/sub-agent-runtime-tool'
+import { createAgentExecutor } from '../../src/runtime/core/agent'
+import { resolveAcpAvailability } from '../../src/renderer/src/lib/conversation-mode'
 import { parseRunSpec, type RunSnapshot, type RunSpec } from '../../src/shared/runtime/contracts'
+import type { ModelDelta, ProviderAdapter } from '../../src/shared/runtime/model'
 
 const directories: string[] = []
 afterEach(async () => {
@@ -433,5 +436,205 @@ describe('Main conversation mode execution boundary', () => {
         unattended: true
       })
     ).toThrow('INVALID_RUN')
+  })
+
+  it('enforces ACP delegation evidence inside createAgentExecutor before reporting completion', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ola-acp-agent-'))
+    directories.push(root)
+    const spec = run('acp', root)
+
+    const scriptedProvider = (turns: ModelDelta[][]): ProviderAdapter => {
+      let index = 0
+      return {
+        async *stream() {
+          const deltas = turns[index++] ?? [{ type: 'text', text: 'done' }]
+          for (const delta of deltas) yield delta
+        }
+      }
+    }
+
+    const makeContext = (childResults: Array<{ status: 'completed' | 'failed'; text: string }>) => {
+      let childIndex = 0
+      return {
+        signal: new AbortController().signal,
+        emit: async () => undefined,
+        requestInteraction: async () => ({ approved: true }),
+        runNested: async (input: unknown): Promise<RunSnapshot> => {
+          const next = childResults[childIndex++] ?? { status: 'completed' as const, text: 'ok' }
+          const parsed = parseRunSpec(input)
+          return {
+            run: {
+              ...parsed,
+              status: next.status,
+              seq: 1,
+              createdAt: 0,
+              updatedAt: 0
+            },
+            events: [
+              {
+                seq: 1,
+                runId: parsed.runId,
+                workspaceId: parsed.workspaceId,
+                traceId: parsed.traceId,
+                type: 'message.completed',
+                timestamp: 0,
+                data: { text: next.text }
+              }
+            ],
+            pendingInteractions: []
+          }
+        }
+      }
+    }
+
+    const executorFactory = async () =>
+      createAcpCoordinatorExecutor(spec, {
+        root,
+        authorize: async () => true
+      })
+
+    // 1. Finishing with zero delegations must fail with MISSING_IMPLEMENTATION_EVIDENCE
+    const noDelegationRun = createAgentExecutor(
+      scriptedProvider([[{ type: 'text', text: 'I finished everything directly.' }]]),
+      executorFactory
+    )
+    await expect(noDelegationRun(spec, makeContext([]))).rejects.toThrow(
+      'MISSING_IMPLEMENTATION_EVIDENCE'
+    )
+
+    // 2. Finishing after implement-only delegation must fail with MISSING_VERIFICATION_EVIDENCE
+    const implementOnlyRun = createAgentExecutor(
+      scriptedProvider([
+        [
+          {
+            type: 'tool',
+            call: {
+              id: 'call-impl',
+              name: 'Task',
+              input: {
+                description: 'Implement feature',
+                prompt: 'Edit code',
+                delegation_role: 'implement'
+              }
+            }
+          }
+        ],
+        [{ type: 'text', text: 'Implementation complete.' }]
+      ]),
+      executorFactory
+    )
+    await expect(
+      implementOnlyRun(spec, makeContext([{ status: 'completed', text: 'edited file' }]))
+    ).rejects.toThrow('MISSING_VERIFICATION_EVIDENCE')
+
+    // 3. Failing verification sub-agent must fail with DELEGATION_FAILED
+    const failedVerifyRun = createAgentExecutor(
+      scriptedProvider([
+        [
+          {
+            type: 'tool',
+            call: {
+              id: 'call-impl',
+              name: 'Task',
+              input: {
+                description: 'Implement feature',
+                prompt: 'Edit code',
+                delegation_role: 'implement'
+              }
+            }
+          }
+        ],
+        [
+          {
+            type: 'tool',
+            call: {
+              id: 'call-verify',
+              name: 'Task',
+              input: {
+                description: 'Verify feature tests',
+                prompt: 'Run tests',
+                delegation_role: 'verify'
+              }
+            }
+          }
+        ],
+        [{ type: 'text', text: 'Done' }]
+      ]),
+      executorFactory
+    )
+    await expect(
+      failedVerifyRun(
+        spec,
+        makeContext([
+          { status: 'completed', text: 'edited file' },
+          { status: 'failed', text: 'tests failed' }
+        ])
+      )
+    ).rejects.toThrow('DELEGATION_FAILED')
+
+    // 4. Completed implementation followed by completed verification succeeds
+    const validDelegationRun = createAgentExecutor(
+      scriptedProvider([
+        [
+          {
+            type: 'tool',
+            call: {
+              id: 'call-impl',
+              name: 'Task',
+              input: {
+                description: 'Implement feature',
+                prompt: 'Edit code',
+                delegation_role: 'implement'
+              }
+            }
+          }
+        ],
+        [
+          {
+            type: 'tool',
+            call: {
+              id: 'call-verify',
+              name: 'Task',
+              input: {
+                description: 'Verify feature tests',
+                prompt: 'Run tests',
+                delegation_role: 'verify'
+              }
+            }
+          }
+        ],
+        [{ type: 'text', text: 'Verified and complete.' }]
+      ]),
+      executorFactory
+    )
+    await expect(
+      validDelegationRun(
+        spec,
+        makeContext([
+          { status: 'completed', text: 'edited file' },
+          { status: 'completed', text: 'all tests passed' }
+        ])
+      )
+    ).resolves.toBeUndefined()
+  })
+
+  it('resolves renderer ACP availability from scenario policy, TS runtime, and delegation capability', () => {
+    expect(resolveAcpAvailability({ scenarioPolicy: null, tsRuntimeAvailable: true })).toEqual({
+      available: true
+    })
+    expect(
+      resolveAcpAvailability({ scenarioPolicy: 'materials-no-tools', tsRuntimeAvailable: true })
+    ).toEqual({ available: false, reason: 'scenario-policy' })
+    expect(resolveAcpAvailability({ scenarioPolicy: null, tsRuntimeAvailable: false })).toEqual({
+      available: false,
+      reason: 'runtime-unavailable'
+    })
+    expect(
+      resolveAcpAvailability({
+        scenarioPolicy: null,
+        tsRuntimeAvailable: true,
+        hasDelegationTool: false
+      })
+    ).toEqual({ available: false, reason: 'delegation-unavailable' })
   })
 })

@@ -1,4 +1,4 @@
-﻿import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useEffect } from 'react'
 import {
@@ -74,9 +74,11 @@ import {
   isPlanAwaitingDecision,
   makeSessionModeKey,
   mapConversationModeToSendParams,
+  resolveAcpAvailability,
   resolveEffectiveConversationMode,
   type ConversationMode
 } from '@renderer/lib/conversation-mode'
+import { isTsRuntimeAvailable } from '@renderer/lib/ipc/ts-runtime-bridge'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { normalizeSessionMode, useChatStore } from '@renderer/stores/chat-store'
 import { useGoalStore } from '@renderer/stores/goal-store'
@@ -223,7 +225,41 @@ export function SessionConversationPane({
     : sessionView.workingFolder
       ? tChat('sessionStatus.local')
       : tChat('sessionStatus.unbound')
-  const acpAvailable = !sessionView.scenarioPolicy
+  const [tsRuntimeAvailable, setTsRuntimeAvailable] = useState(true)
+  useEffect(() => {
+    let cancelled = false
+    void isTsRuntimeAvailable()
+      .then((available) => {
+        if (!cancelled) setTsRuntimeAvailable(available)
+      })
+      .catch(() => {
+        if (!cancelled) setTsRuntimeAvailable(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const acpAvailability = useMemo(
+    () =>
+      resolveAcpAvailability({
+        scenarioPolicy: sessionView.scenarioPolicy,
+        tsRuntimeAvailable
+      }),
+    [sessionView.scenarioPolicy, tsRuntimeAvailable]
+  )
+  const acpAvailable = acpAvailability.available
+  const acpUnavailableReason =
+    acpAvailability.reason === 'runtime-unavailable'
+      ? tChat('conversationMode.acp.unavailableRuntime', {
+          defaultValue: 'TS Runtime is unavailable; ACP delegation cannot be enabled'
+        })
+      : acpAvailability.reason === 'scenario-policy'
+        ? tChat('conversationMode.acp.unavailableScenario', {
+            defaultValue: 'The active scenario policy disables sub-agent delegation'
+          })
+        : tChat('conversationMode.acp.unavailable', {
+            defaultValue: 'Delegation is unavailable in this session'
+          })
   const modeLabel =
     sessionMode === 'clarify'
       ? tChat('sessionStatus.modeClarify')
@@ -288,11 +324,7 @@ export function SessionConversationPane({
       }
       const params = mapConversationModeToSendParams(nextMode)
       if (nextMode === 'acp' && !acpAvailable) {
-        toast.error(
-          tChat('conversationMode.acp.unavailable', {
-            defaultValue: 'Delegation is unavailable in this session'
-          })
-        )
+        toast.error(acpUnavailableReason)
         return
       }
       if (params.enablePlanMode && !sessionView.workingFolder) {
@@ -322,6 +354,7 @@ export function SessionConversationPane({
     },
     [
       acpAvailable,
+      acpUnavailableReason,
       effectiveWorkspaceId,
       hasPendingApproval,
       isStreaming,
@@ -820,6 +853,7 @@ export function SessionConversationPane({
                   isRunning={resolvedConversationMode.isLockedByRun || isStreaming}
                   hasPendingApproval={hasPendingApproval}
                   acpAvailable={acpAvailable}
+                  acpUnavailableReason={acpUnavailableReason}
                   defaultMode={defaultConversationMode}
                   onSelectMode={handleConversationModeChange}
                   onSetDefaultMode={handleSetDefaultConversationMode}

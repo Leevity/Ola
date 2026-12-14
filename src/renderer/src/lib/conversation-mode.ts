@@ -196,6 +196,28 @@ export function getPaletteModeBlockReason(params: {
   return undefined
 }
 
+export interface AcpAvailabilityState {
+  available: boolean
+  reason?: 'scenario-policy' | 'runtime-unavailable' | 'delegation-unavailable'
+}
+
+export function resolveAcpAvailability(params: {
+  scenarioPolicy?: string | null
+  tsRuntimeAvailable?: boolean
+  hasDelegationTool?: boolean
+}): AcpAvailabilityState {
+  if (params.scenarioPolicy) {
+    return { available: false, reason: 'scenario-policy' }
+  }
+  if (params.tsRuntimeAvailable === false) {
+    return { available: false, reason: 'runtime-unavailable' }
+  }
+  if (params.hasDelegationTool === false) {
+    return { available: false, reason: 'delegation-unavailable' }
+  }
+  return { available: true }
+}
+
 export function mapConversationModeToSendParams(mode: ConversationMode): {
   appMode: AppMode
   taskProfile?: TaskProfile

@@ -16,21 +16,13 @@ import type { AgentInfo } from '../user-content/agent-catalog'
 import { createAskUserRuntimeTool } from './ask-user-runtime-tool'
 import { createSubAgentRuntimeTool } from './sub-agent-runtime-tool'
 
-export interface AcpDelegationRecord {
-  role: 'implement' | 'verify'
-  status: 'completed' | 'failed' | 'cancelled' | 'running' | 'queued'
-  report?: string
-}
-
-export interface AcpDelegationEvidenceResult {
-  ok: boolean
-  status: 'completed' | 'partial' | 'failed'
-  reason?:
-    | 'MISSING_IMPLEMENTATION_EVIDENCE'
-    | 'MISSING_VERIFICATION_EVIDENCE'
-    | 'DELEGATION_FAILED'
-    | 'DELEGATION_CANCELLED'
-}
+export {
+  evaluateAcpDelegationEvidence,
+  extractAcpDelegationRecord,
+  inferAcpDelegationRole,
+  type AcpDelegationEvidenceResult,
+  type AcpDelegationRecord
+} from '../../shared/runtime/acp-delegation'
 
 export function isAcpDelegationConversation(run: RunSpec): boolean {
   return run.conversationMode === 'acp'
@@ -140,53 +132,4 @@ export function createAcpCoordinatorExecutor(
   })
 }
 
-/**
- * Verifies that an ACP coordinator run has completed both implementation and post-implementation
- * verification delegations before reporting overall success.
- */
-export function evaluateAcpDelegationEvidence(
-  records: readonly AcpDelegationRecord[]
-): AcpDelegationEvidenceResult {
-  const lastRecord = records.at(-1)
-  if (lastRecord?.status === 'cancelled') {
-    return { ok: false, status: 'failed', reason: 'DELEGATION_CANCELLED' }
-  }
-  if (lastRecord?.status === 'failed') {
-    return { ok: false, status: 'failed', reason: 'DELEGATION_FAILED' }
-  }
 
-  let lastCompletedImplementIndex = -1
-  for (let i = records.length - 1; i >= 0; i -= 1) {
-    if (records[i].role === 'implement' && records[i].status === 'completed') {
-      lastCompletedImplementIndex = i
-      break
-    }
-  }
-  if (lastCompletedImplementIndex === -1) {
-    if (records.some((record) => record.role === 'implement' && record.status === 'cancelled')) {
-      return { ok: false, status: 'failed', reason: 'DELEGATION_CANCELLED' }
-    }
-    if (records.some((record) => record.role === 'implement' && record.status === 'failed')) {
-      return { ok: false, status: 'failed', reason: 'DELEGATION_FAILED' }
-    }
-    return { ok: false, status: 'partial', reason: 'MISSING_IMPLEMENTATION_EVIDENCE' }
-  }
-
-  for (let i = records.length - 1; i > lastCompletedImplementIndex; i -= 1) {
-    const record = records[i]
-    if (record.role === 'verify' && record.status === 'completed') {
-      return { ok: true, status: 'completed' }
-    }
-  }
-
-  const trailingVerify = records
-    .slice(lastCompletedImplementIndex + 1)
-    .filter((record) => record.role === 'verify')
-  if (trailingVerify.some((record) => record.status === 'cancelled')) {
-    return { ok: false, status: 'failed', reason: 'DELEGATION_CANCELLED' }
-  }
-  if (trailingVerify.some((record) => record.status === 'failed')) {
-    return { ok: false, status: 'failed', reason: 'DELEGATION_FAILED' }
-  }
-  return { ok: false, status: 'partial', reason: 'MISSING_VERIFICATION_EVIDENCE' }
-}

@@ -1748,6 +1748,12 @@ export async function sendChatMessage(
 
         const effectiveConversationMode: ConversationMode | undefined =
           options?.conversationMode ?? (isPlanMode ? 'plan' : undefined)
+        if (
+          effectiveConversationMode === 'acp' &&
+          !effectiveToolDefs.some((tool) => tool.name === 'Task' || tool.name === 'Agent')
+        ) {
+          throw new Error('ACP_DELEGATION_UNAVAILABLE')
+        }
         const loop: AsyncIterable<AgentEvent> | AsyncIterable<TsRuntimeProjectedEvent> =
           useTsAgent && tsAgentEligibility?.eligible && tsAgentModelSource
             ? streamTsRuntimeTextTurn({

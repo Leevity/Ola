@@ -34,6 +34,7 @@ function validateTaskInput(value: unknown): {
   prompt: string
   subagentType: string
   background: boolean
+  delegationRole?: 'implement' | 'verify'
   teamName?: string
   name?: string
   taskId?: string
@@ -41,11 +42,16 @@ function validateTaskInput(value: unknown): {
   const input = inputRecord(value)
   if (input.run_in_background !== undefined && input.run_in_background !== true)
     throw new RuntimeError('INVALID_TOOL_INPUT')
+  const rawRole = input.delegation_role
+  if (rawRole !== undefined && rawRole !== 'implement' && rawRole !== 'verify') {
+    throw new RuntimeError('INVALID_TOOL_INPUT')
+  }
   return {
     description: text(input.description, MAX_DESCRIPTION_LENGTH),
     prompt: text(input.prompt, MAX_PROMPT_LENGTH),
     subagentType: optionalText(input.subagent_type, 128) ?? 'custom',
     background: input.run_in_background === true,
+    ...(rawRole !== undefined ? { delegationRole: rawRole } : {}),
     ...(input.team_name !== undefined ? { teamName: text(input.team_name, 128) } : {}),
     ...(input.name !== undefined ? { name: text(input.name, 128) } : {}),
     ...(input.task_id !== undefined ? { taskId: text(input.task_id, 256) } : {})
@@ -112,6 +118,7 @@ export function createSubAgentRuntimeTool(
         subagent_type: agents
           ? { type: 'string', enum: [...agentsByName.keys(), 'custom'] }
           : { type: 'string', minLength: 1, maxLength: 128 },
+        delegation_role: { type: 'string', enum: ['implement', 'verify'] },
         run_in_background: { type: 'boolean', const: true },
         name: { type: 'string', minLength: 1, maxLength: 128 },
         team_name: { type: 'string', minLength: 1, maxLength: 128 },
@@ -291,6 +298,7 @@ export function createSubAgentRuntimeTool(
         runId: child.run.runId,
         status: child.run.status,
         description: input.description,
+        ...(input.delegationRole ? { delegationRole: input.delegationRole } : {}),
         ...(teamName ? { teamName, memberName, taskId: childTaskId } : {}),
         report: report || undefined,
         ...childFailureDetails(child)

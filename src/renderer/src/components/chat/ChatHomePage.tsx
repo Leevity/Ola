@@ -1,4 +1,4 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import { ChevronDown, GitBranch } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
@@ -15,8 +15,10 @@ import { GoalFooterPill } from '@renderer/components/goal/GoalSessionControls'
 import { ProjectTerminalDock } from '@renderer/components/terminal/ProjectTerminalDock'
 import {
   mapConversationModeToSendParams,
+  resolveAcpAvailability,
   type ConversationMode
 } from '@renderer/lib/conversation-mode'
+import { isTsRuntimeAvailable } from '@renderer/lib/ipc/ts-runtime-bridge'
 import { useSshStore } from '@renderer/stores/ssh-store'
 import { WorkingFolderSelectorDialog } from './WorkingFolderSelectorDialog'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -389,7 +391,41 @@ export function ChatHomePage(): React.JSX.Element {
     : homeWorkingFolder
       ? t('sessionStatus.local')
       : t('sessionStatus.unbound')
-  const acpAvailable = !pendingScenarioPolicy
+  const [tsRuntimeAvailable, setTsRuntimeAvailable] = React.useState(true)
+  React.useEffect(() => {
+    let cancelled = false
+    void isTsRuntimeAvailable()
+      .then((available) => {
+        if (!cancelled) setTsRuntimeAvailable(available)
+      })
+      .catch(() => {
+        if (!cancelled) setTsRuntimeAvailable(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const acpAvailability = React.useMemo(
+    () =>
+      resolveAcpAvailability({
+        scenarioPolicy: pendingScenarioPolicy,
+        tsRuntimeAvailable
+      }),
+    [pendingScenarioPolicy, tsRuntimeAvailable]
+  )
+  const acpAvailable = acpAvailability.available
+  const acpUnavailableReason =
+    acpAvailability.reason === 'runtime-unavailable'
+      ? t('conversationMode.acp.unavailableRuntime', {
+          defaultValue: 'TS Runtime is unavailable; ACP delegation cannot be enabled'
+        })
+      : acpAvailability.reason === 'scenario-policy'
+        ? t('conversationMode.acp.unavailableScenario', {
+            defaultValue: 'The active scenario policy disables sub-agent delegation'
+          })
+        : t('conversationMode.acp.unavailable', {
+            defaultValue: 'Delegation is unavailable in this session'
+          })
   const homeModeLabel =
     homeConversationMode === 'acp'
       ? t('conversationMode.acp.label', { defaultValue: 'ACP (Delegate)' })
@@ -399,11 +435,7 @@ export function ChatHomePage(): React.JSX.Element {
   const handleSelectHomeMode = React.useCallback(
     (nextMode: ConversationMode): void => {
       if (nextMode === 'acp' && !acpAvailable) {
-        toast.error(
-          t('conversationMode.acp.unavailable', {
-            defaultValue: 'Delegation is unavailable in this session'
-          })
-        )
+        toast.error(acpUnavailableReason)
         return
       }
       if (nextMode === 'plan' && !homeWorkingFolder) {
@@ -416,7 +448,7 @@ export function ChatHomePage(): React.JSX.Element {
       }
       setSelectedConversationMode(nextMode)
     },
-    [acpAvailable, homeWorkingFolder, t]
+    [acpAvailable, acpUnavailableReason, homeWorkingFolder, t]
   )
   const handleSetDefaultConversationMode = React.useCallback((nextMode: ConversationMode): void => {
     useSettingsStore.getState().updateSettings({ defaultConversationMode: nextMode })
@@ -494,6 +526,7 @@ export function ChatHomePage(): React.JSX.Element {
                   <ConversationModeMenu
                     mode={homeConversationMode}
                     acpAvailable={acpAvailable}
+                    acpUnavailableReason={acpUnavailableReason}
                     defaultMode={defaultConversationMode}
                     onSelectMode={handleSelectHomeMode}
                     onSetDefaultMode={handleSetDefaultConversationMode}
