@@ -283,6 +283,56 @@
         "sessionId": "pty-1",
         "leaseId": "lease-1"
       }
+    },
+    {
+      "name": "agent.task.route",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.route",
+        "requestId": "req-task-route-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "profileId": "ola-runtime-default",
+        "prompt": "Run cross-node test suite",
+        "targetNodeId": "desktop-01",
+        "routingPolicy": "pinned",
+        "priority": 10
+      }
+    },
+    {
+      "name": "agent.task.reassign",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.reassign",
+        "requestId": "req-task-reassign-1",
+        "grantId": "grant-1",
+        "taskId": "task-1",
+        "fromNodeId": "desktop-01",
+        "toNodeId": "desktop-02",
+        "expectedOwnershipVersion": 1,
+        "confirmed": true
+      }
+    },
+    {
+      "name": "agent.audit.query",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.audit.query",
+        "requestId": "req-audit-1",
+        "grantId": "grant-1",
+        "nodeId": "desktop-01",
+        "limit": 50
+      }
+    },
+    {
+      "name": "agent.notification.ack",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.notification.ack",
+        "requestId": "req-notif-ack-1",
+        "grantId": "grant-1",
+        "notificationId": "notif-1"
+      }
     }
   ]
 }

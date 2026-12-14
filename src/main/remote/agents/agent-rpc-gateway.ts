@@ -19,6 +19,8 @@ import type { AgentSessionRegistry } from './agent-session-registry'
 import { RemoteAgentError, type AgentProviderContext } from './agent-session-types'
 import { attachStreamWithReplay, type ManagedStreamHandle } from './agent-stream-broker'
 import { AgentSubscriptionRegistry } from './agent-subscriptions'
+import { RemoteAgentAuditLog } from './agent-audit'
+import { AgentTaskRouter, AgentTaskRoutingError } from './agent-task-routing'
 import type { AgentTaskScheduler } from './agent-task-scheduler'
 import { TerminalInputLeaseManager } from './terminal-input-lease'
 
@@ -39,6 +41,8 @@ export interface AgentRpcGatewayOptions {
   ledger?: AgentRequestLedger
   history?: AgentHistoryProvider
   taskScheduler?: AgentTaskScheduler
+  taskRouter?: AgentTaskRouter
+  audit?: RemoteAgentAuditLog
   leases?: TerminalInputLeaseManager
   workspaces: AgentWorkspaceResolver
   send: (connectionId: string, message: RemoteAgentRpcMessage) => void
@@ -50,7 +54,9 @@ export class AgentRpcGateway {
   readonly ledger: AgentRequestLedger
   readonly history: AgentHistoryProvider
   readonly leases: TerminalInputLeaseManager
+  readonly audit: RemoteAgentAuditLog
   private readonly taskScheduler?: AgentTaskScheduler
+  private readonly taskRouter?: AgentTaskRouter
   private readonly registry: AgentSessionRegistry
   private readonly authorization: AgentAuthorizationService
   private readonly workspaces: AgentWorkspaceResolver
@@ -65,6 +71,8 @@ export class AgentRpcGateway {
     this.ledger = options.ledger ?? new AgentRequestLedger()
     this.history = options.history ?? new AgentHistoryProvider(options.registry)
     this.taskScheduler = options.taskScheduler
+    this.taskRouter = options.taskRouter
+    this.audit = options.audit ?? new RemoteAgentAuditLog()
     this.leases = options.leases ?? new TerminalInputLeaseManager()
     this.workspaces = options.workspaces
     this.send = options.send
@@ -736,6 +744,128 @@ export class AgentRpcGateway {
           return
         }
 
+        case 'agent.task.route': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.route', {
+            workspaceId: msg.workspaceId
+          })
+          if (!this.taskRouter) {
+            throw new RemoteAgentError(
+              'PROVIDER_UNAVAILABLE',
+              'Cross-node task router is not enabled on this desktop'
+            )
+          }
+          const routed = this.taskRouter.routeTask({
+            taskId: `task-${msg.requestId}`,
+            workspaceId: msg.workspaceId,
+            profileId: msg.profileId,
+            promptPreview: msg.prompt,
+            targetNodeId: msg.targetNodeId ?? grant.targetNodeId,
+            routingPolicy: msg.routingPolicy,
+            priority: msg.priority
+          })
+          this.audit.record({
+            requestId: msg.requestId,
+            actorDeviceId: grant.sourceNodeId,
+            targetDeviceId: routed.assignedNodeId,
+            taskId: routed.task.taskId,
+            action: 'agent.task.route',
+            decision: 'allowed',
+            summary: `Routed task to ${routed.assignedNodeId} (${routed.routingPolicy})`
+          })
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.task.route.ok',
+            requestId: msg.requestId,
+            task: routed.task,
+            assignedNodeId: routed.assignedNodeId,
+            ownershipVersion: routed.ownershipVersion
+          })
+          return
+        }
+
+        case 'agent.task.reassign': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.reassign')
+          if (!this.taskRouter) {
+            throw new RemoteAgentError(
+              'PROVIDER_UNAVAILABLE',
+              'Cross-node task router is not enabled on this desktop'
+            )
+          }
+          const reassigned = this.taskRouter.reassignTask({
+            taskId: msg.taskId,
+            fromNodeId: msg.fromNodeId,
+            toNodeId: msg.toNodeId,
+            expectedOwnershipVersion: msg.expectedOwnershipVersion,
+            confirmed: msg.confirmed
+          })
+          this.audit.record({
+            requestId: msg.requestId,
+            actorDeviceId: grant.sourceNodeId,
+            targetDeviceId: reassigned.assignedNodeId,
+            taskId: reassigned.task.taskId,
+            action: 'agent.task.reassign',
+            decision: 'allowed',
+            summary: `Reassigned task from ${msg.fromNodeId} to ${reassigned.assignedNodeId} (v${reassigned.ownershipVersion})`
+          })
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.task.reassign.ok',
+            requestId: msg.requestId,
+            taskId: reassigned.task.taskId,
+            fromNodeId: msg.fromNodeId,
+            toNodeId: reassigned.assignedNodeId,
+            ownershipVersion: reassigned.ownershipVersion,
+            reassignedAt: reassigned.reassignedAt ?? new Date().toISOString()
+          })
+          return
+        }
+
+        case 'agent.audit.query': {
+          this.authorization.authorize(connectionId, msg.grantId, 'audit.read', {
+            sessionId: msg.sessionId
+          })
+          const page = this.audit.query({
+            nodeId: msg.nodeId,
+            sessionId: msg.sessionId,
+            action: msg.action,
+            since: msg.since,
+            limit: msg.limit
+          })
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.audit.query.ok',
+            requestId: msg.requestId,
+            items: page.items,
+            hasMore: page.hasMore
+          })
+          return
+        }
+
+        case 'agent.notification.ack': {
+          const grant = this.authorization.authorize(
+            connectionId,
+            msg.grantId,
+            'notification.ack'
+          )
+          const acknowledgedAt = new Date().toISOString()
+          this.audit.record({
+            requestId: msg.requestId,
+            actorDeviceId: grant.sourceNodeId,
+            targetDeviceId: grant.targetNodeId,
+            action: 'agent.notification.ack',
+            decision: 'allowed',
+            summary: `Acknowledged notification ${msg.notificationId}`
+          })
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.notification.ack.ok',
+            requestId: msg.requestId,
+            notificationId: msg.notificationId,
+            acknowledgedAt
+          })
+          return
+        }
+
         default: {
           this.send(
             connectionId,
@@ -750,6 +880,16 @@ export class AgentRpcGateway {
         }
       }
     } catch (error) {
+      if (error instanceof AgentTaskRoutingError) {
+        this.send(
+          connectionId,
+          createRemoteAgentError(error.code, error.message, {
+            requestId,
+            retryable: false
+          })
+        )
+        return
+      }
       if (error instanceof RemoteAgentError) {
         this.send(
           connectionId,

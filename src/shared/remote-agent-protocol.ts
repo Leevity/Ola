@@ -12,7 +12,10 @@ export const REMOTE_AGENT_FEATURES = [
   'history-v1',
   'task-queue-v1',
   'terminal-lease-v1',
-  'ssh-pty-v1'
+  'ssh-pty-v1',
+  'task-routing-v1',
+  'push-notifications-v1',
+  'audit-v1'
 ] as const
 export type RemoteAgentFeature = (typeof REMOTE_AGENT_FEATURES)[number]
 
@@ -62,7 +65,11 @@ export const REMOTE_AGENT_ACTIONS = [
   'approval.resolve',
   'history.read',
   'task.submit',
-  'task.cancel'
+  'task.cancel',
+  'task.route',
+  'task.reassign',
+  'audit.read',
+  'notification.ack'
 ] as const
 export type RemoteAgentAction = (typeof REMOTE_AGENT_ACTIONS)[number]
 
@@ -120,6 +127,8 @@ export const REMOTE_AGENT_ERROR_CODES = [
   'PROTOCOL_UNSUPPORTED',
   'RATE_LIMITED',
   'NODE_OFFLINE',
+  'NODE_INELIGIBLE',
+  'TASK_OWNERSHIP_CONFLICT',
   'PROVIDER_UNAVAILABLE',
   'INVALID_REQUEST',
   'INTERNAL_ERROR'
@@ -277,6 +286,47 @@ export interface RedactedAgentSessionSummary {
   updatedAt: string
   revision: number
   stale?: boolean
+}
+
+export const REMOTE_AGENT_ROUTING_POLICIES = ['pinned', 'least_loaded'] as const
+export type RemoteAgentRoutingPolicy = (typeof REMOTE_AGENT_ROUTING_POLICIES)[number]
+
+export const REMOTE_AGENT_AUDIT_DECISIONS = ['allowed', 'denied', 'error'] as const
+export type RemoteAgentAuditDecision = (typeof REMOTE_AGENT_AUDIT_DECISIONS)[number]
+
+export interface RemoteAgentAuditEntry {
+  entryId: string
+  requestId: string
+  actorDeviceId: string
+  targetDeviceId: string
+  sessionId?: string
+  taskId?: string
+  runId?: string
+  action: string
+  decision: RemoteAgentAuditDecision
+  summary: string
+  timestamp: string
+}
+
+export const REMOTE_AGENT_NOTIFICATION_EVENT_TYPES = [
+  'approval.pending',
+  'run.completed',
+  'run.failed',
+  'task.completed',
+  'task.failed'
+] as const
+export type RemoteAgentNotificationEventType =
+  (typeof REMOTE_AGENT_NOTIFICATION_EVENT_TYPES)[number]
+
+export interface RemoteAgentNotificationPayload {
+  notificationId: string
+  nodeId: string
+  sessionId?: string
+  taskId?: string
+  approvalId?: string
+  eventType: RemoteAgentNotificationEventType
+  expiresAt?: string
+  createdAt: string
 }
 
 export interface RemoteAgentEventMessage extends RemoteAgentCursor {
@@ -473,6 +523,47 @@ export type RemoteAgentRpcRequest =
       sessionId: string
       leaseId: string
     }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.route'
+      requestId: string
+      grantId: string
+      workspaceId: string
+      profileId: string
+      prompt: string
+      targetNodeId?: string
+      routingPolicy?: RemoteAgentRoutingPolicy
+      priority?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.reassign'
+      requestId: string
+      grantId: string
+      taskId: string
+      fromNodeId: string
+      toNodeId: string
+      expectedOwnershipVersion: number
+      confirmed: true
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.audit.query'
+      requestId: string
+      grantId: string
+      nodeId?: string
+      sessionId?: string
+      action?: string
+      since?: string
+      limit?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.notification.ack'
+      requestId: string
+      grantId: string
+      notificationId: string
+    }
 
 export type RemoteAgentRpcResponse =
   | {
@@ -665,6 +756,38 @@ export type RemoteAgentRpcResponse =
       leaseId: string
       ok: boolean
     }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.route.ok'
+      requestId: string
+      task: RemoteAgentTaskSummary
+      assignedNodeId: string
+      ownershipVersion: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.reassign.ok'
+      requestId: string
+      taskId: string
+      fromNodeId: string
+      toNodeId: string
+      ownershipVersion: number
+      reassignedAt: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.audit.query.ok'
+      requestId: string
+      items: RemoteAgentAuditEntry[]
+      hasMore: boolean
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.notification.ack.ok'
+      requestId: string
+      notificationId: string
+      acknowledgedAt: string
+    }
   | RemoteAgentEventMessage
   | RemoteAgentErrorMessage
 
@@ -692,6 +815,7 @@ const ERROR_CODE_SET = new Set<string>(REMOTE_AGENT_ERROR_CODES)
 const TASK_STATE_SET = new Set<string>(REMOTE_AGENT_TASK_STATES)
 const LEASE_MODE_SET = new Set<string>(['read-only', 'read-write'])
 const HISTORY_SOURCE_SET = new Set<string>(['sqlite', 'acp', 'pty-window'])
+const ROUTING_POLICY_SET = new Set<string>(REMOTE_AGENT_ROUTING_POLICIES)
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
 const FORBIDDEN_CREATE_FIELDS = ['executable', 'args', 'env', 'cwd', 'command', 'path'] as const
@@ -1884,6 +2008,236 @@ export function parseRemoteAgentRpc(
       return {
         ok: true,
         message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, leaseId, ok: raw.ok }
+      }
+    }
+
+    case 'agent.task.route': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId = asNonEmptyString(raw.workspaceId, 256)
+      const profileId = asNonEmptyString(raw.profileId, 256)
+      const prompt = asNonEmptyString(raw.prompt, 48_000)
+      const targetNodeId =
+        raw.targetNodeId === undefined ? undefined : asNonEmptyString(raw.targetNodeId, 256)
+      const routingPolicy =
+        raw.routingPolicy === undefined
+          ? undefined
+          : typeof raw.routingPolicy === 'string' && ROUTING_POLICY_SET.has(raw.routingPolicy)
+            ? (raw.routingPolicy as RemoteAgentRoutingPolicy)
+            : null
+      const priority =
+        raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
+      if (
+        !reqId ||
+        !grantId ||
+        !workspaceId ||
+        !profileId ||
+        !prompt ||
+        (raw.targetNodeId !== undefined && !targetNodeId) ||
+        routingPolicy === null ||
+        (raw.priority !== undefined && (priority === null || priority === undefined || priority > 100))
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.route payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          workspaceId,
+          profileId,
+          prompt,
+          ...(targetNodeId ? { targetNodeId } : {}),
+          ...(routingPolicy ? { routingPolicy } : {}),
+          ...(priority !== undefined && priority !== null ? { priority } : {})
+        }
+      }
+    }
+
+    case 'agent.task.route.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const assignedNodeId = asNonEmptyString(raw.assignedNodeId, 256)
+      const ownershipVersion = asSafePositiveInt(raw.ownershipVersion)
+      if (
+        !reqId ||
+        !assignedNodeId ||
+        ownershipVersion === null ||
+        !isRecord(raw.task) ||
+        !asNonEmptyString(raw.task.taskId, 256)
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.route.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          task: raw.task as unknown as RemoteAgentTaskSummary,
+          assignedNodeId,
+          ownershipVersion
+        }
+      }
+    }
+
+    case 'agent.task.reassign': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const taskId = asNonEmptyString(raw.taskId, 256)
+      const fromNodeId = asNonEmptyString(raw.fromNodeId, 256)
+      const toNodeId = asNonEmptyString(raw.toNodeId, 256)
+      const expectedOwnershipVersion = asSafePositiveInt(raw.expectedOwnershipVersion)
+      if (
+        !reqId ||
+        !grantId ||
+        !taskId ||
+        !fromNodeId ||
+        !toNodeId ||
+        expectedOwnershipVersion === null ||
+        raw.confirmed !== true
+      ) {
+        return fail(
+          'INVALID_REQUEST',
+          'agent.task.reassign requires confirmed: true and valid ownership fields',
+          requestId
+        )
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          taskId,
+          fromNodeId,
+          toNodeId,
+          expectedOwnershipVersion,
+          confirmed: true
+        }
+      }
+    }
+
+    case 'agent.task.reassign.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const taskId = asNonEmptyString(raw.taskId, 256)
+      const fromNodeId = asNonEmptyString(raw.fromNodeId, 256)
+      const toNodeId = asNonEmptyString(raw.toNodeId, 256)
+      const ownershipVersion = asSafePositiveInt(raw.ownershipVersion)
+      if (
+        !reqId ||
+        !taskId ||
+        !fromNodeId ||
+        !toNodeId ||
+        ownershipVersion === null ||
+        !isIsoTimestamp(raw.reassignedAt)
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.reassign.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          taskId,
+          fromNodeId,
+          toNodeId,
+          ownershipVersion,
+          reassignedAt: raw.reassignedAt
+        }
+      }
+    }
+
+    case 'agent.audit.query': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const nodeId = raw.nodeId === undefined ? undefined : asNonEmptyString(raw.nodeId, 256)
+      const sessionId =
+        raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
+      const action = raw.action === undefined ? undefined : asNonEmptyString(raw.action, 128)
+      const since = raw.since === undefined ? undefined : isIsoTimestamp(raw.since) ? raw.since : null
+      const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
+      if (
+        !reqId ||
+        !grantId ||
+        (raw.nodeId !== undefined && !nodeId) ||
+        (raw.sessionId !== undefined && !sessionId) ||
+        (raw.action !== undefined && !action) ||
+        since === null ||
+        (raw.limit !== undefined && (limit === null || limit === undefined || limit > 200))
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.audit.query payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          ...(nodeId ? { nodeId } : {}),
+          ...(sessionId ? { sessionId } : {}),
+          ...(action ? { action } : {}),
+          ...(since ? { since } : {}),
+          ...(limit !== undefined && limit !== null ? { limit } : {})
+        }
+      }
+    }
+
+    case 'agent.audit.query.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      if (!reqId || !Array.isArray(raw.items) || typeof raw.hasMore !== 'boolean') {
+        return fail('INVALID_REQUEST', 'Invalid agent.audit.query.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          items: raw.items as RemoteAgentAuditEntry[],
+          hasMore: raw.hasMore
+        }
+      }
+    }
+
+    case 'agent.notification.ack': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const notificationId = asNonEmptyString(raw.notificationId, 256)
+      if (!reqId || !grantId || !notificationId) {
+        return fail('INVALID_REQUEST', 'Invalid agent.notification.ack payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          notificationId
+        }
+      }
+    }
+
+    case 'agent.notification.ack.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const notificationId = asNonEmptyString(raw.notificationId, 256)
+      if (!reqId || !notificationId || !isIsoTimestamp(raw.acknowledgedAt)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.notification.ack.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          notificationId,
+          acknowledgedAt: raw.acknowledgedAt
+        }
       }
     }
 

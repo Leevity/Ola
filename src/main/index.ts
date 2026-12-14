@@ -59,6 +59,8 @@ import { registerMemoryAutomationHandlers } from './ipc/memory-automation-handle
 import { readConfig, registerConfigHandlers } from './ipc/secure-key-store'
 import { registerExtensionHandlers } from './ipc/extension-handlers'
 import { getExtensionManager } from './extensions/extension-runtime'
+import { FeatureModuleRegistry } from './extensions/feature-module-registry'
+import { registerRunTraceHandlers } from './ipc/run-trace-handlers'
 import { registerChannelHandlers, autoStartChannels } from './ipc/channel-handlers'
 import { ChannelManager } from './channels/channel-manager'
 import { autoConnectMcpServers, registerMcpHandlers, stopMcpOAuthFlows } from './ipc/mcp-handlers'
@@ -1512,7 +1514,12 @@ app.on('child-process-gone', (_event, details) => {
 let quitStateFlushed = false
 let quitStateFlushStarted = false
 
+const mainFeatureModules = new FeatureModuleRegistry()
+
 function stopBackgroundServicesForQuit(): void {
+  mainFeatureModules.disposeAllSync((moduleId, error) => {
+    console.warn(`[FeatureModules] Failed to dispose module ${moduleId}:`, error)
+  })
   getExtensionManager().stopIdleSweep()
   channelManager.stopAll()
   mcpManager.disconnectAll()
@@ -1680,32 +1687,42 @@ if (gotSingleInstanceLock) {
     registerMemoryAutomationHandlers()
     registerChannelHandlers(channelManager)
     registerMcpHandlers(mcpManager)
-    registerCronHandlers()
-    registerScreenshotHandlers()
-    registerDesktopFlowHandlers()
+    // Core Main IPC handlers stay directly registered on the startup critical path.
     registerInputHandlers()
-    registerHooksHandlers()
     registerRemoteHandlers()
-    registerCodeGraphHandlers()
     registerTeamRuntimeHandlers()
-    registerNotifyHandlers()
-    registerWebSearchHandlers()
-    registerBrowserHandlers()
     runLoggedStartupStep('register_credentials_handlers', registerCredentialsHandlers)
     registerOauthHandlers()
-    registerImageGifHandlers()
-    registerDrawGraphHandlers()
-    registerMediaRuntimeHandlers()
     registerGitHandlers()
-    registerBillingHandlers()
-    registerE2eHandlers()
     registerAcpCatalogHandlers()
     startAgentScanInBackground()
-    registerMigrationHandlers()
-    registerSyncHandlers()
-    registerWikiHandlers()
     registerProviderHandlers()
-    registerImageGenerationHandlers()
+    // Peripheral & diagnostic Main modules register through FeatureModuleRegistry (A15/A16/A18)
+    // so non-core initialization failures are isolated while preserving 100% IPC compatibility.
+    mainFeatureModules
+      .register({ id: 'cron', category: 'peripheral', register: registerCronHandlers, dispose: cancelAllJobs })
+      .register({ id: 'screenshot', category: 'peripheral', register: registerScreenshotHandlers })
+      .register({ id: 'desktop-flow', category: 'peripheral', register: registerDesktopFlowHandlers })
+      .register({ id: 'hooks', category: 'peripheral', register: registerHooksHandlers })
+      .register({ id: 'code-graph', category: 'peripheral', register: registerCodeGraphHandlers, dispose: stopCodeGraphSync })
+      .register({ id: 'notify', category: 'peripheral', register: registerNotifyHandlers })
+      .register({ id: 'web-search', category: 'peripheral', register: registerWebSearchHandlers })
+      .register({ id: 'browser', category: 'peripheral', register: registerBrowserHandlers })
+      .register({ id: 'image-gif', category: 'peripheral', register: registerImageGifHandlers })
+      .register({ id: 'draw-graph', category: 'peripheral', register: registerDrawGraphHandlers })
+      .register({ id: 'media-runtime', category: 'peripheral', register: registerMediaRuntimeHandlers })
+      .register({ id: 'billing', category: 'peripheral', register: registerBillingHandlers })
+      .register({ id: 'e2e', category: 'peripheral', register: registerE2eHandlers })
+      .register({ id: 'migration', category: 'peripheral', register: registerMigrationHandlers })
+      .register({ id: 'sync', category: 'peripheral', register: registerSyncHandlers })
+      .register({ id: 'wiki', category: 'peripheral', register: registerWikiHandlers })
+      .register({ id: 'image-generation', category: 'peripheral', register: registerImageGenerationHandlers })
+      .register({ id: 'run-trace', category: 'diagnostic', register: registerRunTraceHandlers })
+    mainFeatureModules.activateAllSync({
+      onError: (moduleId, error) => {
+        console.error(`[FeatureModules] Failed to activate module ${moduleId}:`, error)
+      }
+    })
     registerMessagePackHandler<void>('app:homedir', () => olaExternalDataHome())
     registerMessagePackHandler<{ workspaceId?: string } | undefined>(
       'app:global-memory-home',

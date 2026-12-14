@@ -276,6 +276,72 @@
         "leaseId": "lease-2",
         "ok": true
       }
+    },
+    {
+      "name": "agent.task.route.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.route.ok",
+        "requestId": "req-task-route-1",
+        "assignedNodeId": "desktop-01",
+        "ownershipVersion": 1,
+        "task": {
+          "taskId": "task-1",
+          "nodeId": "desktop-01",
+          "workspaceId": "ws-1",
+          "profileId": "ola-runtime-default",
+          "promptPreview": "Run cross-node test suite",
+          "state": "queued",
+          "priority": 10,
+          "createdAt": "2026-12-14T12:00:00Z",
+          "updatedAt": "2026-12-14T12:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "agent.task.reassign.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.reassign.ok",
+        "requestId": "req-task-reassign-1",
+        "taskId": "task-1",
+        "fromNodeId": "desktop-01",
+        "toNodeId": "desktop-02",
+        "ownershipVersion": 2,
+        "reassignedAt": "2026-12-14T12:01:00Z"
+      }
+    },
+    {
+      "name": "agent.audit.query.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.audit.query.ok",
+        "requestId": "req-audit-1",
+        "items": [
+          {
+            "entryId": "aud-1",
+            "requestId": "req-prompt-1",
+            "actorDeviceId": "mobile-01",
+            "targetDeviceId": "desktop-01",
+            "sessionId": "as-1",
+            "action": "agent.prompt",
+            "decision": "allowed",
+            "summary": "Prompt dispatched",
+            "timestamp": "2026-12-14T12:00:01Z"
+          }
+        ],
+        "hasMore": false
+      }
+    },
+    {
+      "name": "agent.notification.ack.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.notification.ack.ok",
+        "requestId": "req-notif-ack-1",
+        "notificationId": "notif-1",
+        "acknowledgedAt": "2026-12-14T12:00:10Z"
+      }
     }
   ]
 }
