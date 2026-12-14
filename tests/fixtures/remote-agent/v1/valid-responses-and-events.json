@@ -1,0 +1,161 @@
+{
+  "schemaVersion": "remote-agent-v1",
+  "cases": [
+    {
+      "name": "agent.ready",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.ready",
+        "requestId": "req-hello-1",
+        "connectionEpoch": "conn-ep-1",
+        "grantId": "grant-1",
+        "expiresAt": "2026-12-14T12:02:00Z",
+        "features": [
+          "agent-session-v1",
+          "stream-replay-v1",
+          "approval-v1",
+          "request-status-v1"
+        ],
+        "permissions": ["session.read", "session.prompt"],
+        "limits": {
+          "maxSubscriptions": 8,
+          "maxFrameBytes": 65536
+        }
+      }
+    },
+    {
+      "name": "agent.request.accepted",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.request.accepted",
+        "requestId": "req-prompt-1",
+        "sessionId": "as-1",
+        "runId": "run-1",
+        "acceptedAt": "2026-12-14T12:00:01Z"
+      }
+    },
+    {
+      "name": "agent.request.status.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.request.status.ok",
+        "requestId": "req-status-1",
+        "originalRequestId": "req-prompt-1",
+        "status": "running",
+        "runId": "run-1"
+      }
+    },
+    {
+      "name": "agent.session.live",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.live",
+        "subscriptionId": "sub-1",
+        "sessionId": "as-1",
+        "streamId": "main",
+        "epoch": "ep-1",
+        "seq": 12
+      }
+    },
+    {
+      "name": "agent.stream.gap",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.stream.gap",
+        "subscriptionId": "sub-1",
+        "sessionId": "pty-1",
+        "streamId": "stdout",
+        "epoch": "ep-pty-1",
+        "requestedSeq": 5,
+        "firstAvailableSeq": 42,
+        "recoverable": false
+      }
+    },
+    {
+      "name": "agent.error.session_busy",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.error",
+        "requestId": "req-prompt-2",
+        "code": "SESSION_BUSY",
+        "retryable": false,
+        "message": "Session is currently running another turn"
+      }
+    },
+    {
+      "name": "agent.event.message.delta",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-1",
+        "sessionId": "as-1",
+        "streamId": "main",
+        "epoch": "ep-1",
+        "seq": 13,
+        "timestamp": "2026-12-14T12:00:02Z",
+        "eventType": "message.delta",
+        "payload": {
+          "messageId": "msg-1",
+          "text": "Investigating test failure..."
+        }
+      }
+    },
+    {
+      "name": "agent.event.approval.pending",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-1",
+        "sessionId": "as-1",
+        "streamId": "main",
+        "epoch": "ep-1",
+        "seq": 14,
+        "timestamp": "2026-12-14T12:00:03Z",
+        "eventType": "approval.pending",
+        "payload": {
+          "approvalId": "appr-1",
+          "runId": "run-1",
+          "revision": 1,
+          "risk": "medium",
+          "scope": "workspace:ws-1",
+          "expiresAt": "2026-12-14T12:05:00Z",
+          "allowedActions": ["approve", "deny"]
+        }
+      }
+    },
+    {
+      "name": "agent.event.terminal.output",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-2",
+        "sessionId": "pty-1",
+        "streamId": "stdout",
+        "epoch": "ep-pty-1",
+        "seq": 1,
+        "timestamp": "2026-12-14T12:00:04Z",
+        "eventType": "terminal.output",
+        "payload": {
+          "data": "PASS tests/runtime/remote-agent-protocol.test.ts\r\n"
+        }
+      }
+    },
+    {
+      "name": "agent.event.terminal.exited",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-2",
+        "sessionId": "pty-1",
+        "streamId": "stdout",
+        "epoch": "ep-pty-1",
+        "seq": 2,
+        "timestamp": "2026-12-14T12:00:05Z",
+        "eventType": "terminal.exited",
+        "payload": {
+          "exitCode": 0
+        }
+      }
+    }
+  ]
+}

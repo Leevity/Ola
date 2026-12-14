@@ -109,11 +109,24 @@ function textContent(content: unknown): string {
   return item.type === 'text' && typeof item.text === 'string' ? item.text : ''
 }
 
+export interface AcpShareableSessionInfo {
+  id: string
+  agentId: string
+  workspaceId: string
+  projectId?: string
+  cwd: string
+  status: AcpSessionStatus
+  lastActivityAt: number
+  pendingPermissionCount: number
+  hibernated: boolean
+}
+
 export class AcpSessionManager {
   private readonly sessions = new Map<string, ManagedSession>()
   private readonly hibernated = new Map<string, HibernatedSessionRecord>()
   private readonly logs = new Map<string, string[]>()
   private readonly watchedWindows = new WeakSet<BrowserWindow>()
+  private readonly observers = new Set<(sessionId: string, event: AcpSessionEvent) => void>()
   private readonly maxConcurrentSessions: number
   private readonly idleTimeoutMs: number
   private sweepTimer: ReturnType<typeof setInterval> | null = null
@@ -144,6 +157,53 @@ export class AcpSessionManager {
 
   private emit(session: ManagedSession, event: AcpSessionEvent): void {
     this.emitToWindow(session.owner, event)
+    for (const observer of this.observers) {
+      try {
+        observer(session.id, event)
+      } catch {
+        // Keep desktop window event delivery isolated from remote observers.
+      }
+    }
+  }
+
+  onSessionEvent(observer: (sessionId: string, event: AcpSessionEvent) => void): () => void {
+    this.observers.add(observer)
+    return () => this.observers.delete(observer)
+  }
+
+  listShareableSessions(workspaceId?: string): AcpShareableSessionInfo[] {
+    const out: AcpShareableSessionInfo[] = []
+    for (const session of this.sessions.values()) {
+      if (session.owner.isDestroyed()) continue
+      if (workspaceId && session.workspaceId !== workspaceId) continue
+      out.push({
+        id: session.id,
+        agentId: session.agentId,
+        workspaceId: session.workspaceId,
+        ...(session.projectId ? { projectId: session.projectId } : {}),
+        cwd: session.cwd,
+        status: session.status,
+        lastActivityAt: session.lastActivityAt,
+        pendingPermissionCount: session.pending.size,
+        hibernated: false
+      })
+    }
+    for (const record of this.hibernated.values()) {
+      if (record.owner.isDestroyed()) continue
+      if (workspaceId && record.input.workspaceId !== workspaceId) continue
+      out.push({
+        id: record.id,
+        agentId: record.input.agentId,
+        workspaceId: record.input.workspaceId,
+        ...(record.input.projectId ? { projectId: record.input.projectId } : {}),
+        cwd: record.input.cwd,
+        status: 'hibernated',
+        lastActivityAt: record.hibernatedAt,
+        pendingPermissionCount: 0,
+        hibernated: true
+      })
+    }
+    return out.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
   }
 
   private setStatus(session: ManagedSession, status: AcpSessionStatus, reason?: string): void {

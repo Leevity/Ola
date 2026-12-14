@@ -4,9 +4,11 @@ import { ShieldAlert, ShieldCheck } from 'lucide-react'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
+import { useRemoteAgentStore } from '@renderer/stores/remote-agent-store'
 import { useRemoteCaptureStore } from '@renderer/stores/remote-capture-store'
 import { useRemotePeerStore } from '@renderer/stores/remote-peer-store'
 import { useRemoteSignalingStore } from '@renderer/stores/remote-signaling-store'
+import { AgentAccessPanel } from '@renderer/components/remote/AgentAccessPanel'
 import { Button } from '@renderer/components/ui/button'
 import type { RemoteAccessSnapshot } from '../../../../shared/remote-control'
 
@@ -43,6 +45,10 @@ export function RemoteControlHost(): React.JSX.Element | null {
   const listenForIncoming = useRemotePeerStore((state) => state.listenForIncoming)
   const captureStatus = useRemoteCaptureStore((state) => state.status)
   const startCapture = useRemoteCaptureStore((state) => state.startProbe)
+  const activeAgentConnection = useRemoteAgentStore((state) => state.activeConnection)
+  const setAgentWriteDisabledLocal = useRemoteAgentStore((state) => state.setWriteDisabledLocal)
+  const setAgentRevoking = useRemoteAgentStore((state) => state.setRevoking)
+  const clearAgentConnection = useRemoteAgentStore((state) => state.clear)
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -95,15 +101,17 @@ export function RemoteControlHost(): React.JSX.Element | null {
     void startCapture().catch(() => undefined)
   }, [remoteAccessMode, captureStatus, startCapture])
 
-  if (!snapshot || snapshot.mode === 'none') return null
+  const hasRemoteBanner = Boolean(snapshot && snapshot.mode !== 'none')
+  if (!hasRemoteBanner && !activeAgentConnection) return null
 
-  const unattended = snapshot.mode === 'unattended'
+  const unattended = snapshot?.mode === 'unattended'
   const revoke = async (): Promise<void> => {
     setRevoking(true)
     try {
       // Local cut first: input is refused before the control plane answers.
       await ipcClient.invoke(IPC.REMOTE_ACCESS_REVOKE)
       await setRemoteAccessMode('none')
+      clearAgentConnection()
       await refresh()
     } catch {
       // Stay visible: a failed revoke must not look like a successful one.
@@ -112,34 +120,60 @@ export function RemoteControlHost(): React.JSX.Element | null {
     }
   }
 
+  const handleToggleAgentWritePaused = async (
+    _connectionId: string,
+    nextPaused: boolean
+  ): Promise<void> => {
+    setAgentWriteDisabledLocal(nextPaused)
+  }
+
+  const handleRevokeAgentConnection = async (_connectionId: string): Promise<void> => {
+    setAgentRevoking(true)
+    try {
+      await ipcClient.invoke(IPC.REMOTE_ACCESS_REVOKE)
+      clearAgentConnection()
+      await refresh()
+    } finally {
+      setAgentRevoking(false)
+    }
+  }
+
   return (
     <div
-      className={`pointer-events-auto fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-3 rounded-lg border px-3 py-2 shadow-lg ${
+      className={`pointer-events-auto fixed bottom-4 right-4 z-50 flex max-w-sm flex-col rounded-lg border px-3 py-2 shadow-lg ${
         unattended ? 'border-destructive/50 bg-destructive/10' : 'border-border bg-card'
       }`}
       role={unattended ? 'alert' : 'status'}
     >
-      {unattended ? (
-        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
-      ) : (
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+      {hasRemoteBanner && snapshot && (
+        <div className="flex items-start gap-3">
+          {unattended ? (
+            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+          ) : (
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          )}
+          <div className="min-w-0 flex-1 text-xs">
+            <p className="font-medium">
+              {t(unattended ? 'remote.bannerUnattended' : 'remote.bannerAttended')}
+            </p>
+            <p className="mt-0.5 text-muted-foreground">
+              {unattended
+                ? t('remote.bannerUnattendedDetail', {
+                    used: snapshot.autoApprovalsUsed,
+                    limit: snapshot.autoApprovalsLimit
+                  })
+                : t('remote.bannerAttendedDetail')}
+            </p>
+          </div>
+          <Button size="sm" variant="outline" disabled={revoking} onClick={() => void revoke()}>
+            {t('remote.bannerRevoke')}
+          </Button>
+        </div>
       )}
-      <div className="min-w-0 flex-1 text-xs">
-        <p className="font-medium">
-          {t(unattended ? 'remote.bannerUnattended' : 'remote.bannerAttended')}
-        </p>
-        <p className="mt-0.5 text-muted-foreground">
-          {unattended
-            ? t('remote.bannerUnattendedDetail', {
-                used: snapshot.autoApprovalsUsed,
-                limit: snapshot.autoApprovalsLimit
-              })
-            : t('remote.bannerAttendedDetail')}
-        </p>
-      </div>
-      <Button size="sm" variant="outline" disabled={revoking} onClick={() => void revoke()}>
-        {t('remote.bannerRevoke')}
-      </Button>
+      <AgentAccessPanel
+        onToggleWritePaused={handleToggleAgentWritePaused}
+        onRevokeConnection={handleRevokeAgentConnection}
+      />
     </div>
   )
 }

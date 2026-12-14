@@ -19,6 +19,8 @@ export type TerminalSessionRecord = {
   command?: string
   exitCode?: number
   exitSignal?: number
+  nextSeq: number
+  firstAvailableSeq: number
   buffer: Array<{ seq: number; data: string }>
 }
 
@@ -94,6 +96,8 @@ export class TerminalSessionManager {
       createdAt: Date.now(),
       title: input.title?.trim() || basename(shell) || shell,
       ...(command ? { command } : {}),
+      nextSeq: 1,
+      firstAvailableSeq: 1,
       buffer: [],
       bufferBytes: 0,
       pty: terminal
@@ -114,6 +118,9 @@ export class TerminalSessionManager {
   input(id: string, data: string): { success: true } | { success: false; error: string } {
     const session = this.session(id)
     if (!session) return { success: false, error: 'Terminal not found' }
+    if (session.exitCode !== undefined) {
+      return { success: false, error: 'Terminal has already exited' }
+    }
     try {
       session.pty.write(data)
       return { success: true }
@@ -129,6 +136,9 @@ export class TerminalSessionManager {
   ): { success: true } | { success: false; error: string } {
     const session = this.session(id)
     if (!session) return { success: false, error: 'Terminal not found' }
+    if (session.exitCode !== undefined) {
+      return { success: false, error: 'Terminal has already exited' }
+    }
     try {
       session.cols = Math.max(20, Math.floor(cols))
       session.rows = Math.max(5, Math.floor(rows))
@@ -169,11 +179,13 @@ export class TerminalSessionManager {
     return this.sessions.get(id)
   }
   private append(session: Session, data: string): void {
-    const chunk = { seq: (session.buffer.at(-1)?.seq ?? 0) + 1, data }
+    const chunk = { seq: session.nextSeq++, data }
     session.buffer.push(chunk)
-    session.bufferBytes += Buffer.byteLength(data)
-    while (session.bufferBytes > MAX_BUFFER_BYTES && session.buffer.length)
-      session.bufferBytes -= Buffer.byteLength(session.buffer.shift()!.data)
+    session.bufferBytes += Buffer.byteLength(data, 'utf8')
+    while (session.bufferBytes > MAX_BUFFER_BYTES && session.buffer.length > 0) {
+      session.bufferBytes -= Buffer.byteLength(session.buffer.shift()!.data, 'utf8')
+    }
+    session.firstAvailableSeq = session.buffer.length > 0 ? session.buffer[0].seq : session.nextSeq
     this.outputListeners.forEach((listener) => listener({ id: session.id, ...chunk }))
   }
   private snapshotRecord(session: Session, includeBuffer: boolean): TerminalSessionRecord {

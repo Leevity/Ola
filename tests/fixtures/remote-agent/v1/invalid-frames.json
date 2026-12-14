@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "remote-agent-v1",
+  "cases": [
+    {
+      "name": "legacy_unsupported_version",
+      "expectedCode": "PROTOCOL_UNSUPPORTED",
+      "frame": {
+        "version": "ola-remote-rpc/v0",
+        "kind": "agent.hello",
+        "requestId": "req-old-1",
+        "ticket": "t1",
+        "features": ["agent-session-v1"]
+      }
+    },
+    {
+      "name": "unknown_agent_kind",
+      "expectedCode": "PROTOCOL_UNSUPPORTED",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.unknown.op",
+        "requestId": "req-unk-1"
+      }
+    },
+    {
+      "name": "prompt_missing_expected_epoch",
+      "expectedCode": "INVALID_REQUEST",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.prompt",
+        "requestId": "req-bad-prompt",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "as-1",
+        "text": "hello"
+      }
+    },
+    {
+      "name": "session_create_forbidden_executable",
+      "expectedCode": "INVALID_REQUEST",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.create",
+        "requestId": "req-bad-create",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "profileId": "external-acp-claude",
+        "executable": "/bin/sh",
+        "args": ["-c", "id"]
+      }
+    },
+    {
+      "name": "event_seq_zero_rejected",
+      "expectedCode": "INVALID_REQUEST",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-1",
+        "sessionId": "as-1",
+        "streamId": "main",
+        "epoch": "ep-1",
+        "seq": 0,
+        "timestamp": "2026-12-14T12:00:02Z",
+        "eventType": "message.delta",
+        "payload": {
+          "messageId": "m1",
+          "text": "invalid seq 0"
+        }
+      }
+    },
+    {
+      "name": "terminal_input_missing_lease_id",
+      "expectedCode": "INVALID_REQUEST",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.terminal.input",
+        "requestId": "req-no-lease",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "pty-1",
+        "expectedEpoch": "ep-pty-1",
+        "data": "whoami\n"
+      }
+    },
+    {
+      "name": "error_frame_unknown_code",
+      "expectedCode": "INVALID_REQUEST",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.error",
+        "requestId": "req-bad-err",
+        "code": "NOT_A_REAL_CODE",
+        "retryable": false,
+        "message": "bad"
+      }
+    }
+  ]
+}

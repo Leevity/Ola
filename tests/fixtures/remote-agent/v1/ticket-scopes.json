@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "remote-agent-v1",
+  "validScopes": [
+    {
+      "name": "discovery_read_only",
+      "capability": "agent.discovery",
+      "scope": {
+        "actions": ["session.read"]
+      }
+    },
+    {
+      "name": "acp_session_prompt_and_approval",
+      "capability": "acp.attach",
+      "scope": {
+        "workspaceId": "ws-1",
+        "sessionId": "as-1",
+        "actions": ["session.read", "session.prompt", "approval.resolve"]
+      }
+    },
+    {
+      "name": "terminal_explicit_write",
+      "capability": "terminal.attach",
+      "scope": {
+        "workspaceId": "ws-1",
+        "sessionId": "pty-1",
+        "actions": ["terminal.read", "terminal.input", "terminal.resize"]
+      }
+    }
+  ],
+  "invalidScopes": [
+    {
+      "name": "empty_actions_wildcard_forbidden",
+      "scope": {
+        "workspaceId": "ws-1",
+        "actions": []
+      }
+    },
+    {
+      "name": "missing_actions_forbidden",
+      "scope": {
+        "workspaceId": "ws-1"
+      }
+    },
+    {
+      "name": "unknown_action_forbidden",
+      "scope": {
+        "workspaceId": "ws-1",
+        "actions": ["shell.root"]
+      }
+    },
+    {
+      "name": "blank_workspace_id_forbidden",
+      "scope": {
+        "workspaceId": "   ",
+        "actions": ["session.read"]
+      }
+    }
+  ]
+}

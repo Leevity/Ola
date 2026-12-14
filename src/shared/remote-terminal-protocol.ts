@@ -9,7 +9,8 @@ export const REMOTE_HOST_CAPABILITIES = [
   'task.execute',
   'terminal.attach',
   'acp.attach',
-  'workspace.read'
+  'workspace.read',
+  'agent.discovery'
 ] as const
 
 export type RemoteHostCapability = (typeof REMOTE_HOST_CAPABILITIES)[number]

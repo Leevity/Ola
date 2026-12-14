@@ -15,6 +15,7 @@ import {
   type RemoteWorkspaceGitStatus,
   type RemoteWorkspaceProject
 } from '../../shared/remote-terminal-protocol'
+import type { AgentRpcGateway } from './agents/agent-rpc-gateway'
 
 const execFileAsync = promisify(execFile)
 const MAX_WORKSPACE_FILE_BYTES = 64 * 1024
@@ -105,6 +106,7 @@ export interface RemoteRpcDispatcherOptions {
   acp: AcpAdapter
   workspace: WorkspaceAdapter
   devices?: SmartDeviceAdapter
+  agentGateway?: AgentRpcGateway
   send: (sessionId: string, message: RemoteRpcMessage) => void
 }
 
@@ -145,9 +147,10 @@ export class RemoteRpcDispatcher {
   private readonly acp: AcpAdapter
   private readonly workspace: WorkspaceAdapter
   private readonly devices?: SmartDeviceAdapter
+  private readonly agentGateway?: AgentRpcGateway
   private readonly send: (sessionId: string, message: RemoteRpcMessage) => void
   private readonly attachedTerminals = new Map<string, Set<string>>()
-  private readonly attachedAcpSessions = new Set<string>()
+  private readonly attachedAcpSessions = new Map<string, Set<string>>()
   private readonly unsubscribers: Array<() => void> = []
 
   constructor(options: RemoteRpcDispatcherOptions) {
@@ -155,6 +158,7 @@ export class RemoteRpcDispatcher {
     this.acp = options.acp
     this.workspace = options.workspace
     this.devices = options.devices
+    this.agentGateway = options.agentGateway
     this.send = options.send
 
     this.unsubscribers.push(
@@ -182,7 +186,10 @@ export class RemoteRpcDispatcher {
         }
       }),
       this.acp.onUpdate((update) => {
-        for (const remoteSessionId of this.attachedAcpSessions) {
+        for (const [remoteSessionId, sessionIds] of this.attachedAcpSessions.entries()) {
+          if (sessionIds.size > 0 && !sessionIds.has('*') && !sessionIds.has(update.sessionId)) {
+            continue
+          }
           this.send(remoteSessionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'acp.update',
@@ -200,11 +207,13 @@ export class RemoteRpcDispatcher {
   closeSession(remoteSessionId: string): void {
     this.attachedTerminals.delete(remoteSessionId)
     this.attachedAcpSessions.delete(remoteSessionId)
+    this.agentGateway?.closeConnection(remoteSessionId)
   }
 
   dispose(): void {
     this.attachedTerminals.clear()
     this.attachedAcpSessions.clear()
+    this.agentGateway?.revokeAll()
     while (this.unsubscribers.length > 0) {
       this.unsubscribers.pop()?.()
     }
@@ -240,6 +249,20 @@ export class RemoteRpcDispatcher {
     }
     const kind = typeof rawMessage.kind === 'string' ? rawMessage.kind : ''
     const requestId = typeof rawMessage.requestId === 'string' ? rawMessage.requestId : undefined
+
+    if (kind.startsWith('agent.')) {
+      if (!this.agentGateway) {
+        this.emitError(
+          remoteSessionId,
+          'NOT_SUPPORTED',
+          'Remote agent hub is not enabled on this desktop',
+          requestId
+        )
+        return
+      }
+      await this.agentGateway.dispatch(remoteSessionId, rawMessage)
+      return
+    }
 
     try {
       switch (kind) {
@@ -386,11 +409,16 @@ export class RemoteRpcDispatcher {
         }
 
         case 'acp.attach': {
-          this.attachedAcpSessions.add(remoteSessionId)
           const acpSessionId =
             typeof rawMessage.sessionId === 'string' && rawMessage.sessionId.trim()
               ? rawMessage.sessionId.trim()
               : undefined
+          let set = this.attachedAcpSessions.get(remoteSessionId)
+          if (!set) {
+            set = new Set()
+            this.attachedAcpSessions.set(remoteSessionId, set)
+          }
+          set.add(acpSessionId ?? '*')
           const lastSeq =
             typeof rawMessage.lastSeq === 'number' && Number.isFinite(rawMessage.lastSeq)
               ? rawMessage.lastSeq
@@ -416,11 +444,16 @@ export class RemoteRpcDispatcher {
         }
 
         case 'acp.prompt': {
-          this.attachedAcpSessions.add(remoteSessionId)
           const acpSessionId =
             typeof rawMessage.sessionId === 'string' && rawMessage.sessionId.trim()
               ? rawMessage.sessionId.trim()
               : 'default'
+          let set = this.attachedAcpSessions.get(remoteSessionId)
+          if (!set) {
+            set = new Set()
+            this.attachedAcpSessions.set(remoteSessionId, set)
+          }
+          set.add(acpSessionId)
           const text = asNonEmptyString(rawMessage.text)
           if (!text) {
             this.emitError(remoteSessionId, 'INVALID_REQUEST', 'Prompt text is required', requestId)

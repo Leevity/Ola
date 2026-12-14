@@ -1,0 +1,204 @@
+{
+  "schemaVersion": "remote-agent-v1",
+  "cases": [
+    {
+      "name": "agent.hello",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.hello",
+        "requestId": "req-hello-1",
+        "ticket": "eyJ0aWNrZXQiOiJ2MSJ9.sig-placeholder",
+        "features": [
+          "agent-session-v1",
+          "stream-replay-v1",
+          "approval-v1",
+          "request-status-v1"
+        ]
+      }
+    },
+    {
+      "name": "agent.grant.bind",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.grant.bind",
+        "requestId": "req-bind-1",
+        "ticket": "eyJ0aWNrZXQiOiJ2MSJ9.sig-placeholder"
+      }
+    },
+    {
+      "name": "agent.workspace.list",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.workspace.list",
+        "requestId": "req-ws-1",
+        "grantId": "grant-1"
+      }
+    },
+    {
+      "name": "agent.profile.list",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.profile.list",
+        "requestId": "req-prof-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1"
+      }
+    },
+    {
+      "name": "agent.session.list",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.list",
+        "requestId": "req-list-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "limit": 50
+      }
+    },
+    {
+      "name": "agent.session.create",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.create",
+        "requestId": "req-create-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "profileId": "ola-runtime-default",
+        "title": "Fix tests",
+        "initialPrompt": "Run runtime tests"
+      }
+    },
+    {
+      "name": "agent.session.attach",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.attach",
+        "requestId": "req-attach-1",
+        "grantId": "grant-1",
+        "sessionId": "as-1",
+        "cursors": [
+          {
+            "streamId": "main",
+            "epoch": "ep-1",
+            "seq": 12
+          }
+        ]
+      }
+    },
+    {
+      "name": "agent.session.detach",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.detach",
+        "requestId": "req-detach-1",
+        "grantId": "grant-1",
+        "subscriptionId": "sub-1"
+      }
+    },
+    {
+      "name": "agent.prompt",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.prompt",
+        "requestId": "req-prompt-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "as-1",
+        "expectedEpoch": "ep-1",
+        "text": "Explain the failing test"
+      }
+    },
+    {
+      "name": "agent.cancel",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.cancel",
+        "requestId": "req-cancel-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "as-1",
+        "expectedEpoch": "ep-1",
+        "runId": "run-1"
+      }
+    },
+    {
+      "name": "agent.approval.list",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.approval.list",
+        "requestId": "req-appr-list-1",
+        "grantId": "grant-1",
+        "sessionId": "as-1"
+      }
+    },
+    {
+      "name": "agent.approval.resolve",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.approval.resolve",
+        "requestId": "req-appr-res-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "as-1",
+        "expectedEpoch": "ep-1",
+        "approvalId": "appr-1",
+        "runId": "run-1",
+        "decision": "approve",
+        "revision": 1
+      }
+    },
+    {
+      "name": "agent.terminal.input",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.terminal.input",
+        "requestId": "req-term-in-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "pty-1",
+        "expectedEpoch": "ep-pty-1",
+        "leaseId": "lease-1",
+        "data": "ls -la\n"
+      }
+    },
+    {
+      "name": "agent.terminal.resize",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.terminal.resize",
+        "requestId": "req-term-resize-1",
+        "grantId": "grant-1",
+        "workspaceId": "ws-1",
+        "sessionId": "pty-1",
+        "expectedEpoch": "ep-pty-1",
+        "leaseId": "lease-1",
+        "cols": 120,
+        "rows": 40
+      }
+    },
+    {
+      "name": "agent.stream.ack",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.stream.ack",
+        "grantId": "grant-1",
+        "subscriptionId": "sub-1",
+        "cursor": {
+          "streamId": "main",
+          "epoch": "ep-1",
+          "seq": 15
+        }
+      }
+    },
+    {
+      "name": "agent.request.status",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.request.status",
+        "requestId": "req-status-1",
+        "grantId": "grant-1",
+        "originalRequestId": "req-prompt-1"
+      }
+    }
+  ]
+}
