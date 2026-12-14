@@ -23,6 +23,7 @@ import { getSession } from '../db/sessions-dao'
 import { getTask } from '../db/tasks-dao'
 import { getProject } from '../db/projects-dao'
 import { TsRuntimeWorkspaceAdmission } from '../runtime/ts-runtime-workspace-admission'
+import { assertConversationModeAvailable } from '../runtime/conversation-mode-policy'
 import { listCronRuns } from '../db/cron-dao'
 import {
   executionRecordFromCronRun,
@@ -853,6 +854,7 @@ export function registerTsRuntimeHandlers(): void {
     try {
       const run = parseRunSpec(args)
       assertWindowWorkspace(event, run.workspaceId)
+      assertConversationModeAvailable(run)
       releaseSubmission = admission.beginSubmission()
       const owningSession = await getSession(run.sessionId, run.workspaceId)
       if (!owningSession) throw new Error('SESSION_WORKSPACE_MISMATCH')

@@ -303,3 +303,193 @@ export function buildStreamingContextUsage(
     ...(typeof contextLength === 'number' && contextLength > 0 ? { contextLength } : {})
   }
 }
+
+export type ContextBreakdownKind =
+  | 'messages'
+  | 'instructions'
+  | 'tools-builtin'
+  | 'system'
+  | 'skills'
+  | 'tools-mcp'
+
+export interface ContextBreakdownDetail {
+  name: string
+  tokens: number
+}
+
+export interface ContextBreakdownSegment {
+  kind: ContextBreakdownKind
+  tokens: number
+  percent: number
+  detail?: ContextBreakdownDetail[]
+}
+
+export interface ContextBreakdownResult {
+  totalTokens: number
+  segments: ContextBreakdownSegment[]
+  isEstimate: boolean
+}
+
+const CONTEXT_BREAKDOWN_ORDER: readonly ContextBreakdownKind[] = [
+  'messages',
+  'instructions',
+  'tools-builtin',
+  'system',
+  'skills',
+  'tools-mcp'
+]
+
+const SYSTEM_REMINDER_BLOCK_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
+
+function extractSystemReminders(text: string): { cleaned: string; reminders: string[] } {
+  const reminders: string[] = []
+  const cleaned = text.replace(SYSTEM_REMINDER_BLOCK_RE, (match) => {
+    reminders.push(match)
+    return ''
+  })
+  return { cleaned, reminders }
+}
+
+function splitMessageReminders(messages: UnifiedMessage[]): {
+  cleanedMessages: UnifiedMessage[]
+  reminderText: string
+} {
+  const reminders: string[] = []
+  const cleanedMessages = messages.map((message) => {
+    if (typeof message.content === 'string') {
+      const { cleaned, reminders: found } = extractSystemReminders(message.content)
+      if (found.length === 0) return message
+      reminders.push(...found)
+      return { ...message, content: cleaned }
+    }
+
+    if (!Array.isArray(message.content)) return message
+    let changed = false
+    const nextContent = message.content.map((block) => {
+      if (block.type === 'text') {
+        const { cleaned, reminders: found } = extractSystemReminders(block.text)
+        if (found.length === 0) return block
+        changed = true
+        reminders.push(...found)
+        return { ...block, text: cleaned }
+      }
+      if (block.type === 'tool_result' && typeof block.content === 'string') {
+        const { cleaned, reminders: found } = extractSystemReminders(block.content)
+        if (found.length === 0) return block
+        changed = true
+        reminders.push(...found)
+        return { ...block, content: cleaned }
+      }
+      return block
+    })
+
+    return changed ? { ...message, content: nextContent } : message
+  })
+
+  return {
+    cleanedMessages,
+    reminderText: reminders.join('\n')
+  }
+}
+
+export function estimateContextBreakdown(args: {
+  systemParts: ReadonlyArray<{ kind: 'system' | 'instructions' | 'skills'; text: string }>
+  messages: UnifiedMessage[]
+  tools: ToolDefinition[]
+  reportedContextTokens?: number
+}): ContextBreakdownResult {
+  const raw: Record<ContextBreakdownKind, number> = {
+    messages: 0,
+    instructions: 0,
+    'tools-builtin': 0,
+    system: 0,
+    skills: 0,
+    'tools-mcp': 0
+  }
+
+  for (const part of args.systemParts) {
+    if (!part.text) continue
+    raw[part.kind] += estimateTokens(part.text)
+  }
+
+  if (args.messages.length > 0) {
+    const { cleanedMessages, reminderText } = splitMessageReminders(args.messages)
+    if (reminderText) {
+      raw.instructions += estimateTokens(reminderText)
+    }
+    raw.messages += estimateTokens(serializeContextEstimatePayload(cleanedMessages).serialized)
+  }
+
+  const mcpServerTokens = new Map<string, number>()
+  for (const tool of args.tools) {
+    const tokens = estimateTokens(JSON.stringify(tool))
+    if (tool.name === 'Skill') {
+      raw.skills += tokens
+    } else if (tool.name.startsWith('mcp__')) {
+      raw['tools-mcp'] += tokens
+      const serverAlias = tool.name.split('__')[1] || 'mcp'
+      mcpServerTokens.set(serverAlias, (mcpServerTokens.get(serverAlias) ?? 0) + tokens)
+    } else {
+      raw['tools-builtin'] += tokens
+    }
+  }
+
+  const rawTotal = CONTEXT_BREAKDOWN_ORDER.reduce((sum, kind) => sum + raw[kind], 0)
+  const reported =
+    typeof args.reportedContextTokens === 'number' &&
+    Number.isFinite(args.reportedContextTokens) &&
+    args.reportedContextTokens > 0
+      ? Math.round(args.reportedContextTokens)
+      : 0
+
+  const isEstimate = reported <= 0 || rawTotal <= 0
+  const scaled: Record<ContextBreakdownKind, number> = { ...raw }
+  const scale = !isEstimate && rawTotal > 0 ? reported / rawTotal : 1
+
+  if (!isEstimate && rawTotal > 0) {
+    let assigned = 0
+    let largestKind: ContextBreakdownKind = 'messages'
+    let largestTokens = -1
+    for (const kind of CONTEXT_BREAKDOWN_ORDER) {
+      const value = Math.round(raw[kind] * scale)
+      scaled[kind] = value
+      assigned += value
+      if (value > largestTokens) {
+        largestTokens = value
+        largestKind = kind
+      }
+    }
+    const residual = reported - assigned
+    if (residual !== 0) {
+      scaled[largestKind] = Math.max(0, scaled[largestKind] + residual)
+    }
+  }
+
+  const totalTokens = !isEstimate ? reported : rawTotal
+  const mcpDetail: ContextBreakdownDetail[] | undefined =
+    mcpServerTokens.size > 0
+      ? [...mcpServerTokens.entries()]
+          .map(([name, tokens]) => ({
+            name,
+            tokens: !isEstimate ? Math.round(tokens * scale) : tokens
+          }))
+          .sort((a, b) => b.tokens - a.tokens)
+      : undefined
+
+  const segments: ContextBreakdownSegment[] = CONTEXT_BREAKDOWN_ORDER.map((kind) => ({
+    kind,
+    tokens: scaled[kind],
+    percent: totalTokens > 0 ? (scaled[kind] / totalTokens) * 100 : 0,
+    ...(kind === 'tools-mcp' && mcpDetail ? { detail: mcpDetail } : {})
+  })).sort(
+    (a, b) =>
+      b.tokens - a.tokens ||
+      CONTEXT_BREAKDOWN_ORDER.indexOf(a.kind) - CONTEXT_BREAKDOWN_ORDER.indexOf(b.kind)
+  )
+
+  return {
+    totalTokens,
+    segments,
+    isEstimate
+  }
+}

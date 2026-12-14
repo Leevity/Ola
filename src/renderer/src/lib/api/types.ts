@@ -284,7 +284,7 @@ export interface StreamEvent {
   usage?: TokenUsage
   timing?: RequestTiming
   providerResponseId?: string
-  error?: { type: string; message: string }
+  error?: { type: string; message: string; upstreamStatus?: number }
   debugInfo?: RequestDebugInfo
 }
 

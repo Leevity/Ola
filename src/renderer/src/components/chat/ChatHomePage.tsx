@@ -5,18 +5,26 @@ import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-clien
 import { toMessagePackChannel } from '../../../../shared/messagepack/binary-ipc'
 import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
+import { ConversationModeMenu } from '@renderer/components/chat/ConversationModeMenu'
 import { InputArea } from '@renderer/components/chat/InputArea'
+import {
+  SessionStatusRow,
+  type SessionEnvironmentKind
+} from '@renderer/components/chat/SessionStatusRow'
+import { GoalFooterPill } from '@renderer/components/goal/GoalSessionControls'
 import { ProjectTerminalDock } from '@renderer/components/terminal/ProjectTerminalDock'
+import {
+  mapConversationModeToSendParams,
+  type ConversationMode
+} from '@renderer/lib/conversation-mode'
+import { useSshStore } from '@renderer/stores/ssh-store'
 import { WorkingFolderSelectorDialog } from './WorkingFolderSelectorDialog'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { awaitPendingSessionCreate, useChatStore, type Project } from '@renderer/stores/chat-store'
 import { useChatActions, type SendMessageOptions } from '@renderer/hooks/use-chat-actions'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
 import { ensureDefaultChatWorkingFolder } from '@renderer/lib/chat-working-folder'
-import {
-  NewSessionProjectSelector,
-  type NewSessionProjectOption
-} from './NewSessionProjectSelector'
+import type { NewSessionProjectOption } from './NewSessionProjectSelector'
 import { ChatHomeInsights } from './ChatHomeInsights'
 import { FirstSuccessPanel } from './FirstSuccessPanel'
 import { useSettingsStore } from '@renderer/stores/settings-store'
@@ -78,10 +86,17 @@ export function ChatHomePage(): React.JSX.Element {
   const { t } = useTranslation('chat')
   const [showExploreExtras, setShowExploreExtras] = React.useState(false)
   const defaultTaskProfile = useSettingsStore((s) => s.defaultTaskProfile)
+  const defaultConversationMode = useSettingsStore((s) => s.defaultConversationMode)
   const workProfileConfig = useSettingsStore((s) => s.workProfileConfig)
   const codeProfileConfig = useSettingsStore((s) => s.codeProfileConfig)
+  const [selectedConversationMode, setSelectedConversationMode] =
+    React.useState<ConversationMode | null>(null)
+  const [pendingGoalObjective, setPendingGoalObjective] = React.useState('')
+  const homeConversationMode: ConversationMode =
+    selectedConversationMode ??
+    defaultConversationMode ??
+    (defaultTaskProfile === 'code' ? 'code' : 'execute')
   const taskProfile = defaultTaskProfile
-  const profileConfig = taskProfile === 'code' ? codeProfileConfig : workProfileConfig
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
   const { activeProjectId, allProjects } = useChatStore(
     useShallow((s) => ({ activeProjectId: s.activeProjectId, allProjects: s.projects }))
@@ -129,6 +144,10 @@ export function ChatHomePage(): React.JSX.Element {
   )
   const selectedProject =
     selectableProjects.find((project) => project.id === selectedProjectId) ?? null
+  const selectedSendProjectId =
+    selectedProjectId && allProjects.some((project) => project.id === selectedProjectId)
+      ? selectedProjectId
+      : null
   const homeProject = selectedProject ?? activeProject
   const homeWorkingFolder =
     selectedProject?.workingFolder ?? activeProject?.workingFolder ?? workingFolder
@@ -207,11 +226,6 @@ export function ChatHomePage(): React.JSX.Element {
     setSelectedProjectId(null)
   }, [selectableProjects, selectedProjectId])
 
-  const handleSelectHomeProject = React.useCallback((projectId: string | null): void => {
-    setSelectedProjectId(projectId)
-    useChatStore.getState().setActiveProjectHome(projectId)
-  }, [])
-
   const handleCreateProjectWithDirectory = React.useCallback(
     async (folderPath: string, connectionId: string | null): Promise<void> => {
       const chatStore = useChatStore.getState()
@@ -262,21 +276,25 @@ export function ChatHomePage(): React.JSX.Element {
         pendingScenarioPolicy !== 'materials-no-tools'
           ? await ensureDefaultChatWorkingFolder()
           : undefined
+      const modeParams = mapConversationModeToSendParams(homeConversationMode)
+      const effectiveTaskProfile = modeParams.taskProfile ?? taskProfile
+      const effectiveProfileConfig =
+        effectiveTaskProfile === 'code' ? codeProfileConfig : workProfileConfig
       const sessionId =
-        taskProfile === 'work' && !projectIdForSession
-          ? chatStore.createSession('execute', null, {
+        effectiveTaskProfile === 'work' && !projectIdForSession
+          ? chatStore.createSession(modeParams.appMode, null, {
               preserveProjectless: true,
               workingFolder: chatWorkingFolder,
-              taskProfile,
-              profileConfigSnapshot: profileConfig as TaskProfileConfig,
+              taskProfile: effectiveTaskProfile,
+              profileConfigSnapshot: effectiveProfileConfig as TaskProfileConfig,
               scenarioPolicy: pendingScenarioPolicy ?? undefined
             })
           : chatStore.createSession(
-              'execute',
+              modeParams.appMode,
               projectIdForSession ?? activeProject?.id ?? undefined,
               {
-                taskProfile,
-                profileConfigSnapshot: profileConfig as TaskProfileConfig,
+                taskProfile: effectiveTaskProfile,
+                profileConfigSnapshot: effectiveProfileConfig as TaskProfileConfig,
                 scenarioPolicy: pendingScenarioPolicy ?? undefined
               }
             )
@@ -290,20 +308,35 @@ export function ChatHomePage(): React.JSX.Element {
         })
         throw error
       }
+      const uiStore = useUIStore.getState()
+      uiStore.setMode(modeParams.appMode)
+      uiStore.setSessionConversationMode(activeWorkspaceId, sessionId, homeConversationMode)
+      if (modeParams.enablePlanMode) {
+        uiStore.enterPlanMode(sessionId)
+      }
+      const resolvedGoalObjective = pendingGoalObjective.trim() || options?.goalObjective
       setPendingScenarioPolicy(null)
-      useUIStore.getState().navigateToSession(sessionId)
+      setPendingGoalObjective('')
+      uiStore.navigateToSession(sessionId)
       await sendMessage(text, images, undefined, sessionId, undefined, undefined, {
         ...options,
+        conversationMode: homeConversationMode,
+        enablePlanMode: modeParams.enablePlanMode || options?.enablePlanMode,
+        ...(resolvedGoalObjective ? { goalObjective: resolvedGoalObjective } : {}),
         clearCompletedTasksOnTurnStart: true
       })
     },
     [
       activeProject?.id,
+      activeWorkspaceId,
+      codeProfileConfig,
+      homeConversationMode,
+      pendingGoalObjective,
       pendingScenarioPolicy,
-      profileConfig,
       selectedProjectId,
       sendMessage,
-      taskProfile
+      taskProfile,
+      workProfileConfig
     ]
   )
 
@@ -324,25 +357,6 @@ export function ChatHomePage(): React.JSX.Element {
     [activeProject?.id, activeProjectId, selectedProject?.id]
   )
 
-  const quickPrompts =
-    taskProfile === 'work'
-      ? [
-          t('messageList.analyzeSituation'),
-          t('messageList.summarizeMeeting'),
-          t('messageList.createPptOutline')
-        ]
-      : homeWorkingFolder
-        ? [
-            t('messageList.summarizeProject'),
-            t('messageList.findBugs'),
-            t('messageList.addErrorHandling')
-          ]
-        : [
-            t('messageList.reviewCodebase'),
-            t('messageList.addTests'),
-            t('messageList.refactorError')
-          ]
-
   const title =
     taskProfile === 'work'
       ? t('messageList.homeTitleChatQuestion')
@@ -360,11 +374,58 @@ export function ChatHomePage(): React.JSX.Element {
         : t('input.noWorkingFolder', { mode: 'code' })
 
   const openTasksPage = useUIStore((s) => s.openTasksPage)
+  const homeSshAlias = useSshStore((state) =>
+    homeSshConnectionId
+      ? (state.connections.find((item) => item.id === homeSshConnectionId)?.name ?? null)
+      : null
+  )
+  const environmentKind: SessionEnvironmentKind = homeSshConnectionId
+    ? 'ssh'
+    : homeWorkingFolder
+      ? 'local'
+      : 'unbound'
+  const environmentLabel = homeSshConnectionId
+    ? (homeSshAlias ?? t('sessionStatus.ssh'))
+    : homeWorkingFolder
+      ? t('sessionStatus.local')
+      : t('sessionStatus.unbound')
+  const acpAvailable = !pendingScenarioPolicy
+  const homeModeLabel =
+    homeConversationMode === 'acp'
+      ? t('conversationMode.acp.label', { defaultValue: 'ACP (Delegate)' })
+      : homeConversationMode === 'chat'
+        ? t('sessionStatus.modeChat')
+        : t('sessionStatus.modeExecute')
+  const handleSelectHomeMode = React.useCallback(
+    (nextMode: ConversationMode): void => {
+      if (nextMode === 'acp' && !acpAvailable) {
+        toast.error(
+          t('conversationMode.acp.unavailable', {
+            defaultValue: 'Delegation is unavailable in this session'
+          })
+        )
+        return
+      }
+      if (nextMode === 'plan' && !homeWorkingFolder) {
+        toast.error(
+          t('input.planModeUnavailable', {
+            defaultValue: 'Plan Mode needs a project working folder.'
+          })
+        )
+        return
+      }
+      setSelectedConversationMode(nextMode)
+    },
+    [acpAvailable, homeWorkingFolder, t]
+  )
+  const handleSetDefaultConversationMode = React.useCallback((nextMode: ConversationMode): void => {
+    useSettingsStore.getState().updateSettings({ defaultConversationMode: nextMode })
+  }, [])
 
   return (
     <div
       ref={homeRootRef}
-      className={`flex min-h-0 flex-1 overflow-hidden bg-background ${terminalDockLayout.effectiveArea === 'right' ? 'flex-row' : 'flex-col'}`}
+      className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${terminalDockLayout.effectiveArea === 'right' ? 'flex-row' : 'flex-col'}`}
     >
       <div
         className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-auto px-6 pb-14 pt-8 sm:pt-10 ${terminalDockLayout.effectiveArea === 'right' ? 'min-w-[220px]' : ''}`}
@@ -411,42 +472,53 @@ export function ChatHomePage(): React.JSX.Element {
 
             <InputArea
               sessionId={null}
+              modeProjectId={
+                taskProfile === 'work' && !selectedSendProjectId
+                  ? null
+                  : (selectedSendProjectId ?? activeProject?.id ?? null)
+              }
               onSend={handleSend}
               onSelectFolder={taskProfile === 'code' ? () => setFolderDialogOpen(true) : undefined}
               workingFolder={homeWorkingFolder}
               hideWorkingFolderIndicator
+              hideModeSwitch
               isStreaming={false}
-              attachedFooter
             />
-
-            <NewSessionProjectSelector
-              projects={selectableProjects}
-              selectedProjectId={selectedProjectId}
-              allowNoProject
-              onSelectProject={handleSelectHomeProject}
-              onCreateProject={() => setCreateProjectDialogOpen(true)}
-            />
-
-            <div className="mt-4 flex flex-wrap gap-2 sm:mt-5">
-              {quickPrompts.map((prompt) => (
-                <button
-                  key={prompt}
-                  type="button"
-                  className="rounded-md border border-border/60 bg-background/40 px-3 py-1.5 text-[11px] text-muted-foreground/72 transition-colors hover:bg-muted/40 hover:text-foreground"
-                  onClick={() => {
-                    setPendingScenarioPolicy(null)
-                    applySuggestedPrompt(prompt)
-                  }}
-                >
-                  {prompt}
-                </button>
-              ))}
+            <div className="mt-1 px-1">
+              <SessionStatusRow
+                environmentKind={environmentKind}
+                environmentLabel={environmentLabel}
+                environmentTooltip={homeWorkingFolder ?? null}
+                modeLabel={homeModeLabel}
+                modeControl={
+                  <ConversationModeMenu
+                    mode={homeConversationMode}
+                    acpAvailable={acpAvailable}
+                    defaultMode={defaultConversationMode}
+                    onSelectMode={handleSelectHomeMode}
+                    onSetDefaultMode={handleSetDefaultConversationMode}
+                    className="conversation-mode-trigger h-6 bg-transparent px-2 text-[11px] leading-[16px] text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  />
+                }
+                goalControl={
+                  <GoalFooterPill
+                    sessionId={null}
+                    pendingObjective={pendingGoalObjective}
+                    onPendingObjectiveChange={setPendingGoalObjective}
+                  />
+                }
+                planActive={homeConversationMode === 'plan'}
+                goalActive={Boolean(pendingGoalObjective.trim())}
+                summary={null}
+                loading={false}
+              />
             </div>
 
             <div className="flex flex-col items-center gap-4 pt-2">
               <button
                 type="button"
                 aria-expanded={showExploreExtras}
+                data-testid="home-templates-disclosure"
                 onClick={() => setShowExploreExtras((prev) => !prev)}
                 className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
               >

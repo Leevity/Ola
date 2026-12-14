@@ -26,6 +26,7 @@ import { ensureWindowWorkspaceRegistered } from '../window-workspace-registratio
 import {
   createTsRuntimeProjectionState,
   isTerminalTsRuntimeStatus,
+  isTsRuntimeCancellation,
   projectTsRuntimeEvents,
   type TsRuntimeProjectedEvent
 } from '../ipc/ts-runtime-projection'
@@ -85,13 +86,19 @@ function applyTsReattachEvent(
     mergeRuntimeMessageUsage(sessionId, messageId, event.usage)
   } else if (event.type === 'error') {
     const error = event.error
+    // A replayed cancellation is the user's own outcome: finish the run without a failure card.
+    if (isTsRuntimeCancellation(error)) {
+      finishRun(runId, sessionId, 'canceled')
+      return
+    }
     appendRuntimeContentBlock(sessionId, messageId, {
       type: 'agent_error',
       code: 'runtime_error',
       message: error?.message ?? 'TS runtime execution failed.',
-      ...(error?.type ? { errorType: error.type } : {})
+      ...(error?.type ? { errorType: error.type } : {}),
+      ...(error?.upstreamStatus === undefined ? {} : { details: `HTTP ${error.upstreamStatus}` })
     })
-    finishRun(runId, sessionId, error?.type === 'RUN_CANCELLED' ? 'canceled' : 'failed')
+    finishRun(runId, sessionId, 'failed')
   } else if (event.type === 'loop_end') {
     finishRun(runId, sessionId, 'completed')
   }

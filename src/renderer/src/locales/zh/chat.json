@@ -159,6 +159,8 @@
     "clearConfirmTitle": "清空当前对话？",
     "clearConfirmDesc": "这将删除此对话中的所有消息和任务，此操作不可撤销。",
     "compressionBudget": "压缩预算",
+    "contextUsageUnavailable": "暂无上下文用量",
+    "contextUsageLabel": "上下文占用：{{percent}}%",
     "clickCompressContext": "点击压缩上下文",
     "compressingContext": "正在压缩上下文…",
     "contextCompressed": "上下文已压缩",
@@ -272,7 +274,24 @@
     "loadingFiles": "正在搜索文件...",
     "noFilesFound": "未找到匹配文件",
     "queueHeader": "排队中（{{count}}）",
-    "queuePromote": "插队发送"
+    "queuePromote": "插队发送",
+    "contextBreakdown": {
+      "title": "上下文",
+      "estimated": "估算",
+      "measured": "上一次请求实测",
+      "heading": "占用归因",
+      "messages": "消息",
+      "instructions": "项目与个人指令",
+      "toolsBuiltin": "系统工具",
+      "system": "系统提示词",
+      "skills": "技能",
+      "toolsMcp": "MCP 工具",
+      "mcpServers": "MCP 服务",
+      "cacheHitRate": "缓存命中率"
+    },
+    "compressNow": "立即压缩",
+    "compressNowDesc": "将较早的对话折叠为摘要以释放上下文空间",
+    "compressBlockedStreaming": "生成中无法压缩，请先停止当前输出"
   },
   "planReview": {
     "awaitingReview": "待审阅",
@@ -565,12 +584,16 @@
     "mode": {
       "label": "权限模式",
       "default": "执行命令前询问",
+      "defaultShort": "需询问",
       "whitelist": "白名单",
       "fullAccess": "完全访问",
       "fullAccessConfirmTitle": "启用完全访问？",
       "fullAccessConfirmDescription": "工具调用将不再逐次确认；运行时仍会执行命令拒绝规则。",
       "fullAccessConfirmAction": "启用完全访问",
-      "manageWhitelist": "管理白名单规则"
+      "manageWhitelist": "管理白名单规则",
+      "defaultDesc": "执行写入或命令操作前先征询确认",
+      "whitelistDesc": "白名单内的工具与命令自动放行，其余操作仍需确认",
+      "fullAccessDesc": "自动允许所有工具调用与命令执行，仅拒绝规则仍生效"
     },
     "toolLabels": {
       "Read": "读取文件",
@@ -834,7 +857,8 @@
     "openInRunsRunning": "在右侧执行列表中查看实时进展",
     "openInRunsDone": "在右侧执行列表中查看完整记录",
     "failureUnknown": "子 Agent 执行失败",
-    "cancel": "取消子 Agent"
+    "cancel": "取消子 Agent",
+    "fullRecord": "完整记录"
   },
   "teamEvent": {
     "teamCreated": "团队已创建",
@@ -1083,7 +1107,9 @@
     "selectedFileReadSkippedNonText": "已作为路径引用插入，未直接读取二进制或文档文件内容",
     "selectedFileReadFailed": "读取失败",
     "hideCommand": "收起命令",
-    "showCommand": "展开命令"
+    "showCommand": "展开命令",
+    "expandFullText": "展开消息全文",
+    "collapseFullText": "收起"
   },
   "assistantMessage": {
     "extensionContent": "扩展内容 · {{kind}}",
@@ -1204,7 +1230,13 @@
     "editImage": "编辑图片",
     "maskEditImage": "局部重绘",
     "maskBrush": "画笔",
-    "imageEditPrompt": "描述修改内容"
+    "imageEditPrompt": "描述修改内容",
+    "turnFold": {
+      "elapsed": "用时 {{duration}}",
+      "process": "执行过程",
+      "expand": "展开执行过程",
+      "collapse": "收起执行过程"
+    }
   },
   "messageActions": {
     "fork": "分叉",
@@ -1261,6 +1293,12 @@
     "copyResult": "复制结果",
     "showDetails": "显示详情",
     "hideDetails": "收起详情"
+  },
+  "runStatus": {
+    "waitingApproval": "等待你的审批",
+    "retrying": "重试中 · 第 {{attempt}}/{{maxAttempts}} 次",
+    "generating": "生成中",
+    "stalled": "还在跑…"
   },
   "runOutcome": {
     "phase": {
@@ -1516,5 +1554,72 @@
     "terminals": "终端",
     "label": "会话活动",
     "panelTitle": "进行中的工作"
+  },
+  "sessionStatus": {
+    "local": "本机",
+    "ssh": "SSH",
+    "unbound": "未绑定",
+    "modeChat": "对话",
+    "modeClarify": "澄清",
+    "modeExecute": "执行",
+    "plan": "计划",
+    "goal": "目标",
+    "usage": "用量",
+    "recorded": "已记录用量",
+    "unpriced": "未计价",
+    "knownCostPartial": "已知 {{amount}} · 部分未计价",
+    "tokensPerSecond": "tok/s",
+    "totalInput": "总输入",
+    "totalInputHint": "本会话已记录请求的输入 token（不含缓存）",
+    "cacheRead": "缓存读",
+    "cacheReadHint": "从提示缓存读取的 token",
+    "cacheWrite": "缓存写",
+    "cacheWriteHint": "写入提示缓存的 token",
+    "cacheHitRate": "缓存命中率",
+    "cacheHitRateHint": "缓存读 ÷（输入 + 缓存读）",
+    "totalOutput": "总输出",
+    "totalOutputHint": "本会话已记录请求的输出 token",
+    "speed": "速度",
+    "speedHint": "最近一次已完成请求的每秒输出 token",
+    "cost": "费用",
+    "costHint": "本会话已计价请求的费用"
+  },
+  "executionSummary": {
+    "command": "执行了 {{count}} 条命令",
+    "search": "检索了 {{count}} 次",
+    "readFiles": "读取了 {{count}} 个文件",
+    "read": "读取了 {{count}} 次",
+    "change": "修改了 {{count}} 个文件",
+    "orchestration": "调度了 {{count}} 项",
+    "other": "完成了 {{count}} 项其他操作",
+    "failedCount": "{{count}} 项失败",
+    "pendingApproval": "{{count}} 项待审批"
+  },
+  "conversationMode": {
+    "chat": {
+      "label": "问答",
+      "description": "仅回答与解释，不自动写入或修改文件"
+    },
+    "execute": {
+      "label": "通用执行",
+      "description": "通用任务、检索、文档与工作流，保留审批"
+    },
+    "code": {
+      "label": "编程",
+      "description": "代码修改、差异、验证与 Git 工作流"
+    },
+    "plan": {
+      "label": "计划",
+      "description": "先调研澄清并产出可审阅计划，不直接改代码"
+    },
+    "acp": {
+      "label": "ACP（委派）",
+      "description": "主代理仅只读调研并委派子代理实施与验证",
+      "unavailable": "当前会话缺少子代理委派能力，暂不可用"
+    },
+    "legacyClarify": "澄清（旧会话）",
+    "lockedRunning": "当前轮次运行中，暂不可切换模式",
+    "lockedApproval": "请先处理待审批事项再切换模式",
+    "setAsDefault": "设为新会话默认"
   }
 }

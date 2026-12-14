@@ -28,6 +28,7 @@ import { teamEvents } from '@renderer/lib/agent/teams/events'
 import { useTeamStore, type ActiveTeam } from '@renderer/stores/team-store'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
+import { TS_RUNTIME_CANCELLED_MESSAGE } from '@renderer/lib/ipc/ts-runtime-projection'
 import { clearPendingQuestions } from '@renderer/lib/tools/ask-user-tool'
 import type { HookEvent, HookOutput } from '../../../../shared/hooks/types'
 import { usePlanStore, type Plan } from '@renderer/stores/plan-store'
@@ -666,6 +667,11 @@ export function normalizeContinuationErrorMessage(message: string): string {
 export function shouldSuppressTransientRuntimeError(message: string | null | undefined): boolean {
   const normalized = message?.trim()
   if (!normalized) return false
+
+  // A cancelled run is what the user asked for, not a provider failure: the turn ends without
+  // a failure card, a red toast or a background inbox entry. The projection owns this exact
+  // message, so matching it cannot swallow a real upstream error.
+  if (normalized === TS_RUNTIME_CANCELLED_MESSAGE) return true
 
   return (
     /CancellationTokenSource has been disposed/i.test(normalized) ||

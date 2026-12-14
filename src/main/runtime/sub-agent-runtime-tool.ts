@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { RuntimeError, type RunSnapshot } from '../../shared/runtime/contracts'
+import { RuntimeError, sanitizeUpstreamReason, type RunSnapshot } from '../../shared/runtime/contracts'
 import type { ToolContext, ToolDefinition } from '../../runtime/tools/tool-executor'
 import { TeamRuntimeStore } from '../teams/team-runtime-store'
 import type { AgentInfo } from '../user-content/agent-catalog'
+import {
+  assertConversationModeAvailable,
+  isAcpDelegationConversation,
+  isReadOnlyConversation
+} from './conversation-mode-policy'
 
 const MAX_DESCRIPTION_LENGTH = 256
 const MAX_PROMPT_LENGTH = 128 * 1024
@@ -62,6 +67,21 @@ function completedText(snapshot: RunSnapshot): string {
   return completed.at(-1) ?? ''
 }
 
+function childFailureDetails(snapshot: RunSnapshot): Record<string, string | number> {
+  if (snapshot.run.status === 'completed' || snapshot.run.status === 'cancelled') return {}
+  const terminal = snapshot.events.filter((event) => event.type === 'run.status').at(-1)?.data as
+    | { reason?: unknown; upstreamStatus?: unknown; upstreamReason?: unknown }
+    | undefined
+  const reason = sanitizeUpstreamReason(terminal?.reason)
+  const upstreamReason = sanitizeUpstreamReason(terminal?.upstreamReason)
+  const upstreamStatus = terminal?.upstreamStatus
+  return {
+    ...(reason ? { reason } : {}),
+    ...(typeof upstreamStatus === 'number' ? { upstreamStatus } : {}),
+    ...(upstreamReason ? { upstreamReason } : {})
+  }
+}
+
 function subAgentSystemPrompt(type: string, workingDirectory?: string, agent?: AgentInfo): string {
   return [
     'You are a focused Ola TS sub-agent executing one delegated task.',
@@ -108,7 +128,13 @@ export function createSubAgentRuntimeTool(
       `subagent:${context.run.workspaceId}:${context.run.runId}`
     ],
     execute: async (rawInput, context: ToolContext) => {
+      if (context.signal.aborted) throw new RuntimeError('RUN_CANCELLED')
+      assertConversationModeAvailable(context.run)
+      if (isReadOnlyConversation(context.run)) throw new RuntimeError('SUBAGENT_FORBIDDEN')
       const input = rawInput as ReturnType<typeof validateTaskInput>
+      if (isAcpDelegationConversation(context.run) && input.background) {
+        throw new RuntimeError('ACP_BACKGROUND_DELEGATION_FORBIDDEN')
+      }
       const selectedAgent = agentsByName.get(input.subagentType)
       if (agents && input.subagentType !== 'custom' && !selectedAgent)
         throw new RuntimeError('INVALID_TOOL_INPUT')
@@ -266,7 +292,8 @@ export function createSubAgentRuntimeTool(
         status: child.run.status,
         description: input.description,
         ...(teamName ? { teamName, memberName, taskId: childTaskId } : {}),
-        report: report || undefined
+        report: report || undefined,
+        ...childFailureDetails(child)
       })
     }
   }

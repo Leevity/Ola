@@ -44,6 +44,13 @@ import { createDesktopNotificationTool } from './desktop-notification-runtime-to
 import { createTaskRuntimeTools } from './task-runtime-tools'
 import { createGoalRuntimeTools } from './goal-runtime-tools'
 import { createSubAgentRuntimeTool } from './sub-agent-runtime-tool'
+import {
+  assertConversationModeAvailable,
+  createAcpCoordinatorExecutor,
+  createReadOnlyConversationExecutor,
+  isAcpDelegationConversation,
+  isReadOnlyConversation
+} from './conversation-mode-policy'
 import { AgentCatalog } from '../user-content/agent-catalog'
 import { olaDataRoot } from '../lib/ola-data-root'
 import { getBundledResourceDirCandidates } from '../resources/bundled-resources'
@@ -87,8 +94,10 @@ import {
 import type { ModelProtocol } from '../../shared/runtime/model'
 import {
   resolveMainProviderModel,
-  resolveMainProviderSecret
+  resolveMainProviderRuntimeAuth,
+  resolveMainProviderRuntimeHeaders
 } from '../providers/provider-main-store'
+import { resolveApiUserAgent } from '../lib/api-user-agent'
 import { mainAccountGateway } from './account-gateway'
 import {
   loadManagedModelResources,
@@ -203,6 +212,7 @@ export class DesktopRuntime {
     if (this.starting) return await this.starting
     this.starting = (async () => {
       const authorize = async (run: RunSpec): Promise<void> => {
+        assertConversationModeAvailable(run)
         // Recheck at submission and again when a queued run starts. The socket
         // boundary alone cannot protect a team run after offline access expires.
         if (
@@ -222,12 +232,13 @@ export class DesktopRuntime {
           run.modelSource.modelId
         )
         if (!resolved) throw new RuntimeError('MODEL_UNAVAILABLE')
-        const apiKey = await resolveMainProviderSecret(
-          run.modelSource.providerId,
-          resolved.provider.apiKey
-        )
-        if (!apiKey && resolved.provider.requiresApiKey !== false)
-          throw new RuntimeError('MODEL_UNAVAILABLE')
+        const auth = await resolveMainProviderRuntimeAuth(resolved.provider)
+        const hasCredential = Boolean(auth.apiKey || auth.bearerToken)
+        const requiresAuth =
+          resolved.provider.requiresApiKey !== false ||
+          resolved.provider.authMode === 'oauth' ||
+          resolved.provider.authMode === 'channel'
+        if (!hasCredential && requiresAuth) throw new RuntimeError('MODEL_UNAVAILABLE')
       }
       const local = new LocalModelTransport(async (run) => {
         await authorize(run)
@@ -237,6 +248,7 @@ export class DesktopRuntime {
           run.modelSource.modelId
         )
         if (!resolved) throw new RuntimeError('MODEL_UNAVAILABLE')
+        const auth = await resolveMainProviderRuntimeAuth(resolved.provider)
         const websocketUrl =
           typeof resolved.model.websocketUrl === 'string'
             ? resolved.model.websocketUrl
@@ -256,14 +268,25 @@ export class DesktopRuntime {
             : typeof resolved.provider.responsesSessionScope === 'string'
               ? resolved.provider.responsesSessionScope
               : undefined
+        const userAgent = resolveApiUserAgent(
+          typeof resolved.provider.userAgent === 'string' ? resolved.provider.userAgent : undefined
+        )
+        const headers = resolveMainProviderRuntimeHeaders(resolved.provider, resolved.model, {
+          accountId: auth.accountId,
+          userAgent
+        })
+        const baseUrl =
+          resolved.provider.builtinId === 'copilot-oauth' && auth.copilotApiUrl
+            ? auth.copilotApiUrl
+            : resolved.provider.baseUrl
         return {
           protocol: protocol(resolved.model.type ?? resolved.provider.type),
           model: run.modelSource.modelId,
-          baseUrl: resolved.provider.baseUrl,
-          apiKey: await resolveMainProviderSecret(
-            run.modelSource.providerId,
-            resolved.provider.apiKey
-          ),
+          baseUrl,
+          ...(auth.apiKey ? { apiKey: auth.apiKey } : {}),
+          ...(auth.bearerToken ? { bearerToken: auth.bearerToken } : {}),
+          ...(headers ? { headers } : {}),
+          ...(resolved.provider.builtinId ? { builtinId: resolved.provider.builtinId } : {}),
           options: run.modelOptions,
           ...(websocketUrl ? { websocketUrl } : {}),
           ...(websocketMode ? { websocketMode } : {}),
@@ -293,8 +316,83 @@ export class DesktopRuntime {
         bundledDirectoryCandidates: getBundledResourceDirCandidates('agents')
       })
       const tools = async (run: RunSpec): Promise<ToolExecutor> => {
+        assertConversationModeAvailable(run)
         const session = await loadRunSession(run)
         const scenarioPolicy = session?.scenario_policy ?? null
+        const authorizeTool: ConstructorParameters<typeof ToolExecutor>[1] = async (
+          tool,
+          input,
+          context,
+          call
+        ) => {
+          const permissionPolicy = readPermissionPolicySnapshot()
+          if (
+            isDeniedDesktopRuntimeTool({
+              run,
+              tool,
+              input,
+              permissionPolicy
+            })
+          )
+            return false
+          if (
+            isAuthorizedDesktopRuntimeTool({
+              run,
+              tool,
+              input,
+              permissionPolicy
+            })
+          )
+            return true
+          if (run.unattended || !context.requestInteraction) return false
+          const response = await context.requestInteraction({
+            interactionId: `tool-approval:${call.id}`,
+            kind: 'tool-approval',
+            payload: { id: call.id, name: tool.name, input },
+            version: '1'
+          })
+          return (
+            !!response &&
+            typeof response === 'object' &&
+            (response as Record<string, unknown>).approved === true
+          )
+        }
+        if (isReadOnlyConversation(run)) {
+          const root =
+            scenarioPolicy !== 'materials-no-tools' && !run.sshConnectionId && run.workingDirectory
+              ? await approvedLocalWorkingDirectory(run)
+              : undefined
+          const executor = createReadOnlyConversationExecutor(run, root, authorizeTool)
+          // Hooks can execute commands and are also policy gates: neither execute nor bypass them.
+          if (
+            executor.catalog().length > 0 &&
+            hooksService.enabled &&
+            scenarioPolicy === null &&
+            process.env.OLA_HOOKS_TOOL_EVENTS !== '0'
+          )
+            throw new RuntimeError('READ_ONLY_HOOKS_UNAVAILABLE')
+          return executor
+        }
+        if (isAcpDelegationConversation(run)) {
+          const root =
+            scenarioPolicy !== 'materials-no-tools' && !run.sshConnectionId && run.workingDirectory
+              ? await approvedLocalWorkingDirectory(run)
+              : undefined
+          const subAgents = scenarioPolicy ? [] : await agentCatalog.list()
+          const executor = createAcpCoordinatorExecutor(run, {
+            root,
+            subAgents,
+            authorize: authorizeTool
+          })
+          if (
+            executor.catalog().length > 0 &&
+            hooksService.enabled &&
+            scenarioPolicy === null &&
+            process.env.OLA_HOOKS_TOOL_EVENTS !== '0'
+          )
+            throw new RuntimeError('ACP_HOOKS_UNAVAILABLE')
+          return executor
+        }
         // The hook project root comes from the persisted session, never from the
         // run spec, so a window cannot point policy hooks at another directory.
         const hookProjectPath = session?.ssh_connection_id
@@ -421,39 +519,7 @@ export class DesktopRuntime {
               emit: (event, invocation) => hooksService.emit(event, invocation)
             }
           ),
-          async (tool, input, context, call) => {
-            const permissionPolicy = readPermissionPolicySnapshot()
-            if (
-              isDeniedDesktopRuntimeTool({
-                run,
-                tool,
-                input,
-                permissionPolicy
-              })
-            )
-              return false
-            if (
-              isAuthorizedDesktopRuntimeTool({
-                run,
-                tool,
-                input,
-                permissionPolicy
-              })
-            )
-              return true
-            if (run.unattended || !context.requestInteraction) return false
-            const response = await context.requestInteraction({
-              interactionId: `tool-approval:${call.id}`,
-              kind: 'tool-approval',
-              payload: { id: call.id, name: tool.name, input },
-              version: '1'
-            })
-            return (
-              !!response &&
-              typeof response === 'object' &&
-              (response as Record<string, unknown>).approved === true
-            )
-          }
+          authorizeTool
         )
       }
       const workspaceIds = (): Promise<ReadonlySet<string>> =>

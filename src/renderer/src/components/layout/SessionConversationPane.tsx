@@ -40,9 +40,19 @@ import { ContextCompressionPreviewDialog } from '@renderer/components/chat/Conte
 import { ImageEditDialog } from '@renderer/components/chat/ImageEditDialog'
 import { InputArea } from '@renderer/components/chat/InputArea'
 import { InteractionPanel } from '@renderer/components/chat/InteractionPanel'
+import { RunCue } from '@renderer/components/chat/RunCue'
+import { ResumeAction } from '@renderer/components/chat/ResumeAction'
+import { LOCAL_PERSONAL_WORKSPACE_ID } from '@renderer/lib/workspace-context'
+import { ConversationModeMenu } from '@renderer/components/chat/ConversationModeMenu'
+import { GoalFooterPill } from '@renderer/components/goal/GoalSessionControls'
+import {
+  SessionStatusRow,
+  type SessionEnvironmentKind
+} from '@renderer/components/chat/SessionStatusRow'
 import { ProjectTerminalDock } from '@renderer/components/terminal/ProjectTerminalDock'
 import { WorkingFolderSelectorDialog } from '@renderer/components/chat/WorkingFolderSelectorDialog'
 import { getProjectTerminalDockLayout } from '@renderer/lib/workbench/project-terminal-dock-layout'
+import { useSessionUsageSummary } from '@renderer/lib/session-usage'
 import { RuntimeStatusPanel } from './RuntimeStatusPanel'
 import {
   abortSession,
@@ -59,8 +69,22 @@ import {
 } from '@renderer/lib/utils/export-chat'
 import { copySessionAsImageToClipboard } from '@renderer/lib/utils/export-session-image'
 import { cn } from '@renderer/lib/utils'
-import { useChatStore } from '@renderer/stores/chat-store'
+import { selectSessionPendingApproval } from '@renderer/lib/agent/session-scoped-agent-state'
+import {
+  isPlanAwaitingDecision,
+  makeSessionModeKey,
+  mapConversationModeToSendParams,
+  resolveEffectiveConversationMode,
+  type ConversationMode
+} from '@renderer/lib/conversation-mode'
+import { useAgentStore } from '@renderer/stores/agent-store'
+import { normalizeSessionMode, useChatStore } from '@renderer/stores/chat-store'
+import { useGoalStore } from '@renderer/stores/goal-store'
+import { usePlanStore } from '@renderer/stores/plan-store'
+import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useSshStore } from '@renderer/stores/ssh-store'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useMotionProfile } from '@renderer/hooks/use-motion-level'
 import { toast } from 'sonner'
 
@@ -81,6 +105,7 @@ export function SessionConversationPane({
   windowHeaderOwnsTitle = false
 }: SessionConversationPaneProps): React.JSX.Element {
   const { t } = useTranslation('layout')
+  const { t: tChat } = useTranslation('chat')
   const renameSessionLabel = t('sidebar.renameSession', { defaultValue: 'Rename session' }).replace(
     /[:：]\s*$/,
     ''
@@ -101,12 +126,14 @@ export function SessionConversationPane({
 
       return {
         sessionId: targetSessionId,
+        workspaceId: currentSession?.workspaceId ?? LOCAL_PERSONAL_WORKSPACE_ID,
         title: currentSession?.title ?? null,
         projectId: currentSession?.projectId ?? null,
         projectName: currentProject?.name ?? null,
         workingFolder: currentSession?.workingFolder ?? currentProject?.workingFolder,
         sshConnectionId: currentSession?.sshConnectionId ?? currentProject?.sshConnectionId ?? null,
-        messageCount: currentSession?.messageCount ?? 0
+        messageCount: currentSession?.messageCount ?? 0,
+        scenarioPolicy: currentSession?.scenarioPolicy ?? null
       }
     })
   )
@@ -159,6 +186,155 @@ export function SessionConversationPane({
   const compressionApplyPendingRef = useRef(false)
   const [renameDialogOpen, setRenameDialogOpen] = useState(false)
   const [renameValue, setRenameValue] = useState('')
+  const [pathExpanded, setPathExpanded] = useState(false)
+  const [pathCopied, setPathCopied] = useState(false)
+  const sessionMode = useChatStore((state) => {
+    const session = state.sessions.find((item) => item.id === resolvedSessionId)
+    return normalizeSessionMode(session?.mode)
+  })
+  const sessionWorkspaceId = useChatStore(
+    (state) => state.sessions.find((item) => item.id === resolvedSessionId)?.workspaceId ?? null
+  )
+  const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
+  // The alias is resolved inside the loaded connection set; a raw id, host or credential
+  // never reaches the status row.
+  const sshAlias = useSshStore((state) =>
+    sessionView.sshConnectionId
+      ? (state.connections.find((item) => item.id === sessionView.sshConnectionId)?.name ?? null)
+      : null
+  )
+  const planActive = useUIStore((state) =>
+    Boolean(state.planModesBySession[resolvedSessionId ?? ''])
+  )
+  const goalActive = useGoalStore(
+    (state) => state.goalsBySession[resolvedSessionId ?? '']?.status === 'active'
+  )
+  const sessionUsage = useSessionUsageSummary({
+    workspaceId: sessionWorkspaceId ?? activeWorkspaceId,
+    sessionId: resolvedSessionId
+  })
+  const environmentKind: SessionEnvironmentKind = sessionView.sshConnectionId
+    ? 'ssh'
+    : sessionView.workingFolder
+      ? 'local'
+      : 'unbound'
+  const environmentLabel = sessionView.sshConnectionId
+    ? (sshAlias ?? tChat('sessionStatus.ssh'))
+    : sessionView.workingFolder
+      ? tChat('sessionStatus.local')
+      : tChat('sessionStatus.unbound')
+  const acpAvailable = !sessionView.scenarioPolicy
+  const modeLabel =
+    sessionMode === 'clarify'
+      ? tChat('sessionStatus.modeClarify')
+      : sessionMode === 'execute'
+        ? tChat('sessionStatus.modeExecute')
+        : tChat('sessionStatus.modeChat')
+  const effectiveWorkspaceId = sessionWorkspaceId ?? activeWorkspaceId
+  const sessionTaskProfile = useChatStore(
+    (state) => state.sessions.find((item) => item.id === resolvedSessionId)?.taskProfile
+  )
+  const sessionModeOverride = useUIStore((state) =>
+    resolvedSessionId
+      ? state.conversationModeBySession[makeSessionModeKey(effectiveWorkspaceId, resolvedSessionId)]
+      : undefined
+  )
+  const defaultConversationMode = useSettingsStore((state) => state.defaultConversationMode)
+  const legacyDefaultProfile = useSettingsStore((state) => state.defaultTaskProfile)
+  const hasPendingApproval = useAgentStore((state) =>
+    resolvedSessionId ? selectSessionPendingApproval(state, resolvedSessionId).pendingApprovalCount > 0 : false
+  )
+  const resolvedConversationMode = useMemo(
+    () =>
+      resolveEffectiveConversationMode({
+        workspaceId: effectiveWorkspaceId,
+        sessionId: resolvedSessionId,
+        isRunning: isStreaming,
+        runningSnapshotMode: undefined,
+        hasActivePlanOrApproval: planActive,
+        sessionAppMode: sessionMode,
+        sessionTaskProfile,
+        sessionEnablePlanMode: planActive,
+        prefs: {
+          defaultConversationMode,
+          nextBySession:
+            resolvedSessionId && sessionModeOverride
+              ? {
+                  [makeSessionModeKey(effectiveWorkspaceId, resolvedSessionId)]: sessionModeOverride
+                }
+              : {}
+        },
+        legacyDefaultProfile
+      }),
+    [
+      defaultConversationMode,
+      effectiveWorkspaceId,
+      isStreaming,
+      legacyDefaultProfile,
+      planActive,
+      resolvedSessionId,
+      sessionMode,
+      sessionModeOverride,
+      sessionTaskProfile
+    ]
+  )
+  const handleConversationModeChange = useCallback(
+    (nextMode: ConversationMode): void => {
+      if (!resolvedSessionId || isStreaming || hasPendingApproval) return
+      const planStatus = usePlanStore.getState().plansBySession[resolvedSessionId]?.status
+      if (nextMode !== 'plan' && isPlanAwaitingDecision(planStatus)) {
+        toast.error(t('commandPalette.modeActivePlan'))
+        return
+      }
+      const params = mapConversationModeToSendParams(nextMode)
+      if (nextMode === 'acp' && !acpAvailable) {
+        toast.error(
+          tChat('conversationMode.acp.unavailable', {
+            defaultValue: 'Delegation is unavailable in this session'
+          })
+        )
+        return
+      }
+      if (params.enablePlanMode && !sessionView.workingFolder) {
+        toast.error(
+          tChat('input.planModeUnavailable', {
+            defaultValue: 'Plan Mode needs a project working folder.'
+          })
+        )
+        return
+      }
+      const ui = useUIStore.getState()
+      ui.setMode(params.appMode)
+      ui.setSessionConversationMode(effectiveWorkspaceId, resolvedSessionId, nextMode)
+      if (params.enablePlanMode) ui.enterPlanMode(resolvedSessionId)
+      else if (planActive) ui.exitPlanMode(resolvedSessionId)
+      const session = useChatStore
+        .getState()
+        .sessions.find((item) => item.id === resolvedSessionId)
+      if (session) {
+        if (session.mode !== params.appMode) {
+          useChatStore.getState().updateSessionMode(resolvedSessionId, params.appMode)
+        }
+        if (params.taskProfile && session.taskProfile !== params.taskProfile) {
+          useChatStore.getState().updateSessionTaskProfile(resolvedSessionId, params.taskProfile)
+        }
+      }
+    },
+    [
+      acpAvailable,
+      effectiveWorkspaceId,
+      hasPendingApproval,
+      isStreaming,
+      planActive,
+      resolvedSessionId,
+      sessionView.workingFolder,
+      t,
+      tChat
+    ]
+  )
+  const handleSetDefaultConversationMode = useCallback((nextMode: ConversationMode): void => {
+    useSettingsStore.getState().updateSettings({ defaultConversationMode: nextMode })
+  }, [])
 
   useEffect(() => {
     compressionPreviewRequestRef.current += 1
@@ -357,8 +533,34 @@ export function SessionConversationPane({
     else toast.error(t('sidebar_toast.deleteFailed'))
   }, [deleteSession, resolvedSessionId, sessionView.title, t])
 
+  const handleOpenExecutionRecord = useCallback((): void => {
+    useUIStore.getState().ensureExecutionTab()
+  }, [])
+
+  const handleFocusInteraction = useCallback((): void => {
+    if (!resolvedSessionId) return
+    const target = paneRef.current?.querySelector<HTMLElement>(
+      `[data-interaction-panel-session="${CSS.escape(resolvedSessionId)}"]`
+    )
+    if (!target) return
+    target.scrollIntoView({ block: 'nearest' })
+    const primaryButton = target.querySelector<HTMLElement>('[data-interaction-primary="true"]')
+    primaryButton?.focus()
+  }, [resolvedSessionId])
+
+  const handleCopyWorkingPath = useCallback((): void => {
+    if (!sessionView.workingFolder) return
+    void navigator.clipboard.writeText(sessionView.workingFolder).then(() => {
+      setPathCopied(true)
+      toast.success(t('layout.pathCopied', { defaultValue: 'Path copied' }))
+      setTimeout(() => setPathCopied(false), 1200)
+    })
+  }, [sessionView.workingFolder, t])
+
   const conversationRoot = useMemo(() => resolvedSessionId ?? 'empty', [resolvedSessionId])
   const showInlineSessionTitle = !windowHeaderOwnsTitle
+  const showHeaderMetadataRow =
+    showInlineSessionTitle || Boolean(sessionView.projectId || sessionView.workingFolder)
 
   if (!resolvedSessionId) {
     return (
@@ -369,43 +571,68 @@ export function SessionConversationPane({
   }
 
   return (
-    <div
-      ref={paneRef}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
-    >
+    <div ref={paneRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <RuntimeStatusPanel sessionId={resolvedSessionId} />
-      <div
-        className={cn(
-          'flex shrink-0 items-center gap-3 px-4 pt-3',
-          showInlineSessionTitle ? (compactSessionHeader ? 'pb-1' : 'pb-2') : 'pb-2 pt-2'
-        )}
-      >
-        <div className="min-w-0 flex-1">
-          {showInlineSessionTitle ? (
-            <div className="flex min-w-0 items-center gap-2">
-              <div
-                className={cn(
-                  'min-w-0 flex-1 truncate text-foreground',
-                  compactSessionHeader ? 'text-[13px] font-medium' : 'text-[14px] font-medium'
-                )}
-              >
-                {sessionView.title ?? t('sidebar.newChat', { defaultValue: 'New chat' })}
-              </div>
-              {sessionView.projectId ? (
-                <div className="flex min-w-0 max-w-[38%] shrink items-center gap-1.5 text-[11px] text-muted-foreground/65">
-                  <span className="shrink-0 text-muted-foreground/35">/</span>
+      {showHeaderMetadataRow || showSessionActionBar ? (
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-3 px-4 pt-2.5',
+            showInlineSessionTitle ? (compactSessionHeader ? 'pb-1' : 'pb-2') : 'pb-1.5'
+          )}
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {showInlineSessionTitle ? (
+                <div
+                  className={cn(
+                    'min-w-0 truncate text-(--desk-ink)',
+                    compactSessionHeader ? 'text-[13px] font-medium' : 'text-[14px] font-medium'
+                  )}
+                >
+                  {sessionView.title ?? t('sidebar.newChat', { defaultValue: 'New chat' })}
+                </div>
+              ) : null}
+              {sessionView.projectId || sessionView.workingFolder ? (
+                <div className="flex min-w-0 max-w-full items-center gap-1.5 text-[12px] leading-[18px] text-(--desk-muted)">
+                  {showInlineSessionTitle ? (
+                    <span className="shrink-0 text-(--desk-line)">/</span>
+                  ) : null}
                   {sessionView.workingFolder ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="truncate cursor-default">
-                          {sessionView.projectName ??
-                            t('sidebar.projects', { defaultValue: 'Project' })}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent>{sessionView.workingFolder}</TooltipContent>
-                    </Tooltip>
+                    <>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onClick={() => setPathExpanded((prev) => !prev)}
+                            aria-expanded={pathExpanded}
+                            className={cn(
+                              'min-w-0 rounded-[4px] text-left text-[12px] leading-[18px] text-(--desk-muted) hover:text-(--desk-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--desk-action)',
+                              pathExpanded ? 'break-all' : 'max-w-[320px] truncate'
+                            )}
+                          >
+                            {pathExpanded
+                              ? sessionView.workingFolder
+                              : (sessionView.projectName ?? sessionView.workingFolder)}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent>{sessionView.workingFolder}</TooltipContent>
+                      </Tooltip>
+                      <button
+                        type="button"
+                        onClick={handleCopyWorkingPath}
+                        aria-label={t('layout.copyPath', { defaultValue: 'Copy path' })}
+                        title={t('layout.copyPath', { defaultValue: 'Copy path' })}
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-[4px] text-(--desk-muted) hover:bg-(--desk-hover) hover:text-(--desk-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--desk-action)"
+                      >
+                        {pathCopied ? (
+                          <Check className="size-3" aria-hidden="true" />
+                        ) : (
+                          <ClipboardCopy className="size-3" aria-hidden="true" />
+                        )}
+                      </button>
+                    </>
                   ) : (
-                    <span className="truncate">
+                    <span className="truncate text-[12px] leading-[18px] text-(--desk-muted)">
                       {sessionView.projectName ??
                         t('sidebar.projects', { defaultValue: 'Project' })}
                     </span>
@@ -413,99 +640,99 @@ export function SessionConversationPane({
                 </div>
               ) : null}
             </div>
-          ) : null}
-        </div>
+          </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          {showSessionActionBar ? (
-            <div className="flex items-center rounded-lg border border-border/60 bg-background/70 p-0.5 shadow-sm backdrop-blur-sm">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7 rounded-md text-muted-foreground/80 hover:text-foreground"
-                    aria-label={t('layout.moreActions', { defaultValue: 'Conversation actions' })}
-                  >
-                    <MoreHorizontal className="size-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-52">
-                  {hasProjectFolderAction ? (
-                    <DropdownMenuItem onClick={() => void handleOpenWorkingFolder()}>
-                      <ExternalLink className="size-4" />
-                      {t('layout.openFolder', { defaultValue: 'Open folder' })}
+          <div className="flex shrink-0 items-center gap-1">
+            {showSessionActionBar ? (
+              <div className="flex items-center">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 rounded-md text-muted-foreground/80 hover:text-foreground"
+                      aria-label={t('layout.moreActions', { defaultValue: 'Conversation actions' })}
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-52">
+                    {hasProjectFolderAction ? (
+                      <DropdownMenuItem onClick={() => void handleOpenWorkingFolder()}>
+                        <ExternalLink className="size-4" />
+                        {t('layout.openFolder', { defaultValue: 'Open folder' })}
+                      </DropdownMenuItem>
+                    ) : null}
+                    {allowOpenInNewWindow ? (
+                      <DropdownMenuItem onClick={() => void handleOpenInWindow()}>
+                        <ExternalLink className="size-4" />
+                        {t('sidebar.openInNewWindow', { defaultValue: 'Open in new window' })}
+                      </DropdownMenuItem>
+                    ) : null}
+                    <DropdownMenuItem onClick={handleOpenRenameDialog}>
+                      <Pencil className="size-4" />
+                      {renameSessionLabel}
                     </DropdownMenuItem>
-                  ) : null}
-                  {allowOpenInNewWindow ? (
-                    <DropdownMenuItem onClick={() => void handleOpenInWindow()}>
-                      <ExternalLink className="size-4" />
-                      {t('sidebar.openInNewWindow', { defaultValue: 'Open in new window' })}
+                    <DropdownMenuItem onClick={handleTogglePanelWidth}>
+                      {conversationPanelFullWidth ? (
+                        <Minimize2 className="size-4" />
+                      ) : (
+                        <Maximize2 className="size-4" />
+                      )}
+                      {conversationPanelFullWidth
+                        ? t('layout.useStandardWidth', { defaultValue: 'Use standard width' })
+                        : t('layout.useFullWidth', { defaultValue: 'Use full width' })}
                     </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuItem onClick={handleOpenRenameDialog}>
-                    <Pencil className="size-4" />
-                    {renameSessionLabel}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleTogglePanelWidth}>
-                    {conversationPanelFullWidth ? (
-                      <Minimize2 className="size-4" />
-                    ) : (
-                      <Maximize2 className="size-4" />
-                    )}
-                    {conversationPanelFullWidth
-                      ? t('layout.useStandardWidth', { defaultValue: 'Use standard width' })
-                      : t('layout.useFullWidth', { defaultValue: 'Use full width' })}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={handleCopyAll}
-                    disabled={isStreaming || !hasTranscriptActions}
-                  >
-                    {copiedAll ? (
-                      <Check className="size-4" />
-                    ) : (
-                      <ClipboardCopy className="size-4" />
-                    )}
-                    {t('layout.copyAll', { defaultValue: 'Copy conversation' })}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => void handleCopyResultReport()}
-                    disabled={isStreaming || !hasTranscriptActions}
-                  >
-                    <FileOutput className="size-4" />
-                    {t('layout.copyResultReport', { defaultValue: 'Copy result report' })}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => void handleExportImage()}
-                    disabled={exporting || isStreaming || !hasTranscriptActions}
-                  >
-                    {exporting ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <ImageDown className="size-4" />
-                    )}
-                    {t('layout.exportImage', { defaultValue: 'Copy as image' })}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => void handleClearConversation()}
-                    disabled={sessionView.messageCount === 0}
-                  >
-                    <Eraser className="size-4" />
-                    {clearConversationLabel}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => void handleDeleteSession()}
-                  >
-                    <Trash2 className="size-4" />
-                    {t('layout.deleteConversation', { defaultValue: 'Delete conversation' })}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          ) : null}
+                    <DropdownMenuItem
+                      onClick={handleCopyAll}
+                      disabled={isStreaming || !hasTranscriptActions}
+                    >
+                      {copiedAll ? (
+                        <Check className="size-4" />
+                      ) : (
+                        <ClipboardCopy className="size-4" />
+                      )}
+                      {t('layout.copyAll', { defaultValue: 'Copy conversation' })}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => void handleCopyResultReport()}
+                      disabled={isStreaming || !hasTranscriptActions}
+                    >
+                      <FileOutput className="size-4" />
+                      {t('layout.copyResultReport', { defaultValue: 'Copy result report' })}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => void handleExportImage()}
+                      disabled={exporting || isStreaming || !hasTranscriptActions}
+                    >
+                      {exporting ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <ImageDown className="size-4" />
+                      )}
+                      {t('layout.exportImage', { defaultValue: 'Copy as image' })}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => void handleClearConversation()}
+                      disabled={sessionView.messageCount === 0}
+                    >
+                      <Eraser className="size-4" />
+                      {clearConversationLabel}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={() => void handleDeleteSession()}
+                    >
+                      <Trash2 className="size-4" />
+                      {t('layout.deleteConversation', { defaultValue: 'Delete conversation' })}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       <div
         data-terminal-dock-area={terminalDockLayout.effectiveArea}
@@ -519,6 +746,13 @@ export function SessionConversationPane({
           )}
         >
           <ActivityCapsule sessionId={resolvedSessionId} />
+          {resolvedSessionId ? (
+            <ResumeAction
+              workspaceId={sessionView.workspaceId}
+              sessionId={resolvedSessionId}
+              fullWidth={conversationPanelFullWidth}
+            />
+          ) : null}
           <MessageList
             sessionId={resolvedSessionId}
             fullWidth={conversationPanelFullWidth}
@@ -543,6 +777,14 @@ export function SessionConversationPane({
             }}
             onConfirm={() => void handleApplyContextCompressionPreview()}
           />
+          <RunCue
+            sessionId={resolvedSessionId}
+            fullWidth={conversationPanelFullWidth}
+            showStopButton={!isStreaming}
+            onStop={stopStreaming}
+            onOpenExecution={handleOpenExecutionRecord}
+            onFocusInteraction={handleFocusInteraction}
+          />
           <InteractionPanel sessionId={resolvedSessionId} fullWidth={conversationPanelFullWidth} />
           <InputArea
             sessionId={resolvedSessionId}
@@ -556,10 +798,45 @@ export function SessionConversationPane({
             onSelectFolder={sessionView.projectId ? () => setFolderDialogOpen(true) : undefined}
             workingFolder={sessionView.workingFolder}
             hideWorkingFolderIndicator
+            hideModeSwitch
             onCompressContext={manualCompressContext}
             isStreaming={isStreaming}
             fullWidth={conversationPanelFullWidth}
           />
+          <div className="shrink-0 px-4 pb-2">
+            <SessionStatusRow
+              environmentKind={environmentKind}
+              environmentLabel={environmentLabel}
+              environmentTooltip={sessionView.workingFolder ?? null}
+              modeLabel={
+                resolvedConversationMode.mode === 'acp'
+                  ? tChat('conversationMode.acp.label', { defaultValue: 'ACP (Delegate)' })
+                  : modeLabel
+              }
+              modeControl={
+                <ConversationModeMenu
+                  mode={resolvedConversationMode.mode}
+                  isLegacyClarify={resolvedConversationMode.isLegacyClarify}
+                  isRunning={resolvedConversationMode.isLockedByRun || isStreaming}
+                  hasPendingApproval={hasPendingApproval}
+                  acpAvailable={acpAvailable}
+                  defaultMode={defaultConversationMode}
+                  onSelectMode={handleConversationModeChange}
+                  onSetDefaultMode={handleSetDefaultConversationMode}
+                  className="conversation-mode-trigger h-6 bg-transparent px-2 text-[11px] leading-[16px] text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                />
+              }
+              goalControl={<GoalFooterPill sessionId={resolvedSessionId} />}
+              planActive={planActive}
+              goalActive={goalActive}
+              summary={sessionUsage.summary}
+              loading={sessionUsage.loading}
+              className={cn(
+                'mx-auto w-full',
+                conversationPanelFullWidth ? 'max-w-none' : 'max-w-[760px]'
+              )}
+            />
+          </div>
           {terminalDockLayout.effectiveArea === 'bottom' && motionProfile.transform ? (
             <AnimatePresence initial={false}>
               {showTerminalDock ? (

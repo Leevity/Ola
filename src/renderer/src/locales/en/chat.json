@@ -159,6 +159,8 @@
     "clearConfirmTitle": "Clear this conversation?",
     "clearConfirmDesc": "This will remove all messages and tasks in this conversation. This action cannot be undone.",
     "compressionBudget": "Compression Budget",
+    "contextUsageUnavailable": "No context usage reported yet",
+    "contextUsageLabel": "Context usage: {{percent}}%",
     "clickCompressContext": "Click to compress context",
     "compressingContext": "Compressing context…",
     "contextCompressed": "Context compressed",
@@ -272,7 +274,24 @@
     "loadingFiles": "Searching files...",
     "noFilesFound": "No matching files",
     "queueHeader": "Queued ({{count}})",
-    "queuePromote": "Steer"
+    "queuePromote": "Steer",
+    "contextBreakdown": {
+      "title": "Context",
+      "estimated": "Estimated",
+      "measured": "Last request measured",
+      "heading": "Usage breakdown",
+      "messages": "Messages",
+      "instructions": "Project & personal instructions",
+      "toolsBuiltin": "Built-in tools",
+      "system": "System prompt",
+      "skills": "Skills",
+      "toolsMcp": "MCP tools",
+      "mcpServers": "MCP servers",
+      "cacheHitRate": "Cache hit rate"
+    },
+    "compressNow": "Compress now",
+    "compressNowDesc": "Summarize earlier turns to free up context space",
+    "compressBlockedStreaming": "Cannot compress while generating; stop output first"
   },
   "planReview": {
     "awaitingReview": "Awaiting Review",
@@ -565,12 +584,16 @@
     "mode": {
       "label": "Permission mode",
       "default": "Ask on commands",
+      "defaultShort": "Ask",
       "whitelist": "Whitelist",
       "fullAccess": "Full access",
       "fullAccessConfirmTitle": "Enable full access?",
       "fullAccessConfirmDescription": "Tool calls will be approved without a prompt. Command deny rules remain enforced by the runtime.",
       "fullAccessConfirmAction": "Enable full access",
-      "manageWhitelist": "Manage whitelist rules"
+      "manageWhitelist": "Manage whitelist rules",
+      "defaultDesc": "Ask for confirmation before running writes or shell commands",
+      "whitelistDesc": "Auto-approve whitelisted tools and commands; ask for others",
+      "fullAccessDesc": "Automatically allow all tools and commands (deny rules still apply)"
     },
     "toolLabels": {
       "Read": "Read File",
@@ -834,7 +857,8 @@
     "openInRunsRunning": "View live progress in the right-side execution list",
     "openInRunsDone": "View the full record in the right-side execution list",
     "failureUnknown": "Sub-Agent execution failed",
-    "cancel": "Cancel sub-agent"
+    "cancel": "Cancel sub-agent",
+    "fullRecord": "Full record"
   },
   "teamEvent": {
     "teamCreated": "Team Created",
@@ -1083,7 +1107,9 @@
     "selectedFileReadSkippedNonText": "Path reference; binary or document file was not read directly",
     "selectedFileReadFailed": "Read failed",
     "hideCommand": "Collapse commands",
-    "showCommand": "Expand commands"
+    "showCommand": "Expand commands",
+    "expandFullText": "Show full message",
+    "collapseFullText": "Show less"
   },
   "assistantMessage": {
     "extensionContent": "Extended content · {{kind}}",
@@ -1204,7 +1230,13 @@
     "editImage": "Edit image",
     "maskEditImage": "Mask edit",
     "maskBrush": "Brush",
-    "imageEditPrompt": "Describe the change"
+    "imageEditPrompt": "Describe the change",
+    "turnFold": {
+      "elapsed": "Took {{duration}}",
+      "process": "Execution process",
+      "expand": "Expand the execution process",
+      "collapse": "Collapse the execution process"
+    }
   },
   "messageActions": {
     "fork": "Fork",
@@ -1261,6 +1293,12 @@
     "copyResult": "Copy result",
     "showDetails": "Show details",
     "hideDetails": "Hide details"
+  },
+  "runStatus": {
+    "waitingApproval": "Waiting for your approval",
+    "retrying": "Retrying · attempt {{attempt}}/{{maxAttempts}}",
+    "generating": "Generating",
+    "stalled": "Still running…"
   },
   "runOutcome": {
     "phase": {
@@ -1516,5 +1554,72 @@
     "terminals": "Shells",
     "label": "Session activity",
     "panelTitle": "Active work"
+  },
+  "sessionStatus": {
+    "local": "Local",
+    "ssh": "SSH",
+    "unbound": "Unbound",
+    "modeChat": "Chat",
+    "modeClarify": "Clarify",
+    "modeExecute": "Execute",
+    "plan": "Plan",
+    "goal": "Goal",
+    "usage": "Usage",
+    "recorded": "Recorded usage",
+    "unpriced": "Unpriced",
+    "knownCostPartial": "Known {{amount}} · partly unpriced",
+    "tokensPerSecond": "tok/s",
+    "totalInput": "Total input",
+    "totalInputHint": "Input tokens of the recorded requests, cache excluded",
+    "cacheRead": "Cache read",
+    "cacheReadHint": "Tokens read from the prompt cache",
+    "cacheWrite": "Cache write",
+    "cacheWriteHint": "Tokens written to the prompt cache",
+    "cacheHitRate": "Cache hit rate",
+    "cacheHitRateHint": "Cache read divided by input plus cache read",
+    "totalOutput": "Total output",
+    "totalOutputHint": "Output tokens of the recorded requests in this session",
+    "speed": "Speed",
+    "speedHint": "Output tokens per second of the latest finished request",
+    "cost": "Cost",
+    "costHint": "Cost of the priced requests in this session"
+  },
+  "executionSummary": {
+    "command": "Ran {{count}} commands",
+    "search": "Searched {{count}} times",
+    "readFiles": "Read {{count}} files",
+    "read": "Read {{count}} times",
+    "change": "Changed {{count}} files",
+    "orchestration": "Delegated {{count}} tasks",
+    "other": "Completed {{count}} other steps",
+    "failedCount": "{{count}} failed",
+    "pendingApproval": "{{count}} awaiting approval"
+  },
+  "conversationMode": {
+    "chat": {
+      "label": "Q&A",
+      "description": "Answer and explain without automatic writes or commands"
+    },
+    "execute": {
+      "label": "Execute",
+      "description": "General tasks, research, documents, and workflows"
+    },
+    "code": {
+      "label": "Code",
+      "description": "Code edits, diffs, verification, and Git workflow"
+    },
+    "plan": {
+      "label": "Plan",
+      "description": "Investigate, clarify, and produce a reviewable plan first"
+    },
+    "acp": {
+      "label": "ACP (Delegate)",
+      "description": "Coordinator reads only and delegates edits and verification to sub-agents",
+      "unavailable": "Delegation is unavailable in this session"
+    },
+    "legacyClarify": "Clarify (legacy)",
+    "lockedRunning": "Mode is locked while the current turn is running",
+    "lockedApproval": "Resolve the pending approval before switching mode",
+    "setAsDefault": "Set as default for new conversations"
   }
 }

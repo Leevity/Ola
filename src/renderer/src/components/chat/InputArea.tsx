@@ -4,7 +4,8 @@ import * as React from 'react'
 import { useState as useLocalState } from 'react'
 import { toast } from 'sonner'
 import {
-  Send,
+  ArrowUp,
+  Square,
   FolderOpen,
   AlertTriangle,
   FileUp,
@@ -20,7 +21,11 @@ import {
   Puzzle,
   ShieldAlert,
   ShieldCheck,
-  Check
+  Check,
+  ChevronDown,
+  FileText,
+  RefreshCw,
+  Settings2
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
@@ -28,9 +33,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import {
@@ -46,14 +53,38 @@ import type {
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { updateWebSearchToolRegistration } from '@renderer/lib/tools'
 import { useUIStore, type AppMode } from '@renderer/stores/ui-store'
-import { formatTokens } from '@renderer/lib/format-tokens'
+import {
+  isConversationMode,
+  isPlanAwaitingDecision,
+  makeSessionModeKey,
+  mapConversationModeToSendParams,
+  resolveEffectiveConversationMode,
+  type ConversationMode
+} from '@renderer/lib/conversation-mode'
+import {
+  formatCacheHitRate,
+  formatTokens,
+  getUsageCacheHitRate
+} from '@renderer/lib/format-tokens'
+import { buildSystemPromptParts } from '@renderer/lib/agent/system-prompt'
+import {
+  estimateContextBreakdown,
+  type ContextBreakdownKind
+} from '@renderer/lib/agent/context-usage'
+import { toolRegistry } from '@renderer/lib/agent/tool-registry'
 import {
   getEffectiveContextWindow,
+  isCompactBoundaryMessage,
   resolveCompressionContextLength,
   resolveCompressionReservedOutputBudget,
   resolveCompressionThreshold
 } from '@renderer/lib/agent/context-compression'
+import { selectSessionPendingApproval } from '@renderer/lib/agent/session-scoped-agent-state'
 import { usePromptRecommendation } from '@renderer/hooks/use-prompt-recommendation'
+import { arbitrateComposerKey } from '@renderer/lib/recommendation/assist-policy'
+import { useHotFileHint } from '@renderer/lib/recommendation/use-hot-file-hint'
+import { PromptTemplatesModal } from './PromptTemplateDialog'
+import { useAgentStore } from '@renderer/stores/agent-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
 import {
@@ -96,6 +127,7 @@ import {
   type SelectedFileItem
 } from '@renderer/lib/select-file-editor'
 import { SkillsMenu } from './SkillsMenu'
+import { ConversationModeMenu } from './ConversationModeMenu'
 import { ModelSwitcher } from './ModelSwitcher'
 import { PendingQueue } from './PendingQueue'
 import { ModelIcon } from '@renderer/components/settings/provider-icons'
@@ -160,14 +192,26 @@ interface ContextRingProps {
   sessionId?: string | null
   onCompressContext?: () => void | Promise<void>
   isCompressing?: boolean
+  isStreaming?: boolean
+}
+
+const CONTEXT_BREAKDOWN_LABELS: Record<ContextBreakdownKind, { key: string; fallback: string }> = {
+  messages: { key: 'input.contextBreakdown.messages', fallback: '消息' },
+  instructions: { key: 'input.contextBreakdown.instructions', fallback: '项目与个人指令' },
+  'tools-builtin': { key: 'input.contextBreakdown.toolsBuiltin', fallback: '系统工具' },
+  system: { key: 'input.contextBreakdown.system', fallback: '系统提示词' },
+  skills: { key: 'input.contextBreakdown.skills', fallback: '技能' },
+  'tools-mcp': { key: 'input.contextBreakdown.toolsMcp', fallback: 'MCP 工具' }
 }
 
 function ContextRing({
   sessionId,
   onCompressContext,
-  isCompressing = false
+  isCompressing = false,
+  isStreaming = false
 }: ContextRingProps): React.JSX.Element | null {
   const { t } = useTranslation('chat')
+  const [popoverOpen, setPopoverOpen] = React.useState(false)
   const activeSession = useChatStore((s) => {
     if (!sessionId) return null
     const idx = s.sessionsById[sessionId]
@@ -219,29 +263,56 @@ function ContextRing({
       }
     : null
 
-  const [ctxUsedRaw, ctxLimitRaw] = useStoreWithEqualityFn(
+  const [ctxUsedRaw, ctxLimitRaw, cacheHitRateRaw] = useStoreWithEqualityFn(
     useChatStore,
     React.useCallback(
-      (s): [number, number | null] => {
-        if (!sessionId) return [0, null]
+      (s): [number | null, number | null, number | null] => {
+        if (!sessionId) return [null, null, null]
         const idx = s.sessionsById[sessionId]
-        const activeSession = idx !== undefined ? s.sessions[idx] : undefined
-        if (!activeSession) return [0, null]
-        const messages = activeSession.messages
+        const session = idx !== undefined ? s.sessions[idx] : undefined
+        if (!session) return [null, null, null]
+        const messages = session.messages
         for (let index = messages.length - 1; index >= 0; index -= 1) {
           const message = messages[index]
-          const usage = message?.usage
-          if (!usage) continue
-          const contextTokens = usage.contextTokens ?? 0
-          if (contextTokens <= 0) continue
-          return [contextTokens, usage.contextLength ?? null]
+          if (isCompactBoundaryMessage(message)) break
+          const usage = message.usage
+          const contextTokens = usage?.contextTokens
+          if (contextTokens === undefined || !Number.isFinite(contextTokens) || contextTokens <= 0)
+            continue
+          const contextLength = usage?.contextLength
+          const hitRate = usage ? getUsageCacheHitRate(usage, activeModelCfg?.type) : null
+          return [
+            contextTokens,
+            contextLength && Number.isFinite(contextLength) && contextLength > 0
+              ? contextLength
+              : null,
+            hitRate && Number.isFinite(hitRate) && hitRate > 0 ? hitRate : null
+          ]
         }
-        return [0, null]
+        return [session.messageCount === 0 ? 0 : null, null, null]
       },
-      [sessionId]
+      [activeModelCfg?.type, sessionId]
     ),
-    (a, b) => a[0] === b[0] && a[1] === b[1]
+    (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
   )
+
+  const breakdown = React.useMemo(() => {
+    if (!popoverOpen || !activeSession) return null
+    const systemParts = buildSystemPromptParts({
+      mode: activeSession.mode === 'clarify' ? 'clarify' : 'execute',
+      taskProfile: activeSession.taskProfile,
+      workingFolder: activeSession.workingFolder,
+      sessionId: activeSession.id,
+      language: useSettingsStore.getState().language,
+      planMode: Boolean(useUIStore.getState().planModesBySession[activeSession.id])
+    })
+    return estimateContextBreakdown({
+      systemParts,
+      messages: activeSession.messages,
+      tools: toolRegistry.getStableDefinitions(),
+      reportedContextTokens: ctxUsedRaw !== null && ctxUsedRaw > 0 ? ctxUsedRaw : undefined
+    })
+  }, [activeSession, ctxUsedRaw, popoverOpen])
 
   if (!sessionId || !activeSession) return null
 
@@ -249,95 +320,246 @@ function ContextRing({
   const ctxLimit = ctxLimitRaw ?? compressionConfig?.contextLength ?? null
   const ctxGaugeLimit = compressionConfig ? getEffectiveContextWindow(compressionConfig) : ctxLimit
 
-  if (!ctxGaugeLimit || ctxUsed <= 0) return null
+  if (!ctxGaugeLimit) return null
 
-  const pct = Math.min((ctxUsed / ctxGaugeLimit) * 100, 100)
-  const remaining = Math.max(ctxGaugeLimit - ctxUsed, 0)
+  const effectiveUsed = ctxUsed ?? breakdown?.totalTokens ?? null
+  const pct = effectiveUsed === null ? null : (effectiveUsed / ctxGaugeLimit) * 100
+  const clampedPct = Math.min(Math.max(pct ?? 0, 0), 100)
+  const percentLabel = pct === null ? null : pct > 0 && pct < 0.1 ? '<0.1' : pct.toFixed(1)
+  const usageLabel =
+    percentLabel === null
+      ? t('input.contextUsageUnavailable', { defaultValue: 'No context usage reported yet' })
+      : t('input.contextUsageLabel', {
+          defaultValue: 'Context usage: {{percent}}%',
+          percent: percentLabel
+        })
+  const compactNumber =
+    pct === null ? '–' : pct > 99 ? '99' : String(Math.round(pct))
+  const tone = (pct ?? 0) >= 75 ? 'danger' : (pct ?? 0) >= 60 ? 'warn' : 'normal'
   const strokeColor =
-    pct > 80 ? 'stroke-red-500' : pct > 50 ? 'stroke-amber-500' : 'stroke-emerald-500'
-  const canCompress = Boolean(onCompressContext) && !isCompressing
-  const handleClick = (): void => {
-    if (!canCompress) return
-    onCompressContext?.()
-  }
+    tone === 'danger'
+      ? 'stroke-destructive'
+      : tone === 'warn'
+        ? 'stroke-amber-500'
+        : 'stroke-primary'
+  const barColor =
+    tone === 'danger' ? 'bg-destructive' : tone === 'warn' ? 'bg-amber-500' : 'bg-primary'
+  const canCompress = Boolean(onCompressContext) && !isCompressing && !isStreaming
 
-  // SVG circular progress
-  const size = 32
-  const strokeWidth = 2.5
-  const radius = (size - strokeWidth) / 2
+  // Compact 16x16 SVG ring inside a 28x28 button
+  const radius = 6
   const circumference = 2 * Math.PI * radius
-  const dashOffset = circumference * (1 - pct / 100)
+  const dashOffset = circumference * (1 - clampedPct / 100)
+  const maxSegmentTokens = breakdown
+    ? Math.max(1, ...breakdown.segments.map((seg) => seg.tokens))
+    : 1
 
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
+    <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
+      <PopoverTrigger asChild>
         <button
           type="button"
-          aria-disabled={!canCompress}
-          aria-label={t('input.clickCompressContext')}
+          aria-label={usageLabel}
+          title={usageLabel}
           className={cn(
-            'flex items-center justify-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring',
-            canCompress ? 'cursor-pointer' : 'cursor-default',
+            'flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring',
             isCompressing && 'opacity-70'
           )}
-          onClick={handleClick}
+          onDoubleClick={() => {
+            if (canCompress) onCompressContext?.()
+          }}
           onMouseDown={(event) => {
             event.preventDefault()
           }}
         >
-          <div className="relative flex size-8 shrink-0 items-center justify-center">
-            <svg width={size} height={size} className="-rotate-90">
+          <div className="relative flex size-4 items-center justify-center">
+            <svg width={16} height={16} viewBox="0 0 16 16" className="-rotate-90">
               <circle
-                cx={size / 2}
-                cy={size / 2}
+                cx={8}
+                cy={8}
                 r={radius}
                 fill="none"
-                className="stroke-muted/30"
-                strokeWidth={strokeWidth}
+                className="stroke-muted-foreground/25"
+                strokeWidth={2.5}
               />
               <circle
-                cx={size / 2}
-                cy={size / 2}
+                cx={8}
+                cy={8}
                 r={radius}
                 fill="none"
-                className={`${strokeColor} transition-all duration-500`}
-                strokeWidth={strokeWidth}
+                className={`${strokeColor} transition-all duration-300`}
+                strokeWidth={2.5}
                 strokeDasharray={circumference}
                 strokeDashoffset={dashOffset}
                 strokeLinecap="round"
               />
             </svg>
-            <span className="absolute text-[10px] font-medium text-muted-foreground tabular-nums select-none">
-              {pct.toFixed(0)}%
+            <span
+              aria-hidden="true"
+              className={cn(
+                'absolute text-[8px] font-semibold leading-none tabular-nums select-none',
+                tone === 'danger'
+                  ? 'text-destructive'
+                  : tone === 'warn'
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-foreground/80'
+              )}
+            >
+              {compactNumber}
             </span>
           </div>
         </button>
-      </TooltipTrigger>
-      <TooltipContent side="top">
-        <div className="text-xs space-y-0.5">
-          <p className="font-medium">{t('input.compressionBudget')}</p>
-          <p className="text-muted-foreground">
-            {formatTokens(ctxUsed)} / {formatTokens(ctxGaugeLimit)} ({pct.toFixed(1)}%)
-          </p>
-          <p className="text-muted-foreground">
-            {formatTokens(remaining)} {t('input.remaining')}
-          </p>
-          {compressionConfig && (
-            <p className="text-muted-foreground">
-              {t('input.contextCompressionThreshold')}:{' '}
-              {Math.round(compressionConfig.threshold * 100)}%
-            </p>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        side="top"
+        sideOffset={8}
+        className="w-[268px] rounded-2xl border-border/60 p-2.5 shadow-lg"
+      >
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] font-medium tabular-nums text-foreground">
+              {t('input.contextBreakdown.title', { defaultValue: '上下文' })} ·{' '}
+              {effectiveUsed !== null ? formatTokens(effectiveUsed) : '0'} /{' '}
+              {formatTokens(ctxGaugeLimit)}
+            </span>
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              {breakdown?.isEstimate || ctxUsed === null || ctxUsed === 0
+                ? t('input.contextBreakdown.estimated', { defaultValue: '估算' })
+                : t('input.contextBreakdown.measured', { defaultValue: '实测' })}
+            </span>
+          </div>
+
+          <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className={cn('h-full rounded-full transition-all duration-300', barColor)}
+              style={{ width: `${clampedPct}%` }}
+            />
+          </div>
+
+          {breakdown && (
+            <div className="pt-1">
+              <div className="mb-1 text-[10.5px] font-medium text-muted-foreground">
+                {t('input.contextBreakdown.heading', { defaultValue: '占用归因' })}
+              </div>
+              <div className="space-y-0.5">
+                {breakdown.segments.map((segment) => {
+                  const labelSpec = CONTEXT_BREAKDOWN_LABELS[segment.kind]
+                  const label = t(labelSpec.key, { defaultValue: labelSpec.fallback })
+                  const dotOpacity = 0.25 + 0.75 * (segment.tokens / maxSegmentTokens)
+                  const isMcp = segment.kind === 'tools-mcp'
+                  const rowContent = (
+                    <div
+                      className={cn(
+                        'flex items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-[11.5px]',
+                        isMcp && 'cursor-pointer transition-colors hover:bg-muted/70'
+                      )}
+                      onClick={
+                        isMcp
+                          ? () => {
+                              setPopoverOpen(false)
+                              useUIStore.getState().openSettingsPage('mcp')
+                            }
+                          : undefined
+                      }
+                    >
+                      <span className="flex min-w-0 items-center gap-2 text-foreground/85">
+                        <span
+                          className="size-1.5 shrink-0 rounded-full bg-primary"
+                          style={{ opacity: dotOpacity }}
+                        />
+                        <span className="truncate">{label}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {segment.percent.toFixed(1)}%
+                      </span>
+                    </div>
+                  )
+
+                  if (isMcp && segment.detail && segment.detail.length > 0) {
+                    return (
+                      <Tooltip key={segment.kind}>
+                        <TooltipTrigger asChild>{rowContent}</TooltipTrigger>
+                        <TooltipContent side="left" className="max-w-[220px] space-y-1 p-2 text-xs">
+                          <div className="font-medium text-foreground">
+                            {t('input.contextBreakdown.mcpServers', {
+                              defaultValue: 'MCP 服务占用'
+                            })}
+                          </div>
+                          {segment.detail.map((entry) => (
+                            <div
+                              key={entry.name}
+                              className="flex items-center justify-between gap-3 text-[11px]"
+                            >
+                              <span className="truncate text-muted-foreground">{entry.name}</span>
+                              <span className="shrink-0 font-mono tabular-nums">
+                                {formatTokens(entry.tokens)}
+                              </span>
+                            </div>
+                          ))}
+                        </TooltipContent>
+                      </Tooltip>
+                    )
+                  }
+
+                  return <React.Fragment key={segment.kind}>{rowContent}</React.Fragment>
+                })}
+              </div>
+            </div>
           )}
+
+          {cacheHitRateRaw !== null && cacheHitRateRaw > 0 && (
+            <div className="flex items-center justify-between border-t border-border/50 pt-1.5 text-[11.5px]">
+              <span className="text-muted-foreground">
+                {t('input.contextBreakdown.cacheHitRate', { defaultValue: '缓存命中率' })}
+              </span>
+              <span className="font-mono text-[11px] font-medium tabular-nums text-foreground">
+                {formatCacheHitRate(cacheHitRateRaw)}
+              </span>
+            </div>
+          )}
+
           {onCompressContext && (
-            <p className="text-muted-foreground">
-              {isCompressing
-                ? t('input.compressingContext', { defaultValue: 'Compressing context...' })
-                : t('input.clickCompressContext')}
-            </p>
+            <>
+              <div className="my-1 h-px bg-border/60" />
+              <button
+                type="button"
+                disabled={!canCompress}
+                onClick={() => {
+                  if (!canCompress) return
+                  setPopoverOpen(false)
+                  onCompressContext()
+                }}
+                className="flex w-full items-start gap-2 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted/70 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                <RefreshCw
+                  className={cn(
+                    'mt-0.5 size-3.5 shrink-0 text-muted-foreground',
+                    isCompressing && 'animate-spin'
+                  )}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-foreground">
+                    {t('input.compressNow', { defaultValue: '立即压缩' })}
+                  </div>
+                  <div className="truncate text-[10.5px] text-muted-foreground">
+                    {isCompressing
+                      ? t('input.compressingContext', { defaultValue: '正在压缩上下文…' })
+                      : isStreaming
+                        ? t('input.compressBlockedStreaming', {
+                            defaultValue: '生成中无法压缩，请先停止当前输出'
+                          })
+                        : t('input.compressNowDesc', {
+                            defaultValue: '整理历史对话，释放上下文空间'
+                          })}
+                  </div>
+                </div>
+              </button>
+            </>
           )}
         </div>
-      </TooltipContent>
-    </Tooltip>
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -550,6 +772,66 @@ function ReadOnlyModelBadge({
   )
 }
 
+function makePendingComposerModeScope(
+  workspaceId: string,
+  draftKey: string | null,
+  projectId: string | null,
+  workingFolder: string | undefined,
+  chatView: string
+): string {
+  return JSON.stringify([
+    workspaceId,
+    draftKey,
+    projectId,
+    projectId ? null : (workingFolder ?? null),
+    chatView
+  ])
+}
+
+function getPendingComposerMode(
+  selections: Readonly<Record<string, ConversationMode>>,
+  scope: string
+): ConversationMode | undefined {
+  return selections[scope]
+}
+
+function getRestoredComposerMode(
+  draft: InputDraftValue | null,
+  scope: string,
+  projectScoped: boolean
+): ConversationMode | undefined {
+  if (!draft) return undefined
+  const restored = draft.conversationMode
+  return restored?.scope === scope && isConversationMode(restored.mode) &&
+    (restored.mode !== 'plan' || projectScoped)
+    ? restored.mode
+    : 'chat'
+}
+
+function canRestoreSubmittedDraft(
+  mounted: boolean,
+  currentScope: object,
+  submittedScope: object,
+  currentDraft: InputDraftValue
+): boolean {
+  return mounted && currentScope === submittedScope && !hasInputDraftContent(currentDraft)
+}
+
+function resolveComposerConversationMode(
+  params: Parameters<typeof resolveEffectiveConversationMode>[0],
+  pendingMode: ConversationMode | undefined
+): ReturnType<typeof resolveEffectiveConversationMode> {
+  return resolveEffectiveConversationMode({
+    ...params,
+    prefs: {
+      defaultConversationMode: params.sessionId
+        ? params.prefs?.defaultConversationMode
+        : (pendingMode ?? params.prefs?.defaultConversationMode),
+      nextBySession: params.prefs?.nextBySession ?? {}
+    }
+  })
+}
+
 interface InputAreaProps {
   sessionId?: string | null
   onSend: (
@@ -566,6 +848,7 @@ interface InputAreaProps {
   onCompressContext?: () => ManualCompressionResult | void | Promise<ManualCompressionResult | void>
   disabled?: boolean
   draftKeyOverride?: string | null
+  modeProjectId?: string | null
   suppressPendingQueue?: boolean
   hideGoalSessionBar?: boolean
   hideModeSwitch?: boolean
@@ -587,6 +870,7 @@ export function InputArea({
   onCompressContext,
   disabled = false,
   draftKeyOverride,
+  modeProjectId,
   suppressPendingQueue = false,
   hideGoalSessionBar = false,
   hideModeSwitch = false,
@@ -596,6 +880,7 @@ export function InputArea({
   fullWidth = false
 }: InputAreaProps): React.JSX.Element {
   const { t } = useTranslation('chat')
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
   const chatView = useUIStore((s) => s.chatView)
   const isSessionComposer = chatView === 'session' || Boolean(sessionId)
   const isHomeComposer = chatView === 'home' || chatView === 'project'
@@ -709,7 +994,7 @@ export function InputArea({
   )
   const composerWidthClass = fullWidth
     ? 'mx-auto w-full max-w-none'
-    : 'mx-auto w-full max-w-[820px]'
+    : 'mx-auto w-full max-w-[760px]'
 
   React.useEffect(() => {
     setInputHeight((current) => {
@@ -1016,6 +1301,12 @@ export function InputArea({
     [activeSessionId]
   )
   const draftSessionId = sessionId ?? (chatView === 'session' ? activeSessionId : null)
+  // Image reads finish long after they start, so both attachment paths compare the scope that
+  // was active when the read began with the scope that is active when it resolves.
+  const activeSessionIdRef = React.useRef(activeSessionId)
+  React.useEffect(() => {
+    activeSessionIdRef.current = activeSessionId
+  }, [activeSessionId])
   const projectScoped = isProjectSession({
     chatView,
     session: targetSession,
@@ -1068,6 +1359,13 @@ export function InputArea({
           : getHomeInputDraftKey(mode)),
     [activeProjectId, draftKeyOverride, draftSessionId, mode]
   )
+  const composerMountedRef = React.useRef(true)
+  React.useEffect(() => {
+    composerMountedRef.current = true
+    return () => {
+      composerMountedRef.current = false
+    }
+  }, [])
   const inputDraftHydrated = useInputDraftStore((s) =>
     activeDraftKey ? Boolean(s.hydratedKeys[activeDraftKey]) : true
   )
@@ -1119,7 +1417,31 @@ export function InputArea({
   const [queueClearConfirmOpen, setQueueClearConfirmOpen] = React.useState(false)
   const [autoAcceptCountdown, setAutoAcceptCountdown] = React.useState<number | null>(null)
   const [isWorkspaceAgentsMissing, setIsWorkspaceAgentsMissing] = React.useState(false)
-  const [pendingPlanMode, setPendingPlanMode] = React.useState(false)
+  const [pendingModeSelections, setPendingModeSelections] = React.useState<
+    Record<string, ConversationMode>
+  >({})
+  const pendingModeScope = makePendingComposerModeScope(
+    activeWorkspaceId,
+    activeDraftKey,
+    modeProjectId === undefined ? activeProjectId : modeProjectId,
+    workingFolder,
+    chatView
+  )
+  const composerScope = JSON.stringify([pendingModeScope, draftSessionId])
+  const composerScopeRef = React.useRef({ scope: composerScope, generation: 0 })
+  if (composerScopeRef.current.scope !== composerScope) {
+    composerScopeRef.current = {
+      scope: composerScope,
+      generation: composerScopeRef.current.generation + 1
+    }
+  }
+  const draftSnapshotsRef = React.useRef<Record<string, InputDraftValue>>({})
+  const pendingSendDraftsRef = React.useRef(new Map<string, object>())
+  const selectedPendingMode = getPendingComposerMode(pendingModeSelections, pendingModeScope)
+  const pendingConversationMode = selectedPendingMode === 'plan' && !projectScoped
+    ? 'chat'
+    : selectedPendingMode ?? getRestoredComposerMode(persistedDraft, pendingModeScope, projectScoped)
+  const pendingPlanMode = pendingConversationMode === 'plan'
   const [pendingGoalMode, setPendingGoalMode] = React.useState(false)
   const [fullAccessConfirmOpen, setFullAccessConfirmOpen] = React.useState(false)
 
@@ -1213,11 +1535,14 @@ export function InputArea({
   )
 
   const addQueuedImages = React.useCallback(async (files: File[]) => {
+    const originSessionId = activeSessionIdRef.current
     const results = await Promise.all(files.map(fileToImageAttachment))
     const valid = results.filter(Boolean) as ImageAttachment[]
-    if (valid.length > 0) {
-      setEditingQueueImages((prev) => [...prev, ...valid])
-    }
+    if (valid.length === 0) return
+    // A session switch resets the queue editor, so an image that arrives late must never be
+    // appended to another conversation's queue item.
+    if (!composerMountedRef.current || originSessionId !== activeSessionIdRef.current) return
+    setEditingQueueImages((prev) => [...prev, ...valid])
   }, [])
 
   const getPastedImageFiles = React.useCallback(
@@ -1412,10 +1737,18 @@ export function InputArea({
   const getCaretAtEnd = React.useCallback(() => {
     return editorSelection.start === editorSelection.end && editorSelection.end === text.length
   }, [editorSelection.end, editorSelection.start, text.length])
+  const hasPendingApproval = useAgentStore((s) => {
+    const targetId = draftSessionId ?? activeSessionId
+    return targetId ? selectSessionPendingApproval(s, targetId).pendingApprovalCount > 0 : false
+  })
   const {
     suggestionText,
     effectivePlaceholder,
+    hintKind,
+    hintRef,
     acceptSuggestion,
+    suppressNextAutoSuggest,
+    dismissHint,
     cancelPendingRequest: cancelPromptRecommendation,
     handleFocus: handleRecommendationFocus,
     handleBlur: handleRecommendationBlur,
@@ -1424,16 +1757,63 @@ export function InputArea({
     handleCompositionEnd: handleRecommendationCompositionEnd
   } = usePromptRecommendation({
     mode,
+    workspaceId: activeWorkspaceId,
     sessionId: activeSessionId,
     text,
     getRecentMessages: getSessionMessages,
     selectedSkill,
     images: attachedImages,
+    hasFileAttachments: selectedFiles.length > 0,
+    hasPendingApproval,
     disabled: disabled || isOptimizing,
     isStreaming,
     fallbackSuggestion: recommendationFallback,
     getCaretAtEnd
   })
+
+  const [templateModalOpen, setTemplateModalOpen] = React.useState(false)
+
+  React.useEffect(() => {
+    setTemplateModalOpen(false)
+  }, [activeWorkspaceId])
+
+  const insertRenderedTemplate = React.useCallback(
+    (renderedText: string, insertMode: 'replace' | 'append') => {
+      if (!renderedText) return
+      const currentPlain = textRef.current
+      const prefix =
+        insertMode === 'append' && currentPlain.length > 0 && !/\s$/.test(currentPlain) ? '\n' : ''
+      const inserted = `${prefix}${renderedText}`
+      const nextFullText =
+        insertMode === 'append' || currentPlain.length > 0
+          ? `${currentPlain}${inserted}`
+          : renderedText
+
+      suppressNextAutoSuggest(nextFullText)
+
+      const rangeStart =
+        insertMode === 'append' || currentPlain.length > 0 ? currentPlain.length : 0
+      const rangeEnd = currentPlain.length
+      const nextDocument = replaceEditorRange(
+        documentRef.current,
+        selectedFilesRef.current,
+        rangeStart,
+        rangeEnd,
+        [
+          {
+            id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            type: 'text',
+            text: inserted
+          }
+        ]
+      )
+      setDocumentNodes(nextDocument)
+      requestAnimationFrame(() => {
+        focusInputAtEnd()
+      })
+    },
+    [focusInputAtEnd, suppressNextAutoSuggest]
+  )
   const activeFileMention = React.useMemo(() => {
     if (editorSelection.start === editorSelection.end) {
       const selectionMention = getSelectFileMentionQuery(text, editorSelection.end)
@@ -1621,6 +2001,8 @@ export function InputArea({
     }
   }, [fileMenuOpen, fileQuery, workingFolder])
 
+  const recordHotFileRef = React.useRef<(filePath: string) => void>(() => undefined)
+
   const insertSelectedFile = React.useCallback(
     (filePath: string) => {
       setSelectedSkill(null)
@@ -1631,6 +2013,8 @@ export function InputArea({
         workingFolder
       )
       if (!file) return
+
+      recordHotFileRef.current(file.sendPath)
 
       const mention = activeFileMention ?? {
         start: editorSelection.start,
@@ -1659,6 +2043,32 @@ export function InputArea({
       workingFolder
     ]
   )
+
+  const hotFileHint = useHotFileHint({
+    projectScoped,
+    workspaceId: activeWorkspaceId,
+    workingFolder,
+    text,
+    selection: editorSelection,
+    disabled: disabled || isOptimizing,
+    fileMenuOpen,
+    slashMenuOpen,
+    hasActiveFileMention: Boolean(activeFileMention),
+    onAcceptValidatedFile: React.useCallback(
+      (matchedPath: string, range: { start: number; end: number }) => {
+        const { files: nextFiles, file } = ensureSelectedFile(
+          selectedFilesRef.current,
+          matchedPath,
+          workingFolder
+        )
+        if (!file) return
+        recordHotFileRef.current(file.sendPath)
+        replaceSelectionWithText(`${createSelectFileToken(file.sendPath)} `, range, 0, nextFiles)
+      },
+      [replaceSelectionWithText, workingFolder]
+    )
+  })
+  recordHotFileRef.current = hotFileHint.recordSelectedFile
 
   const insertSlashCommand = React.useCallback(
     (commandName: string) => {
@@ -1755,6 +2165,74 @@ export function InputArea({
   const planMode = useUIStore((s) =>
     draftSessionId ? Boolean(s.planModesBySession[draftSessionId]) : pendingPlanMode
   )
+  // The single mode selector resolves the session's own history before falling back to a
+  // new-conversation default. External folder attachments do not change this resolution.
+  const legacyModeState = useChatStore(
+    useShallow((s) => {
+      const idx = draftSessionId ? s.sessionsById[draftSessionId] : undefined
+      const session = idx !== undefined ? s.sessions[idx] : undefined
+      return {
+        appMode: session?.mode ?? null,
+        taskProfile: session?.taskProfile ?? null,
+        scenarioPolicy: session?.scenarioPolicy ?? null
+      }
+    })
+  )
+  const acpAvailable = !legacyModeState.scenarioPolicy
+  const sessionModeOverride = useUIStore((s) =>
+    draftSessionId
+      ? s.conversationModeBySession[makeSessionModeKey(activeWorkspaceId, draftSessionId)]
+      : undefined
+  )
+  const defaultConversationMode = useSettingsStore((s) => s.defaultConversationMode)
+  const legacyDefaultProfile = useSettingsStore((s) => s.defaultTaskProfile)
+  const resolvedConversationMode = React.useMemo(
+    () =>
+      resolveComposerConversationMode(
+        {
+          workspaceId: activeWorkspaceId,
+          sessionId: draftSessionId,
+          isRunning: isStreaming,
+          runningSnapshotMode: undefined,
+          hasActivePlanOrApproval: planMode,
+          sessionAppMode: legacyModeState.appMode,
+          sessionTaskProfile: legacyModeState.taskProfile,
+          sessionEnablePlanMode: planMode,
+          prefs: {
+            defaultConversationMode,
+            nextBySession: sessionModeOverride
+              ? {
+                  [makeSessionModeKey(activeWorkspaceId, draftSessionId ?? '')]: sessionModeOverride
+                }
+              : {}
+          },
+          legacyDefaultProfile
+        },
+        pendingConversationMode
+      ),
+    [
+      activeWorkspaceId,
+      defaultConversationMode,
+      draftSessionId,
+      isStreaming,
+      legacyDefaultProfile,
+      legacyModeState.appMode,
+      legacyModeState.taskProfile,
+      pendingConversationMode,
+      planMode,
+      sessionModeOverride
+    ]
+  )
+  const draftConversationMode = !draftSessionId
+    ? !selectedPendingMode && persistedDraft?.conversationMode?.scope !== pendingModeScope &&
+      persistedDraft?.conversationMode
+      ? persistedDraft.conversationMode
+      : { scope: pendingModeScope, mode: resolvedConversationMode.mode }
+    : undefined
+  if (draftConversationMode) latestDraftRef.current.conversationMode = draftConversationMode
+  if (activeDraftKey && draftReadyKeyRef.current === activeDraftKey) {
+    draftSnapshotsRef.current[activeDraftKey] = latestDraftRef.current
+  }
   const activeGoal = useGoalStore((s) =>
     draftSessionId ? s.goalsBySession[draftSessionId] : undefined
   )
@@ -1767,7 +2245,7 @@ export function InputArea({
 
   React.useEffect(() => {
     if (draftSessionId) {
-      setPendingPlanMode(false)
+      setPendingModeSelections({})
     }
     setPendingGoalMode(false)
   }, [draftSessionId])
@@ -1801,7 +2279,12 @@ export function InputArea({
   }, [activeSshConnectionId, workspaceReady, workingFolder])
 
   React.useEffect(() => {
-    if (!shouldAutoAcceptRecommendation || !suggestionText || !text.trim()) {
+    if (
+      !shouldAutoAcceptRecommendation ||
+      hintKind !== 'inline' ||
+      !suggestionText ||
+      !text.trim()
+    ) {
       setAutoAcceptCountdown(null)
       return
     }
@@ -1835,6 +2318,7 @@ export function InputArea({
     applyEditorStateFromSerializedText,
     focusInputAtEnd,
     handleRecommendationSelectionChange,
+    hintKind,
     selectedFiles,
     shouldAutoAcceptRecommendation,
     suggestionText,
@@ -1876,7 +2360,8 @@ export function InputArea({
     return () => {
       clearTimeout(draftSaveTimerRef.current)
       if (draftReadyKeyRef.current !== activeDraftKey) return
-      const draft = latestDraftRef.current
+      const draft = draftSnapshotsRef.current[activeDraftKey]
+      if (!draft || (!hasInputDraftContent(draft) && pendingSendDraftsRef.current.has(activeDraftKey))) return
       const operation = hasInputDraftContent(draft)
         ? setPersistedDraft(activeDraftKey, draft)
         : removePersistedDraft(activeDraftKey)
@@ -1973,7 +2458,8 @@ export function InputArea({
         text: finalSerializedText,
         images: cloneImageAttachments(attachedImages),
         skill: selectedSkill,
-        selectedFiles: selectedFiles.map((file) => ({ ...file }))
+        selectedFiles: selectedFiles.map((file) => ({ ...file })),
+        ...(draftConversationMode && { conversationMode: draftConversationMode })
       }
 
       if (hasInputDraftContent(nextDraft)) {
@@ -1983,15 +2469,19 @@ export function InputArea({
         return
       }
 
-      void removePersistedDraft(activeDraftKey).catch((error) => {
-        console.warn('[InputDrafts] delete failed:', error)
-      })
+      if (!pendingSendDraftsRef.current.has(activeDraftKey)) {
+        void removePersistedDraft(activeDraftKey).catch((error) => {
+          console.warn('[InputDrafts] delete failed:', error)
+        })
+      }
     }, 400)
 
     return () => clearTimeout(draftSaveTimerRef.current)
   }, [
     activeDraftKey,
     attachedImages,
+    draftConversationMode?.scope,
+    draftConversationMode?.mode,
     finalSerializedText,
     inputDraftHydrated,
     removePersistedDraft,
@@ -2003,7 +2493,7 @@ export function InputArea({
   // Consume pendingInsertText from FileTree clicks
   const pendingInsert = useUIStore((s) => s.pendingInsertText)
   React.useEffect(() => {
-    if (!pendingInsert) return
+    if (!pendingInsert || !inputDraftHydrated) return
 
     const selection = editorRef.current?.getSelectionOffsets() ?? {
       start: text.length,
@@ -2020,23 +2510,32 @@ export function InputArea({
 
     replaceSelectionWithText(`${needsPrefix ? ' ' : ''}${pendingInsert}`, selection)
     useUIStore.getState().setPendingInsertText(null)
-  }, [pendingInsert, replaceSelectionWithText, text])
+  }, [inputDraftHydrated, pendingInsert, replaceSelectionWithText, text])
 
   // --- Image helpers ---
   const addImages = React.useCallback(async (files: File[]) => {
-    if (files.length === 0) return
+    if (files.length === 0 || !inputDraftHydrated) return
+    const originScope = composerScopeRef.current
 
     setPendingImageReads((prev) => prev + files.length)
     try {
       const results = await Promise.all(files.map(fileToImageAttachment))
       const valid = results.filter(Boolean) as ImageAttachment[]
-      if (valid.length > 0) {
+      if (valid.length === 0) return
+
+      // A composer that already unmounted cannot receive state either, so both a scope change
+      // and an unmount take the late path.
+      const stillInScope =
+        composerMountedRef.current && composerScopeRef.current === originScope
+      if (stillInScope) {
         setAttachedImages((prev) => [...prev, ...valid])
+        return
       }
+      console.warn('[InputDrafts] discarded attachment read after composer scope changed')
     } finally {
       setPendingImageReads((prev) => Math.max(0, prev - files.length))
     }
-  }, [])
+  }, [inputDraftHydrated])
 
   const removeImage = React.useCallback((id: string) => {
     setAttachedImages((prev) => prev.filter((img) => img.id !== id))
@@ -2097,6 +2596,9 @@ export function InputArea({
   )
 
   const handleAttachMedia = React.useCallback(async (): Promise<void> => {
+    if (!inputDraftHydrated) return
+    const originScope = composerScopeRef.current
+    const stillInScope = (): boolean => composerMountedRef.current && composerScopeRef.current === originScope
     try {
       const result = (await ipcClient.invoke(IPC.FS_SELECT_FILE, {
         multiSelections: true,
@@ -2129,6 +2631,7 @@ export function InputArea({
         ]
       })) as { canceled?: boolean; path?: string; paths?: string[] }
 
+      if (!stillInScope()) return
       const paths = Array.from(
         new Set(
           (Array.isArray(result.paths) && result.paths.length > 0
@@ -2155,6 +2658,7 @@ export function InputArea({
               return attachment
             })
           )
+          if (!stillInScope()) return
           const validImages = images.filter((image): image is ImageAttachment => Boolean(image))
           if (validImages.length > 0) {
             setAttachedImages((prev) => [...prev, ...validImages])
@@ -2172,7 +2676,7 @@ export function InputArea({
       console.error('[InputArea] Failed to attach media:', error)
       toast.error(t('input.attachMediaFailed'))
     }
-  }, [addFilesToEditor, readImagePathAsAttachment, t])
+  }, [addFilesToEditor, inputDraftHydrated, readImagePathAsAttachment, t])
 
   const handlePreviewFile = React.useCallback(
     (fileId: string) => {
@@ -2253,13 +2757,9 @@ export function InputArea({
   }, [])
 
   const resetComposer = React.useCallback((): void => {
-    if (activeDraftKey) {
-      void removePersistedDraft(activeDraftKey).catch((error) => {
-        console.warn('[InputDrafts] delete after send failed:', error)
-      })
-    }
-
+    clearTimeout(draftSaveTimerRef.current)
     latestDraftRef.current = { text: '', images: [], skill: null, selectedFiles: [] }
+    if (activeDraftKey) draftSnapshotsRef.current[activeDraftKey] = latestDraftRef.current
 
     setDocumentNodes([])
     setSelectedFiles([])
@@ -2271,13 +2771,13 @@ export function InputArea({
     requestAnimationFrame(() => {
       editorRef.current?.setSelectionOffsets(0, 0)
     })
-  }, [activeDraftKey, removePersistedDraft])
+  }, [activeDraftKey])
 
   const handleSend = React.useCallback((): void => {
     const liveEditorState = getLiveEditorState()
     const promptText = liveEditorState.promptText.trim()
     if (!promptText && attachedImages.length === 0) return
-    if (disabled || needsWorkingFolder || pendingImageReads > 0) return
+    if (disabled || !inputDraftHydrated || needsWorkingFolder || pendingImageReads > 0) return
 
     if (attachedImages.length > 0 && shouldRejectSelectedModelVisionInput) {
       const modelName = composerModelCfg?.name?.trim() || activeProvider?.modelId || 'Model'
@@ -2310,7 +2810,8 @@ export function InputArea({
         : promptText
     const sendOptions: SendMessageOptions = {
       clearCompletedTasksOnTurnStart: true,
-      enablePlanMode: planMode || undefined
+      enablePlanMode: planMode || undefined,
+      conversationMode: resolvedConversationMode.mode
     }
     const selectedFileReferences = liveEditorState.selectedFiles.map(selectedFileItemToReference)
     if (selectedFileReferences.length > 0) {
@@ -2320,7 +2821,12 @@ export function InputArea({
       sendOptions.goalObjective = goalObjective
     }
 
-    const submittedDraft = latestDraftRef.current
+    const submittedDraft: InputDraftValue = {
+      ...latestDraftRef.current,
+      text: liveEditorState.serializedText,
+      selectedFiles: liveEditorState.selectedFiles.map((file) => ({ ...file }))
+    }
+    const submittedScope = composerScopeRef.current
     let sendResult: void | Promise<void>
     try {
       sendResult = onSend(
@@ -2334,19 +2840,41 @@ export function InputArea({
       return
     }
 
+    const sendToken = {}
+    if (activeDraftKey) {
+      pendingSendDraftsRef.current.set(activeDraftKey, sendToken)
+      void setPersistedDraft(activeDraftKey, submittedDraft).catch((error) => {
+        console.warn('[InputDrafts] failed to preserve submitted draft:', error)
+      })
+    }
     resetComposer()
     if (goalObjective) {
       setPendingGoalMode(false)
     }
 
-    void Promise.resolve(sendResult).catch(async (error) => {
+    void Promise.resolve(sendResult).then(() => {
+      if (!activeDraftKey || pendingSendDraftsRef.current.get(activeDraftKey) !== sendToken) return
+      pendingSendDraftsRef.current.delete(activeDraftKey)
+      if (canRestoreSubmittedDraft(
+        composerMountedRef.current,
+        composerScopeRef.current,
+        submittedScope,
+        latestDraftRef.current
+      )) {
+        void removePersistedDraft(activeDraftKey).catch((error) => {
+          console.warn('[InputDrafts] delete after send failed:', error)
+        })
+      }
+    }).catch((error) => {
       console.error('[InputDrafts] send failed; restoring draft:', error)
-      if (!hasInputDraftContent(latestDraftRef.current)) {
-        if (activeDraftKey) {
-          await setPersistedDraft(activeDraftKey, submittedDraft).catch((saveError) => {
-            console.warn('[InputDrafts] failed to restore rejected draft:', saveError)
-          })
-        }
+      const isCurrentSend = !activeDraftKey || pendingSendDraftsRef.current.get(activeDraftKey) === sendToken
+      if (activeDraftKey && isCurrentSend) pendingSendDraftsRef.current.delete(activeDraftKey)
+      if (isCurrentSend && canRestoreSubmittedDraft(
+        composerMountedRef.current,
+        composerScopeRef.current,
+        submittedScope,
+        latestDraftRef.current
+      )) {
         applyEditorStateFromSerializedText(submittedDraft.text, submittedDraft.selectedFiles)
         setAttachedImages(cloneImageAttachments(submittedDraft.images))
         setSelectedSkill(submittedDraft.skill)
@@ -2361,6 +2889,7 @@ export function InputArea({
     getLiveEditorState,
     attachedImages,
     disabled,
+    inputDraftHydrated,
     needsWorkingFolder,
     pendingImageReads,
     shouldRejectSelectedModelVisionInput,
@@ -2372,13 +2901,23 @@ export function InputArea({
     selectedSkill,
     onSend,
     planMode,
+    resolvedConversationMode.mode,
     resetComposer,
+    removePersistedDraft,
     setPersistedDraft,
     t
   ])
 
   const handlePlanModeChange = React.useCallback(
     (enabled: boolean): void => {
+      if (disabled || isStreaming || hasPendingApproval) return
+      const planStatus = draftSessionId
+        ? usePlanStore.getState().plansBySession[draftSessionId]?.status
+        : undefined
+      if (!enabled && isPlanAwaitingDecision(planStatus)) {
+        toast.error(t('commandPalette.modeActivePlan', { ns: 'layout' }))
+        return
+      }
       if (enabled && !projectScoped) {
         toast.error(
           t('input.planModeUnavailable', {
@@ -2392,14 +2931,105 @@ export function InputArea({
         if (enabled) {
           useUIStore.getState().enterPlanMode(draftSessionId)
         } else {
-          useUIStore.getState().exitPlanMode(draftSessionId)
+          const ui = useUIStore.getState()
+          ui.exitPlanMode(draftSessionId)
+          if (ui.conversationModeBySession[makeSessionModeKey(activeWorkspaceId, draftSessionId)] === 'plan') {
+            ui.clearSessionConversationMode(activeWorkspaceId, draftSessionId)
+          }
         }
         return
       }
 
-      setPendingPlanMode(enabled)
+      const fallbackMode =
+        defaultConversationMode === 'plan'
+          ? 'execute'
+          : (defaultConversationMode ?? (legacyDefaultProfile === 'code' ? 'code' : 'execute'))
+      setPendingModeSelections((current) => ({
+        ...current,
+        [pendingModeScope]: enabled ? 'plan' : fallbackMode
+      }))
     },
-    [draftSessionId, projectScoped, t]
+    [
+      activeWorkspaceId,
+      defaultConversationMode,
+      disabled,
+      draftSessionId,
+      hasPendingApproval,
+      isStreaming,
+      legacyDefaultProfile,
+      pendingModeScope,
+      projectScoped,
+      t
+    ]
+  )
+
+  const handleConversationModeChange = React.useCallback(
+    (nextMode: ConversationMode): void => {
+      if (disabled || isStreaming || hasPendingApproval) return
+      const planStatus = draftSessionId
+        ? usePlanStore.getState().plansBySession[draftSessionId]?.status
+        : undefined
+      if (nextMode !== 'plan' && isPlanAwaitingDecision(planStatus)) {
+        toast.error(t('commandPalette.modeActivePlan', { ns: 'layout' }))
+        return
+      }
+      const params = mapConversationModeToSendParams(nextMode)
+      if (nextMode === 'acp' && !acpAvailable) {
+        toast.error(
+          t('conversationMode.acp.unavailable', {
+            defaultValue: 'Delegation is unavailable in this session'
+          })
+        )
+        return
+      }
+      if (params.enablePlanMode && !projectScoped) {
+        toast.error(
+          t('input.planModeUnavailable', {
+            defaultValue: 'Plan Mode needs a project working folder.'
+          })
+        )
+        return
+      }
+      const ui = useUIStore.getState()
+      if (draftSessionId) {
+        ui.setMode(params.appMode)
+        ui.setSessionConversationMode(activeWorkspaceId, draftSessionId, nextMode)
+        if (params.enablePlanMode) ui.enterPlanMode(draftSessionId)
+        else if (planMode) ui.exitPlanMode(draftSessionId)
+        const session = useChatStore
+          .getState()
+          .sessions.find((item) => item.id === draftSessionId)
+        if (session) {
+          if (session.mode !== params.appMode) {
+            useChatStore.getState().updateSessionMode(draftSessionId, params.appMode)
+          }
+          if (params.taskProfile && session.taskProfile !== params.taskProfile) {
+            useChatStore.getState().updateSessionTaskProfile(draftSessionId, params.taskProfile)
+          }
+        }
+        return
+      }
+      setPendingModeSelections((current) => ({ ...current, [pendingModeScope]: nextMode }))
+    },
+    [
+      acpAvailable,
+      activeWorkspaceId,
+      disabled,
+      draftSessionId,
+      hasPendingApproval,
+      isStreaming,
+      pendingModeScope,
+      planMode,
+      projectScoped,
+      t
+    ]
+  )
+
+  const handleSetDefaultConversationMode = React.useCallback(
+    (nextMode: ConversationMode): void => {
+      useSettingsStore.getState().updateSettings({ defaultConversationMode: nextMode })
+    },
+    []
   )
 
   const handleGoalModeChange = React.useCallback(
@@ -2442,9 +3072,23 @@ export function InputArea({
 
   const handleKeyDown = React.useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>): void => {
-      if (isImeCommitKey(e, compositionEndedAtRef.current) || isOptimizing) return
+      const action = arbitrateComposerKey({
+        isComposing: isImeCommitKey(e, compositionEndedAtRef.current),
+        isOptimizing,
+        fileMenuOpen,
+        slashMenuOpen,
+        hasHotFile: Boolean(hotFileHint.candidateRef.current),
+        hasModelHint: Boolean(hintRef.current),
+        key: e.key,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey
+      })
 
-      if (fileMenuOpen) {
+      if (action === 'ime_or_busy') return
+
+      if (action === 'file_menu') {
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowDown') {
           e.preventDefault()
           setSelectedFileSearchIndex((prev) =>
@@ -2478,9 +3122,14 @@ export function InputArea({
           handleRecommendationSelectionChange()
           return
         }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault()
+          handleSend()
+        }
+        return
       }
 
-      if (slashMenuOpen) {
+      if (action === 'slash_menu') {
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowDown') {
           e.preventDefault()
           setSelectedSlashIndex((prev) =>
@@ -2505,9 +3154,31 @@ export function InputArea({
             return
           }
         }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault()
+          handleSend()
+        }
+        return
       }
 
-      if (!e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === 'Tab') {
+      if (action === 'dismiss_hint') {
+        e.preventDefault()
+        if (hotFileHint.candidateRef.current) {
+          hotFileHint.dismiss()
+        } else {
+          dismissHint()
+        }
+        return
+      }
+
+      if (action === 'accept_file') {
+        if (hotFileHint.acceptCurrentCandidate()) {
+          e.preventDefault()
+        }
+        return
+      }
+
+      if (action === 'accept_model') {
         const acceptedSuggestion = acceptSuggestion()
         if (acceptedSuggestion) {
           e.preventDefault()
@@ -2516,11 +3187,11 @@ export function InputArea({
             focusInputAtEnd()
             handleRecommendationSelectionChange()
           })
-          return
         }
+        return
       }
 
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (action === 'send') {
         e.preventDefault()
         handleSend()
       }
@@ -2529,6 +3200,8 @@ export function InputArea({
       isOptimizing,
       fileMenuOpen,
       slashMenuOpen,
+      hotFileHint,
+      hintRef,
       fileSearchResults,
       selectedFileSearchIndex,
       filteredSlashSuggestions,
@@ -2536,6 +3209,7 @@ export function InputArea({
       activeFileMention,
       insertSelectedFile,
       applySlashSuggestion,
+      dismissHint,
       acceptSuggestion,
       applyEditorStateFromSerializedText,
       selectedFiles,
@@ -2724,6 +3398,10 @@ export function InputArea({
           setOptimizationOptions(event.options)
           setSelectedOptionIndex(0)
           setShowOptimizationDialog(true)
+        } else if (event.type === 'result') {
+          toast.error(t('input.optimizationFailed'), {
+            description: t('input.optimizationFailedDescription')
+          })
         }
       }
       console.log('[Optimizer] Stream completed')
@@ -2782,8 +3460,10 @@ export function InputArea({
       })
   }, [onCompressContext])
 
-  const composerVariant = 'session'
-  const composerIconControlClass = 'composer-control rounded-xl'
+  // Only the session composer gets the single-layer 20px shell; the home and project
+  // composers share this component but keep their own surface.
+  const composerVariant = isSessionComposer ? 'session' : 'project'
+  const composerIconControlClass = 'composer-control size-7 rounded-full'
 
   const webSearchToggleControl = canToggleWebSearch && (
     <Tooltip>
@@ -2796,7 +3476,7 @@ export function InputArea({
           onClick={toggleWebSearch}
           disabled={disabled || isStreaming}
         >
-          <Globe className="size-4" />
+          <Globe className="size-3.5" />
         </Button>
       </TooltipTrigger>
       <TooltipContent>
@@ -2820,10 +3500,10 @@ export function InputArea({
         insertPluginPrompt(pluginId)
       }}
       onAttachMedia={() => void handleAttachMedia()}
-      disabled={disabled || isStreaming}
+      disabled={disabled || isStreaming || !inputDraftHydrated}
       projectId={activeProjectId}
       showChannels
-      triggerClassName={composerIconControlClass}
+      triggerClassName=""
       menuClassName="composer-flyout"
       showModeToggles={!hideModeSwitch}
       planModeEnabled={planMode}
@@ -2844,41 +3524,33 @@ export function InputArea({
           className={composerIconControlClass}
           onClick={onSelectFolder}
         >
-          <FolderOpen className="size-4" />
+          <FolderOpen className="size-3.5" />
         </Button>
       </TooltipTrigger>
       <TooltipContent>{t('input.selectFolder')}</TooltipContent>
     </Tooltip>
   )
 
-  const stopControl = isStreaming && (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={composerIconControlClass}
-          data-tone="warning"
-          onClick={onStop}
-        >
-          <Spinner className="size-4" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>{t('input.stopTooltip')}</TooltipContent>
-    </Tooltip>
-  )
+  const canSend =
+    (Boolean(finalSerializedText.trim()) || attachedImages.length > 0) &&
+    !disabled &&
+    inputDraftHydrated &&
+    !needsWorkingFolder &&
+    pendingImageReads === 0 &&
+    !isOptimizing
 
-  const optimizeControl = !isStreaming && (
+  const optimizeControl = (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
           variant="ghost"
           size="icon-sm"
           className={composerIconControlClass}
+          aria-label={isOptimizing ? t('input.optimizing') : t('input.optimizePrompt')}
           onClick={handleOptimizePrompt}
           disabled={!text.trim() || disabled || isOptimizing}
         >
-          {isOptimizing ? <Spinner className="size-4" /> : <Wand2 className="size-4" />}
+          {isOptimizing ? <Spinner className="size-3.5" /> : <Wand2 className="size-3.5" />}
         </Button>
       </TooltipTrigger>
       <TooltipContent>
@@ -2887,36 +3559,46 @@ export function InputArea({
     </Tooltip>
   )
 
-  const sendControl = (
+  const actionControl = isStreaming ? (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
-          size="default"
-          className="composer-send rounded-xl px-3.5 transition-[filter,box-shadow] duration-200"
+          type="button"
+          size="icon-sm"
+          className="composer-send size-7 rounded-full"
+          aria-label={t('input.stopTooltip')}
+          data-composer-variant={composerVariant}
+          onClick={onStop}
+        >
+          <Square className="size-3 fill-current" aria-hidden="true" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{t('input.stopTooltip')}</TooltipContent>
+    </Tooltip>
+  ) : (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          size="icon-sm"
+          className={cn(
+            'size-7 rounded-full transition-colors',
+            canSend
+              ? 'composer-send'
+              : 'bg-muted text-muted-foreground/50 hover:bg-muted disabled:opacity-100'
+          )}
+          aria-label={t('input.sendTooltip')}
           data-composer-variant={composerVariant}
           onMouseDown={(event) => {
             event.preventDefault()
           }}
           onClick={handleSend}
-          disabled={
-            (!finalSerializedText.trim() && attachedImages.length === 0) ||
-            disabled ||
-            needsWorkingFolder ||
-            pendingImageReads > 0 ||
-            isOptimizing
-          }
+          disabled={!canSend}
         >
-          <>
-            <span>{t('action.start', { ns: 'common' })}</span>
-            <Send className="ml-1.5 size-3.5" />
-          </>
+          <ArrowUp className="size-3.5" strokeWidth={2.25} aria-hidden="true" />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>
-        {isStreaming
-          ? t('input.sendTooltipWhileRunning', { defaultValue: 'Send after current run' })
-          : t('input.sendTooltip')}
-      </TooltipContent>
+      <TooltipContent>{t('input.sendTooltip')}</TooltipContent>
     </Tooltip>
   )
 
@@ -2963,7 +3645,10 @@ export function InputArea({
       {!hasApiKey && (
         <button
           type="button"
-          className="mb-2 flex w-full items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-600 dark:text-amber-400 transition-colors hover:bg-amber-500/10"
+          className={cn(
+            composerWidthClass,
+            'mb-2 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400'
+          )}
           onClick={() => openSettingsPage('provider')}
         >
           <AlertTriangle className="size-3.5 shrink-0" />
@@ -2975,7 +3660,10 @@ export function InputArea({
       {needsWorkingFolder && onSelectFolder && (
         <button
           type="button"
-          className="mb-2 flex w-full items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-600 dark:text-amber-400 transition-colors hover:bg-amber-500/10"
+          className={cn(
+            composerWidthClass,
+            'mb-2 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400'
+          )}
           onClick={onSelectFolder}
         >
           <FolderOpen className="size-3.5 shrink-0" />
@@ -2985,7 +3673,12 @@ export function InputArea({
 
       {/* Plan mode banner */}
       {planMode && projectScoped && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-md border border-violet-500/30 bg-violet-500/5 px-3 py-1.5">
+        <div
+          className={cn(
+            composerWidthClass,
+            'mb-2 flex items-center justify-between gap-2 rounded-md border border-violet-500/30 bg-violet-500/5 px-3 py-1.5'
+          )}
+        >
           <div className="flex items-center gap-1.5 text-xs text-violet-600 dark:text-violet-400">
             <ClipboardList className="size-3.5 shrink-0" />
             <span>
@@ -2998,7 +3691,7 @@ export function InputArea({
             variant="ghost"
             size="sm"
             className="h-5 px-1.5 text-[10px] text-violet-600 dark:text-violet-400 hover:bg-violet-500/10"
-            onClick={() => useUIStore.getState().exitPlanMode(draftSessionId)}
+            onClick={() => handlePlanModeChange(false)}
           >
             {t('input.exitPlanMode', { defaultValue: 'Exit Plan Mode' })}
           </Button>
@@ -3255,6 +3948,7 @@ export function InputArea({
             )}
             <div className="relative flex-1 min-h-0 overflow-visible">
               {shouldAutoAcceptRecommendation &&
+                hintKind === 'inline' &&
                 autoAcceptCountdown !== null &&
                 suggestionText &&
                 !hasFileReferences && (
@@ -3266,7 +3960,7 @@ export function InputArea({
                 ref={editorRef}
                 document={documentNodes}
                 files={selectedFiles}
-                disabled={disabled || isOptimizing}
+                disabled={disabled || isOptimizing || !inputDraftHydrated}
                 placeholder={
                   pendingReviewPlanId
                     ? t('input.placeholderPlanReview', {
@@ -3285,24 +3979,33 @@ export function InputArea({
                 suggestionText={suggestionText}
                 showSuggestion={Boolean(
                   suggestionText &&
-                    text.length > 0 &&
+                    ((hintKind === 'next' && text.length === 0) || text.length > 0) &&
                     !hasFileReferences &&
                     !activeFileMention &&
-                    !slashMenuOpen
+                    !slashMenuOpen &&
+                    !hotFileHint.candidate
                 )}
                 highlightedFileId={highlightedFileId}
                 onDocumentChange={handleEditorDocumentChange}
                 onSelectionChange={handleEditorSelectionChange}
-                onFocus={handleRecommendationFocus}
-                onBlur={handleRecommendationBlur}
+                onFocus={() => {
+                  hotFileHint.onFocus()
+                  handleRecommendationFocus()
+                }}
+                onBlur={() => {
+                  hotFileHint.onBlur()
+                  handleRecommendationBlur()
+                }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onCompositionStart={() => {
                   compositionEndedAtRef.current = Number.POSITIVE_INFINITY
+                  hotFileHint.onCompositionStart()
                   handleRecommendationCompositionStart()
                 }}
                 onCompositionEnd={() => {
                   compositionEndedAtRef.current = performance.now()
+                  hotFileHint.onCompositionEnd()
                   handleRecommendationCompositionEnd()
                 }}
                 onReferencePreview={handlePreviewFile}
@@ -3310,6 +4013,22 @@ export function InputArea({
                 onReferenceDelete={handleRemoveFileReference}
                 className="h-full w-full"
               />
+              {hotFileHint.candidate ? (
+                <div
+                  data-hot-file-hint="true"
+                  className="pointer-events-none mt-1 flex items-center gap-1.5 text-[12px] leading-[18px] text-(--desk-muted)"
+                >
+                  <span className="rounded-[4px] border border-(--desk-line) bg-(--desk-shell) px-1.5 py-0.5 text-[11px] font-medium text-(--desk-ink)">
+                    {t('hotFile.localSource', { ns: 'layout', defaultValue: 'Local file' })}
+                  </span>
+                  <span className="truncate font-mono text-[11px]">
+                    {hotFileHint.candidate.file.relativePath}
+                  </span>
+                  <span className="ml-auto shrink-0 text-[11px]">
+                    {t('hotFile.tabHint', { ns: 'layout', defaultValue: 'Tab to reference' })}
+                  </span>
+                </div>
+              ) : null}
               {fileMenuOpen && (
                 <div className="composer-flyout absolute inset-x-0 bottom-full z-30 mb-2 overflow-hidden rounded-[18px]">
                   <div className="composer-flyout-header flex items-center gap-2 px-3 py-2 text-[11px] text-muted-foreground">
@@ -3480,6 +4199,13 @@ export function InputArea({
             }}
           />
 
+          <PromptTemplatesModal
+            open={templateModalOpen}
+            onOpenChange={setTemplateModalOpen}
+            workspaceId={activeWorkspaceId}
+            hasExistingDraft={text.trim().length > 0 || hasFileReferences}
+            onInsertTemplate={insertRenderedTemplate}
+          />
           {/* Bottom toolbar */}
           <AlertDialog open={fullAccessConfirmOpen} onOpenChange={setFullAccessConfirmOpen}>
             <AlertDialogContent size="sm">
@@ -3507,94 +4233,184 @@ export function InputArea({
             </AlertDialogContent>
           </AlertDialog>
 
-          {/* Bottom toolbar */}
+          {/* Bottom toolbar: balanced left (mode + permission + tools) / right (model + context + send) */}
           <div
             ref={bottomToolbarRef}
-            className="composer-toolbar relative z-20 mt-1 shrink-0 flex items-center justify-between gap-1.5 px-2 pb-2"
+            className="composer-toolbar relative z-20 mt-1 flex h-11 shrink-0 items-center justify-between gap-3 px-3 pb-1"
           >
             <div className="flex w-full items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1 [scrollbar-width:none]">
-                <div className="shrink-0">
+              <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto pr-1 [scrollbar-width:none]">
+                {!hideModeSwitch && (
+                  <ConversationModeMenu
+                    mode={resolvedConversationMode.mode}
+                    isLegacyClarify={resolvedConversationMode.isLegacyClarify}
+                    isRunning={resolvedConversationMode.isLockedByRun || isStreaming}
+                    hasPendingApproval={hasPendingApproval}
+                    acpAvailable={acpAvailable}
+                    defaultMode={defaultConversationMode}
+                    onSelectMode={handleConversationModeChange}
+                    onSetDefaultMode={handleSetDefaultConversationMode}
+                    className="conversation-mode-trigger"
+                  />
+                )}
+                {showPermissionModeControl && (
+                  <DropdownMenu>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className={cn(
+                              'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors',
+                              permissionMode === 'full-access'
+                                ? 'bg-amber-500/12 text-amber-700 hover:bg-amber-500/18 dark:text-amber-300'
+                                : permissionMode === 'whitelist'
+                                  ? 'bg-primary/10 text-primary hover:bg-primary/15'
+                                  : 'bg-muted/65 text-foreground/80 hover:bg-muted hover:text-foreground'
+                            )}
+                            data-composer-group="permission"
+                            aria-label={t('permission.mode.label')}
+                          >
+                            {permissionMode === 'full-access' ? (
+                              <ShieldAlert className="size-3.5 shrink-0" />
+                            ) : (
+                              <ShieldCheck className="size-3.5 shrink-0" />
+                            )}
+                            <span className="max-w-20 truncate">
+                              {permissionMode === 'full-access'
+                                ? t('permission.mode.fullAccess')
+                                : permissionMode === 'whitelist'
+                                  ? t('permission.mode.whitelist')
+                                  : t('permission.mode.defaultShort', {
+                                      defaultValue: t('permission.mode.default')
+                                    })}
+                            </span>
+                            <ChevronDown className="size-3 shrink-0 opacity-65" />
+                          </button>
+                        </DropdownMenuTrigger>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {permissionMode === 'full-access'
+                          ? t('permission.mode.fullAccess')
+                          : permissionMode === 'whitelist'
+                            ? t('permission.mode.whitelist')
+                            : t('permission.mode.default')}
+                      </TooltipContent>
+                    </Tooltip>
+                    <DropdownMenuContent
+                      align="start"
+                      className="w-[276px] rounded-2xl border-border/60 p-1.5 shadow-lg"
+                    >
+                      <DropdownMenuLabel className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                        {t('permission.mode.label', { defaultValue: '权限模式' })}
+                      </DropdownMenuLabel>
+                      {([
+                        {
+                          value: 'default',
+                          title: t('permission.mode.default'),
+                          desc: t('permission.mode.defaultDesc', {
+                            defaultValue: '修改文件或执行命令前先征求确认'
+                          })
+                        },
+                        {
+                          value: 'whitelist',
+                          title: t('permission.mode.whitelist'),
+                          desc: t('permission.mode.whitelistDesc', {
+                            defaultValue: '命中的安全规则自动放行，其余询问'
+                          })
+                        },
+                        {
+                          value: 'full-access',
+                          title: t('permission.mode.fullAccess'),
+                          desc: t('permission.mode.fullAccessDesc', {
+                            defaultValue: '自动批准所有工具与终端命令执行'
+                          })
+                        }
+                      ] as const).map((option) => {
+                        const selected = permissionMode === option.value
+                        return (
+                          <DropdownMenuItem
+                            key={option.value}
+                            onSelect={() => handlePermissionModeChange(option.value)}
+                            className={cn(
+                              'flex items-start gap-2.5 rounded-xl px-2.5 py-2',
+                              selected && 'bg-primary/8'
+                            )}
+                          >
+                            {option.value === 'full-access' ? (
+                              <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                            ) : (
+                              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs font-medium text-foreground">
+                                {option.title}
+                              </div>
+                              <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                                {option.desc}
+                              </div>
+                            </div>
+                            {selected && (
+                              <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                            )}
+                          </DropdownMenuItem>
+                        )
+                      })}
+                      <DropdownMenuSeparator className="my-1" />
+                      <DropdownMenuItem
+                        onSelect={() => openSettingsPage('permission')}
+                        className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <Settings2 className="size-3.5 shrink-0" />
+                        <span>{t('permission.mode.manageWhitelist')}</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {skillsMenuControl}
+                <span className="flex shrink-0 items-center gap-0.5" data-composer-group="capability">
+                  {webSearchToggleControl}
+                  {folderControl}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={disabled || isOptimizing}
+                        onClick={() => setTemplateModalOpen(true)}
+                        className={composerIconControlClass}
+                        aria-label={t('promptTemplates.openButton', {
+                          ns: 'layout',
+                          defaultValue: 'Prompt templates'
+                        })}
+                      >
+                        <FileText className="size-3.5" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {t('promptTemplates.openButton', {
+                        ns: 'layout',
+                        defaultValue: 'Prompt templates'
+                      })}
+                    </TooltipContent>
+                  </Tooltip>
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <div className="shrink-0" data-composer-group="model">
                   {readOnlyModel !== undefined ? (
                     <ReadOnlyModelBadge model={readOnlyModel} />
                   ) : (
                     <ModelSwitcher modelRoute={modelRoute} sessionId={draftSessionId} />
                   )}
                 </div>
-                {showPermissionModeControl && (
-                  <DropdownMenu>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className={cn(
-                              'composer-control h-8 shrink-0 gap-1.5 rounded-lg px-2 text-xs font-medium',
-                              permissionMode === 'full-access' &&
-                                'text-amber-600 dark:text-amber-400',
-                              permissionMode === 'whitelist' &&
-                                'text-emerald-600 dark:text-emerald-400'
-                            )}
-                            aria-label={t('permission.mode.label')}
-                          >
-                            {permissionMode === 'full-access' ? (
-                              <ShieldAlert className="size-3.5" />
-                            ) : (
-                              <ShieldCheck className="size-3.5" />
-                            )}
-                            <span className="max-w-24 truncate">
-                              {permissionMode === 'full-access'
-                                ? t('permission.mode.fullAccess')
-                                : permissionMode === 'whitelist'
-                                  ? t('permission.mode.whitelist')
-                                  : t('permission.mode.default')}
-                            </span>
-                          </Button>
-                        </DropdownMenuTrigger>
-                      </TooltipTrigger>
-                      <TooltipContent>{t('permission.mode.label')}</TooltipContent>
-                    </Tooltip>
-                    <DropdownMenuContent align="start" className="min-w-48">
-                      {(['default', 'whitelist', 'full-access'] as const).map((modeOption) => (
-                        <DropdownMenuItem
-                          key={modeOption}
-                          onSelect={() => handlePermissionModeChange(modeOption)}
-                          className="flex items-center gap-2"
-                        >
-                          {modeOption === 'full-access' ? (
-                            <ShieldAlert className="size-3.5 text-amber-600 dark:text-amber-400" />
-                          ) : (
-                            <ShieldCheck className="size-3.5" />
-                          )}
-                          <span className="flex-1">
-                            {modeOption === 'full-access'
-                              ? t('permission.mode.fullAccess')
-                              : modeOption === 'whitelist'
-                                ? t('permission.mode.whitelist')
-                                : t('permission.mode.default')}
-                          </span>
-                          {permissionMode === modeOption && <Check className="size-3.5" />}
-                        </DropdownMenuItem>
-                      ))}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => openSettingsPage('permission')}>
-                        {t('permission.mode.manageWhitelist')}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-                {webSearchToggleControl}
-                {skillsMenuControl}
-                {folderControl}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-1.5">
                 <ContextRing
                   sessionId={draftSessionId}
                   onCompressContext={onCompressContext ? handleCompressContext : undefined}
                   isCompressing={isContextCompressing}
+                  isStreaming={isStreaming}
                 />
 
                 {showInlineClearConversation && hasMessages && !isStreaming && (
@@ -3644,9 +4460,8 @@ export function InputArea({
                   </AlertDialog>
                 )}
 
-                {stopControl}
                 {optimizeControl}
-                {sendControl}
+                {actionControl}
               </div>
             </div>
           </div>

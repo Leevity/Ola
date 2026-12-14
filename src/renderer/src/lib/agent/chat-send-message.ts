@@ -142,6 +142,7 @@ import type {
 } from '@renderer/lib/ipc/ts-runtime-projection'
 import {
   assessTsRuntimeTextEligibility,
+  diagnoseTsRuntimeProviderOptions,
   explicitTsRuntimeModelSource,
   supportsTsRuntimeReadOnlyTools
 } from '@renderer/lib/ipc/ts-runtime-text-eligibility'
@@ -159,6 +160,10 @@ import {
   setPendingSessionDispatchPaused
 } from '@renderer/hooks/use-pending-session-queue'
 import type { MessageSource, SendMessageOptions } from '@renderer/hooks/send-message-options'
+import {
+  type ConversationMode,
+  mapConversationModeToSendParams
+} from '@renderer/lib/conversation-mode'
 import {
   buildGoalMessageSystemReminder,
   buildProviderConfigWithRuntimeSettings,
@@ -289,15 +294,23 @@ export async function sendChatMessage(
     }
   }
 
+  // Resolve the turn's mode once. Renderer conversation modes are a UI contract over the
+  // existing appMode/taskProfile/plan fields; they never widen tools or permissions.
+  const sendModeParams = options?.conversationMode
+    ? mapConversationModeToSendParams(options.conversationMode)
+    : null
+
   // Ensure we have an active session
   let sessionId = targetSessionId ?? chatStore.activeSessionId
   if (!sessionId) {
+    const effectiveCreateMode = sendModeParams?.appMode ?? uiStore.mode
     const chatWorkingFolder =
-      uiStore.mode === 'chat' ? await ensureDefaultChatWorkingFolder() : undefined
-    sessionId = chatStore.createSession(uiStore.mode, undefined, {
+      effectiveCreateMode === 'chat' ? await ensureDefaultChatWorkingFolder() : undefined
+    sessionId = chatStore.createSession(effectiveCreateMode, undefined, {
       ...options,
       preserveProjectless: true,
-      workingFolder: chatWorkingFolder
+      workingFolder: chatWorkingFolder,
+      ...(sendModeParams?.taskProfile ? { taskProfile: sendModeParams.taskProfile } : {})
     })
   }
   await ensureChatSessionWorkingFolder(sessionId)
@@ -336,7 +349,7 @@ export async function sendChatMessage(
   }
   await chatStore.loadRecentSessionMessages(sessionId)
 
-  if (options?.enablePlanMode) {
+  if (options?.enablePlanMode || options?.conversationMode === 'plan') {
     useUIStore.getState().enterPlanMode(sessionId)
   }
 
@@ -484,6 +497,21 @@ export async function sendChatMessage(
         }
       : resolvedCommand
 
+    // A mode picked while idle applies from this turn onward. Replays (continue/team/queued)
+    // keep the semantics captured when they were enqueued, so we only align an existing
+    // session on an explicit fresh send.
+    if (sendModeParams && source !== 'continue' && source !== 'team') {
+      const currentSession = useChatStore.getState().sessions.find((s) => s.id === sessionId)
+      if (currentSession) {
+        if (currentSession.mode !== sendModeParams.appMode) {
+          useChatStore.getState().updateSessionMode(sessionId, sendModeParams.appMode)
+        }
+        if (sendModeParams.taskProfile && currentSession.taskProfile !== sendModeParams.taskProfile) {
+          useChatStore.getState().updateSessionTaskProfile(sessionId, sendModeParams.taskProfile)
+        }
+      }
+    }
+
     const resolvedSession = useChatStore.getState().sessions.find((s) => s.id === sessionId)
     const workspaceState = useWorkspaceStore.getState()
     const workspaceSelection = workspaceState.getModelSelection(
@@ -515,6 +543,7 @@ export async function sendChatMessage(
     if (
       resolvedSessionMode === 'chat' &&
       !resolvedSession?.scenarioPolicy &&
+      options?.conversationMode !== 'chat' &&
       source !== 'continue' &&
       source !== 'team' &&
       requestLikelyRequiresExecute(latestUserInput)
@@ -1104,6 +1133,7 @@ export async function sendChatMessage(
           {
             includeTrailingAssistantPlaceholder: !!existingAssistantMessage,
             expectedUserMessage: expectedUserRequestMessage,
+            ...(options?.conversationMode ? { conversationMode: options.conversationMode } : {}),
             ...(options?.businessTaskId ? { businessTaskId: options.businessTaskId } : {}),
             ...(tsCompatibleChatTools ? { toolDefinitions: chatModeToolDefs } : {})
           }
@@ -1656,16 +1686,25 @@ export async function sendChatMessage(
 
         // The TS eligibility gate is authoritative; unsupported runs fail
         // explicitly instead of entering a removed runtime route.
+        const eligibilityReason =
+          tsAgentEligibility?.eligible === false
+            ? tsAgentEligibility.reason
+            : useTsAgent
+              ? null
+              : 'RUNTIME_UNAVAILABLE'
+        const providerOptionIssues =
+          eligibilityReason === 'PROVIDER_OPTIONS_NOT_MIGRATED'
+            ? diagnoseTsRuntimeProviderOptions(agentProviderConfig)
+            : []
         console.log('[ChatActions] Agent execution path', {
           sessionId,
           useTsAgent,
           executionPath: useTsAgent ? 'ts-runtime' : 'unavailable',
-          eligibilityReason:
-            tsAgentEligibility?.eligible === false
-              ? tsAgentEligibility.reason
-              : useTsAgent
-                ? null
-                : 'RUNTIME_UNAVAILABLE',
+          eligibilityReason,
+          ...(providerOptionIssues.length ? { providerOptionIssues } : {}),
+          providerId: agentProviderConfig.providerId,
+          providerBuiltinId: agentProviderConfig.providerBuiltinId,
+          model: agentProviderConfig.model,
           providerType: agentProviderConfig.type,
           toolNames: effectiveToolDefs.map((tool) => tool.name),
           droppedCapabilities: droppedCapabilityNames,
@@ -1676,10 +1715,12 @@ export async function sendChatMessage(
         })
 
         if (!useTsAgent) {
-          const reason =
-            tsAgentEligibility?.eligible === false
-              ? tsAgentEligibility.reason
-              : 'RUNTIME_UNAVAILABLE'
+          const reason = eligibilityReason ?? 'RUNTIME_UNAVAILABLE'
+          if (reason === 'PROVIDER_OPTIONS_NOT_MIGRATED' && providerOptionIssues.length > 0) {
+            throw new Error(
+              `TS_RUNTIME_AGENT_UNAVAILABLE: ${reason} (${providerOptionIssues.join(', ')})`
+            )
+          }
           throw new Error(`TS_RUNTIME_AGENT_UNAVAILABLE: ${reason}`)
         }
 
@@ -1705,11 +1746,14 @@ export async function sendChatMessage(
           flushRuntimeForegroundMutations()
         }
 
+        const effectiveConversationMode: ConversationMode | undefined =
+          options?.conversationMode ?? (isPlanMode ? 'plan' : undefined)
         const loop: AsyncIterable<AgentEvent> | AsyncIterable<TsRuntimeProjectedEvent> =
           useTsAgent && tsAgentEligibility?.eligible && tsAgentModelSource
             ? streamTsRuntimeTextTurn({
                 workspaceId: tsAgentWorkspaceId,
                 sessionId,
+                ...(effectiveConversationMode ? { conversationMode: effectiveConversationMode } : {}),
                 ...(options?.businessTaskId ? { businessTaskId: options.businessTaskId } : {}),
                 assistantMessageId: assistantMsgId,
                 ...(activeTeam
@@ -2542,7 +2586,15 @@ export async function sendChatMessage(
               useLiveCompressionStore.getState().fail(sessionId!)
               streamDeltaBuffer.flushNow()
               const errorMessage = normalizeContinuationErrorMessage(event.error.message)
-              console.error('[Agent Loop Error]', event.error)
+              const streamedError = rawEvent.type === 'error' ? rawEvent.error : undefined
+              const errorType =
+                event.errorType ??
+                (streamedError && 'type' in streamedError ? streamedError.type : undefined)
+              const upstreamStatus =
+                streamedError && 'upstreamStatus' in streamedError
+                  ? streamedError.upstreamStatus
+                  : undefined
+              console.error('[Agent Loop Error]', errorType ?? '', upstreamStatus ?? '')
               if (shouldSuppressTransientRuntimeError(errorMessage)) {
                 break
               }
@@ -2566,8 +2618,10 @@ export async function sendChatMessage(
                 type: 'agent_error',
                 code: 'runtime_error',
                 message: errorMessage,
-                ...(event.errorType ? { errorType: event.errorType } : {}),
-                ...(event.details ? { details: event.details } : {}),
+                ...(typeof errorType === 'string' && errorType ? { errorType } : {}),
+                ...(event.details || typeof upstreamStatus === 'number'
+                  ? { details: event.details ?? `HTTP ${upstreamStatus}` }
+                  : {}),
                 ...(event.stackTrace ? { stackTrace: event.stackTrace } : {})
               })
               break
@@ -2641,10 +2695,9 @@ export async function sendChatMessage(
         }
       } catch (err) {
         streamDeltaBuffer?.flushNow()
-        console.error('[Agent Loop Exception]', err)
         loopEndReason = abortController.signal.aborted ? 'aborted' : 'error'
-        runErrorMessage = err instanceof Error ? err.message : String(err)
         if (!abortController.signal.aborted) {
+          runErrorMessage = err instanceof Error ? err.message : String(err)
           const errMsg = normalizeContinuationErrorMessage(
             err instanceof Error ? err.message : String(err)
           )
@@ -3011,7 +3064,9 @@ export function sendPlanRevision(planId: string, feedback: string): void {
   // 3. Build revision prompt and send directly
   const prompt = buildPlanRevisionPrompt(plan.title, plan.filePath, feedback)
 
-  void sendMessageHandler(prompt)
+  void sendMessageHandler(prompt, undefined, undefined, plan.sessionId, undefined, undefined, {
+    conversationMode: 'plan'
+  })
 }
 
 /**
@@ -3023,6 +3078,7 @@ async function runSimpleChat(
   config: ProviderConfig,
   signal: AbortSignal,
   options?: {
+    conversationMode?: ConversationMode
     businessTaskId?: string
     includeTrailingAssistantPlaceholder?: boolean
     expectedUserMessage?: UnifiedMessage | null
@@ -3085,17 +3141,42 @@ async function runSimpleChat(
       workingDirectory: session?.workingFolder
     }) &&
     (await isTsRuntimeAvailable().catch(() => false))
+  const simpleEligibilityReason = tsRuntimeEligibility?.eligible
+    ? null
+    : (tsRuntimeEligibility?.reason ?? 'MODEL_SOURCE_NOT_MIGRATED')
+  const simpleProviderOptionIssues =
+    simpleEligibilityReason === 'PROVIDER_OPTIONS_NOT_MIGRATED'
+      ? diagnoseTsRuntimeProviderOptions(config)
+      : []
   console.log('[ChatActions] Simple chat TS runtime decision', {
     sessionId,
     assistantMsgId,
+    providerId: config.providerId,
+    providerBuiltinId: config.providerBuiltinId,
+    model: config.model,
     providerType: config.type,
     useTsRuntime,
     toolNames,
-    tsRuntimeEligibility: tsRuntimeEligibility?.eligible ? 'eligible' : tsRuntimeEligibility?.reason
+    tsRuntimeEligibility: tsRuntimeEligibility?.eligible ? 'eligible' : simpleEligibilityReason,
+    ...(simpleProviderOptionIssues.length
+      ? { providerOptionIssues: simpleProviderOptionIssues }
+      : {})
   })
 
   if (!useTsRuntime || !tsRuntimeEligibility?.eligible || !tsRuntimeModelSource) {
-    throw new Error('TS_RUNTIME_TEXT_REQUIRED')
+    if (
+      simpleEligibilityReason === 'PROVIDER_OPTIONS_NOT_MIGRATED' &&
+      simpleProviderOptionIssues.length > 0
+    ) {
+      throw new Error(
+        `TS_RUNTIME_TEXT_REQUIRED: ${simpleEligibilityReason} (${simpleProviderOptionIssues.join(', ')})`
+      )
+    }
+    throw new Error(
+      simpleEligibilityReason
+        ? `TS_RUNTIME_TEXT_REQUIRED: ${simpleEligibilityReason}`
+        : 'TS_RUNTIME_TEXT_REQUIRED'
+    )
   }
 
   setRequestTraceInfo(assistantMsgId, {
@@ -3109,6 +3190,7 @@ async function runSimpleChat(
       stream = streamTsRuntimeTextTurn({
         workspaceId,
         sessionId,
+        ...(options?.conversationMode ? { conversationMode: options.conversationMode } : {}),
         ...(options?.businessTaskId ? { businessTaskId: options.businessTaskId } : {}),
         assistantMessageId: assistantMsgId,
         modelSource: tsRuntimeModelSource,

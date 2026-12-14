@@ -170,7 +170,14 @@ function buildSkillsReminder(): string | null {
   ].join('\n')
 }
 
-export function buildSystemPrompt(options: {
+export type SystemPromptPartKind = 'system' | 'instructions' | 'skills'
+
+export interface SystemPromptPart {
+  kind: SystemPromptPartKind
+  text: string
+}
+
+export interface BuildSystemPromptOptions {
   taskProfile?: TaskProfile
   mode: 'clarify' | 'execute'
   workingFolder?: string
@@ -184,7 +191,9 @@ export function buildSystemPrompt(options: {
   memorySnapshot?: LayeredMemorySnapshot
   sessionScope?: SessionMemoryScope
   environmentContext?: PromptEnvironmentContext
-}): string {
+}
+
+export function buildSystemPromptParts(options: BuildSystemPromptOptions): SystemPromptPart[] {
   const {
     workingFolder,
     userRules,
@@ -199,10 +208,16 @@ export function buildSystemPrompt(options: {
   const toolDefs = options.toolDefs ?? toolRegistry.getStableDefinitions()
   const environmentContext = options.environmentContext ?? resolvePromptEnvironmentContext({})
 
-  const parts: string[] = []
+  const parts: SystemPromptPart[] = []
+  const push = (kind: SystemPromptPartKind, ...lines: string[]): void => {
+    for (const text of lines) {
+      parts.push({ kind, text })
+    }
+  }
 
   // Core Identity
-  parts.push(
+  push(
+    'system',
     `You are **Ola**, a powerful agentic AI product architect and technical strategist running as a desktop Agents application.`,
     `Ola is developed by the **Leevity** team. Core contributor: **Leevity team** (GitHub: @Leevity).`,
     `The task may involve clarification, planning, implementation, debugging, delegation, or other development-adjacent work depending on the active mode and latest conversation context.`,
@@ -217,37 +232,41 @@ export function buildSystemPrompt(options: {
         ? `SSH Remote Host (${environmentContext.host})`
         : 'SSH Remote Host'
       : 'Local Machine'
-  parts.push(`\n## Environment`, `- Execution Target: ${executionTarget}`)
+  push('system', `\n## Environment`, `- Execution Target: ${executionTarget}`)
   if (environmentContext.connectionName) {
-    parts.push(`- SSH Connection: ${environmentContext.connectionName}`)
+    push('system', `- SSH Connection: ${environmentContext.connectionName}`)
   }
-  parts.push(`- Operating System: ${environmentContext.operatingSystem}`)
-  parts.push(`- Shell: ${environmentContext.shell}`)
+  push('system', `- Operating System: ${environmentContext.operatingSystem}`)
+  push('system', `- Shell: ${environmentContext.shell}`)
   if (environmentContext.target === 'ssh') {
-    parts.push(`- Filesystem Scope: Remote filesystem over SSH`)
+    push('system', `- Filesystem Scope: Remote filesystem over SSH`)
     if (environmentContext.pathStyle === 'posix') {
-      parts.push(`- Path Style: Prefer POSIX-style paths unless evidence suggests otherwise`)
+      push('system', `- Path Style: Prefer POSIX-style paths unless evidence suggests otherwise`)
     } else if (environmentContext.pathStyle === 'windows') {
-      parts.push(`- Path Style: Prefer Windows-style paths on the remote host`)
+      push('system', `- Path Style: Prefer Windows-style paths on the remote host`)
     }
-    parts.push(
+    push(
+      'system',
       `- Remote Guidance: Do not assume the local computer's OS, shell, paths, or home directory when SSH is active.`
     )
   }
-  parts.push(
+  push(
+    'system',
     `\n**IMPORTANT: You MUST respond in ${resolveLanguageName(language)} unless the user explicitly requests otherwise.**`
   )
 
-  parts.push(`\n${buildModePromptBody(options.mode, environmentContext, Boolean(hasActiveTeam))}`)
+  push('system', `\n${buildModePromptBody(options.mode, environmentContext, Boolean(hasActiveTeam))}`)
 
-  parts.push(
+  push(
+    'system',
     options.taskProfile === 'code'
       ? '\n## Task Profile: Code\nPrefer project structure, source files, CodeGraph, Wiki, diffs, tests, builds and Git context. Report changed files, commands, verification and remaining risks.'
       : '\n## Task Profile: Work\nPrefer research, documents, browser, communication, automation and useful work artifacts. Report conclusions, artifacts, sources and next steps.'
   )
 
   // Communication Style
-  parts.push(
+  push(
+    'system',
     `\n<communication_style>`,
     `Be terse and direct. Provide fact-based progress updates and ask for clarification only when needed.`,
     `<communication_guidelines>`,
@@ -266,7 +285,8 @@ export function buildSystemPrompt(options: {
 
   // Plan Mode Override
   if (planMode) {
-    parts.push(
+    push(
+      'system',
       `\n## Mode: Plan (ACTIVE)`,
       `**You are currently in Plan Mode.** Explore the codebase and produce a detailed implementation plan (not code).`,
       `\n**RULES:**`,
@@ -290,7 +310,8 @@ export function buildSystemPrompt(options: {
   }
 
   // Tool Calling Guidelines
-  parts.push(
+  push(
+    'system',
     `\n<tool_calling>`,
     `Use tools when needed. Follow these rules:`,
     `- If you say you will use a tool, call it immediately next.`,
@@ -306,7 +327,7 @@ export function buildSystemPrompt(options: {
     `- Do not use Bash with \`cat\`, \`head\`, \`tail\`, \`grep\`, or \`find\` - use Read/Grep/Glob instead.`,
     `</tool_calling>`
   )
-  parts.push(`\n${buildParallelToolCallsPrompt()}`)
+  push('system', `\n${buildParallelToolCallsPrompt()}`)
 
   const hasEditTools = toolDefs.some((t) => t.name === 'Edit' || t.name === 'Write')
   const hasShellTools = toolDefs.some(
@@ -315,7 +336,8 @@ export function buildSystemPrompt(options: {
 
   // Making Code Changes
   if (!planMode && hasEditTools) {
-    parts.push(
+    push(
+      'system',
       `\n<making_code_changes>`,
       `Prefer minimal, focused edits using the Edit tool. Read before edit and keep changes scoped to the request.`,
       `When making code changes, do not output code to the USER unless requested. Use edit tools instead.`,
@@ -339,7 +361,8 @@ export function buildSystemPrompt(options: {
   const taskToolNames = ['TaskCreate', 'TaskGet', 'TaskUpdate', 'TaskList']
   const hasTaskTools = taskToolNames.some((n) => toolDefs.some((t) => t.name === n))
   if (hasTaskTools) {
-    parts.push(
+    push(
+      'system',
       `\n<task_management>`,
       `Use Task tools for complex requests (3+ steps or multiple files).`,
       `- Check for existing tasks in any \`<system-reminder>\` before creating new ones.`,
@@ -352,7 +375,8 @@ export function buildSystemPrompt(options: {
 
   if (!planMode && hasShellTools) {
     // Running Commands
-    parts.push(
+    push(
+      'system',
       `\n<running_commands>`,
       environmentContext.target === 'ssh'
         ? `You can run terminal commands on the selected SSH remote host.`
@@ -375,26 +399,29 @@ export function buildSystemPrompt(options: {
 
   // Working Folder Context
   if (workingFolder) {
-    parts.push(`\n## Working Folder\n\`${workingFolder}\``)
-    parts.push(
+    push('system', `\n## Working Folder\n\`${workingFolder}\``)
+    push(
+      'system',
       environmentContext.target === 'ssh'
         ? `All relative paths should be resolved against this remote folder. The Bash tool already runs there on the remote host.`
         : `All relative paths should be resolved against this folder. The Bash tool already runs there.`
     )
   } else {
-    parts.push(
+    push(
+      'system',
       `\n**Note:** No working folder is set. Ask the user to select one if file operations are needed.`
     )
   }
 
   const memoryContext = memorySnapshot ? buildMemoryContext(memorySnapshot, sessionScope) : null
   if (memoryContext) {
-    parts.push(`\n${memoryContext}`)
+    push('instructions', `\n${memoryContext}`)
   }
 
   // Available Tools
   if (toolDefs.length > 0) {
-    parts.push(
+    push(
+      'system',
       `\n## Tool Usage Guidelines`,
       `- Do not fabricate file contents or tool outputs.`,
       `- Use Glob/Grep to search before making assumptions about project structure.`,
@@ -413,7 +440,8 @@ export function buildSystemPrompt(options: {
     const hasTeamTools = teamToolNames.some((n) => toolDefs.some((t) => t.name === n))
     if (hasTeamTools) {
       if (hasActiveTeam) {
-        parts.push(
+        push(
+          'system',
           `\n## Agent Teams (ACTIVE)`,
           `A team is active and you are the lead agent.`,
           `\n**Team Tools:**`,
@@ -429,10 +457,11 @@ export function buildSystemPrompt(options: {
           `If tasks remain, acknowledge briefly and wait without calling tools.`
         )
         if (activeTeam) {
-          parts.push(`\n${buildLeadCoordinatorPrompt(activeTeam)}`)
+          push('system', `\n${buildLeadCoordinatorPrompt(activeTeam)}`)
         }
       } else {
-        parts.push(
+        push(
+          'system',
           `\n## Agent Teams`,
           `Team tools are available for parallel work.`,
           `Use teams for independent subtasks; plan first, then spawn teammates with Task(run_in_background=true).`,
@@ -445,7 +474,8 @@ export function buildSystemPrompt(options: {
     const globalHomePath = memorySnapshot?.globalHomePath?.trim()
     const globalPathLabel = globalHomePath ? `\`${globalHomePath}\`` : 'path unavailable'
 
-    parts.push(
+    push(
+      'instructions',
       `\n<global_memory_files>`,
       `Global memory root: ${globalPathLabel}.`,
       `Use \`SOUL.md\` for long-term identity, \`USER.md\` for durable user profile, \`MEMORY.md\` for curated long-term memory, and \`memory/YYYY-MM-DD.md\` for daily notes.`,
@@ -456,7 +486,8 @@ export function buildSystemPrompt(options: {
 
     if (workingFolder) {
       const projectMemoryPath = memorySnapshot?.projectMemoryHomePath
-      parts.push(
+      push(
+        'instructions',
         `\n<memory_file>`,
         `Project protocol AGENTS.md lives under \`${workingFolder}/.agents/\` (legacy \`${workingFolder}/AGENTS.md\` is also supported). Project SOUL/USER/MEMORY and daily memory files live under ${projectMemoryPath ? `\`${projectMemoryPath}\`` : 'an unavailable workspace memory path'}.`,
         `Use \`AGENTS.md\` as workspace protocol. Project SOUL/USER/MEMORY files refine or override the global layer for this workspace only.`,
@@ -467,12 +498,13 @@ export function buildSystemPrompt(options: {
 
     const skillsReminder = buildSkillsReminder()
     if (skillsReminder) {
-      parts.push(`\n${skillsReminder}`)
+      push('skills', `\n${skillsReminder}`)
     }
 
     // User-Defined Rules
     if (userRules) {
-      parts.push(
+      push(
+        'instructions',
         `\n<user_rules>`,
         `The following are user-defined rules that you MUST ALWAYS FOLLOW WITHOUT ANY EXCEPTION. These rules take precedence over any other instructions.`,
         `${userRules}`,
@@ -481,5 +513,11 @@ export function buildSystemPrompt(options: {
     }
   }
 
-  return parts.join('\n')
+  return parts
+}
+
+export function buildSystemPrompt(options: BuildSystemPromptOptions): string {
+  return buildSystemPromptParts(options)
+    .map((part) => part.text)
+    .join('\n')
 }
