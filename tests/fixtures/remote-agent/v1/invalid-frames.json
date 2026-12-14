@@ -9,7 +9,9 @@
         "kind": "agent.hello",
         "requestId": "req-old-1",
         "ticket": "t1",
-        "features": ["agent-session-v1"]
+        "features": [
+          "agent-session-v1"
+        ]
       }
     },
     {
@@ -45,7 +47,10 @@
         "workspaceId": "ws-1",
         "profileId": "external-acp-claude",
         "executable": "/bin/sh",
-        "args": ["-c", "id"]
+        "args": [
+          "-c",
+          "id"
+        ]
       }
     },
     {
@@ -91,6 +96,27 @@
         "code": "NOT_A_REAL_CODE",
         "retryable": false,
         "message": "bad"
+      }
+    },
+    {
+      "name": "terminal_raw_plain_text_rejected",
+      "expectedCode": "INVALID_REQUEST",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-2",
+        "sessionId": "pty-1",
+        "streamId": "raw",
+        "epoch": "ep-pty-1",
+        "seq": 4,
+        "timestamp": "2026-12-14T12:00:07Z",
+        "eventType": "terminal.raw",
+        "payload": {
+          "encoding": "utf8",
+          "startOffset": 0,
+          "endOffset": 5,
+          "data": "hello"
+        }
       }
     }
   ]

@@ -8,7 +8,11 @@ export const REMOTE_AGENT_FEATURES = [
   'agent-session-v1',
   'stream-replay-v1',
   'approval-v1',
-  'request-status-v1'
+  'request-status-v1',
+  'history-v1',
+  'task-queue-v1',
+  'terminal-lease-v1',
+  'ssh-pty-v1'
 ] as const
 export type RemoteAgentFeature = (typeof REMOTE_AGENT_FEATURES)[number]
 
@@ -79,6 +83,7 @@ export const REMOTE_AGENT_EVENT_TYPES = [
   'run.failed',
   'run.cancelled',
   'terminal.output',
+  'terminal.raw',
   'terminal.exited'
 ] as const
 export type RemoteAgentEventType = (typeof REMOTE_AGENT_EVENT_TYPES)[number]
@@ -215,6 +220,65 @@ export interface RemoteAgentLimits {
   maxFrameBytes: number
 }
 
+export const REMOTE_AGENT_TASK_STATES = [
+  'queued',
+  'running',
+  'cancelling',
+  'completed',
+  'failed',
+  'cancelled',
+  'unknown'
+] as const
+export type RemoteAgentTaskState = (typeof REMOTE_AGENT_TASK_STATES)[number]
+
+export interface RemoteAgentTaskSummary {
+  taskId: string
+  nodeId: string
+  workspaceId: string
+  profileId: string
+  promptPreview: string
+  state: RemoteAgentTaskState
+  priority: number
+  sessionId?: string
+  runId?: string
+  errorMessage?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RemoteAgentHistoryItem {
+  id: string
+  role: 'user' | 'assistant' | 'tool' | 'approval' | 'terminal' | 'system'
+  text: string
+  timestamp: string
+  seq?: number
+  toolCallId?: string
+  toolName?: string
+  toolStatus?: 'started' | 'completed' | 'failed'
+}
+
+export interface RemoteTerminalLeaseInfo {
+  leaseId: string
+  sessionId: string
+  mode: 'read-only' | 'read-write'
+  generation: number
+  expiresAt: string
+}
+
+export interface RedactedAgentSessionSummary {
+  nodeId: string
+  sessionId: string
+  workspaceId: string
+  title: string
+  provider: RemoteAgentProvider
+  agentName: string
+  state: RemoteAgentExecutionState
+  pendingApprovalCount: number
+  updatedAt: string
+  revision: number
+  stale?: boolean
+}
+
 export interface RemoteAgentEventMessage extends RemoteAgentCursor {
   version: typeof OLA_REMOTE_RPC_VERSION
   kind: 'agent.event'
@@ -347,6 +411,67 @@ export type RemoteAgentRpcRequest =
       requestId: string
       grantId: string
       originalRequestId: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.session.resume'
+      requestId: string
+      grantId: string
+      workspaceId: string
+      sessionId: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.history.page'
+      requestId: string
+      grantId: string
+      sessionId: string
+      beforeCursor?: string
+      limit?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.submit'
+      requestId: string
+      grantId: string
+      workspaceId: string
+      profileId: string
+      prompt: string
+      priority?: number
+      sessionId?: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.list'
+      requestId: string
+      grantId: string
+      workspaceId?: string
+      states?: RemoteAgentTaskState[]
+      limit?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.cancel'
+      requestId: string
+      grantId: string
+      taskId: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.lease.acquire'
+      requestId: string
+      grantId: string
+      workspaceId: string
+      sessionId: string
+      mode: 'read-only' | 'read-write'
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.lease.release'
+      requestId: string
+      grantId: string
+      sessionId: string
+      leaseId: string
     }
 
 export type RemoteAgentRpcResponse =
@@ -489,6 +614,57 @@ export type RemoteAgentRpcResponse =
       firstAvailableSeq: number
       recoverable: boolean
     }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.session.resume.ok'
+      requestId: string
+      sessionId: string
+      restored: boolean
+      summary?: RemoteAgentSessionSummary
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.history.page.ok'
+      requestId: string
+      sessionId: string
+      items: RemoteAgentHistoryItem[]
+      nextCursor?: string
+      hasMore: boolean
+      truncated: boolean
+      source: 'sqlite' | 'acp' | 'pty-window'
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.submit.ok'
+      requestId: string
+      task: RemoteAgentTaskSummary
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.list.ok'
+      requestId: string
+      items: RemoteAgentTaskSummary[]
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.task.cancel.ok'
+      requestId: string
+      taskId: string
+      state: RemoteAgentTaskState
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.lease.acquire.ok'
+      requestId: string
+      lease: RemoteTerminalLeaseInfo
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.lease.release.ok'
+      requestId: string
+      leaseId: string
+      ok: boolean
+    }
   | RemoteAgentEventMessage
   | RemoteAgentErrorMessage
 
@@ -513,6 +689,10 @@ const EVENT_TYPE_SET = new Set<string>(REMOTE_AGENT_EVENT_TYPES)
 const OUTCOME_SET = new Set<string>(REMOTE_AGENT_REQUEST_OUTCOMES)
 const DECISION_SET = new Set<string>(REMOTE_AGENT_APPROVAL_DECISIONS)
 const ERROR_CODE_SET = new Set<string>(REMOTE_AGENT_ERROR_CODES)
+const TASK_STATE_SET = new Set<string>(REMOTE_AGENT_TASK_STATES)
+const LEASE_MODE_SET = new Set<string>(['read-only', 'read-write'])
+const HISTORY_SOURCE_SET = new Set<string>(['sqlite', 'acp', 'pty-window'])
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
 const FORBIDDEN_CREATE_FIELDS = ['executable', 'args', 'env', 'cwd', 'command', 'path'] as const
 
@@ -739,6 +919,19 @@ export function validateRemoteAgentEventPayload(
       return asNonEmptyString(payload.runId, 256) !== null
     case 'terminal.output':
       return typeof payload.data === 'string'
+    case 'terminal.raw': {
+      const startOffset = asSafeNonNegativeInt(payload.startOffset)
+      const endOffset = asSafeNonNegativeInt(payload.endOffset)
+      return (
+        payload.encoding === 'base64' &&
+        startOffset !== null &&
+        endOffset !== null &&
+        endOffset >= startOffset &&
+        typeof payload.data === 'string' &&
+        payload.data.length > 0 &&
+        BASE64_PATTERN.test(payload.data)
+      )
+    }
     case 'terminal.exited':
       return asSafeNonNegativeInt(payload.exitCode) !== null
   }
@@ -1369,6 +1562,328 @@ export function parseRemoteAgentRpc(
           retryable: raw.retryable,
           message: msg
         }
+      }
+    }
+
+    case 'agent.session.resume': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId = asNonEmptyString(raw.workspaceId, 256)
+      const sessionId = asNonEmptyString(raw.sessionId, 256)
+      if (!reqId || !grantId || !workspaceId || !sessionId) {
+        return fail(
+          'INVALID_REQUEST',
+          'agent.session.resume requires requestId, grantId, workspaceId, and sessionId',
+          requestId
+        )
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, workspaceId, sessionId }
+      }
+    }
+
+    case 'agent.session.resume.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const sessionId = asNonEmptyString(raw.sessionId, 256)
+      const summary =
+        raw.summary === undefined ? undefined : parseRemoteAgentSessionSummary(raw.summary)
+      if (!reqId || !sessionId || typeof raw.restored !== 'boolean' || (raw.summary !== undefined && !summary)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.session.resume.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          sessionId,
+          restored: raw.restored,
+          ...(summary ? { summary } : {})
+        }
+      }
+    }
+
+    case 'agent.history.page': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const sessionId = asNonEmptyString(raw.sessionId, 256)
+      const beforeCursor =
+        raw.beforeCursor === undefined ? undefined : asNonEmptyString(raw.beforeCursor, 256)
+      const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
+      if (
+        !reqId ||
+        !grantId ||
+        !sessionId ||
+        (raw.beforeCursor !== undefined && !beforeCursor) ||
+        (raw.limit !== undefined && (limit === null || limit === undefined || limit > 200))
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.history.page payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          sessionId,
+          ...(beforeCursor ? { beforeCursor } : {}),
+          ...(limit !== undefined && limit !== null ? { limit } : {})
+        }
+      }
+    }
+
+    case 'agent.history.page.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const sessionId = asNonEmptyString(raw.sessionId, 256)
+      const nextCursor =
+        raw.nextCursor === undefined ? undefined : asNonEmptyString(raw.nextCursor, 256)
+      if (
+        !reqId ||
+        !sessionId ||
+        !Array.isArray(raw.items) ||
+        typeof raw.hasMore !== 'boolean' ||
+        typeof raw.truncated !== 'boolean' ||
+        typeof raw.source !== 'string' ||
+        !HISTORY_SOURCE_SET.has(raw.source) ||
+        (raw.nextCursor !== undefined && !nextCursor)
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.history.page.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          sessionId,
+          items: raw.items as RemoteAgentHistoryItem[],
+          ...(nextCursor ? { nextCursor } : {}),
+          hasMore: raw.hasMore,
+          truncated: raw.truncated,
+          source: raw.source as 'sqlite' | 'acp' | 'pty-window'
+        }
+      }
+    }
+
+    case 'agent.task.submit': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId = asNonEmptyString(raw.workspaceId, 256)
+      const profileId = asNonEmptyString(raw.profileId, 256)
+      const prompt = asNonEmptyString(raw.prompt, 48_000)
+      const priority =
+        raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
+      const sessionId = raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
+      if (
+        !reqId ||
+        !grantId ||
+        !workspaceId ||
+        !profileId ||
+        !prompt ||
+        (raw.priority !== undefined && (priority === null || priority === undefined || priority > 100)) ||
+        (raw.sessionId !== undefined && !sessionId)
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.submit payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          workspaceId,
+          profileId,
+          prompt,
+          ...(priority !== undefined && priority !== null ? { priority } : {}),
+          ...(sessionId ? { sessionId } : {})
+        }
+      }
+    }
+
+    case 'agent.task.submit.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      if (!reqId || !isRecord(raw.task) || !asNonEmptyString(raw.task.taskId, 256)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.submit.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          task: raw.task as unknown as RemoteAgentTaskSummary
+        }
+      }
+    }
+
+    case 'agent.task.list': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId =
+        raw.workspaceId === undefined ? undefined : asNonEmptyString(raw.workspaceId, 256)
+      const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
+      let states: RemoteAgentTaskState[] | undefined
+      if (raw.states !== undefined) {
+        if (!Array.isArray(raw.states)) {
+          return fail('INVALID_REQUEST', 'states must be an array', reqId ?? requestId)
+        }
+        states = []
+        for (const item of raw.states) {
+          if (typeof item !== 'string' || !TASK_STATE_SET.has(item)) {
+            return fail('INVALID_REQUEST', 'Invalid task state filter', reqId ?? requestId)
+          }
+          states.push(item as RemoteAgentTaskState)
+        }
+      }
+      if (
+        !reqId ||
+        !grantId ||
+        (raw.workspaceId !== undefined && !workspaceId) ||
+        (raw.limit !== undefined && (limit === null || limit === undefined || limit > 200))
+      ) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.list payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(states ? { states } : {}),
+          ...(limit !== undefined && limit !== null ? { limit } : {})
+        }
+      }
+    }
+
+    case 'agent.task.list.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      if (!reqId || !Array.isArray(raw.items)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.list.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          items: raw.items as RemoteAgentTaskSummary[]
+        }
+      }
+    }
+
+    case 'agent.task.cancel': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const taskId = asNonEmptyString(raw.taskId, 256)
+      if (!reqId || !grantId || !taskId) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.cancel payload', requestId)
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, taskId }
+      }
+    }
+
+    case 'agent.task.cancel.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const taskId = asNonEmptyString(raw.taskId, 256)
+      const state =
+        typeof raw.state === 'string' && TASK_STATE_SET.has(raw.state)
+          ? (raw.state as RemoteAgentTaskState)
+          : null
+      if (!reqId || !taskId || !state) {
+        return fail('INVALID_REQUEST', 'Invalid agent.task.cancel.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, taskId, state }
+      }
+    }
+
+    case 'agent.lease.acquire': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId = asNonEmptyString(raw.workspaceId, 256)
+      const sessionId = asNonEmptyString(raw.sessionId, 256)
+      const mode =
+        typeof raw.mode === 'string' && LEASE_MODE_SET.has(raw.mode)
+          ? (raw.mode as 'read-only' | 'read-write')
+          : null
+      if (!reqId || !grantId || !workspaceId || !sessionId || !mode) {
+        return fail('INVALID_REQUEST', 'Invalid agent.lease.acquire payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          workspaceId,
+          sessionId,
+          mode
+        }
+      }
+    }
+
+    case 'agent.lease.acquire.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const lease = isRecord(raw.lease) ? raw.lease : null
+      const leaseId = lease ? asNonEmptyString(lease.leaseId, 256) : null
+      const sessionId = lease ? asNonEmptyString(lease.sessionId, 256) : null
+      const generation = lease ? asSafePositiveInt(lease.generation) : null
+      const mode =
+        lease && typeof lease.mode === 'string' && LEASE_MODE_SET.has(lease.mode)
+          ? (lease.mode as 'read-only' | 'read-write')
+          : null
+      if (!reqId || !lease || !leaseId || !sessionId || generation === null || !mode || !isIsoTimestamp(lease.expiresAt)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.lease.acquire.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          lease: {
+            leaseId,
+            sessionId,
+            mode,
+            generation,
+            expiresAt: lease.expiresAt
+          }
+        }
+      }
+    }
+
+    case 'agent.lease.release': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const sessionId = asNonEmptyString(raw.sessionId, 256)
+      const leaseId = asNonEmptyString(raw.leaseId, 256)
+      if (!reqId || !grantId || !sessionId || !leaseId) {
+        return fail('INVALID_REQUEST', 'Invalid agent.lease.release payload', requestId)
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, sessionId, leaseId }
+      }
+    }
+
+    case 'agent.lease.release.ok': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const leaseId = asNonEmptyString(raw.leaseId, 256)
+      if (!reqId || !leaseId || typeof raw.ok !== 'boolean') {
+        return fail('INVALID_REQUEST', 'Invalid agent.lease.release.ok payload', requestId)
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, leaseId, ok: raw.ok }
       }
     }
 

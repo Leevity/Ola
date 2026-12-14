@@ -16,7 +16,10 @@
           "approval-v1",
           "request-status-v1"
         ],
-        "permissions": ["session.read", "session.prompt"],
+        "permissions": [
+          "session.read",
+          "session.prompt"
+        ],
         "limits": {
           "maxSubscriptions": 8,
           "maxFrameBytes": 65536
@@ -119,7 +122,10 @@
           "risk": "medium",
           "scope": "workspace:ws-1",
           "expiresAt": "2026-12-14T12:05:00Z",
-          "allowedActions": ["approve", "deny"]
+          "allowedActions": [
+            "approve",
+            "deny"
+          ]
         }
       }
     },
@@ -155,6 +161,120 @@
         "payload": {
           "exitCode": 0
         }
+      }
+    },
+    {
+      "name": "agent.event.terminal.raw",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.event",
+        "subscriptionId": "sub-2",
+        "sessionId": "pty-1",
+        "streamId": "raw",
+        "epoch": "ep-pty-1",
+        "seq": 3,
+        "timestamp": "2026-12-14T12:00:06Z",
+        "eventType": "terminal.raw",
+        "payload": {
+          "encoding": "base64",
+          "startOffset": 0,
+          "endOffset": 12,
+          "data": "aGVsbG8gd29ybGQK"
+        }
+      }
+    },
+    {
+      "name": "agent.session.resume.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.session.resume.ok",
+        "requestId": "req-resume-1",
+        "sessionId": "as-1",
+        "restored": true
+      }
+    },
+    {
+      "name": "agent.history.page.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.history.page.ok",
+        "requestId": "req-hist-1",
+        "sessionId": "as-1",
+        "items": [
+          {
+            "id": "m-1",
+            "role": "user",
+            "text": "Check build status",
+            "timestamp": "2026-12-14T11:50:00Z"
+          }
+        ],
+        "nextCursor": "cursor-10",
+        "hasMore": true,
+        "truncated": false,
+        "source": "sqlite"
+      }
+    },
+    {
+      "name": "agent.task.submit.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.submit.ok",
+        "requestId": "req-task-sub-1",
+        "task": {
+          "taskId": "task-1",
+          "nodeId": "desktop-01",
+          "workspaceId": "ws-1",
+          "profileId": "ola-runtime-default",
+          "promptPreview": "Run nightly build verification",
+          "state": "queued",
+          "priority": 10,
+          "createdAt": "2026-12-14T12:00:00Z",
+          "updatedAt": "2026-12-14T12:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "agent.task.list.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.list.ok",
+        "requestId": "req-task-list-1",
+        "items": []
+      }
+    },
+    {
+      "name": "agent.task.cancel.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.task.cancel.ok",
+        "requestId": "req-task-cancel-1",
+        "taskId": "task-1",
+        "state": "cancelled"
+      }
+    },
+    {
+      "name": "agent.lease.acquire.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.lease.acquire.ok",
+        "requestId": "req-lease-acq-1",
+        "lease": {
+          "leaseId": "lease-2",
+          "sessionId": "pty-1",
+          "mode": "read-write",
+          "generation": 1,
+          "expiresAt": "2026-12-14T12:05:00Z"
+        }
+      }
+    },
+    {
+      "name": "agent.lease.release.ok",
+      "frame": {
+        "version": "ola-remote-rpc/v1",
+        "kind": "agent.lease.release.ok",
+        "requestId": "req-lease-rel-1",
+        "leaseId": "lease-2",
+        "ok": true
       }
     }
   ]

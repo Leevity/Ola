@@ -14,10 +14,13 @@ import {
   buildIdempotencyKey,
   computeActionDigest
 } from './agent-request-ledger'
+import { AgentHistoryProvider } from './agent-history-provider'
 import type { AgentSessionRegistry } from './agent-session-registry'
 import { RemoteAgentError, type AgentProviderContext } from './agent-session-types'
 import { attachStreamWithReplay, type ManagedStreamHandle } from './agent-stream-broker'
 import { AgentSubscriptionRegistry } from './agent-subscriptions'
+import type { AgentTaskScheduler } from './agent-task-scheduler'
+import { TerminalInputLeaseManager } from './terminal-input-lease'
 
 export interface AgentWorkspaceResolver {
   listAuthorizedWorkspaces: (
@@ -34,6 +37,9 @@ export interface AgentRpcGatewayOptions {
   authorization: AgentAuthorizationService
   subscriptions?: AgentSubscriptionRegistry
   ledger?: AgentRequestLedger
+  history?: AgentHistoryProvider
+  taskScheduler?: AgentTaskScheduler
+  leases?: TerminalInputLeaseManager
   workspaces: AgentWorkspaceResolver
   send: (connectionId: string, message: RemoteAgentRpcMessage) => void
   onStateChanged?: () => void
@@ -42,6 +48,9 @@ export interface AgentRpcGatewayOptions {
 export class AgentRpcGateway {
   readonly subscriptions: AgentSubscriptionRegistry
   readonly ledger: AgentRequestLedger
+  readonly history: AgentHistoryProvider
+  readonly leases: TerminalInputLeaseManager
+  private readonly taskScheduler?: AgentTaskScheduler
   private readonly registry: AgentSessionRegistry
   private readonly authorization: AgentAuthorizationService
   private readonly workspaces: AgentWorkspaceResolver
@@ -54,9 +63,20 @@ export class AgentRpcGateway {
     this.authorization = options.authorization
     this.subscriptions = options.subscriptions ?? new AgentSubscriptionRegistry()
     this.ledger = options.ledger ?? new AgentRequestLedger()
+    this.history = options.history ?? new AgentHistoryProvider(options.registry)
+    this.taskScheduler = options.taskScheduler
+    this.leases = options.leases ?? new TerminalInputLeaseManager()
     this.workspaces = options.workspaces
     this.send = options.send
     this.onStateChanged = options.onStateChanged
+  }
+
+  private assertTerminalWriteLease(connectionId: string, sessionId: string, leaseId: string): void {
+    if (this.leases.isManaged(sessionId, leaseId)) {
+      this.leases.assertWriteLease(connectionId, sessionId, leaseId)
+      return
+    }
+    this.subscriptions.assertTerminalLease(connectionId, sessionId, leaseId)
   }
 
   closeConnection(connectionId: string): void {
@@ -66,6 +86,7 @@ export class AgentRpcGateway {
       this.streamHandles.delete(sub.subscriptionId)
     }
     this.subscriptions.removeConnection(connectionId)
+    this.leases.releaseConnection(connectionId)
     this.authorization.revokeConnection(connectionId)
     this.onStateChanged?.()
   }
@@ -479,7 +500,7 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
-          this.subscriptions.assertTerminalLease(connectionId, msg.sessionId, msg.leaseId)
+          this.assertTerminalWriteLease(connectionId, msg.sessionId, msg.leaseId)
           const ctx = this.buildProviderContext(grant)
           const summary = await this.registry.getSession(ctx, msg.sessionId)
           if (!summary) {
@@ -516,7 +537,7 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
-          this.subscriptions.assertTerminalLease(connectionId, msg.sessionId, msg.leaseId)
+          this.assertTerminalWriteLease(connectionId, msg.sessionId, msg.leaseId)
           const ctx = this.buildProviderContext(grant)
           await this.registry.terminalResize(ctx, msg.sessionId, msg.cols, msg.rows)
           this.send(connectionId, {
@@ -557,6 +578,160 @@ export class AgentRpcGateway {
             ...(entry?.runId ? { runId: entry.runId } : {}),
             ...(entry?.errorCode ? { errorCode: entry.errorCode } : {}),
             ...(entry?.message ? { message: entry.message } : {})
+          })
+          return
+        }
+
+        case 'agent.session.resume': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.resume', {
+            workspaceId: msg.workspaceId,
+            sessionId: msg.sessionId
+          })
+          const resumed = await this.history.resumeSession(
+            this.buildProviderContext(grant),
+            msg.workspaceId,
+            msg.sessionId
+          )
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.session.resume.ok',
+            requestId: msg.requestId,
+            sessionId: resumed.sessionId,
+            restored: resumed.restored,
+            ...(resumed.summary ? { summary: resumed.summary } : {})
+          })
+          return
+        }
+
+        case 'agent.history.page': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'history.read', {
+            sessionId: msg.sessionId
+          })
+          const page = await this.history.getHistoryPage(
+            this.buildProviderContext(grant),
+            msg.sessionId,
+            { beforeCursor: msg.beforeCursor, limit: msg.limit }
+          )
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.history.page.ok',
+            requestId: msg.requestId,
+            sessionId: page.sessionId,
+            items: page.items,
+            ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+            hasMore: page.hasMore,
+            truncated: page.truncated,
+            source: page.source
+          })
+          return
+        }
+
+        case 'agent.task.submit': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.submit', {
+            workspaceId: msg.workspaceId
+          })
+          if (!this.taskScheduler) {
+            throw new RemoteAgentError(
+              'PROVIDER_UNAVAILABLE',
+              'Background task scheduler is not enabled on this desktop'
+            )
+          }
+          const task = this.taskScheduler.submit({
+            requestId: msg.requestId,
+            accountId: grant.accountId,
+            sourceNodeId: grant.sourceNodeId,
+            nodeId: grant.targetNodeId,
+            workspaceId: msg.workspaceId,
+            profileId: msg.profileId,
+            prompt: msg.prompt,
+            priority: msg.priority,
+            sessionId: msg.sessionId
+          })
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.task.submit.ok',
+            requestId: msg.requestId,
+            task
+          })
+          return
+        }
+
+        case 'agent.task.list': {
+          this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
+            workspaceId: msg.workspaceId
+          })
+          const items = this.taskScheduler
+            ? this.taskScheduler.list({
+                workspaceId: msg.workspaceId,
+                states: msg.states,
+                limit: msg.limit
+              })
+            : []
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.task.list.ok',
+            requestId: msg.requestId,
+            items
+          })
+          return
+        }
+
+        case 'agent.task.cancel': {
+          this.authorization.authorize(connectionId, msg.grantId, 'task.cancel')
+          if (!this.taskScheduler) {
+            throw new RemoteAgentError(
+              'PROVIDER_UNAVAILABLE',
+              'Background task scheduler is not enabled on this desktop'
+            )
+          }
+          const cancelled = await this.taskScheduler.cancel(msg.taskId)
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.task.cancel.ok',
+            requestId: msg.requestId,
+            taskId: cancelled.taskId,
+            state: cancelled.state
+          })
+          return
+        }
+
+        case 'agent.lease.acquire': {
+          const requiredAction = msg.mode === 'read-write' ? 'terminal.input' : 'terminal.read'
+          const grant = this.authorization.authorize(connectionId, msg.grantId, requiredAction, {
+            workspaceId: msg.workspaceId,
+            sessionId: msg.sessionId
+          })
+          const summary = await this.registry.getSession(
+            this.buildProviderContext(grant),
+            msg.sessionId
+          )
+          if (!summary) {
+            throw new RemoteAgentError('SESSION_NOT_FOUND', `Session not found: ${msg.sessionId}`)
+          }
+          if (summary.workspaceId !== msg.workspaceId) {
+            throw new RemoteAgentError('WORKSPACE_FORBIDDEN', 'Workspace mismatch for lease')
+          }
+          const lease = this.leases.acquire(connectionId, msg.sessionId, msg.mode)
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.lease.acquire.ok',
+            requestId: msg.requestId,
+            lease
+          })
+          return
+        }
+
+        case 'agent.lease.release': {
+          this.authorization.authorize(connectionId, msg.grantId, 'terminal.read', {
+            sessionId: msg.sessionId
+          })
+          const ok = this.leases.release(connectionId, msg.sessionId, msg.leaseId)
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.lease.release.ok',
+            requestId: msg.requestId,
+            leaseId: msg.leaseId,
+            ok
           })
           return
         }

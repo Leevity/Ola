@@ -1162,3 +1162,43 @@ export async function loadOfflineWorkspaceExpiresAt(): Promise<number | null> {
   if (!state?.token) return null
   return cachedWorkspaceExpiresAt(state.account.id, state.apiBaseUrl, state.workspaceDirectoryCache)
 }
+
+/**
+ * Publishes redacted desktop agent session summaries to the control-plane
+ * multi-device directory (T16/T17). Requires an authenticated device token.
+ */
+export async function publishNodeAgentSessions(
+  nodeId: string,
+  payload: {
+    revision: number
+    ttlSeconds: number
+    sessions: Array<Record<string, unknown>>
+    deletedSessionIds: string[]
+  }
+): Promise<boolean> {
+  const state = await loadState()
+  const deviceID = state?.device?.id
+  if (!state?.token || typeof deviceID !== 'string' || !deviceID) return false
+  if (nodeId !== `node-${deviceID}`) return false
+  try {
+    const baseUrl = validateBaseUrl(state.apiBaseUrl)
+    const deviceToken = await apiRequest<{ token: string }>(
+      baseUrl,
+      `/api/devices/${encodeURIComponent(deviceID)}/signaling-token`,
+      {},
+      state.token
+    )
+    await apiRequest(
+      baseUrl,
+      `/api/mesh/v1/nodes/${encodeURIComponent(nodeId)}/agent-sessions`,
+      payload as unknown as Record<string, unknown>,
+      state.token,
+      deviceToken.token,
+      8_000,
+      'PUT'
+    )
+    return true
+  } catch {
+    return false
+  }
+}
