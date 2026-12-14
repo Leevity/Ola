@@ -80,15 +80,15 @@ export function SkillsMarketPanel(): React.JSX.Element {
         description={t('skillsmarket.subtitle')}
       />
 
-      <div className="flex items-center gap-1 border-b border-border/60" role="tablist">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2" role="tablist">
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'market'}
-          className={`border-b-2 px-3 pb-2 text-sm font-medium transition-colors ${
+          className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
             activeTab === 'market'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
+              ? 'bg-foreground/8 text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
           }`}
           onClick={() => setActiveTab('market')}
         >
@@ -98,10 +98,10 @@ export function SkillsMarketPanel(): React.JSX.Element {
           type="button"
           role="tab"
           aria-selected={activeTab === 'installed'}
-          className={`flex items-center gap-2 border-b-2 px-3 pb-2 text-sm font-medium transition-colors ${
+          className={`flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
             activeTab === 'installed'
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
+              ? 'bg-foreground/8 text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
           }`}
           onClick={() => setActiveTab('installed')}
         >

@@ -72,7 +72,7 @@ export function WorkModesPanel(): React.JSX.Element {
     <section className={SETTINGS_PANEL_CLASS}>
       <SettingsPageHeader title={t('workModes.title')} description={t('workModes.subtitle')} />
 
-      <div className="flex gap-1 border-b border-border/60" role="tablist">
+      <div className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2" role="tablist">
         {(
           [
             ['work', BriefcaseBusiness, 'workModes.work'],
@@ -86,13 +86,13 @@ export function WorkModesPanel(): React.JSX.Element {
             role="tab"
             aria-selected={activeTab === value}
             onClick={() => setActiveTab(value)}
-            className={`flex items-center gap-2 border-b-2 px-3 py-2 text-sm transition-colors ${
+            className={`flex min-h-8 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
               activeTab === value
-                ? 'border-foreground font-medium text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
+                ? 'bg-foreground/8 text-foreground'
+                : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
             }`}
           >
-            <Icon className="size-4" />
+            <Icon className="size-3.5" />
             {t(key)}
           </button>
         ))}

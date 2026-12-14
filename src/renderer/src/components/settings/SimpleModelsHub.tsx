@@ -7,7 +7,6 @@ import {
   KeyRound,
   Plus,
   ShieldCheck,
-  SlidersHorizontal,
   Sparkles,
   Zap
 } from 'lucide-react'
@@ -29,6 +28,12 @@ import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { CatalogSyncBar } from './CatalogSyncBar'
 import { OlaAccountPanel } from './OlaAccountPanel'
+import { SettingsHubTabBar } from './SettingsHubTabs'
+import {
+  SETTINGS_PANEL_CLASS,
+  SettingsPageHeader,
+  SettingsSectionCard
+} from './settings-primitives'
 
 type HubMode = 'simple' | 'account' | 'advanced'
 type WizardMethod = 'choose' | 'apikey' | 'oauth'
@@ -139,80 +144,64 @@ export function SimpleModelsHub({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 px-3 py-2 sm:px-4">
-        <div className="flex flex-wrap items-center gap-1" data-provider-modes>
-          <Button
-            size="sm"
-            variant={hubMode === 'simple' ? 'default' : 'ghost'}
-            aria-pressed={hubMode === 'simple'}
-            className="h-7 px-3 text-xs"
-            onClick={() => setHubMode('simple')}
-          >
-            <Sparkles className="mr-1.5 size-3.5" />
-            {t('provider.simpleModeTab', { defaultValue: 'Quick Setup' })}
-          </Button>
-          <Button
-            size="sm"
-            variant={hubMode === 'account' ? 'default' : 'ghost'}
-            aria-pressed={hubMode === 'account'}
-            className="h-7 px-3 text-xs"
-            onClick={() => setHubMode('account')}
-          >
-            <Cloud className="mr-1.5 size-3.5" />
-            {t('provider.cloudAccountTab', { defaultValue: 'Ola Account' })}
-          </Button>
-          <Button
-            size="sm"
-            variant={hubMode === 'advanced' ? 'default' : 'ghost'}
-            aria-pressed={hubMode === 'advanced'}
-            className="h-7 px-3 text-xs"
-            onClick={() => setHubMode('advanced')}
-          >
-            <SlidersHorizontal className="mr-1.5 size-3.5" />
-            {t('provider.advancedProvidersTab', { defaultValue: 'Advanced Providers' })}
-          </Button>
-        </div>
-
-        {hubMode === 'simple' && (
-          <Button
-            size="sm"
-            className="h-8 gap-1.5 px-3 text-xs"
-            onClick={() => openWizard('choose')}
-          >
-            <Plus className="size-3.5" />
-            {t('provider.addSourceButton', { defaultValue: 'Add Model Source' })}
-          </Button>
-        )}
+      <div data-provider-modes>
+        <SettingsHubTabBar
+          active={hubMode}
+          onChange={(id) => setHubMode(id as HubMode)}
+          tabs={[
+            {
+              id: 'simple',
+              label: t('provider.simpleModeTab', { defaultValue: 'Quick Setup' })
+            },
+            {
+              id: 'account',
+              label: t('provider.cloudAccountTab', { defaultValue: 'Ola Account' })
+            },
+            {
+              id: 'advanced',
+              label: t('provider.advancedProvidersTab', { defaultValue: 'Advanced Providers' })
+            }
+          ]}
+        />
       </div>
 
       {hubMode === 'advanced' ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <CatalogSyncBar />
           {renderAdvancedPanel(focusedProviderId)}
         </div>
       ) : hubMode === 'account' ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
           <OlaAccountPanel />
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
-          <div className="mx-auto max-w-3xl space-y-5">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
+          <div className={SETTINGS_PANEL_CLASS}>
+            <SettingsPageHeader
+              title={t('provider.simpleModeTab', { defaultValue: 'Quick Setup' })}
+              description={t('provider.simpleActiveDesc', {
+                defaultValue:
+                  'Choose the primary model for tasks and fast model for lightweight steps.'
+              })}
+              icon={Sparkles}
+              action={
+                <Button size="sm" onClick={() => openWizard('choose')}>
+                  <Plus className="mr-1.5 size-3.5" />
+                  {t('provider.addSourceButton', { defaultValue: 'Add Model Source' })}
+                </Button>
+              }
+            />
+
             {/* Active Default Models */}
-            <section className="rounded-xl border border-border/50 bg-card/50 p-5">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    {t('provider.simpleActiveTitle', { defaultValue: 'Default Models' })}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {t('provider.simpleActiveDesc', {
-                      defaultValue:
-                        'Choose the primary model for tasks and fast model for lightweight steps.'
-                    })}
-                  </p>
-                </div>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
+            <SettingsSectionCard
+              title={t('provider.simpleActiveTitle', { defaultValue: 'Default Models' })}
+              description={t('provider.simpleActiveDesc', {
+                defaultValue:
+                  'Choose the primary model for tasks and fast model for lightweight steps.'
+              })}
+              icon={Sparkles}
+            >
+              <div className="grid gap-4 p-4 sm:grid-cols-2">
                 <label className="space-y-1.5 text-xs">
                   <span className="flex items-center gap-1.5 font-medium text-foreground">
                     <Sparkles className="size-3.5 text-primary" />
@@ -283,29 +272,24 @@ export function SimpleModelsHub({
                   </div>
                 </label>
               </div>
-            </section>
+            </SettingsSectionCard>
 
             {/* Connected Sources */}
-            <section className="rounded-xl border border-border/50 bg-card/50 p-5">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">
-                    {t('provider.simpleSourcesTitle', { defaultValue: 'Connected Model Sources' })}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {t('provider.simpleSourcesDesc', {
-                      defaultValue:
-                        'Only configured providers are shown here. Use Ola Cloud, OAuth, or your own API key.'
-                    })}
-                  </p>
-                </div>
+            <SettingsSectionCard
+              title={t('provider.simpleSourcesTitle', { defaultValue: 'Connected Model Sources' })}
+              description={t('provider.simpleSourcesDesc', {
+                defaultValue:
+                  'Only configured providers are shown here. Use Ola Cloud, OAuth, or your own API key.'
+              })}
+              icon={Cloud}
+              action={
                 <Button size="sm" variant="outline" onClick={() => openWizard('choose')}>
                   <Plus className="mr-1.5 size-3.5" />
                   {t('provider.addSourceButton', { defaultValue: 'Add Model Source' })}
                 </Button>
-              </div>
-
-              <div className="space-y-2.5">
+              }
+            >
+              <div className="space-y-2.5 p-4">
                 {/* Ola Cloud Account row */}
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/20 px-4 py-3 transition-colors hover:border-border">
                   <div className="flex items-center gap-3">
@@ -402,7 +386,7 @@ export function SimpleModelsHub({
                   })
                 )}
               </div>
-            </section>
+            </SettingsSectionCard>
           </div>
         </div>
       )}

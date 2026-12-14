@@ -112,25 +112,30 @@ export function SettingsPageHeader({
   titleId,
   description,
   icon: Icon,
+  action,
   className
 }: {
   title: string
   titleId?: string
   description?: string
   icon?: React.ComponentType<{ className?: string }>
+  action?: ReactNode
   className?: string
 }): React.JSX.Element {
   return (
-    <header className={cn('flex items-start gap-3', className)}>
-      {Icon ? <Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" /> : null}
-      <div className="min-w-0">
-        <h2 id={titleId} className="text-[15px] font-semibold tracking-tight text-foreground">
-          {title}
-        </h2>
-        {description ? (
-          <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{description}</p>
-        ) : null}
+    <header className={cn('flex flex-wrap items-start justify-between gap-3', className)}>
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        {Icon ? <Icon className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" /> : null}
+        <div className="min-w-0">
+          <h2 id={titleId} className="text-[15px] font-semibold tracking-tight text-foreground">
+            {title}
+          </h2>
+          {description ? (
+            <p className="mt-1 text-[12px] leading-relaxed text-muted-foreground">{description}</p>
+          ) : null}
+        </div>
       </div>
+      {action ? <div className="shrink-0">{action}</div> : null}
     </header>
   )
 }
