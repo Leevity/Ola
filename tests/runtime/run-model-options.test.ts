@@ -16,6 +16,17 @@ const spec = {
 }
 
 describe('public run model options', () => {
+  it('preserves optional conversation modes only on interactive runs', () => {
+    expect(parseRunSpec(spec).conversationMode).toBeUndefined()
+    for (const mode of ['chat', 'execute', 'code', 'plan', 'acp']) {
+      expect(parseRunSpec({ ...spec, conversationMode: mode }).conversationMode).toBe(mode)
+      expect(() => parseRunSpec({ ...spec, conversationMode: mode, unattended: true })).toThrow(
+        'INVALID_RUN'
+      )
+    }
+    expect(() => parseRunSpec({ ...spec, conversationMode: 'clarify' })).toThrow('INVALID_RUN')
+  })
+
   it('accepts multiline system prompts while rejecting non-text control characters', () => {
     expect(
       parseRunSpec({

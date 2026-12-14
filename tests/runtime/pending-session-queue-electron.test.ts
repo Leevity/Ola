@@ -172,6 +172,68 @@ async function waitForExpression<T>(
   )
 }
 
+async function revealHomeTemplates(ws: DevToolsWebSocket): Promise<void> {
+  await waitForExpression<boolean>(
+    ws,
+    `(() => {
+      if (document.querySelector('[data-testid="first-success-template-materials-report"]')) return true;
+      const toggle = document.querySelector('[data-testid="home-templates-disclosure"][aria-expanded="false"]');
+      toggle?.click();
+      return false;
+    })()`,
+    Boolean,
+    'the home templates disclosure to open'
+  )
+}
+
+async function openWorkspaceMenu(ws: DevToolsWebSocket, workspaceId: string): Promise<void> {
+  await waitForExpression<boolean>(
+    ws,
+    `(() => {
+      if ([...document.querySelectorAll('[role="menuitem"][data-workspace-id]')].some(
+        (item) => item.dataset.workspaceId === ${JSON.stringify(workspaceId)}
+      )) return true
+      const trigger = document.querySelector('#ola-workspace-switcher')
+      if (!trigger) {
+        document.querySelector('[data-testid="workbench-sidebar-toggle"]')?.click()
+      } else if (trigger.getAttribute('aria-expanded') === 'false') {
+        trigger.focus()
+        trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      }
+      return false
+    })()`,
+    Boolean,
+    `the ${workspaceId} workspace in the sidebar menu`,
+    120
+  )
+}
+
+async function selectWorkspace(ws: DevToolsWebSocket, workspaceId: string): Promise<void> {
+  await openWorkspaceMenu(ws, workspaceId)
+  const selection = await devToolsCall(ws, 'Runtime.evaluate', {
+    expression: `(() => {
+      const item = [...document.querySelectorAll('[role="menuitem"][data-workspace-id]')].find(
+        (entry) => entry.dataset.workspaceId === ${JSON.stringify(workspaceId)}
+      )
+      if (!item) return false
+      item.click()
+      return true
+    })()`,
+    returnByValue: true
+  })
+  expect(selection.result?.value).toBe(true)
+  await waitForExpression<boolean>(
+    ws,
+    `(() => {
+      const trigger = document.querySelector('#ola-workspace-switcher')
+      return trigger?.dataset.activeWorkspaceId === ${JSON.stringify(workspaceId)} &&
+        trigger.getAttribute('aria-expanded') === 'false'
+    })()`,
+    Boolean,
+    `the ${workspaceId} workspace to become active`
+  )
+}
+
 // The raw child log is mostly multi-line renderer console dumps, so failures report the
 // main-process lines that show what the runtime was actually doing.
 async function runtimeLogTail(): Promise<string> {
@@ -616,7 +678,6 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       await journal.close()
     }
 
-    let modelRequestBody = ''
     const modelRequestBodies: string[] = []
     const cookieFixtureRequests: Array<{ path: string; cookie: string }> = []
     accountFixtureServer = createServer((request, response) => {
@@ -628,7 +689,6 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
           body += chunk
         })
         request.on('end', () => {
-          modelRequestBody = body
           modelRequestBodies.push(body)
           response.writeHead(200, { 'content-type': 'text/event-stream' })
           const currentMessage = (
@@ -667,7 +727,10 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
         return
       }
       response.setHeader('content-type', 'application/json')
-      if (path === '/api/e2e-browser-cookie-personal') {
+      if (path === '/e2e-browser-panel') {
+        response.setHeader('content-type', 'text/html; charset=utf-8')
+        response.end('<title>E2E native browser panel</title><h1>Native browser panel fixture</h1>')
+      } else if (path === '/api/e2e-browser-cookie-personal') {
         cookieFixtureRequests.push({ path, cookie: request.headers.cookie ?? '' })
         response.setHeader('set-cookie', 'ola-e2e-personal=personal-value; Path=/; HttpOnly')
         response.end(JSON.stringify({ ok: true }))
@@ -826,7 +889,12 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       ],
       {
         cwd: process.cwd(),
-        env: { ...process.env, OLA_E2E_DATA_ROOT: root, OLA_STRICT_IPC_ALLOWLIST: '1' },
+        env: {
+          ...process.env,
+          OLA_E2E_DATA_ROOT: root,
+          OLA_STRICT_IPC_ALLOWLIST: '1',
+          OLA_BROWSER_USE_WEBCONTENTS_VIEW: '1'
+        },
         stdio: ['ignore', 'pipe', 'pipe']
       }
     )
@@ -868,29 +936,8 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       account: { id: 'e2e-account', email: 'e2e@example.test' }
     })
     await devToolsCall(socket, 'Page.reload')
-    await waitForExpression<boolean>(
-      socket,
-      `Boolean(document.querySelector('[data-testid="first-success-template-materials-report"]'))`,
-      Boolean,
-      'the first-success report template on the home page'
-    )
-    await waitForExpression<boolean>(
-      socket,
-      `Boolean(document.querySelector('[data-workspace-id="local-personal"]'))`,
-      Boolean,
-      'the local personal workspace tab before starting the model-backed scenario'
-    )
-    const selectPersonalWorkspace = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `(() => { const tab = document.querySelector('[data-workspace-id="local-personal"]'); if (!tab) return false; tab.click(); return true })()`,
-      returnByValue: true
-    })
-    expect(selectPersonalWorkspace.result?.value).toBe(true)
-    await waitForExpression<boolean>(
-      socket,
-      `document.querySelector('[data-workspace-id="local-personal"]')?.getAttribute('aria-selected') === 'true'`,
-      Boolean,
-      'the local personal workspace to become active'
-    )
+    await revealHomeTemplates(socket)
+    await selectWorkspace(socket, 'local-personal')
     const browserMode = await devToolsCall(socket, 'Runtime.evaluate', {
       expression: `window.ola.ipc.invokeMessagePack('browser:emulation-status', {})`,
       awaitPromise: true,
@@ -1048,23 +1095,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
         Boolean(value?.prompt.includes('Release notes: version 2 adds audit logging')),
       'the prepared prompt in the composer without sending it'
     )
-    await waitForExpression<boolean>(
-      socket,
-      `Boolean(document.querySelector('[data-workspace-id="e2e-team"]'))`,
-      Boolean,
-      'the authenticated E2E team workspace tab'
-    )
-    const remoteWorkspaceTab = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `(() => { const tab = document.querySelector('[data-workspace-id="e2e-team"]'); if (!tab) return false; tab.click(); return true })()`,
-      returnByValue: true
-    })
-    expect(remoteWorkspaceTab.result?.value).toBe(true)
-    await waitForExpression<boolean>(
-      socket,
-      `document.querySelector('[data-workspace-id="e2e-team"]')?.getAttribute('aria-selected') === 'true'`,
-      Boolean,
-      'the E2E team workspace to become active'
-    )
+    await selectWorkspace(socket, 'e2e-team')
     await waitForPageText(
       socket,
       (text) => text.includes('Remote workspace only session'),
@@ -1104,12 +1135,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     })
     expect(clearTeamCookies.result?.value).toMatchObject({ success: true })
     expect(await exportCookieCount('e2e-team')).toBe(0)
-    await waitForExpression<boolean>(
-      socket,
-      `(() => { const tab = document.querySelector('[data-workspace-id="local-personal"]'); if (!tab) return false; if (tab.getAttribute('aria-selected') !== 'true') tab.click(); return tab.getAttribute('aria-selected') === 'true' })()`,
-      Boolean,
-      'the personal workspace to become active again'
-    )
+    await selectWorkspace(socket, 'local-personal')
     await waitForPageText(
       socket,
       (text) => text.includes('Queue recovery e2e session'),
@@ -1802,28 +1828,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       'the same due date after refreshing the board'
     )
     const switchBoardWorkspace = async (workspaceId: string): Promise<void> => {
-      const revealWorkspaceSwitcher = await devToolsCall(socket!, 'Runtime.evaluate', {
-        expression: `(() => { if (document.querySelector('#ola-workspace-switcher')) return true; const toggle = document.querySelector('.workspace-titlebar-surface button.workspace-titlebar-action'); if (!toggle) return false; toggle.click(); return true })()`,
-        returnByValue: true
-      })
-      expect(revealWorkspaceSwitcher.result?.value).toBe(true)
-      await waitForExpression<boolean>(
-        socket!,
-        `Boolean(document.querySelector('#ola-workspace-switcher'))`,
-        Boolean,
-        'the workspace switcher after revealing the sidebar'
-      )
-      const changed = await devToolsCall(socket!, 'Runtime.evaluate', {
-        expression: `(() => { const select = document.querySelector('#ola-workspace-switcher'); if (!select) return false; const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(select, ${JSON.stringify(workspaceId)}); select.dispatchEvent(new Event('change', { bubbles: true })); return true })()`,
-        returnByValue: true
-      })
-      expect(changed.result?.value).toBe(true)
-      await waitForExpression<boolean>(
-        socket!,
-        `document.querySelector('#ola-workspace-switcher')?.value === ${JSON.stringify(workspaceId)}`,
-        Boolean,
-        `the active workspace to become ${workspaceId}`
-      )
+      await selectWorkspace(socket!, workspaceId)
       const reopenedTasks = await devToolsCall(socket!, 'Runtime.evaluate', {
         expression: `(() => { const button = [...document.querySelectorAll('button')].find((item) => ['Tasks', '任务', 'Tasks & automation', '任务与自动化'].includes(item.getAttribute('aria-label') ?? item.textContent?.trim() ?? '')); if (!button) return false; button.click(); return true })()`,
         returnByValue: true
@@ -1950,6 +1955,283 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       'the paused queue with an interrupted message marked for review'
     )
 
+    const panel = '[data-tour="right-panel"]'
+    const panelMenu = `${panel} button[aria-haspopup="menu"]`
+    const addressField = `${panel} input[spellcheck="false"]`
+    const initialPanel = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `({ open: Boolean(document.querySelector('${panelMenu}')), url: location.href })`,
+      returnByValue: true
+    })
+    expect(initialPanel.result?.value).toMatchObject({ open: false })
+    const ownerUrl = (initialPanel.result?.value as { url: string }).url
+    await waitForExpression<boolean>(
+      socket,
+      `(() => {
+        if (document.querySelector('${panel} button[aria-haspopup="menu"]')) return true
+        document.querySelector('button:has(svg.lucide-panel-right-open)')?.click()
+        return false
+      })()`,
+      Boolean,
+      'the right panel to open'
+    )
+    await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `(() => {
+        const trigger = document.querySelector('${panel} button[aria-haspopup="menu"]')
+        trigger.focus()
+        trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })()`
+    })
+    await waitForExpression<boolean>(
+      socket,
+      `(() => {
+        const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+          (entry) => /^(Browser|浏览器)$/.test(entry.textContent.trim()) && !entry.hasAttribute('data-disabled')
+        )
+        item?.click()
+        return Boolean(item)
+      })()`,
+      Boolean,
+      'the browser item in the right panel menu'
+    )
+    const browserUrl = `${accountApiUrl}/e2e-browser-panel`
+    await waitForExpression<boolean>(
+      socket,
+      `Boolean(document.querySelector('${addressField}')) && !document.querySelector('[role="menu"]')`,
+      Boolean,
+      'the browser address field to mount and the menu to finish closing'
+    )
+    const address = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `(() => {
+        const input = document.querySelector('${panel} input[spellcheck="false"]')
+        input.focus()
+        input.select()
+        return document.activeElement === input
+      })()`,
+      returnByValue: true
+    })
+    expect(address.result?.value).toBe(true)
+    await devToolsCall(socket, 'Input.insertText', { text: browserUrl })
+    await waitForExpression<boolean>(
+      socket,
+      `document.querySelector('${addressField}')?.value === ${JSON.stringify(browserUrl)}`,
+      Boolean,
+      'the fixture URL in the browser address field'
+    )
+    await devToolsCall(socket, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter' })
+    await devToolsCall(socket, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter' })
+    const nativeView = (operation: 'capture' | 'read' | 'release'): string => `(() => {
+      const { BrowserWindow } = process.getBuiltinModule('module').createRequire(process.execPath)('electron')
+      const owners = BrowserWindow.getAllWindows().filter((win) => win.webContents.getURL() === ${JSON.stringify(ownerUrl)})
+      if (owners.length !== 1) return null
+      const owner = owners[0]
+      const slot = Symbol.for('ola.e2e.nativeBrowserView')
+      const views = owner.contentView.children.filter((view) => view.webContents?.getURL() === ${JSON.stringify(browserUrl)})
+      const view = views[0]
+      if (${JSON.stringify(operation)} === 'capture' && !owner[slot] && views.length === 1 && view.getVisible()) owner[slot] = view
+      if (${JSON.stringify(operation)} === 'release') delete owner[slot]
+      return {
+        count: views.length,
+        same: Boolean(view && owner[slot] === view),
+        visible: view?.getVisible() ?? false,
+        title: view?.webContents.getTitle(),
+        bounds: view?.getBounds()
+      }
+    })()`
+    type Bounds = { x: number; y: number; width: number; height: number }
+    type NativeBrowserView = { count: number; same: boolean; visible: boolean; title?: string; bounds?: Bounds }
+    const assertBrowserVisible = async (operation: 'capture' | 'read'): Promise<void> => {
+      await waitForExpression<NativeBrowserView>(
+        mainSocket!,
+        nativeView(operation),
+        (view) => view?.count === 1 && view.same && view.visible && view.title === 'E2E native browser panel',
+        'the same visible native browser view with its fixture loaded'
+      )
+      const hostBounds = await waitForExpression<Bounds>(
+        socket!,
+        `(() => {
+          const rect = document.querySelector('[data-testid="native-browser-host"]')?.getBoundingClientRect()
+          if (!rect) return null
+          return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.floor(rect.width), height: Math.floor(rect.height) }
+        })()`,
+        (bounds) => Boolean(bounds && bounds.width > 1 && bounds.height > 1),
+        'the visible browser host bounds'
+      )
+      await waitForExpression<NativeBrowserView>(
+        mainSocket!,
+        nativeView('read'),
+        (view) => view?.same === true && view.visible && view.bounds !== undefined &&
+          (Object.keys(hostBounds) as Array<keyof Bounds>).every((key) => view.bounds?.[key] === hostBounds[key]),
+        'the native view bounds to match the browser host bounds'
+      )
+    }
+    await assertBrowserVisible('capture')
+    await captureScreenshot(socket, 'p0-browser-tab.png')
+    const selectPanelTab = async (title: string): Promise<void> => {
+      await waitForExpression<boolean>(
+        socket!,
+        `(() => {
+          const tab = [...document.querySelectorAll('${panel} button[title]')].find(
+            (button) => new RegExp(${JSON.stringify(title)}).test(button.title)
+          )
+          tab?.click()
+          return Boolean(tab)
+        })()`,
+        Boolean,
+        `the ${title} right panel tab`
+      )
+    }
+    await selectPanelTab('^(Review|审查)$')
+    await waitForExpression<NativeBrowserView>(
+      mainSocket,
+      nativeView('read'),
+      (view) => view?.count === 1 && view.same && !view.visible,
+      'the same native view to hide behind the review tab'
+    )
+    await captureScreenshot(socket, 'p0-review-tab.png')
+    await selectPanelTab('^(Browser|浏览器)$')
+    await assertBrowserVisible('read')
+    const closeBrowser = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `(() => {
+        const tab = [...document.querySelectorAll('${panel} button[title]')].find(
+          (button) => ['Browser', '浏览器'].includes(button.title)
+        )
+        const close = tab?.querySelector('[role="button"]')
+        close?.click()
+        return Boolean(close)
+      })()`,
+      returnByValue: true
+    })
+    expect(closeBrowser.result?.value).toBe(true)
+    await waitForExpression<NativeBrowserView>(
+      mainSocket,
+      nativeView('read'),
+      (view) => view?.count === 0,
+      'the removed browser tab to detach its native view from the owner'
+    )
+    await devToolsCall(mainSocket, 'Runtime.evaluate', { expression: nativeView('release') })
+    await waitForExpression<boolean>(
+      socket,
+      `(() => {
+        if (!document.querySelector('${panelMenu}')) return true
+        document.querySelector('${panel} button:has(svg.lucide-panel-right-close)')?.click()
+        return false
+      })()`,
+      Boolean,
+      'the right panel to return to its initial closed state'
+    )
+
+    // P2: the external-agent entry moved into the sidebar extensions menu, so the chat area
+    // must no longer keep a permanently floating launcher over the composer.
+    const floatingLaunchers = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `document.querySelectorAll('button.fixed.bottom-5.right-5').length`,
+      returnByValue: true
+    })
+    expect(floatingLaunchers.result?.value).toBe(0)
+    const findExtensionsTrigger = `[...document.querySelectorAll('button')].find((button) => /^(扩展功能|Extensions)$/.test(button.textContent?.trim() ?? ''))`
+    const expandSidebar = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `(() => {
+        if (document.querySelector('#ola-workspace-switcher')) return true
+        document.querySelector('[data-testid="workbench-sidebar-toggle"]')?.click()
+        return false
+      })()`,
+      returnByValue: true
+    })
+    if (expandSidebar.result?.value !== true) {
+      await waitForExpression<boolean>(
+        socket,
+        `Boolean(document.querySelector('#ola-workspace-switcher'))`,
+        Boolean,
+        'the sidebar to expand again'
+      )
+    }
+    const sidebarLabels = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `[...document.querySelectorAll('button')].map((button) => button.textContent?.trim() ?? '').filter(Boolean).slice(0, 40)`,
+      returnByValue: true
+    })
+    const hasExtensionsTrigger = await waitForExpression<boolean>(
+      socket,
+      `Boolean(${findExtensionsTrigger})`,
+      Boolean,
+      `the sidebar extensions menu trigger. Visible buttons: ${JSON.stringify(sidebarLabels.result?.value)}`
+    )
+    expect(hasExtensionsTrigger).toBe(true)
+    const extensionsTrigger = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `(() => {
+        const rect = ${findExtensionsTrigger}?.getBoundingClientRect()
+        return rect ? { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } : null
+      })()`,
+      returnByValue: true
+    })
+    const triggerPoint = extensionsTrigger.result?.value as { x: number; y: number } | null
+    expect(triggerPoint).not.toBeNull()
+    await devToolsCall(socket, 'Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: triggerPoint!.x,
+      y: triggerPoint!.y
+    })
+    await devToolsCall(socket, 'Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: triggerPoint!.x,
+      y: triggerPoint!.y,
+      button: 'left',
+      clickCount: 1
+    })
+    await devToolsCall(socket, 'Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: triggerPoint!.x,
+      y: triggerPoint!.y,
+      button: 'left',
+      clickCount: 1
+    })
+    await waitForExpression<boolean>(
+      socket,
+      `[...document.querySelectorAll('[role="menuitem"]')].some((item) => /打开外部智能体|Open external agent/.test(item.textContent ?? ''))`,
+      Boolean,
+      'the external agent entry in the sidebar extensions menu'
+    )
+    await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `([...document.querySelectorAll('[role="menuitem"]')].find((item) => /打开外部智能体|Open external agent/.test(item.textContent ?? '')))?.click()`
+    })
+    await waitForExpression<boolean>(
+      socket,
+      `Boolean([...document.querySelectorAll('[role="dialog"]')].find((dialog) => /外部智能体|External agent/.test(dialog.textContent ?? '')))`,
+      Boolean,
+      'the external agent dialog to open from the sidebar entry'
+    )
+    // Close through the dialog's own control: a global Escape would also dismiss the
+    // runtime status panel that the later minimum-window assertions still expect to be open.
+    const closeAgentDialog = await devToolsCall(socket, 'Runtime.evaluate', {
+      expression: `(() => {
+        const dialog = [...document.querySelectorAll('[role="dialog"]')].find((entry) => /外部智能体|External agent/.test(entry.textContent ?? ''))
+        const close = dialog?.querySelector('[data-slot="dialog-close"]')
+        close?.click()
+        return Boolean(close)
+      })()`,
+      returnByValue: true
+    })
+    expect(closeAgentDialog.result?.value).toBe(true)
+    await waitForExpression<boolean>(
+      socket,
+      `![...document.querySelectorAll('[role="dialog"]')].some((dialog) => /外部智能体|External agent/.test(dialog.textContent ?? ''))`,
+      Boolean,
+      'the external agent dialog to close'
+    )
+    await waitForExpression<{ selected: boolean; underline: boolean; background: string }>(
+      socket,
+      `(() => {
+        const strip = document.querySelector('[role="tablist"]')
+        const selected = strip?.querySelector('[role="tab"][aria-selected="true"]')
+        if (!strip || !selected) return null
+        return {
+          selected: true,
+          underline: Boolean(strip.querySelector('.bg-primary')),
+          background: getComputedStyle(selected).backgroundColor
+        }
+      })()`,
+      (value) => value?.selected === true && !value.underline && value.background !== 'rgba(0, 0, 0, 0)',
+      'the selected session tab to use a neutral background'
+    )
+
     expect(queueText).toMatch(/(Retry|重试发送)/)
     const buttonResult = await devToolsCall(socket, 'Runtime.evaluate', {
       expression: `Array.from(document.querySelectorAll('button')).some((button) =>
@@ -2041,6 +2323,8 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
           composerEditorFullyVisible: Boolean(editorRect && editorRect.top >= 0 && editorRect.bottom <= window.innerHeight),
           sendButtonFullyVisible: Boolean(sendRect && sendRect.top >= 0 && sendRect.bottom <= window.innerHeight),
           sendButtonBottom: sendRect?.bottom ?? 0,
+          viewportHeight: window.innerHeight,
+          composerBox: box(sendButton?.closest('.pending-session-composer-root')?.getBoundingClientRect()),
           runtimePanelVisible: Boolean(runtimePanelRect && runtimePanelRect.height > 0),
           runtimePanelBottom: runtimePanelRect?.bottom ?? 0,
           queueTop: queueRect?.top ?? 0,
@@ -2397,8 +2681,11 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     const testTerminalId = terminal?.id
     expect(testTerminalId).toBeTruthy()
     testTerminalIds.push(testTerminalId!)
+    // Split the marker in the command so PTY input echo cannot satisfy the assertion.
     const command =
-      'Write-Output OLA_DOCK_BEGIN; Start-Sleep -Seconds 8; Write-Output OLA_DOCK_END\r'
+      process.platform === 'win32'
+        ? "Write-Output ('OLA_DOCK_' + 'BEGIN'); Start-Sleep -Seconds 8; Write-Output ('OLA_DOCK_' + 'END')\r"
+        : "printf '%s%s\\n' OLA_DOCK_ BEGIN; sleep 8; printf '%s%s\\n' OLA_DOCK_ END\r"
     await devToolsCall(socket, 'Runtime.evaluate', {
       expression: `window.ola.ipc.invokeMessagePack('terminal:input', { id: ${JSON.stringify(testTerminalId)}, data: ${JSON.stringify(command)} })`,
       awaitPromise: true,
@@ -2412,7 +2699,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       'terminal command to start before moving the dock'
     )
     const dockMove = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Move terminal to right'); if (!button || button.disabled) return false; button.click(); return true })()`,
+      expression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => /^(Move terminal to right|将终端移至右侧)$/.test(item.getAttribute('aria-label') ?? '')); if (!button || button.disabled) return false; button.click(); return true })()`,
       returnByValue: true
     })
     expect(dockMove.result?.value).toBe(true)
@@ -2424,7 +2711,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     )
     expect(rightDockLayout).toEqual({ area: 'right', display: 'flex' })
     const dockMoveBack = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `Boolean(Array.from(document.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Move terminal to bottom'))`,
+      expression: `Boolean(Array.from(document.querySelectorAll('button')).find((item) => /^(Move terminal to bottom|将终端移至底部)$/.test(item.getAttribute('aria-label') ?? '')))`,
       returnByValue: true
     })
     expect(dockMoveBack.result?.value).toBe(true)
@@ -2494,7 +2781,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     )
     expect(secondProjectDefaultDock).toBe('bottom')
     const secondProjectMoveRight = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Move terminal to right'); if (!button || button.disabled) return false; button.click(); return true })()`,
+      expression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => /^(Move terminal to right|将终端移至右侧)$/.test(item.getAttribute('aria-label') ?? '')); if (!button || button.disabled) return false; button.click(); return true })()`,
       returnByValue: true
     })
     expect(secondProjectMoveRight.result?.value).toBe(true)
@@ -2525,7 +2812,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     expect(projectDockPreferences).toEqual({ first: 'right', second: 'right' })
     await captureScreenshot(socket, 'second-project-terminal-right.png')
     const secondProjectMoveBottom = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Move terminal to bottom'); if (!button) return false; button.click(); return true })()`,
+      expression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => /^(Move terminal to bottom|将终端移至底部)$/.test(item.getAttribute('aria-label') ?? '')); if (!button) return false; button.click(); return true })()`,
       returnByValue: true
     })
     expect(secondProjectMoveBottom.result?.value).toBe(true)
@@ -2585,7 +2872,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       'the terminal dock to fall back to bottom in a narrow window'
     )
     const narrowDockMove = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `Array.from(document.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Move terminal to right')?.disabled ?? null`,
+      expression: `Array.from(document.querySelectorAll('button')).find((item) => /^(Move terminal to right|将终端移至右侧)$/.test(item.getAttribute('aria-label') ?? ''))?.disabled ?? null`,
       returnByValue: true
     })
     expect(narrowDockMove.result?.value).toBe(true)
@@ -2684,57 +2971,9 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     ) as { board?: { dueDate?: string } }
     expect(restartedMetadata.board?.dueDate).toBe('2026-10-04')
     restartedDateDb.close()
-    // A timeout here has several causes (the strip needs two workspaces and the
-    // workspace surface), so report the observed state instead of a bare boolean.
-    let restartedWorkspaceTab: {
-      selected: boolean
-      tabIds: string[]
-      hasTitlebar: boolean
-      hash: string
-      account: { apiBaseUrl: string | null; signedIn: boolean }
-      storageKeys: string[]
-    }
-    try {
-      restartedWorkspaceTab = await waitForExpression<typeof restartedWorkspaceTab>(
-        socket,
-        `(() => {
-          const tabs = [...document.querySelectorAll('[data-workspace-id]')]
-          const tab = document.querySelector('[data-workspace-id="local-personal"]')
-          if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click()
-          let account = null
-          try {
-            account = JSON.parse(localStorage.getItem('ola.remote.account') ?? 'null')
-          } catch {
-            account = null
-          }
-          return {
-            selected: tab?.getAttribute('aria-selected') === 'true',
-            tabIds: tabs.map((item) => item.getAttribute('data-workspace-id') ?? ''),
-            hasTitlebar: Boolean(document.querySelector('.workspace-titlebar-surface')),
-            hash: location.hash,
-            account: {
-              apiBaseUrl: account?.apiBaseUrl ?? null,
-              signedIn: Boolean(account?.account)
-            },
-            storageKeys: Object.keys(localStorage).slice(0, 12)
-          }
-        })()`,
-        (value) => value?.selected === true,
-        'the personal workspace to be active after restarting Electron',
-        // The restarted renderer reloads the account from disk before the strip can render.
-        120
-      )
-    } catch (error) {
-      // Distinguish "the directory was never persisted" from "it persisted but the
-      // restarted renderer cleared it" before the failure is reported.
-      const settings = await readFile(join(root, 'settings.json'), 'utf8').catch(() => '')
-      throw new Error(
-        `${error instanceof Error ? error.message : String(error)} SettingsHasTeam=${settings.includes(
-          'e2e-team'
-        )}`
-      )
-    }
-    expect(restartedWorkspaceTab.tabIds).toContain('e2e-team')
+    // Require both the restored team directory and a successful switch to personal.
+    await openWorkspaceMenu(socket, 'e2e-team')
+    await selectWorkspace(socket, 'local-personal')
     await waitForPageText(
       socket,
       (text) => text.includes('Terminal dock e2e session'),
@@ -2959,12 +3198,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     await devToolsCall(socket, 'Runtime.evaluate', {
       expression: 'window.location.hash = "#/"'
     })
-    await waitForExpression<boolean>(
-      socket,
-      `Boolean(document.querySelector('[data-testid="first-success-template-materials-report"]'))`,
-      Boolean,
-      'the report scenario template after completing workspace and session checks'
-    )
+    await revealHomeTemplates(socket)
     const openFinalMaterialsTemplate = await devToolsCall(socket, 'Runtime.evaluate', {
       expression: `(() => { const card = document.querySelector('[data-testid="first-success-template-materials-report"]'); if (!card) return false; card.click(); return true })()`,
       returnByValue: true
@@ -2998,28 +3232,20 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       Boolean,
       'the report prompt in the composer before final execution'
     )
+    const requestsBeforeReport = modelRequestBodies.length
     const sendFinalScenario = await devToolsCall(socket, 'Runtime.evaluate', {
       expression: `(() => { const button = document.querySelector('[data-tour="composer"] .composer-send'); if (!(button instanceof HTMLButtonElement) || button.disabled) return false; button.click(); return true })()`,
       returnByValue: true
     })
     expect(sendFinalScenario.result?.value).toBe(true)
-    await waitForExpression<boolean>(
-      socket,
-      `Boolean([...document.querySelectorAll('button')].find((button) => button.textContent?.includes('切换并继续')))`,
-      Boolean,
-      'the final scenario execution-mode confirmation'
-    )
-    const confirmFinalScenario = await devToolsCall(socket, 'Runtime.evaluate', {
-      expression: `(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.includes('切换并继续')); if (!(button instanceof HTMLButtonElement)) return false; button.click(); return true })()`,
-      returnByValue: true
-    })
-    expect(confirmFinalScenario.result?.value).toBe(true)
-    for (let attempt = 0; attempt < 40 && !modelRequestBody; attempt += 1) {
+    // The template requests an inline report, not a file write or command.
+    const reportMaterial = 'Release notes: version 2 adds audit logging and fixes an upload timeout.'
+    const reportRequestReceived = (): boolean =>
+      modelRequestBodies.slice(requestsBeforeReport).some((body) => body.includes(reportMaterial))
+    for (let attempt = 0; attempt < 40 && !reportRequestReceived(); attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
-    expect(modelRequestBody).toContain(
-      'Release notes: version 2 adds audit logging and fixes an upload timeout.'
-    )
+    expect(reportRequestReceived()).toBe(true)
     await waitForPageText(
       socket,
       (text) => text.includes('E2E report generated from supplied release notes.'),
@@ -3349,12 +3575,7 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     await once(socket, 'open')
     await devToolsCall(socket, 'Runtime.enable')
     await devToolsCall(socket, 'Page.enable')
-    await waitForExpression<boolean>(
-      socket,
-      `(() => { const tab = document.querySelector('[data-workspace-id="local-personal"]'); if (!tab) return false; if (tab.getAttribute('aria-selected') !== 'true') tab.click(); return tab.getAttribute('aria-selected') === 'true' })()`,
-      Boolean,
-      'the personal workspace after restarting the Extension result flow'
-    )
+    await selectWorkspace(socket, 'local-personal')
     const restartedExtensionArtifacts = await waitForExpression<Array<{ url?: string }>>(
       socket,
       extensionArtifactsExpression,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,7 +6,7 @@ import { RunJournal } from '../../src/runtime/storage/run-journal'
 import { RunScheduler, type RunExecutor } from '../../src/runtime/scheduler/run-scheduler'
 import { createLocalShellCommandTool } from '../../src/runtime/tools/local-shell-command'
 import { ToolExecutor } from '../../src/runtime/tools/tool-executor'
-import { RuntimeError, type RunSpec } from '../../src/shared/runtime/contracts'
+import { RuntimeError, type RunEvent, type RunSpec } from '../../src/shared/runtime/contracts'
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -46,6 +46,15 @@ function gate() {
 }
 
 describe('durable scheduler', () => {
+  it('retains an interactive conversation mode in the run snapshot', async () => {
+    const { journal, scheduler } = await setup(async () => undefined)
+    await scheduler.submit({ ...spec('mode-run'), unattended: false, conversationMode: 'plan' })
+    await expect
+      .poll(async () => (await journal.snapshot('mode-run', 'local-personal'))?.run.status)
+      .toBe('completed')
+    expect((await journal.snapshot('mode-run', 'local-personal'))?.run.conversationMode).toBe('plan')
+  })
+
   it('persists a verified shell output from a real tool execution', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'ola-shell-journal-'))
     cleanup.push(() => rm(workspace, { recursive: true, force: true }))
@@ -147,6 +156,30 @@ describe('durable scheduler', () => {
     ).rejects.toThrow('SESSION_WORKSPACE_MISMATCH')
     expect(await journal.snapshot('team-run', 'team-a')).toBeNull()
   })
+  it('runs draft optimization alongside one chat turn without starting the next chat turn', async () => {
+    const releaseChat = gate()
+    const { journal, scheduler } = await setup(async (run) => {
+      if (run.runId === 'first') await releaseChat.promise
+    })
+    const status = async (runId: string) =>
+      (await journal.snapshot(runId, 'local-personal'))?.run.status
+    try {
+      await scheduler.submit(spec('first', 'chat'))
+      await scheduler.submit(spec('second', 'chat'))
+      await scheduler.submit({
+        ...spec('optimizer', 'chat'),
+        unattended: false,
+        toolNames: ['WriteOptimizedPrompts']
+      })
+      await expect.poll(() => status('optimizer')).toBe('completed')
+      expect(await status('first')).toBe('running')
+      expect(await status('second')).toBe('queued')
+    } finally {
+      releaseChat.resolve()
+    }
+    await expect.poll(() => status('second')).toBe('completed')
+  })
+
   it('runs a nested task in an independent session and returns its durable snapshot', async () => {
     const { journal, scheduler } = await setup(async (run, context) => {
       if (run.runId === 'parent') {
@@ -174,6 +207,420 @@ describe('durable scheduler', () => {
         (event) => event.type === 'message.completed'
       )
     ).toBe(true)
+  })
+
+  it('does not create a nested run when the parent signal is already cancelled', async () => {
+    const entered = gate()
+    const proceed = gate()
+    const rejected = gate()
+    let rejection: unknown
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId !== 'parent') return
+      entered.resolve()
+      await proceed.promise
+      try {
+        await context.runNested?.(spec('child'))
+      } catch (error) {
+        rejection = error
+        rejected.resolve()
+        throw error
+      }
+    })
+    try {
+      await scheduler.submit(spec('parent'))
+      await entered.promise
+      await scheduler.cancel('parent', 'local-personal')
+      proceed.resolve()
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'RUN_CANCELLED' })
+      expect(await journal.snapshot('child', 'local-personal')).toBeNull()
+    } finally {
+      proceed.resolve()
+    }
+  })
+
+  it('does not create a nested run when the parent is cancelled during authorization', async () => {
+    const checking = gate()
+    const releaseCheck = gate()
+    const rejected = gate()
+    let rejection: unknown
+    let parentSignal: AbortSignal | undefined
+    const { journal, scheduler } = await setup(
+      async (run, context) => {
+        if (run.runId !== 'parent') return
+        parentSignal = context.signal
+        try {
+          await context.runNested?.(spec('child'))
+        } catch (error) {
+          rejection = error
+          rejected.resolve()
+          throw error
+        }
+      },
+      async (run) => {
+        if (run.runId === 'child') {
+          checking.resolve()
+          await releaseCheck.promise
+        }
+      }
+    )
+    try {
+      await scheduler.submit(spec('parent'))
+      await checking.promise
+      const wrongWorkspace = scheduler.cancel('parent', 'other-workspace').catch((error) => error)
+      expect(parentSignal?.aborted).toBe(false)
+      const cancellation = scheduler.cancel('parent', 'local-personal')
+      expect(parentSignal?.aborted).toBe(true)
+      releaseCheck.resolve()
+      expect(await wrongWorkspace).toMatchObject({ code: 'RUN_NOT_FOUND' })
+      await cancellation
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'RUN_CANCELLED' })
+      expect(await journal.snapshot('child', 'local-personal')).toBeNull()
+    } finally {
+      releaseCheck.resolve()
+    }
+  })
+
+  it('cancels a newly created child without starting it if the parent aborts during creation', async () => {
+    const created = gate()
+    const releaseCreate = gate()
+    const rejected = gate()
+    const entered: string[] = []
+    let rejection: unknown
+    const { journal, scheduler } = await setup(async (run, context) => {
+      entered.push(run.runId)
+      if (run.runId !== 'parent') return
+      try {
+        await context.runNested?.(spec('child'))
+      } catch (error) {
+        rejection = error
+        rejected.resolve()
+        throw error
+      }
+    })
+    const childEvents: RunEvent[] = []
+    scheduler.onEvent((event) => {
+      if (event.runId === 'child') childEvents.push(event)
+    })
+    const create = journal.create.bind(journal)
+    vi.spyOn(journal, 'create').mockImplementation(async (run) => {
+      const result = await create(run)
+      if (run.runId === 'child') {
+        created.resolve()
+        await releaseCreate.promise
+      }
+      return result
+    })
+    try {
+      await scheduler.submit({ ...spec('parent'), workspaceId: 'team-a' })
+      await created.promise
+      scheduler.revokeUnavailableWorkspaces(new Set())
+      releaseCreate.resolve()
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'WORKSPACE_FORBIDDEN' })
+      const child = await journal.snapshot('child', 'local-personal')
+      expect(child?.run.status).toBe('cancelled')
+      expect(childEvents).toEqual(child?.events)
+      expect(childEvents.map((event) => event.data)).toEqual([
+        { status: 'queued' },
+        { status: 'cancelled' }
+      ])
+      expect(entered).not.toContain('child')
+    } finally {
+      releaseCreate.resolve()
+    }
+  })
+
+  it('publishes child events once if the parent aborts while reading the initial snapshot', async () => {
+    const reading = gate()
+    const releaseRead = gate()
+    const rejected = gate()
+    const entered: string[] = []
+    const { journal, scheduler } = await setup(async (run, context) => {
+      entered.push(run.runId)
+      if (run.runId !== 'parent') return
+      try {
+        await context.runNested?.(spec('child'))
+      } catch (error) {
+        rejected.resolve()
+        throw error
+      }
+    })
+    const childEvents: RunEvent[] = []
+    scheduler.onEvent((event) => {
+      if (event.runId === 'child') childEvents.push(event)
+    })
+    const snapshot = journal.snapshot.bind(journal)
+    vi.spyOn(journal, 'snapshot').mockImplementation(async (runId, workspaceId) => {
+      const result = await snapshot(runId, workspaceId)
+      if (runId === 'child') {
+        reading.resolve()
+        await releaseRead.promise
+      }
+      return result
+    })
+    try {
+      await scheduler.submit({ ...spec('parent'), workspaceId: 'team-a' })
+      await reading.promise
+      scheduler.revokeUnavailableWorkspaces(new Set())
+      releaseRead.resolve()
+      await rejected.promise
+      const child = await journal.snapshot('child', 'local-personal')
+      expect(child?.run.status).toBe('cancelled')
+      expect(childEvents).toEqual(child?.events)
+      expect(childEvents.map((event) => event.data)).toEqual([
+        { status: 'queued' },
+        { status: 'cancelled' }
+      ])
+      expect(entered).not.toContain('child')
+    } finally {
+      releaseRead.resolve()
+    }
+  })
+
+  it('rejects an existing nested run without cancelling or taking ownership of it', async () => {
+    const childStarted = gate()
+    const releaseChild = gate()
+    const rejected = gate()
+    let rejection: unknown
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId === 'child') {
+        childStarted.resolve()
+        await releaseChild.promise
+      } else {
+        try {
+          await context.runNested?.(spec('child'))
+        } catch (error) {
+          rejection = error
+          rejected.resolve()
+        }
+        await new Promise<void>((resolve) => {
+          if (context.signal.aborted) resolve()
+          else context.signal.addEventListener('abort', () => resolve(), { once: true })
+        })
+      }
+    })
+    try {
+      await scheduler.submit(spec('child'))
+      await childStarted.promise
+      await scheduler.submit(spec('parent'))
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'NESTED_RUN_ALREADY_EXISTS' })
+      await scheduler.cancel('parent', 'local-personal')
+      expect((await journal.snapshot('child', 'local-personal'))?.run.status).toBe('running')
+      releaseChild.resolve()
+      await expect
+        .poll(async () => (await journal.snapshot('child', 'local-personal'))?.run.status)
+        .toBe('completed')
+    } finally {
+      releaseChild.resolve()
+    }
+  })
+
+  it('does not cancel an existing child when its parent aborts during duplicate submission', async () => {
+    const childStarted = gate()
+    const releaseChild = gate()
+    const duplicateFound = gate()
+    const releaseDuplicate = gate()
+    const rejected = gate()
+    let rejection: unknown
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId === 'child') {
+        childStarted.resolve()
+        await releaseChild.promise
+      } else {
+        try {
+          await context.runNested?.(spec('child'))
+        } catch (error) {
+          rejection = error
+          rejected.resolve()
+          throw error
+        }
+      }
+    })
+    const create = journal.create.bind(journal)
+    vi.spyOn(journal, 'create').mockImplementation(async (run) => {
+      const result = await create(run)
+      if (run.runId === 'child' && !result.created) {
+        duplicateFound.resolve()
+        await releaseDuplicate.promise
+      }
+      return result
+    })
+    try {
+      await scheduler.submit(spec('child'))
+      await childStarted.promise
+      await scheduler.submit({ ...spec('parent'), workspaceId: 'team-a' })
+      await duplicateFound.promise
+      scheduler.revokeUnavailableWorkspaces(new Set())
+      releaseDuplicate.resolve()
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'WORKSPACE_FORBIDDEN' })
+      expect((await journal.snapshot('child', 'local-personal'))?.run.status).toBe('running')
+      releaseChild.resolve()
+      await expect
+        .poll(async () => (await journal.snapshot('child', 'local-personal'))?.run.status)
+        .toBe('completed')
+    } finally {
+      releaseDuplicate.resolve()
+      releaseChild.resolve()
+    }
+  })
+
+  it('cancels a child and rejects the parent while a child snapshot is pending', async () => {
+    const reading = gate()
+    const releaseRead = gate()
+    const rejected = gate()
+    let rejection: unknown
+    let childReads = 0
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId === 'parent') {
+        try {
+          await context.runNested?.(spec('child'))
+        } catch (error) {
+          rejection = error
+          rejected.resolve()
+          throw error
+        }
+      } else {
+        await new Promise<void>((resolve) => {
+          if (context.signal.aborted) resolve()
+          else context.signal.addEventListener('abort', () => resolve(), { once: true })
+        })
+      }
+    })
+    const snapshot = journal.snapshot.bind(journal)
+    vi.spyOn(journal, 'snapshot').mockImplementation(async (runId, workspaceId) => {
+      if (runId === 'child' && ++childReads === 2) {
+        reading.resolve()
+        await releaseRead.promise
+      }
+      return snapshot(runId, workspaceId)
+    })
+    try {
+      await scheduler.submit(spec('parent'))
+      await reading.promise
+      await scheduler.cancel('parent', 'local-personal')
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'RUN_CANCELLED' })
+      await expect
+        .poll(async () => (await journal.snapshot('child', 'local-personal'))?.run.status)
+        .toBe('cancelled')
+    } finally {
+      releaseRead.resolve()
+    }
+  })
+
+  it('cancels a child while the parent is waiting between snapshots', async () => {
+    const waiting = gate()
+    const rejected = gate()
+    let rejection: unknown
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId === 'parent') {
+        const addListener = context.signal.addEventListener.bind(context.signal)
+        let listeners = 0
+        vi.spyOn(context.signal, 'addEventListener').mockImplementation((type, listener, options) => {
+          if (type === 'abort' && ++listeners === 2) waiting.resolve()
+          return addListener(type, listener, options)
+        })
+        try {
+          await context.runNested?.(spec('child'))
+        } catch (error) {
+          rejection = error
+          rejected.resolve()
+          throw error
+        }
+      } else {
+        await new Promise<void>((resolve) => {
+          if (context.signal.aborted) resolve()
+          else context.signal.addEventListener('abort', () => resolve(), { once: true })
+        })
+      }
+    })
+    await scheduler.submit(spec('parent'))
+    await waiting.promise
+    await scheduler.cancel('parent', 'local-personal')
+    await rejected.promise
+    expect(rejection).toMatchObject({ code: 'RUN_CANCELLED' })
+    await expect
+      .poll(async () => (await journal.snapshot('child', 'local-personal'))?.run.status)
+      .toBe('cancelled')
+  })
+
+  it('rejects cancellation even when a terminal child snapshot is in flight', async () => {
+    const terminalRead = gate()
+    const releaseRead = gate()
+    const rejected = gate()
+    let rejection: unknown
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId === 'parent') {
+        try {
+          await context.runNested?.(spec('child'))
+        } catch (error) {
+          rejection = error
+          rejected.resolve()
+          throw error
+        }
+      }
+    })
+    const cancel = vi.spyOn(scheduler, 'cancel')
+    const snapshot = journal.snapshot.bind(journal)
+    let intercept = true
+    vi.spyOn(journal, 'snapshot').mockImplementation(async (runId, workspaceId) => {
+      const result = await snapshot(runId, workspaceId)
+      if (runId === 'child' && result?.run.status === 'completed' && intercept) {
+        intercept = false
+        terminalRead.resolve()
+        await releaseRead.promise
+      }
+      return result
+    })
+    try {
+      await scheduler.submit(spec('parent'))
+      await terminalRead.promise
+      await scheduler.cancel('parent', 'local-personal')
+      await rejected.promise
+      expect(rejection).toMatchObject({ code: 'RUN_CANCELLED' })
+      expect(cancel).toHaveBeenCalledWith('child', 'local-personal')
+    } finally {
+      releaseRead.resolve()
+    }
+  })
+
+  it('removes the nested wait abort listener after polling completes', async () => {
+    const listening = gate()
+    const releaseChild = gate()
+    let added: ReturnType<typeof vi.spyOn> | undefined
+    let removed: ReturnType<typeof vi.spyOn> | undefined
+    const { journal, scheduler } = await setup(async (run, context) => {
+      if (run.runId === 'parent') {
+        const addListener = context.signal.addEventListener.bind(context.signal)
+        added = vi.spyOn(context.signal, 'addEventListener')
+        removed = vi.spyOn(context.signal, 'removeEventListener')
+        added.mockImplementation((type, listener, options) => {
+          listening.resolve()
+          return addListener(type, listener, options)
+        })
+        await context.runNested?.(spec('child'))
+      } else {
+        await releaseChild.promise
+      }
+    })
+    try {
+      await scheduler.submit(spec('parent'))
+      await listening.promise
+      releaseChild.resolve()
+      await expect
+        .poll(async () => (await journal.snapshot('parent', 'local-personal'))?.run.status)
+        .toBe('completed')
+      expect(added).toHaveBeenCalledWith('abort', expect.any(Function), { once: true })
+      for (const [, listener] of added?.mock.calls ?? []) {
+        expect(removed).toHaveBeenCalledWith('abort', listener)
+      }
+    } finally {
+      releaseChild.resolve()
+    }
   })
 
   it('projects a background nested run exactly once after terminal transition', async () => {

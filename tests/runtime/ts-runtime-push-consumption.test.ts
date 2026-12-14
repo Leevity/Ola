@@ -84,7 +84,17 @@ beforeEach(() => {
   state.runId = ''
 })
 
-it('projects pushed events in sequence and reads interactions once on waiting_interaction', async () => {
+it('forwards the captured interactive mode and preserves an explicit rejection', async () => {
+  state.invoke.mockResolvedValue({ accepted: false, error: 'ACP_DELEGATION_UNAVAILABLE' })
+  const stream = streamTsRuntimeTextTurn({ ...turn(), conversationMode: 'acp' })
+  await expect(stream.next()).rejects.toThrow('ACP_DELEGATION_UNAVAILABLE')
+  expect(state.invoke).toHaveBeenCalledWith(
+    expect.stringContaining('ts-runtime:run-submit'),
+    expect.objectContaining({ conversationMode: 'acp', unattended: false })
+  )
+})
+
+it('projects pushed events in sequence and reconciles the persisted interaction once', async () => {
   let subscribed = false
   state.invoke.mockImplementation(async (channel: string) => {
     if (channel.startsWith('ts-runtime:run-submit')) return { accepted: true }
@@ -157,13 +167,15 @@ it('projects pushed events in sequence and reads interactions once on waiting_in
     'ts-runtime:run-snapshot:msgpack',
     expect.anything()
   )
-  // waiting_interaction owes exactly one snapshot for the pending set.
-  emit('ts-runtime:run-event', {
+  // The scheduler publishes interaction.requested, not a waiting status event.
+  const request = {
     workspaceId: 'team-a',
     runId,
     subscriptionId: 'sub-a',
-    event: event(3, 'run.status', { status: 'waiting_interaction' })
-  })
+    event: event(3, 'interaction.requested', { interactionId: 'ask-1', kind: 'question' })
+  }
+  emit('ts-runtime:run-event', request)
+  emit('ts-runtime:run-event', request)
   await collect(2)
   expect(received).toEqual([
     'message_start',
@@ -175,6 +187,18 @@ it('projects pushed events in sequence and reads interactions once on waiting_in
     channel.startsWith('ts-runtime:run-snapshot')
   )
   expect(snapshotCalls).toHaveLength(1)
+  emit('ts-runtime:run-event', {
+    workspaceId: 'team-a',
+    runId,
+    subscriptionId: 'sub-a',
+    event: event(4, 'message.delta', { text: 'continued' })
+  })
+  await collect(1)
+  expect(received.at(-1)).toBe('text_delta')
+  expect(
+    state.invoke.mock.calls.filter(([channel]) => channel.startsWith('ts-runtime:run-snapshot'))
+  ).toHaveLength(1)
+  await stream.return(undefined)
 })
 
 it('falls back to the snapshot loop when Main cannot push', async () => {
@@ -260,4 +284,102 @@ it('reconciles from the journal after a resync instead of trusting the stream', 
   }
   expect(types).toEqual(['text_delta', 'loop_end'])
   expect(subscribeCalls).toBe(2)
+})
+
+it('projects each pending interaction once across repeated reconciles and keeps streaming after the response', async () => {
+  let snapshotCalls = 0
+  const pending = (interactionId: string, createdAt: number) => ({
+    runId: state.runId,
+    workspaceId: 'team-a',
+    interactionId,
+    kind: 'question' as const,
+    payload: { question: 'continue?' },
+    createdAt
+  })
+  state.invoke.mockImplementation(async (channel: string) => {
+    if (channel.startsWith('ts-runtime:run-submit')) return { accepted: true }
+    if (channel.startsWith('ts-runtime:run-subscribe')) {
+      return {
+        subscriptionId: 'sub-a',
+        snapshot: snapshot({
+          seq: 1,
+          status: 'running',
+          events: [event(1, 'run.status', { status: 'running' })]
+        })
+      }
+    }
+    if (channel.startsWith('ts-runtime:run-snapshot')) {
+      snapshotCalls += 1
+      return {
+        snapshot: snapshot({
+          seq: 3,
+          status: 'waiting_interaction',
+          events: [],
+          pending:
+            snapshotCalls === 1
+              ? [pending('ask-1', 1)]
+              : [pending('ask-1', 1), pending('ask-2', 2)]
+        })
+      }
+    }
+    if (channel.startsWith('ts-runtime:run-unsubscribe')) return { unsubscribed: true }
+    if (channel.startsWith('ts-runtime:run-cancel')) return { cancelled: true }
+    return {}
+  })
+
+  const stream = streamTsRuntimeTextTurn(turn())
+  const received: string[] = []
+  const collect = async (count: number): Promise<void> => {
+    for (let index = 0; index < count; index += 1) {
+      const next = await stream.next()
+      expect(next.done).toBe(false)
+      received.push(next.value.type)
+    }
+  }
+
+  // run.status(running) from the subscribe snapshot.
+  await collect(1)
+  const runId = state.runId
+  // Only a snapshot carries the authoritative pending set, so a request opens exactly one
+  // reconciliation and the interaction is projected from there.
+  emit('ts-runtime:run-event', {
+    workspaceId: 'team-a',
+    runId,
+    subscriptionId: 'sub-a',
+    event: event(2, 'interaction.requested', { interactionId: 'ask-1', kind: 'question' })
+  })
+  await collect(1)
+  // A second request reconciles again; an id that was already projected must not repeat.
+  emit('ts-runtime:run-event', {
+    workspaceId: 'team-a',
+    runId,
+    subscriptionId: 'sub-a',
+    event: event(3, 'interaction.requested', { interactionId: 'ask-2', kind: 'question' })
+  })
+  await collect(1)
+  // Answering an interaction does not end the run: pushed events keep flowing.
+  emit('ts-runtime:run-event', {
+    workspaceId: 'team-a',
+    runId,
+    subscriptionId: 'sub-a',
+    event: event(4, 'message.delta', { text: 'continued' })
+  })
+  await collect(1)
+  emit('ts-runtime:run-event', {
+    workspaceId: 'team-a',
+    runId,
+    subscriptionId: 'sub-a',
+    event: event(5, 'run.status', { status: 'completed' })
+  })
+  await collect(1)
+
+  expect(received).toEqual([
+    'message_start',
+    'runtime_interaction_requested',
+    'runtime_interaction_requested',
+    'text_delta',
+    'loop_end'
+  ])
+  expect(snapshotCalls).toBe(2)
+  await stream.return(undefined)
 })

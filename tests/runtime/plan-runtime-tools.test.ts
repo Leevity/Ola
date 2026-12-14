@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,7 +37,7 @@ function makeContext(): ToolContext {
 
 describe('Main TS plan runtime tools', () => {
   beforeEach(async () => {
-    workingDirectory = await mkdtemp(join(tmpdir(), 'ola-plan-runtime-'))
+    workingDirectory = await realpath(await mkdtemp(join(tmpdir(), 'ola-plan-runtime-')))
     vi.resetAllMocks()
     db.getPlanBySession.mockResolvedValue(undefined)
     db.createPlan.mockResolvedValue(undefined)
@@ -59,6 +59,7 @@ describe('Main TS plan runtime tools', () => {
       file_path: join(workingDirectory, '.plan', 'plan-a.md')
     }
     await mkdirPlanFile(created.file_path)
+    await writeFile(created.file_path, 'Existing plan')
     db.getPlanBySession.mockResolvedValueOnce(undefined).mockResolvedValueOnce(created)
     const input = enter.validate({ reason: 'Ship it' })
     await expect(enter.execute(input, makeContext())).resolves.toEqual({
@@ -79,6 +80,7 @@ describe('Main TS plan runtime tools', () => {
       plan: expect.objectContaining({ sessionId: 'session-a' }),
       reused: true
     })
+    expect(await readFile(created.file_path, 'utf8')).toBe('Existing plan')
   })
 
   it('moves a written plan into review and rejects empty plans', async () => {
@@ -108,6 +110,7 @@ describe('Main TS plan runtime tools', () => {
     db.getPlanBySession.mockResolvedValue({ ...plan, file_path: null })
     await expect(exit.execute({}, makeContext())).rejects.toThrow('PLAN_CONTENT_REQUIRED')
   })
+
 })
 
 async function mkdirPlanFile(filePath: string): Promise<void> {

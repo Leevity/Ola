@@ -15,7 +15,7 @@ const electronBinary = require('electron') as string
 const WebSocket = require('ws') as { new (url: string): DevToolsSocket }
 const enabled = process.env.RUN_TOP_LEVEL_PAGES_ELECTRON_E2E === '1'
 const screenshots = resolve(
-  'analysis/audits/2026-10-03-settings-visual/top-level-pages',
+  process.env.OLA_E2E_EVIDENCE_DIR ?? 'analysis/audits/2026-10-03-settings-visual/top-level-pages',
   process.env.OLA_PACKAGED_EXE ? 'installed' : 'source'
 )
 

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRuntimeHostBridge } from '../../src/main/runtime/runtime-host-bridge'
+import { createSubAgentRuntimeTool } from '../../src/main/runtime/sub-agent-runtime-tool'
 import { RuntimeClient } from '../../src/runtime/host/runtime-client'
 import { startIsolatedRuntime } from '../../src/runtime/host/isolated-runtime'
 import { ToolExecutor, type ToolDefinition } from '../../src/runtime/tools/tool-executor'
@@ -145,6 +146,39 @@ describe('isolated runtime with a Main-side host', () => {
     }
   })
 
+  it('preserves an HTTP failure after a successful tool without leaking the credential', async () => {
+    const h = await harness({
+      provider: {
+        async *stream(input) {
+          if (input.messages.some((message) => message.role === 'tool')) {
+            throw new RuntimeError(
+              'PROVIDER_REQUEST_FAILED',
+              undefined,
+              502,
+              `gateway rejected ${MAIN_ONLY_KEY}`
+            )
+          }
+          yield { type: 'tool', call: { id: 'c1', name: 'Read', input: {} } }
+        }
+      },
+      tools: [tool('Read', async () => 'ok')]
+    })
+    try {
+      await h.client.request('run.submit', spec('provider-failure'))
+      const final = await h.settled('provider-failure')
+      expect(final.events.some((event) => event.type === 'tool.result')).toBe(true)
+      expect(final.events.at(-1)?.data).toEqual({
+        status: 'failed',
+        reason: 'PROVIDER_REQUEST_FAILED',
+        upstreamStatus: 502,
+        upstreamReason: 'gateway rejected [redacted]'
+      })
+      expect(JSON.stringify(final)).not.toContain(MAIN_ONLY_KEY)
+    } finally {
+      await h.close()
+    }
+  })
+
   it('sends only the messages the agent appended after the first turn', async () => {
     let turn = 0
     const provider: ProviderAdapter = {
@@ -247,6 +281,41 @@ describe('isolated runtime with a Main-side host', () => {
       expect(final.run.status).toBe('completed')
       expect(nestedStatus).toBe('completed')
       expect((await h.snapshot('child')).run.status).toBe('completed')
+    } finally {
+      await h.close()
+    }
+  })
+
+  it.each(['completed', 'failed'] as const)('returns the actual Task child result when %s', async (status) => {
+    const h = await harness({
+      provider: {
+        async *stream(input) {
+          if (input.run.runId === 'task-parent') {
+            if (input.messages.some((message) => message.role === 'tool')) {
+              yield { type: 'text', text: 'parent-done' }
+            } else {
+              yield { type: 'tool', call: { id: 'task-call', name: 'Task', input: { description: 'Delegate', prompt: 'Return a report' } } }
+            }
+          } else if (status === 'failed') {
+            throw new RuntimeError('PROVIDER_REQUEST_FAILED', undefined, 502, `gateway rejected ${MAIN_ONLY_KEY}`)
+          } else {
+            yield { type: 'text', text: 'child report' }
+          }
+        }
+      },
+      tools: [createSubAgentRuntimeTool()]
+    })
+    try {
+      await h.client.request('run.submit', spec('task-parent', { unattended: false, toolNames: ['Task'] }))
+      const parent = await h.settled('task-parent')
+      expect(parent.run.status).toBe('completed')
+      const result = parent.events.find((event) => event.type === 'tool.result')?.data as { output: string }
+      const payload = JSON.parse(result.output)
+      expect((await h.snapshot(payload.runId)).run.status).toBe(status)
+      expect(payload).toMatchObject(status === 'failed'
+        ? { status, reason: 'PROVIDER_REQUEST_FAILED', upstreamStatus: 502, upstreamReason: 'gateway rejected [redacted]' }
+        : { status, report: 'child report' })
+      expect(result.output).not.toContain(MAIN_ONLY_KEY)
     } finally {
       await h.close()
     }

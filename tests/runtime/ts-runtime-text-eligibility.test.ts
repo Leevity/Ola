@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProviderConfig, UnifiedMessage } from '../../src/renderer/src/lib/api/types'
 import {
   assessTsRuntimeTextEligibility,
+  diagnoseTsRuntimeProviderOptions,
   explicitTsRuntimeModelSource,
   supportsTsRuntimeAgentTools,
   supportsTsRuntimeReadOnlyTools
@@ -157,13 +158,20 @@ describe('TS runtime text eligibility', () => {
     })
   })
 
-  it('projects non-secret body overrides but keeps custom headers on the legacy path', () => {
+  it('allows safe custom headers, accountId, and instructionsPrompt while rejecting forbidden headers', () => {
     expect(
       assessTsRuntimeTextEligibility({
         messages,
         provider: {
           ...provider,
+          accountId: 'acct-123',
+          instructionsPrompt: 'Follow repository guidelines.',
           requestOverrides: {
+            headers: {
+              'openai-beta': 'responses=experimental',
+              originator: 'codex_cli_rs',
+              session_id: '{{sessionId}}'
+            },
             body: { response_format: { type: 'json_object' } },
             omitBodyKeys: ['top_p']
           }
@@ -173,17 +181,32 @@ describe('TS runtime text eligibility', () => {
     ).toMatchObject({
       eligible: true,
       modelOptions: {
+        systemPrompt: 'Follow repository guidelines.\n\nBe concise',
         bodyOverrides: { response_format: { type: 'json_object' } },
         omitBodyKeys: ['top_p']
       }
     })
+    const forbiddenProvider: ProviderConfig = {
+      ...provider,
+      requestOverrides: { headers: { Authorization: 'Bearer leaked' } }
+    }
     expect(
       assessTsRuntimeTextEligibility({
         messages,
-        provider: { ...provider, requestOverrides: { headers: { 'x-provider-mode': 'fast' } } },
+        provider: forbiddenProvider,
         modelSource: { kind: 'local', providerId: 'provider', modelId: 'model' }
       })
     ).toEqual({ eligible: false, reason: 'PROVIDER_OPTIONS_NOT_MIGRATED' })
+    expect(diagnoseTsRuntimeProviderOptions(forbiddenProvider)).toEqual([
+      'requestOverrides.headers (forbidden header: Authorization)'
+    ])
+    expect(
+      diagnoseTsRuntimeProviderOptions({
+        ...provider,
+        computerUseEnabled: true,
+        thinkingEnabled: true
+      })
+    ).toEqual(['computerUseEnabled', 'thinkingEnabled (missing thinkingConfig)'])
   })
 
   it('rejects thinking when the provider has no typed thinking configuration', () => {

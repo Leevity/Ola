@@ -146,7 +146,8 @@ describe('headless agent and tools', () => {
         turn: 0,
         text: 'done',
         toolCalls: [],
-        usage: { inputTokens: 4, outputTokens: 2, cacheReadTokens: 1 }
+        usage: { inputTokens: 4, outputTokens: 2, cacheReadTokens: 1 },
+        timing: expect.objectContaining({ totalMs: expect.any(Number), ttftMs: expect.any(Number) })
       }
     ])
   })

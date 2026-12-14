@@ -16,7 +16,9 @@ import {
   getHomeInputDraftKey,
   getProjectInputDraftKey,
   getSessionInputDraftKey,
-  getSubagentInputDraftKey
+  getSubagentInputDraftKey,
+  hasInputDraftContent,
+  type InputDraftContent
 } from '../src/shared/input-draft-types.ts'
 import { isCanonicalContentBlock, normalizeMessageContent } from '../src/shared/content-blocks.ts'
 
@@ -64,6 +66,91 @@ try {
     },
     richDraft
   )
+
+  const modeKey = getSessionInputDraftKey('conversation-mode')
+  for (const mode of ['chat', 'execute', 'code', 'plan'] as const) {
+    const conversationMode = { scope: 'project/example', mode }
+    assert.equal(
+      (await writeDraft({ key: modeKey, draft: { ...richDraft, conversationMode } })).success,
+      true
+    )
+    const result = await readDraft({ key: modeKey })
+    assert.equal(result.success, true)
+    assert.deepEqual(result.draft?.conversationMode, conversationMode)
+    assert.equal(result.draft?.text, richDraft.text)
+  }
+  const maxScope = 'x'.repeat(4096)
+  assert.equal(
+    (await writeDraft({
+      key: modeKey,
+      draft: { ...richDraft, conversationMode: { scope: maxScope, mode: 'chat' } }
+    })).success,
+    true
+  )
+  assert.equal((await readDraft({ key: modeKey })).draft?.conversationMode?.scope, maxScope)
+
+  const invalidModes: unknown[] = [
+    null,
+    'chat',
+    [],
+    {},
+    { scope: '', mode: 'chat' },
+    { scope: '  ', mode: 'chat' },
+    { scope: 'x'.repeat(4097), mode: 'chat' },
+    { scope: 123, mode: 'chat' },
+    { scope: 'project/example', mode: 'invalid' },
+    { scope: 'project/example', mode: 1 }
+  ]
+  for (const conversationMode of invalidModes) {
+    const draft = { ...richDraft, conversationMode } as InputDraftContent
+    assert.equal((await writeDraft({ key: modeKey, draft })).success, true)
+    const result = await readDraft({ key: modeKey })
+    assert.equal(result.success, true)
+    assert.equal(Object.hasOwn(result.draft!, 'conversationMode'), false)
+    assert.deepEqual(
+      result.draft && {
+        text: result.draft.text,
+        images: result.draft.images,
+        skill: result.draft.skill,
+        selectedFiles: result.draft.selectedFiles
+      },
+      richDraft
+    )
+  }
+
+  // Old on-disk drafts remain readable, and invalid persisted modes are dropped on read.
+  assert.equal((await writeDraft({ key: modeKey, draft: richDraft })).success, true)
+  const modeIndex = JSON.parse(await readFile(path.join(tempDirectory, 'index-v1.json'), 'utf8')) as {
+    drafts: Record<string, { fileName: string }>
+  }
+  const modePath = path.join(tempDirectory, modeIndex.drafts[modeKey].fileName)
+  const oldDraft = JSON.parse(await readFile(modePath, 'utf8')) as Record<string, unknown>
+  const oldResult = await readDraft({ key: modeKey })
+  assert.equal(oldResult.success, true)
+  assert.equal(Object.hasOwn(oldResult.draft!, 'conversationMode'), false)
+  assert.equal(oldResult.draft?.text, richDraft.text)
+  for (const conversationMode of invalidModes) {
+    await writeFile(modePath, JSON.stringify({ ...oldDraft, conversationMode }), 'utf8')
+    const result = await readDraft({ key: modeKey })
+    assert.equal(result.success, true)
+    assert.equal(Object.hasOwn(result.draft!, 'conversationMode'), false)
+    assert.equal(result.draft?.text, richDraft.text)
+  }
+  assert.equal(
+    hasInputDraftContent({
+      ...emptyDraft,
+      conversationMode: { scope: 'project/example', mode: 'chat' }
+    } as InputDraftContent),
+    false
+  )
+  assert.equal(
+    (await writeDraft({
+      key: modeKey,
+      draft: { ...emptyDraft, conversationMode: { scope: 'project/example', mode: 'chat' } }
+    })).success,
+    true
+  )
+  assert.equal((await readDraft({ key: modeKey })).draft, null)
 
   const sessionKeys = Array.from({ length: 8 }, (_, index) =>
     getSessionInputDraftKey(`parallel-${index}`)

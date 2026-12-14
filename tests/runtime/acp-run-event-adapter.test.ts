@@ -118,6 +118,7 @@ describe('ACP RunEvent adapter and unified projection', () => {
         usage: {
           inputTokens: 100,
           outputTokens: 50,
+          contextTokens: 100,
           cacheReadTokens: 20,
           cacheCreationTokens: 10,
           reasoningTokens: 5

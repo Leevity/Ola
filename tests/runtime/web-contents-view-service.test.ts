@@ -34,7 +34,9 @@ vi.mock('electron', () => ({
       reload: vi.fn(),
       stop: vi.fn()
     }
+    setBorderRadius = vi.fn()
     setBounds = vi.fn()
+    setVisible = vi.fn()
   },
   webContents: {
     fromId: vi.fn((id: number) => hosts.get(id) ?? null)
@@ -73,6 +75,28 @@ describe('WebContentsViewBrowserService', () => {
     expect(() => service.setBounds('view-a', 11, { x: 0, y: 0, width: 1, height: 1 })).toThrow(
       'BROWSER_TAB_NOT_FOUND'
     )
+  })
+
+  it('hides its native surface for an overlay and restores it at the new bounds', () => {
+    hosts.set(10, { id: 10, once: vi.fn() })
+    const service = new WebContentsViewBrowserService()
+    const bounds = { x: 8, y: 48, width: 300, height: 500 }
+    const tab = service.createTab({
+      tabId: 'view-overlay',
+      workspaceId: 'local-personal',
+      profileId: 'profile-a',
+      hostWebContentsId: 10,
+      bounds
+    })
+    expect(tab.view.setBorderRadius).toHaveBeenCalledWith(16)
+    expect(() => service.setBounds(tab.tabId, 11, bounds, false)).toThrow('BROWSER_TAB_NOT_FOUND')
+    service.setBounds(tab.tabId, 10, bounds, false)
+    expect(tab.view.setVisible).toHaveBeenLastCalledWith(false)
+    expect(tab.view.setBounds).toHaveBeenCalledTimes(1)
+    const resized = { ...bounds, width: 400 }
+    service.setBounds(tab.tabId, 10, resized, true)
+    expect(tab.view.setBounds).toHaveBeenLastCalledWith(resized)
+    expect(tab.view.setVisible).toHaveBeenLastCalledWith(true)
   })
 
   it('rejects non-http navigation', async () => {

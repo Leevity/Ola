@@ -3,11 +3,39 @@
   resolveChatAutoScrollState,
   shouldCompensateTranscriptRowResize
 } from '../src/renderer/src/components/chat/chat-scroll-policy'
-import { assertIncludes, assertMatch, readCollapsedSource } from './lib/source-text.ts'
+import { buildChatRunPresentation } from '../src/renderer/src/components/chat/chat-run-view-model'
+import type { ToolExecutionRun } from '../src/renderer/src/components/chat/execution-outline'
+import {
+  assertIncludes,
+  assertMatch,
+  assertNotIncludes,
+  assertOrder,
+  readCollapsedSource
+} from './lib/source-text.ts'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
+
+const successfulToolRun: ToolExecutionRun = {
+  id: 'tool-run',
+  startBlockIndex: 0,
+  endBlockIndex: 0,
+  items: [],
+  visibleItems: [],
+  forcedItems: [],
+  status: 'completed',
+  defaultExpanded: false,
+  categoryCounts: {}
+}
+assert(
+  buildChatRunPresentation({ runs: [successfulToolRun], hasRunError: true })?.status === 'failed',
+  'an upstream failure must override successfully completed tool groups'
+)
+assert(
+  buildChatRunPresentation({ runs: [successfulToolRun] })?.status === 'completed',
+  'successful tool groups must keep their normal status without a terminal error'
+)
 
 const anchored = preserveViewportOffsetAfterPrepend({
   previousScrollTop: 320,
@@ -99,6 +127,9 @@ const inputArea = await readCollapsedSource('src/renderer/src/components/chat/In
 const executionRunSummary = await readCollapsedSource(
   'src/renderer/src/components/chat/ExecutionRunSummary.tsx'
 )
+const executionSummary = await readCollapsedSource(
+  'src/renderer/src/components/chat/execution-summary.ts'
+)
 const subAgentCard = await readCollapsedSource('src/renderer/src/components/chat/SubAgentCard.tsx')
 const assistantMessage = await readCollapsedSource(
   'src/renderer/src/components/chat/AssistantMessage.tsx'
@@ -114,6 +145,20 @@ const providerStore = await readCollapsedSource('src/renderer/src/stores/provide
 const imageAttachments = await readCollapsedSource('src/renderer/src/lib/image-attachments.ts')
 const presentationRegistry = await readCollapsedSource(
   'src/renderer/src/components/chat/tool-presentation-registry.ts'
+)
+const activityCapsule = await readCollapsedSource(
+  'src/renderer/src/components/chat/ActivityCapsule.tsx'
+)
+const runStatusLine = await readCollapsedSource(
+  'src/renderer/src/components/chat/RunStatusLine.tsx'
+)
+const sessionConversationPane = await readCollapsedSource(
+  'src/renderer/src/components/layout/SessionConversationPane.tsx'
+)
+const layout = await readCollapsedSource('src/renderer/src/components/layout/Layout.tsx')
+const thinkingBlock = await readCollapsedSource('src/renderer/src/components/chat/ThinkingBlock.tsx')
+const compactToolHeader = await readCollapsedSource(
+  'src/renderer/src/components/chat/CompactToolCallHeader.tsx'
 )
 assertIncludes(messageList, 'defaultRangeExtractor', 'initial tail range optimization is missing')
 assertIncludes(
@@ -262,18 +307,33 @@ assertMatch(
 )
 assertMatch(
   executionRunSummary,
-  /function\s+categorySummaries/,
-  'execution category summary breakdown is missing'
+  /buildExecutionSummaryView\s*\(\s*toExecutionSummaryItems\s*\(\s*run\s*\.\s*visibleItems\s*\)/,
+  'execution summary must read the shared display model'
 )
 assertMatch(
   executionRunSummary,
-  /run\s*\.\s*status\s*===\s*'failed'\s*\|\|\s*run\s*\.\s*status\s*===\s*'pending-approval'/,
-  'execution failure and approval indicators are missing'
+  /formatExecutionSummary\s*\(\s*summaryView\s*,\s*t\s*\)/,
+  'execution summary wording must come from the shared formatter'
 )
 assertMatch(
   executionRunSummary,
-  /categorySummaries\(run,\s*t\)\[0\]/,
-  'completed execution category summary is missing'
+  /summaryView\s*\.\s*failedCount\s*>\s*0/,
+  'execution failure indicator is missing'
+)
+assertMatch(
+  executionRunSummary,
+  /summaryView\s*\.\s*pendingApprovalCount\s*>\s*0/,
+  'execution approval indicator is missing'
+)
+assertMatch(
+  executionSummary,
+  /EXECUTION_KIND_ORDER[\s\S]*'command'[\s\S]*'search'[\s\S]*'read'[\s\S]*'change'[\s\S]*'orchestration'[\s\S]*'other'/,
+  'execution summary order must stay command → search → read → change → orchestration → other'
+)
+assertMatch(
+  executionSummary,
+  /seen\s*\.\s*has\s*\(\s*item\s*\.\s*toolUseId\s*\)/,
+  'execution summary must deduplicate by tool use id'
 )
 assertMatch(subAgentCard, /\{\s*statusText\s*\}/, 'sub-agent persistent status is missing')
 assertMatch(
@@ -375,6 +435,125 @@ assertMatch(
   imageAttachments,
   /export\s+class\s+VisionInputUnsupportedError/,
   'vision input rejection needs a typed send error'
+)
+
+// ── P1.3 activity capsule: three tabs, session scope, on-demand output ──
+assertIncludes(
+  activityCapsule,
+  'w-[min(400px,calc(100vw-48px))]',
+  'the activity panel must use the planned width'
+)
+assertMatch(
+  activityCapsule,
+  /const\s+pickTab\s*=/,
+  'opening the capsule must land on the tab that is actually moving'
+)
+assertMatch(
+  activityCapsule,
+  /activeTeam\?\.sessionId\s*===\s*sessionId/,
+  'team tasks may only be used when the team belongs to this session'
+)
+assertIncludes(
+  activityCapsule,
+  'sessionBackgroundProcessSummaries[sessionId]',
+  'the Bash tab must list this session background commands'
+)
+assertNotIncludes(
+  activityCapsule,
+  'useTerminalStore',
+  'project-level terminals must never pose as session run counts'
+)
+assertMatch(activityCapsule, /role="tablist"/, 'the three-tab segmented control is missing')
+assertMatch(
+  activityCapsule,
+  /progressPercent/,
+  'the task pane must show the percentage next to its progress header'
+)
+assertMatch(
+  activityCapsule,
+  /isOpen\s*\?\s*<ShellOutputTail/,
+  'background output must only be read for the row the user expanded'
+)
+
+// ── P1.3 tail run status: priority, 20s stall, no 1s timer ──
+assertOrder(
+  runStatusLine,
+  [
+    /pendingApprovalCount\s*>\s*0/,
+    /if\s*\(\s*retryState\s*\)/,
+    /projection\?\.status\s*===\s*'executing'/,
+    /projection\?\.status\s*===\s*'thinking'/,
+    /projection\?\.status\s*===\s*'preparing'/
+  ],
+  'tail run status must keep the waiting > retry > executing > generating > preparing order'
+)
+assertMatch(
+  runStatusLine,
+  /RUN_STATUS_STALL_MS\s*=\s*20_000/,
+  'the stall line must wait for 20s without progress'
+)
+assertMatch(
+  runStatusLine,
+  /STALL_WATCHDOG_MS\s*=\s*5_000/,
+  'the stall watchdog must stay coarse instead of ticking every second'
+)
+assertNotIncludes(
+  runStatusLine,
+  '1000',
+  'the tail status must not run a one-second timer for elapsed time'
+)
+assertMatch(runStatusLine, /role="status"/, 'the tail status needs a live region')
+assertIncludes(
+  runStatusLine,
+  'useMotionProfile',
+  'reduced motion must be able to switch the spinner off'
+)
+assertIncludes(messageList, '<RunStatusLine', 'the tail run status is not mounted')
+assertNotIncludes(
+  messageList,
+  'runOutcome.phase.${runtimeProjection.status}',
+  'the top-right phase pill must be gone; that corner belongs to the activity capsule'
+)
+
+// ── P1.3 approval guardrails ──
+assertIncludes(
+  sessionConversationPane,
+  '<InteractionPanel',
+  'the interaction panel must stay inside the visible pane'
+)
+assertIncludes(
+  layout,
+  'modalFallbackApproval',
+  'the global fallback approval must stay reachable when no pane shows it'
+)
+
+// ── P1.2 borderless primitives: thinking and the compact tool row ──
+assertIncludes(
+  thinkingBlock,
+  'border-l border-(--workbench-stroke)',
+  'the expanded thinking block must keep exactly one thin vertical rule'
+)
+assertIncludes(
+  thinkingBlock,
+  'pl-[21px]',
+  'the thinking row must share the execution indent'
+)
+assertIncludes(thinkingBlock, '<RowChevron', 'the thinking row must use the shared chevron')
+assertIncludes(
+  compactToolHeader,
+  'min-h-[26px]',
+  'the compact tool row must keep the shared minimum height'
+)
+assertIncludes(
+  compactToolHeader,
+  'pl-[21px]',
+  'the compact tool row must share the execution indent'
+)
+assertIncludes(compactToolHeader, '<RowChevron', 'the compact tool row must use the shared chevron')
+assertNotIncludes(
+  compactToolHeader,
+  'rounded-full border',
+  'the compact tool row must not draw a coloured icon shell or status pill'
 )
 
 console.log('chat-experience verification passed')

@@ -716,6 +716,14 @@ it('rejects a run submission for a workspace not owned by the calling window', a
   expect(state.getSession).not.toHaveBeenCalled()
 })
 
+it('refuses ACP submissions until delegation is available', async () => {
+  expect(await invoke('ts-runtime:run-submit', { ...teamRun, conversationMode: 'acp' })).toMatchObject({
+    accepted: false,
+    error: 'ACP_DELEGATION_UNAVAILABLE'
+  })
+  expect(state.request).not.toHaveBeenCalledWith('run.submit', expect.anything())
+})
+
 it('requires the persisted business session to belong to the requested workspace', async () => {
   state.getSession.mockResolvedValue(undefined)
   const run = {

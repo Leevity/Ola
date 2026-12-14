@@ -6,6 +6,10 @@ import { join } from 'node:path'
 
 const state = vi.hoisted(() => ({ baseUrl: '', dataDirectory: '' }))
 
+vi.mock('../../src/main/lib/api-user-agent', () => ({
+  resolveApiUserAgent: () => 'Ola/Test'
+}))
+
 vi.mock('../../src/main/lib/ola-data-root', () => ({
   olaDataRoot: () => state.dataDirectory,
   olaExternalDataHome: () => state.dataDirectory
@@ -30,7 +34,10 @@ vi.mock('../../src/main/providers/provider-main-store', () => ({
     },
     model: { id: 'model', enabled: true }
   }),
-  resolveMainProviderSecret: async (_providerId: string, fallback?: string) => fallback ?? ''
+  resolveMainProviderRuntimeAuth: async (provider: { apiKey?: string }) => ({
+    apiKey: provider.apiKey
+  }),
+  resolveMainProviderRuntimeHeaders: () => undefined
 }))
 
 import { DesktopRuntime } from '../../src/main/runtime/desktop-runtime'

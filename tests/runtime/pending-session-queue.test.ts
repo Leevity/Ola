@@ -23,7 +23,8 @@ it('persists a session queue across repository restarts and scopes it by workspa
       id: 'queued-a',
       text: 'continue after restart',
       createdAt: 1,
-      dispatchMode: 'interrupt_next'
+      dispatchMode: 'interrupt_next',
+      options: { conversationMode: 'chat' }
     }
   ]
 

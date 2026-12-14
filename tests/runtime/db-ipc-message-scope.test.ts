@@ -6,13 +6,18 @@ const state = vi.hoisted(() => ({
     isDestroyed: () => false,
     webContents: {
       isDestroyed: () => false,
+      isCrashed: () => false,
       getURL: () => 'app://ola/index.html',
       mainFrame: { url: 'app://ola/index.html' },
       on: vi.fn(),
-      send: vi.fn()
+      send: vi.fn(),
+      postMessage: vi.fn()
     },
     on: vi.fn()
   },
+  // Windows a workspace broadcast may reach. Empty by default so the existing scope tests stay
+  // free of push traffic; a test that asserts a notification opts in.
+  windows: [] as unknown[],
   available: new Set(['team-a']),
   getSession: vi.fn(),
   listSessions: vi.fn(),
@@ -68,7 +73,9 @@ const state = vi.hoisted(() => ({
   listDrawRuns: vi.fn(),
   saveDrawRun: vi.fn(),
   deleteDrawRun: vi.fn(),
-  clearDrawRuns: vi.fn()
+  clearDrawRuns: vi.fn(),
+  addUsageEvent: vi.fn(),
+  getSessionUsageSummary: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -77,7 +84,7 @@ vi.mock('electron', () => ({
       state.handlers.set(channel, handler)
   },
   BrowserWindow: {
-    getAllWindows: () => [],
+    getAllWindows: () => state.windows,
     fromWebContents: () => state.window
   }
 }))
@@ -166,6 +173,24 @@ vi.mock('../../src/main/db/draw-runs-dao', () => ({
   deleteDrawRun: state.deleteDrawRun,
   clearDrawRuns: state.clearDrawRuns
 }))
+// The session usage summary is read through the TS BusinessRepository, which no test here
+// promotes, so the DAO is stubbed and the IPC scope check stays the subject under test.
+vi.mock('../../src/main/db/usage-events-dao', () => ({
+  addUsageEvent: state.addUsageEvent,
+  getSessionUsageSummary: state.getSessionUsageSummary,
+  getUsageOverview: vi.fn(),
+  getUsageDaily: vi.fn(),
+  getUsageTimeline: vi.fn(),
+  getUsageByModel: vi.fn(),
+  getUsageByProvider: vi.fn(),
+  listUsageEvents: vi.fn(),
+  deleteUsageEvents: vi.fn(),
+  getUsageActivityOverview: vi.fn(),
+  getUsageActivityDaily: vi.fn(),
+  getUsageActivityByModel: vi.fn(),
+  getUsageActivityByProvider: vi.fn(),
+  cleanupExpiredUsageEvents: vi.fn()
+}))
 
 import { registerDbHandlers } from '../../src/main/ipc/db-handlers'
 import {
@@ -228,13 +253,20 @@ import {
   DB_DRAW_RUNS_SAVE_MSGPACK_CHANNEL,
   DB_DRAW_RUNS_DELETE_MSGPACK_CHANNEL,
   DB_DRAW_RUNS_CLEAR_MSGPACK_CHANNEL,
+  USAGE_EVENTS_ADD_MSGPACK_CHANNEL,
+  USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL,
   encodeMessagePackPayload,
-  decodeMessagePackPayload
+  decodeMessagePackPayload,
+  toMessagePackChannel
 } from '../../src/shared/messagepack/binary-ipc'
 
 beforeEach(async () => {
   state.handlers.clear()
   state.available = new Set(['team-a'])
+  state.windows = []
+  state.window.webContents.postMessage.mockReset()
+  state.addUsageEvent.mockReset()
+  state.getSessionUsageSummary.mockReset()
   state.getSession.mockReset()
   state.listSessions.mockReset()
   state.createSession.mockReset()
@@ -903,4 +935,110 @@ it('loads a newly created session within its authorized workspace before broadca
     expect.objectContaining({ id: 'session-created', workspaceId: 'team-a' })
   )
   expect(state.getSession).toHaveBeenLastCalledWith('session-created', 'team-a')
+})
+
+it('rejects a session usage summary without a session before touching storage', async () => {
+  await expect(call(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, null)).rejects.toThrow(
+    'invalid-session-usage-summary-request'
+  )
+  await expect(call(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, {})).rejects.toThrow(
+    'invalid-session-usage-summary-request'
+  )
+  await expect(
+    call(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, {
+      sessionId: '   ',
+      workspaceId: 'team-a'
+    })
+  ).rejects.toThrow('invalid-session-usage-summary-request')
+  expect(state.getSession).not.toHaveBeenCalled()
+  expect(state.getSessionUsageSummary).not.toHaveBeenCalled()
+})
+
+it('refuses to aggregate usage for a session outside the authorized workspace', async () => {
+  state.getSession.mockResolvedValue(null)
+  await expect(
+    call(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, {
+      sessionId: 'session-b',
+      workspaceId: 'team-a'
+    })
+  ).rejects.toThrow('session-workspace-mismatch')
+  expect(state.getSession).toHaveBeenCalledWith('session-b', 'team-a')
+
+  // A workspace this window was never registered for is refused before the session lookup.
+  await expect(
+    call(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, {
+      sessionId: 'session-b',
+      workspaceId: 'team-b'
+    })
+  ).rejects.toThrow('db-workspace-window-mismatch')
+  expect(state.getSessionUsageSummary).not.toHaveBeenCalled()
+})
+
+it('aggregates usage only for a session inside the authorized workspace', async () => {
+  state.getSession.mockResolvedValue({ id: 'session-a', workspace_id: 'team-a' })
+  const summary = {
+    request_count: 2,
+    input_tokens: 1400,
+    output_tokens: 300,
+    cache_read_tokens: 3500,
+    cache_creation_tokens: 0,
+    reasoning_tokens: 0,
+    total_cost_usd: 0.42,
+    avg_ttft_ms: null,
+    avg_total_ms: null,
+    latest_tps: null
+  }
+  state.getSessionUsageSummary.mockResolvedValue(summary)
+
+  const result = await call(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, {
+    sessionId: 'session-a',
+    workspaceId: 'team-a'
+  })
+
+  expect(state.getSessionUsageSummary).toHaveBeenCalledWith({
+    workspaceId: 'team-a',
+    sessionId: 'session-a'
+  })
+  expect(decodeMessagePackPayload(result as Uint8Array)).toEqual(summary)
+})
+
+it('announces a persisted usage event to the windows of its workspace', async () => {
+  state.windows = [state.window]
+  state.addUsageEvent.mockResolvedValue(undefined)
+
+  await call(USAGE_EVENTS_ADD_MSGPACK_CHANNEL, {
+    id: 'usage-a',
+    workspace_id: 'team-a',
+    session_id: 'session-a',
+    source_kind: 'chat',
+    created_at: 1
+  })
+
+  expect(state.addUsageEvent).toHaveBeenCalledWith(
+    expect.objectContaining({ workspace_id: 'team-a', session_id: 'session-a' })
+  )
+  const posted = state.window.webContents.postMessage.mock.calls
+  expect(posted).toHaveLength(1)
+  const [channel, buffer] = posted[0] as [string, ArrayBuffer]
+  expect(channel).toBe(toMessagePackChannel('usage:session-recorded'))
+  expect(decodeMessagePackPayload(new Uint8Array(buffer))).toEqual({
+    workspaceId: 'team-a',
+    sessionId: 'session-a'
+  })
+})
+
+it('announces nothing for a usage event that carries no session scope', async () => {
+  state.windows = [state.window]
+  state.addUsageEvent.mockResolvedValue(undefined)
+
+  await call(USAGE_EVENTS_ADD_MSGPACK_CHANNEL, {
+    id: 'usage-a',
+    workspace_id: 'team-a',
+    session_id: null,
+    source_kind: 'chat',
+    created_at: 1
+  })
+
+  expect(state.addUsageEvent).toHaveBeenCalled()
+  expect(state.window.webContents.postMessage).not.toHaveBeenCalled()
 })

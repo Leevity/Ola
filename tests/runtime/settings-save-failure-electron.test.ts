@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rename, rm, rmdir, stat, writeFile } from 'no
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { SETTINGS_REGISTRY } from '../../src/renderer/src/components/settings/settings-registry'
 
 const require = createRequire(import.meta.url)
 const electronBinary = require('electron') as string
@@ -105,6 +106,29 @@ async function waitFor<T>(
   )
   throw new Error(
     `Timed out waiting for ${description}; last=${JSON.stringify(last)}; state=${JSON.stringify(state)}; logs=${logs.slice(-3000)}`
+  )
+}
+
+async function openChannelSettings(): Promise<void> {
+  await evaluate(`document.querySelector('.settings-page nav button[title="插件"]')?.click()`)
+  const trigger = `[...document.querySelectorAll('.settings-page button[aria-pressed]')].find((button) => button.textContent?.trim() === '频道')`
+  await waitFor<boolean>(`Boolean(${trigger})`, Boolean, 'the channel settings tab')
+  await evaluate(`(${trigger}).click()`)
+  await waitFor<boolean>(
+    `Boolean(document.querySelector('.channel-settings-list')?.getClientRects().length)`,
+    Boolean,
+    'the channel settings list'
+  )
+}
+
+async function openAdvancedProviders(): Promise<void> {
+  const trigger = `[...document.querySelectorAll('.settings-page button')].find((button) => button.textContent?.trim() === '高级服务商')`
+  await waitFor<boolean>(`Boolean(${trigger})`, Boolean, 'the advanced provider tab')
+  await evaluate(`(${trigger}).click()`)
+  await waitFor<boolean>(
+    `Boolean(document.querySelector('.provider-settings-container'))`,
+    Boolean,
+    'the advanced provider panel'
   )
 }
 
@@ -627,7 +651,28 @@ app.whenReady().then(() => {
     const settingsPages = await evaluate<string[]>(
       `[...document.querySelectorAll('.settings-page nav button[title]')].map((button) => button.title)`
     )
-    expect(settingsPages?.length).toBeGreaterThanOrEqual(20)
+    // The nav lists exactly the registry pages that are not hidden, so the expected set comes
+    // from the registry instead of a fixed count: hiding or restoring a page moves this test with
+    // the product instead of leaving it red against a snapshot of an older registry.
+    const zhSettings = JSON.parse(
+      await readFile(join(process.cwd(), 'src/renderer/src/locales/zh/settings.json'), 'utf8')
+    ) as Record<string, unknown>
+    const resolveSettingsTitle = (titleKey: string): string => {
+      const value = titleKey
+        .split('.')
+        .reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], zhSettings)
+      return typeof value === 'string' ? value : titleKey
+    }
+    expect(settingsPages).toEqual(
+      SETTINGS_REGISTRY.filter((page) => !page.hidden).map((page) =>
+        resolveSettingsTitle(page.titleKey)
+      )
+    )
+    // The steps below drive these pages by title, so a registry change that hides one of them has
+    // to fail here with a readable message instead of timing out much later.
+    for (const requiredPage of ['通用设置', 'AI 服务商', '系统设置', '插件']) {
+      expect(settingsPages, `missing required settings page ${requiredPage}`).toContain(requiredPage)
+    }
     const responsivePages: Array<{
       title: string
       viewportWidth: number
@@ -700,7 +745,8 @@ app.whenReady().then(() => {
           join(screenshotDir, `${String(index + 1).padStart(2, '0')}-settings-page.png`)
         )
       }
-      if (title === '频道') {
+      if (title === '插件') {
+        await openChannelSettings()
         const narrowListVisible = await evaluate<boolean>(`(() => {
           const list = document.querySelector('.channel-settings-list')
           const detail = document.querySelector('.channel-settings-detail')
@@ -800,6 +846,7 @@ app.whenReady().then(() => {
     await evaluate(
       `document.querySelector('.settings-page nav button[title="AI 服务商"]')?.click()`
     )
+    await openAdvancedProviders()
     await waitFor<boolean>(
       `Boolean([...document.querySelectorAll('.provider-settings-list button')].find((button) => button.textContent?.includes('Codex (OAuth)')))`,
       Boolean,
@@ -825,7 +872,7 @@ app.whenReady().then(() => {
       missingDescriptionTargets: string[]
     }>(
       `(() => {
-      const dialog = document.querySelector('[role="dialog"]')
+      const dialog = document.querySelector('[role="dialog"].settings-dialog:has(textarea)')
       const textarea = dialog?.querySelector('textarea')
       const actions = [...(dialog?.querySelectorAll('button') ?? [])]
       const action = actions.find((button) => button.textContent?.trim() === '导入')
@@ -869,7 +916,7 @@ app.whenReady().then(() => {
       scrollHeight: number
       clientHeight: number
     }>(`(async () => {
-      const dialog = document.querySelector('[role="dialog"]')
+      const dialog = document.querySelector('[role="dialog"].settings-dialog:has(textarea)')
       const action = [...(dialog?.querySelectorAll('button') ?? [])].find((button) => button.textContent?.trim() === '导入')
       await new Promise((resolveFrame) => requestAnimationFrame(resolveFrame))
       return {
@@ -905,17 +952,17 @@ app.whenReady().then(() => {
       }
     ])
     await evaluate(`(() => {
-      const textarea = document.querySelector('[role="dialog"] textarea')
+      const textarea = document.querySelector('[role="dialog"].settings-dialog textarea')
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
       setter.call(textarea, ${JSON.stringify(fakeOauthJson)})
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
       return true
     })()`)
     await evaluate(
-      `([...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent?.trim() === '导入'))?.click()`
+      `([...document.querySelectorAll('[role="dialog"].settings-dialog:has(textarea) button')].find((button) => button.textContent?.trim() === '导入'))?.click()`
     )
     await waitFor<boolean>(
-      `!document.querySelector('[role="dialog"]') && document.body.innerText.includes(${JSON.stringify(importedEmail)}) && document.body.innerText.includes('成功导入 1 条，跳过 0 条')`,
+      `!document.querySelector('[role="dialog"].settings-dialog:has(textarea)') && document.body.innerText.includes(${JSON.stringify(importedEmail)}) && document.body.innerText.includes('成功导入 1 条，跳过 0 条')`,
       Boolean,
       'the imported OAuth account and numeric success result'
     )
@@ -1043,7 +1090,7 @@ app.whenReady().then(() => {
       deviceScaleFactor: 1,
       mobile: false
     })
-    await evaluate(`document.querySelector('.settings-page nav button[title="频道"]')?.click()`)
+    await openChannelSettings()
     await waitFor<boolean>(
       `Boolean(document.querySelector('.channel-settings-list')?.getClientRects().length && document.querySelector('.channel-settings-detail')?.getClientRects().length && !document.querySelector('.channel-settings-mobile-switch')?.getClientRects().length)`,
       Boolean,
@@ -1060,6 +1107,12 @@ app.whenReady().then(() => {
       `document.querySelector('.settings-page nav button[title="插件"]')?.getAttribute('aria-current') === 'page'`,
       Boolean,
       'plugin settings before keyboard navigation'
+    )
+    await evaluate(`([...document.querySelectorAll('.settings-page button[aria-pressed]')].find((button) => button.textContent?.trim() === '插件'))?.click()`)
+    await waitFor<boolean>(
+      `Boolean(document.getElementById('app-plugin-tab-image'))`,
+      Boolean,
+      'the built-in plugin settings tab'
     )
     const pluginTabSemantics = await evaluate<{
       tabCount: number
@@ -1399,6 +1452,7 @@ app.whenReady().then(() => {
     await evaluate(
       `document.querySelector('.settings-page nav button[title="AI 服务商"]')?.click()`
     )
+    await openAdvancedProviders()
     await waitFor<boolean>(
       `Boolean([...document.querySelectorAll('.provider-settings-list button')].find((button) => button.textContent?.includes('Codex (OAuth)')))`,
       Boolean,
@@ -1432,6 +1486,7 @@ app.whenReady().then(() => {
     await evaluate(
       `document.querySelector('.settings-page nav button[title="AI 服务商"]')?.click()`
     )
+    await openAdvancedProviders()
     const vaultWarningState = await evaluate<{
       unavailable: boolean
       panel: boolean

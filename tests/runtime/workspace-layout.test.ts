@@ -37,7 +37,7 @@ describe('workspace layout persistence', () => {
   it('normalizes persisted widths again when the layout is restored', () => {
     expect(
       restoreWorkspaceLayout({ ...layout, leftSidebarWidth: 1, workingFolderPanelWidth: 9999 })
-    ).toMatchObject({ leftSidebarWidth: 272, workingFolderPanelWidth: 560 })
+    ).toMatchObject({ leftSidebarWidth: 224, workingFolderPanelWidth: 560 })
   })
 
   it.each([

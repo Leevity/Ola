@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   addUsageEvent: vi.fn(),
   events: [] as unknown[],
+  usageNotifications: [] as unknown[],
   getProject: vi.fn(),
   spawn: vi.fn(),
   configureAgent: null as ((agent: unknown) => void) | null,
@@ -29,7 +30,12 @@ vi.mock('../../src/main/db/projects-dao', () => ({ getProject: state.getProject 
 vi.mock('../../src/main/window-ipc', () => ({
   getRegisteredWindowWorkspace: () => 'workspace-1',
   safeSendMessagePackToWindow: (_window: unknown, _channel: string, event: unknown) =>
-    state.events.push(event)
+    state.events.push(event),
+  safeSendMessagePackToWorkspaceWindows: (
+    workspaceId: string,
+    channel: string,
+    payload: unknown
+  ) => state.usageNotifications.push({ workspaceId, channel, payload })
 }))
 vi.mock('../../src/main/acp/agent-scanner', () => ({
   readAgentScanCache: async () => ({
@@ -108,6 +114,7 @@ function makeFakeProcess(): EventEmitter & {
 describe('ACP session manager', () => {
   beforeEach(() => {
     state.events = []
+    state.usageNotifications = []
     state.addUsageEvent.mockReset().mockResolvedValue(undefined)
     state.getProject.mockReset().mockResolvedValue(null)
     state.spawn.mockReset().mockImplementation(() => makeFakeProcess())
@@ -204,6 +211,56 @@ describe('ACP session manager', () => {
     )
     await expect(manager.close(sessionId)).resolves.toEqual({ success: true })
     expect(state.spawn.mock.results[0].value.kill).toHaveBeenCalledWith('SIGTERM')
+  })
+
+  it('notifies the workspace only after the usage event finished persisting', async () => {
+    // The release handle is assigned inside the promise executor, which TypeScript cannot see
+    // from here, so it starts as a no-op instead of a nullable value that narrows to never.
+    let releaseWrite: () => void = () => undefined
+    state.addUsageEvent.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseWrite = () => resolve()
+        })
+    )
+
+    const manager = new AcpSessionManager()
+    const { sessionId } = await manager.create(
+      {
+        workspaceId: 'workspace-1',
+        agentId: 'test-agent',
+        cwd: process.cwd(),
+        permissionMode: 'standard'
+      },
+      { sender: state.webContents } as never
+    )
+
+    const prompting = manager.prompt(sessionId, 'Say hello')
+    await vi.waitFor(() => {
+      expect(
+        state.events.some((item) => (item as { type?: string }).type === 'acp:permission_request')
+      ).toBe(true)
+    })
+    const permissionEvent = state.events.find(
+      (item) => (item as { type?: string }).type === 'acp:permission_request'
+    ) as { request: { requestId: string } }
+    manager.respond(sessionId, permissionEvent.request.requestId, 'allow_once')
+
+    // The write is in flight: a status row must not be told to refresh a total that is not
+    // durable yet.
+    await vi.waitFor(() => expect(state.addUsageEvent).toHaveBeenCalled())
+    expect(state.usageNotifications).toHaveLength(0)
+
+    releaseWrite()
+    await expect(prompting).resolves.toEqual({ success: true })
+    await vi.waitFor(() => expect(state.usageNotifications).toHaveLength(1))
+    expect(state.usageNotifications[0]).toEqual({
+      workspaceId: 'workspace-1',
+      channel: 'usage:session-recorded',
+      payload: { workspaceId: 'workspace-1', sessionId }
+    })
+
+    await manager.close(sessionId)
   })
 
   it('disconnects and settles pending approval when the ACP process exits', async () => {
