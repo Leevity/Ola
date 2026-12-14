@@ -1,5 +1,6 @@
 import { parseModelSource, type ModelSource } from './model-source'
 import type { ModelOptions } from './model'
+import { isConversationMode, type ConversationMode } from './conversation-mode'
 
 export const RUNTIME_PROTOCOL_VERSION = 2
 /**
@@ -62,6 +63,8 @@ export interface RunSpec {
   teamContext?: { teamName: string; memberName?: string }
   workspaceId: string
   environmentId: string
+  /** Optional per-turn policy for interactive conversation runs. */
+  conversationMode?: ConversationMode
   /** Explicit local execution root for this run; it is not a workspace identity. */
   workingDirectory?: string
   /** Main-owned SSH connection selected for remote tools; contains no credentials. */
@@ -178,11 +181,46 @@ export type RuntimeNotification =
 export class RuntimeError extends Error {
   constructor(
     readonly code: string,
-    readonly modelHint?: string
+    readonly modelHint?: string,
+    readonly upstreamStatus?: number,
+    /** Desensitized, bounded upstream reason. Never a credential and never a full body. */
+    readonly upstreamReason?: string
   ) {
     super(code)
     this.name = 'RuntimeError'
   }
+}
+
+const UPSTREAM_REASON_MAX_LENGTH = 240
+const UPSTREAM_REASON_SECRETS = [
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/g,
+  /\bBearer\s+[A-Za-z0-9._-]{8,}/gi,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
+  /\b(?:api[_-]?key|authorization|(?:access|refresh|id)[_-]?token|client[_-]?secret|token|secret|password)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi
+]
+
+function isControlCharacter(character: string): boolean {
+  const code = character.charCodeAt(0)
+  return code < 32 || code === 127
+}
+
+/**
+ * Turns an upstream error text into a short, single-line, credential-free reason that may
+ * be persisted on a run and shown to the user. Anything unrecognizable is dropped rather
+ * than guessed.
+ */
+export function sanitizeUpstreamReason(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  let text = Array.from(value)
+    .map((character) => (isControlCharacter(character) ? ' ' : character))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text) return undefined
+  for (const pattern of UPSTREAM_REASON_SECRETS) text = text.replace(pattern, '[redacted]')
+  return text.length > UPSTREAM_REASON_MAX_LENGTH
+    ? `${text.slice(0, UPSTREAM_REASON_MAX_LENGTH)}…`
+    : text
 }
 
 function optionalText(value: unknown, maximum: number): string | undefined {
@@ -447,6 +485,7 @@ export function parseRunSpec(input: unknown): RunSpec {
     'teamContext',
     'workspaceId',
     'environmentId',
+    'conversationMode',
     'workingDirectory',
     'sshConnectionId',
     'extensionIds',
@@ -482,6 +521,14 @@ export function parseRunSpec(input: unknown): RunSpec {
     )
       throw new RuntimeError('INVALID_RUN')
   }
+  if (
+    value.conversationMode !== undefined &&
+    (!isConversationMode(value.conversationMode) || value.unattended !== false)
+  )
+    throw new RuntimeError('INVALID_RUN')
+  const conversationMode = isConversationMode(value.conversationMode)
+    ? value.conversationMode
+    : undefined
   const assistantMessageId = optionalText(value.assistantMessageId, 256)
   const projectId = optionalText(value.projectId, 256)
   const businessTaskId = optionalText(value.businessTaskId, 256)
@@ -767,6 +814,7 @@ export function parseRunSpec(input: unknown): RunSpec {
     ...(teamContext ? { teamContext } : {}),
     workspaceId: value.workspaceId as string,
     environmentId: value.environmentId as string,
+    ...(conversationMode ? { conversationMode } : {}),
     ...(workingDirectory ? { workingDirectory } : {}),
     ...(sshConnectionId ? { sshConnectionId } : {}),
     ...(extensionIds?.length ? { extensionIds } : {}),

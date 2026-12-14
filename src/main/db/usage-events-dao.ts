@@ -291,6 +291,39 @@ async function usageActivityWithCanary(
     : usageQueryRows(operation, { ...query, workspaceId })
 }
 
+export interface SessionUsageSummaryRow {
+  request_count: number
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens: number
+  cache_creation_tokens: number
+  priced_requests: number
+  known_cost_usd: number
+  unpriced_requests: number
+  latest_tps: number | null
+}
+
+/**
+ * Read-only totals for one session. The TS BusinessRepository owns this read; the
+ * legacy `db/usage-query` route has no session-scoped operation, so a missing
+ * repository fails closed instead of widening the query.
+ */
+export async function getSessionUsageSummary(input: {
+  workspaceId?: string
+  sessionId: string
+}): Promise<SessionUsageSummaryRow> {
+  const workspaceId = await requireUsageWorkspace(input.workspaceId)
+  const writer = businessWriteCanary()
+  if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+  const row = await writer.sessionUsageSummary<SessionUsageSummaryRow>({
+    workspaceId,
+    sessionId: input.sessionId
+  })
+  if (!row) throw new Error('Native usage query failed: session-summary')
+  await requireUsageWorkspace(workspaceId)
+  return row
+}
+
 export async function deleteUsageEvents(query: UsageEventsQuery): Promise<{ deleted: number }> {
   const workspaceId = await requireUsageWorkspace(query.workspaceId)
   const writer = businessWriteCanary()

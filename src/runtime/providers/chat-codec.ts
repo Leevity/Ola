@@ -1,4 +1,4 @@
-import { RuntimeError } from '../../shared/runtime/contracts'
+import { RuntimeError, sanitizeUpstreamReason } from '../../shared/runtime/contracts'
 import type { AgentMessage, ModelDelta, ModelInput, ModelOptions } from '../../shared/runtime/model'
 import type { ModelCodec } from './codec'
 import { applyBodyOptions, type ModelTarget } from './transport'
@@ -134,7 +134,12 @@ export const chatCodec: ModelCodec = {
         break
       }
       const frame = parseEvent(data)
-      if (frame.error) throw new RuntimeError('PROVIDER_REQUEST_FAILED')
+      if (frame.error) {
+        const reason = sanitizeUpstreamReason(
+          typeof frame.error === 'string' ? frame.error : optionalObject(frame.error).message
+        )
+        throw new RuntimeError('PROVIDER_REQUEST_FAILED', undefined, undefined, reason)
+      }
       const choice = optionalObject(array(frame.choices)[0]),
         delta = optionalObject(choice.delta)
       if (text(delta.content)) yield { type: 'text', text: text(delta.content) }

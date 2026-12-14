@@ -1408,8 +1408,21 @@ function createWindow(): void {
     return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoom))
   }
 
-  window.webContents.on('before-input-event', (_event, input) => {
+  window.webContents.on('before-input-event', (event, input) => {
     if (input.control || input.meta) {
+      if (
+        window === mainWindow &&
+        input.type === 'keyDown' &&
+        input.key.toLowerCase() === 'w' &&
+        !input.alt &&
+        !input.shift
+      ) {
+        event.preventDefault()
+        window.webContents
+          .executeJavaScript('window.dispatchEvent(new CustomEvent("ola:close-active-tab"))')
+          .catch(() => {})
+        return
+      }
       if (input.key === '=' || input.key === '+') {
         const current = window.webContents.getZoomFactor()
         window.webContents.setZoomFactor(clampZoom(current + ZOOM_STEP))

@@ -722,6 +722,18 @@ export class BusinessRepository {
     return this.call('usage-query-activity', { ...input, operation })
   }
 
+  /**
+   * Read-only usage totals for one session. The worker binds both the workspace
+   * and the session, so a caller can never aggregate another session's events.
+   */
+  async sessionUsageSummary<T>(input: {
+    workspaceId: string
+    sessionId: string
+  }): Promise<T | null> {
+    const result = await this.call<{ row?: T }>('usage-session-summary', input)
+    return result.row ?? null
+  }
+
   addUsageEvent(input: BusinessUsageEventInput): Promise<{
     id: string
     created_at: number

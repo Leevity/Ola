@@ -68,6 +68,10 @@ export const responsesCodec: ModelCodec = {
         }
       ]
     })
+    const bodyOverrides =
+      options.systemPrompt && options.bodyOverrides?.instructions === ''
+        ? { ...options.bodyOverrides, instructions: options.systemPrompt }
+        : options.bodyOverrides
     return {
       endpoint: 'responses',
       body: applyBodyOptions(
@@ -99,7 +103,7 @@ export const responsesCodec: ModelCodec = {
               }
             : {})
         },
-        options
+        bodyOverrides === options.bodyOverrides ? options : { ...options, bodyOverrides }
       )
     }
   },

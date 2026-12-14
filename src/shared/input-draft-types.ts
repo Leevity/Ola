@@ -1,3 +1,5 @@
+import type { ConversationMode } from './runtime/conversation-mode'
+
 export const INPUT_DRAFT_SCHEMA_VERSION = 1 as const
 export const INPUT_DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const INPUT_DRAFT_MAX_COUNT = 100
@@ -27,6 +29,7 @@ export interface InputDraftContent {
   images: InputDraftImage[]
   skill: string | null
   selectedFiles: InputDraftSelectedFile[]
+  conversationMode?: { scope: string; mode: ConversationMode }
 }
 
 export interface PersistedInputDraft extends InputDraftContent {

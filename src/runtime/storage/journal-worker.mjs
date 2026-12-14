@@ -185,7 +185,28 @@ function dispatch(method, args) {
       return append(
         args.runId,
         'run.status',
-        { status: args.status, ...(args.reason ? { reason: args.reason } : {}) },
+        {
+          status: args.status,
+          ...(args.reason ? { reason: args.reason } : {}),
+          ...(args.status === 'failed' &&
+          Number.isInteger(args.upstreamStatus) &&
+          args.upstreamStatus >= 300 &&
+          args.upstreamStatus <= 599
+            ? { upstreamStatus: args.upstreamStatus }
+            : {}),
+          // Already desensitized and bounded by the scheduler; the worker only re-checks the
+          // shape so a malformed caller can never widen a persisted event.
+          ...(args.status === 'failed' &&
+          typeof args.upstreamReason === 'string' &&
+          args.upstreamReason.length > 0 &&
+          args.upstreamReason.length <= 240 &&
+          !Array.from(args.upstreamReason).some((character) => {
+            const code = character.charCodeAt(0)
+            return code < 32 || code === 127
+          })
+            ? { upstreamReason: args.upstreamReason }
+            : {})
+        },
         args.status
       )
     })

@@ -57,6 +57,8 @@ export function createAgentExecutor(
       const toolCalls: ToolCall[] = []
       let replay: ProviderReplay | undefined
       let usage: ModelUsage | undefined
+      const requestStartedAt = performance.now()
+      let firstOutputAt: number | undefined
       for await (const delta of provider.stream({
         run,
         messages,
@@ -64,6 +66,13 @@ export function createAgentExecutor(
         signal: context.signal
       })) {
         context.signal.throwIfAborted()
+        if (
+          ((delta.type === 'text' || delta.type === 'thinking') && delta.text) ||
+          delta.type === 'tool.start' ||
+          delta.type === 'tool'
+        ) {
+          firstOutputAt ??= performance.now()
+        }
         if (delta.type === 'text') {
           text += delta.text
           if (new TextEncoder().encode(text).byteLength > 128 * 1024)
@@ -105,12 +114,22 @@ export function createAgentExecutor(
         ...(reasoning ? { reasoning } : {}),
         ...(replay ? { replay } : {})
       })
+      const requestEndedAt = performance.now()
+      const totalMs = requestEndedAt - requestStartedAt
+      const ttftMs = firstOutputAt === undefined ? undefined : firstOutputAt - requestStartedAt
       // Signed provider replay belongs to model context, not the public UI event stream.
       await context.emit('message.completed', {
         turn,
         text,
         toolCalls,
-        ...(usage ? { usage } : {})
+        ...(usage ? { usage } : {}),
+        timing: {
+          totalMs,
+          ...(ttftMs !== undefined ? { ttftMs } : {}),
+          ...(usage && usage.outputTokens > 0 && ttftMs !== undefined && totalMs > ttftMs
+            ? { tps: (usage.outputTokens * 1000) / (totalMs - ttftMs) }
+            : {})
+        }
       })
       if (!toolCalls.length) return
       if (executedToolIds.size + toolCalls.length > maxToolCalls)

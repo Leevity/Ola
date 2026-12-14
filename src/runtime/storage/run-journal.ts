@@ -76,9 +76,19 @@ export class RunJournal {
     workspaceId: string,
     from: RunStatus[],
     status: RunStatus,
-    reason?: string
+    reason?: string,
+    upstreamStatus?: number,
+    upstreamReason?: string
   ): Promise<RunEvent | null> {
-    return this.call('transition', { runId, workspaceId, from, status, reason })
+    return this.call('transition', {
+      runId,
+      workspaceId,
+      from,
+      status,
+      reason,
+      upstreamStatus,
+      upstreamReason
+    })
   }
   snapshot(
     runId: string,

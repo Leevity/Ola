@@ -319,7 +319,11 @@ export const ipcChannelSchema: Record<string, IpcChannelSchema> = {
     response: { success: 'true', tabId: 'string', state: 'unknown | success: false, error: string' }
   },
   'browser:view-set-bounds': {
-    request: { tabId: 'string', bounds: '{ x: number; y: number; width: number; height: number }' },
+    request: {
+      tabId: 'string',
+      bounds: '{ x: number; y: number; width: number; height: number }',
+      visible: 'boolean | undefined'
+    },
     response: { success: 'true | success: false, error: string' }
   },
   'browser:view-navigate': {

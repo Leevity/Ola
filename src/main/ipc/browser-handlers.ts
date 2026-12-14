@@ -168,11 +168,22 @@ export function registerBrowserHandlers(): void {
   registerTrustedBrowserMessagePackHandler<{
     tabId: string
     bounds: { x: number; y: number; width: number; height: number }
+    visible?: boolean
   }>('browser:view-set-bounds', (input, event) => {
     try {
-      if (!input?.tabId || !input.bounds || input.bounds.width <= 0 || input.bounds.height <= 0)
+      if (
+        !input?.tabId ||
+        !input.bounds ||
+        ![input.bounds.x, input.bounds.y, input.bounds.width, input.bounds.height].every(
+          Number.isFinite
+        ) ||
+        input.bounds.width <= 0 ||
+        input.bounds.height <= 0 ||
+        (input.visible !== undefined && typeof input.visible !== 'boolean')
+      ) {
         return { success: false, error: 'Invalid WebContentsView bounds' }
-      webContentsViewBrowserService.setBounds(input.tabId, event.sender.id, input.bounds)
+      }
+      webContentsViewBrowserService.setBounds(input.tabId, event.sender.id, input.bounds, input.visible)
       return { success: true }
     } catch (error) {
       return { success: false, error: getErrorMessage(error) }

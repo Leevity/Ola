@@ -796,14 +796,118 @@ function contextLimit(value, fallback, maximum = 5000) {
   return Math.min(Math.max(resolved, 1), maximum)
 }
 
+const HISTORY_QUERY_MAX_CODE_POINTS = 128
+const HISTORY_SNIPPET_MAX_CODE_POINTS = 160
+
 function searchQuery(value) {
-  if (typeof value !== 'string' || !value.trim() || value.length > 2048)
+  if (typeof value !== 'string') throw new Error('INVALID_BUSINESS_QUERY')
+  const trimmed = value.trim()
+  if (!trimmed || Array.from(trimmed).length > HISTORY_QUERY_MAX_CODE_POINTS)
     throw new Error('INVALID_BUSINESS_QUERY')
-  return value.trim()
+  return trimmed
 }
 
 function escapeLike(value) {
   return value.replace(/[\\%_]/g, (character) => '\\' + character)
+}
+
+function extractVisibleMessageTextFromRow(row) {
+  if (row.role !== 'user' && row.role !== 'assistant') return null
+  if (typeof row.content !== 'string' || !row.content) return null
+  if (row.meta) {
+    try {
+      const meta = JSON.parse(row.meta)
+      if (
+        meta &&
+        typeof meta === 'object' &&
+        (meta.compactBoundary || meta.compressionStatus || meta.compactSummary)
+      ) {
+        return null
+      }
+    } catch {
+      // Ignore malformed meta and continue evaluating content safely
+    }
+  }
+
+  let textContent = ''
+  const trimmedStart = row.content.trimStart()
+  if (
+    trimmedStart.startsWith('[') ||
+    trimmedStart.startsWith('"') ||
+    trimmedStart.startsWith('{')
+  ) {
+    try {
+      const parsed = JSON.parse(row.content)
+      if (typeof parsed === 'string') {
+        textContent = parsed
+      } else if (Array.isArray(parsed)) {
+        const parts = []
+        for (const block of parsed) {
+          if (!block || typeof block !== 'object') continue
+          if (row.role === 'user') {
+            if (
+              block.type === 'text' &&
+              typeof block.text === 'string' &&
+              !block.text.trim().toLowerCase().startsWith('<system')
+            ) {
+              parts.push(block.text)
+            }
+          } else if (block.type === 'text' && typeof block.text === 'string') {
+            parts.push(block.text)
+          } else if (block.type === 'agent_error' && typeof block.message === 'string') {
+            parts.push(block.message)
+          }
+        }
+        textContent = parts.join('\n')
+      } else {
+        return null
+      }
+    } catch {
+      if (/^\s*(?:\{\s*"|\[\s*\{)/.test(row.content)) return null
+      textContent = row.content
+    }
+  } else {
+    textContent = row.content
+  }
+
+  if (
+    row.role === 'user' &&
+    (textContent.trim().toLowerCase().startsWith('<system') ||
+      /^\[Team message from .+?\]:\n?/u.test(textContent))
+  ) {
+    return null
+  }
+
+  const normalized = textContent.replace(/\s+/g, ' ').trim()
+  return normalized || null
+}
+
+function buildSearchSnippet(visibleText, query) {
+  const allCodePoints = Array.from(visibleText)
+  if (allCodePoints.length <= HISTORY_SNIPPET_MAX_CODE_POINTS) return visibleText
+
+  const matchIdx = visibleText.toLowerCase().indexOf(query.toLowerCase())
+  const matchCpStart = matchIdx >= 0 ? Array.from(visibleText.slice(0, matchIdx)).length : 0
+  const queryCpLen = Array.from(query).length
+  const beforeContext = Math.max(0, Math.floor((HISTORY_SNIPPET_MAX_CODE_POINTS - queryCpLen) / 2))
+  let windowStart = Math.max(0, matchCpStart - beforeContext)
+  let windowEnd = Math.min(allCodePoints.length, windowStart + HISTORY_SNIPPET_MAX_CODE_POINTS)
+  if (windowEnd === allCodePoints.length) {
+    windowStart = Math.max(0, windowEnd - HISTORY_SNIPPET_MAX_CODE_POINTS)
+  }
+
+  const hasPrefix = windowStart > 0
+  const hasSuffix = windowEnd < allCodePoints.length
+  const ellipsisCount = (hasPrefix ? 1 : 0) + (hasSuffix ? 1 : 0)
+  if (windowEnd - windowStart + ellipsisCount > HISTORY_SNIPPET_MAX_CODE_POINTS) {
+    windowEnd = Math.min(
+      allCodePoints.length,
+      windowStart + Math.max(1, HISTORY_SNIPPET_MAX_CODE_POINTS - ellipsisCount)
+    )
+  }
+
+  const slice = allCodePoints.slice(windowStart, windowEnd).join('')
+  return `${hasPrefix ? '…' : ''}${slice}${hasSuffix ? '…' : ''}`
 }
 
 function timestamp(value, field) {
@@ -835,9 +939,18 @@ function usageFilter(args) {
   return { clause: `WHERE ${clauses.join(' AND ')}`, values }
 }
 
-function usageSummaryColumns(includeLatency = true, includeReasoning = true) {
-  const effective = `COALESCE(billable_input_tokens,
+/**
+ * The one billing definition of input tokens: what the provider charged at the full input
+ * price, i.e. the prompt minus everything served from or written to the prompt cache. A
+ * provider that reports `prompt_tokens` already including its cached part must not have that
+ * part counted twice, so the stored billable column wins and the raw columns are only the
+ * fallback for rows written without it.
+ */
+const EFFECTIVE_INPUT_SQL = `COALESCE(billable_input_tokens,
     MAX(input_tokens-COALESCE(cache_read_tokens,0)-COALESCE(cache_creation_tokens,0),0))`
+
+function usageSummaryColumns(includeLatency = true, includeReasoning = true) {
+  const effective = EFFECTIVE_INPUT_SQL
   return `COUNT(*) AS request_count,
     COALESCE(SUM(${effective}),0) AS input_tokens,
     COALESCE(SUM(${effective}),0) AS billable_input_tokens,
@@ -891,6 +1004,43 @@ function queryRawUsage(operation, args) {
       )
       .all(...values)
   }
+}
+
+/**
+ * Session-scoped usage totals for the composer status row. Both filters are bound
+ * parameters, the aggregate returns a fixed small row, and no request body, raw
+ * usage or credential ever leaves this query. Input uses the same billing definition as
+ * every other usage read, so the status row and the analytics page can never disagree and a
+ * cached prompt is never added to the input total twice.
+ */
+function querySessionUsageSummary(args) {
+  const workspaceId = text(args.workspaceId, 'WORKSPACE')
+  const sessionId = text(args.sessionId, 'SESSION')
+  const totals = db
+    .prepare(
+      `SELECT COUNT(*) AS request_count,
+        COALESCE(SUM(${EFFECTIVE_INPUT_SQL}),0) AS input_tokens,
+        COALESCE(SUM(output_tokens),0) AS output_tokens,
+        COALESCE(SUM(cache_read_tokens),0) AS cache_read_tokens,
+        COALESCE(SUM(cache_creation_tokens),0) AS cache_creation_tokens,
+        COALESCE(SUM(CASE WHEN total_cost_usd IS NOT NULL THEN 1 ELSE 0 END),0) AS priced_requests,
+        COALESCE(SUM(CASE WHEN total_cost_usd IS NOT NULL THEN total_cost_usd ELSE 0 END),0) AS known_cost_usd,
+        COALESCE(SUM(CASE WHEN total_cost_usd IS NULL THEN 1 ELSE 0 END),0) AS unpriced_requests
+       FROM usage_events WHERE workspace_id=? AND session_id=?`
+    )
+    .get(workspaceId, sessionId)
+  // A speed is only trustworthy when the request finished and recorded its own duration;
+  // wall-clock time for a whole run is never turned into a token rate. The stored columns
+  // keep text affinity in migrated databases, so both numbers are cast explicitly.
+  const latest = db
+    .prepare(
+      `SELECT CAST(tps AS REAL) AS tps FROM usage_events
+       WHERE workspace_id=? AND session_id=?
+         AND tps IS NOT NULL AND total_ms IS NOT NULL AND CAST(total_ms AS REAL)>0
+       ORDER BY request_finished_at DESC, id DESC LIMIT 1`
+    )
+    .get(workspaceId, sessionId)
+  return { row: { ...totals, latest_tps: latest?.tps ?? null } }
 }
 
 function queryActivityUsage(operation, args) {
@@ -3013,6 +3163,7 @@ function dispatch(method, args = {}) {
   }
   if (method === 'usage-event-add') return addUsageEvent(args)
   if (method === 'usage-query-raw') return queryRawUsage(args.operation, args)
+  if (method === 'usage-session-summary') return querySessionUsageSummary(args)
   if (method === 'usage-query-activity') return queryActivityUsage(args.operation, args)
   if (method === 'usage-events-delete') {
     const { clause, values } = usageFilter(args)
@@ -3572,27 +3723,123 @@ function dispatch(method, args = {}) {
   if (method === 'messages-search-content') {
     const workspaceId = text(args.workspaceId, 'WORKSPACE')
     const query = searchQuery(args.query)
-    return db
-      .prepare(
-        `SELECT m.session_id AS session_id, m.content AS snippet
-           FROM messages m
-           JOIN sessions s ON s.id=m.session_id
-           JOIN (
-             SELECT m2.session_id, MIN(m2.sort_order) AS sort_order
-               FROM messages m2 JOIN sessions s2 ON s2.id=m2.session_id
-              WHERE s2.workspace_id=? AND m2.content LIKE ? ESCAPE '\\'
-              GROUP BY m2.session_id
-           ) first_match ON first_match.session_id=m.session_id
-                        AND first_match.sort_order=m.sort_order
-          WHERE s.workspace_id=?
-          ORDER BY m.session_id ASC LIMIT ?`
-      )
-      .all(
-        workspaceId,
-        '%' + escapeLike(query) + '%',
-        workspaceId,
-        contextLimit(args.limit, 50, 200)
-      )
+    const maxHits = contextLimit(args.limit, 50, 200)
+    const rawLike = `%${escapeLike(query)}%`
+    const jsonEncoded = JSON.stringify(query).slice(1, -1)
+    const jsonLike = `%${escapeLike(jsonEncoded)}%`
+    const hasNonAscii = Array.from(query).some((ch) => (ch.codePointAt(0) ?? 0) > 0x7f) ? 1 : 0
+    const queryLower = query.toLowerCase()
+
+    const firstBatchStmt = db.prepare(
+      `SELECT m.id AS message_id, m.session_id AS session_id, m.role AS role,
+              m.content AS content, m.meta AS meta, m.sort_order AS sort_order
+         FROM messages m
+         JOIN sessions s ON s.id=m.session_id
+        WHERE s.workspace_id=?
+          AND m.role IN ('user', 'assistant')
+          AND (
+            m.content LIKE ? ESCAPE '\\'
+            OR m.content LIKE ? ESCAPE '\\'
+            OR (? = 1 AND instr(m.content, '\\u') > 0)
+          )
+        ORDER BY m.session_id ASC, m.sort_order ASC, m.id ASC
+        LIMIT ?`
+    )
+    const nextBatchStmt = db.prepare(
+      `SELECT m.id AS message_id, m.session_id AS session_id, m.role AS role,
+              m.content AS content, m.meta AS meta, m.sort_order AS sort_order
+         FROM messages m
+         JOIN sessions s ON s.id=m.session_id
+        WHERE s.workspace_id=?
+          AND m.role IN ('user', 'assistant')
+          AND (
+            m.content LIKE ? ESCAPE '\\'
+            OR m.content LIKE ? ESCAPE '\\'
+            OR (? = 1 AND instr(m.content, '\\u') > 0)
+          )
+          AND (
+            m.session_id > ?
+            OR (m.session_id = ? AND m.sort_order > ?)
+            OR (m.session_id = ? AND m.sort_order = ? AND m.id > ?)
+          )
+        ORDER BY m.session_id ASC, m.sort_order ASC, m.id ASC
+        LIMIT ?`
+    )
+    const skipSessionStmt = db.prepare(
+      `SELECT m.id AS message_id, m.session_id AS session_id, m.role AS role,
+              m.content AS content, m.meta AS meta, m.sort_order AS sort_order
+         FROM messages m
+         JOIN sessions s ON s.id=m.session_id
+        WHERE s.workspace_id=?
+          AND m.role IN ('user', 'assistant')
+          AND (
+            m.content LIKE ? ESCAPE '\\'
+            OR m.content LIKE ? ESCAPE '\\'
+            OR (? = 1 AND instr(m.content, '\\u') > 0)
+          )
+          AND m.session_id > ?
+        ORDER BY m.session_id ASC, m.sort_order ASC, m.id ASC
+        LIMIT ?`
+    )
+
+    const batchSize = 200
+    const hits = []
+    const matchedSessions = new Set()
+    let cursor = null
+
+    while (hits.length < maxHits) {
+      const rows = !cursor
+        ? firstBatchStmt.all(workspaceId, rawLike, jsonLike, hasNonAscii, batchSize)
+        : matchedSessions.has(cursor.sessionId)
+          ? skipSessionStmt.all(
+              workspaceId,
+              rawLike,
+              jsonLike,
+              hasNonAscii,
+              cursor.sessionId,
+              batchSize
+            )
+          : nextBatchStmt.all(
+              workspaceId,
+              rawLike,
+              jsonLike,
+              hasNonAscii,
+              cursor.sessionId,
+              cursor.sessionId,
+              cursor.sortOrder,
+              cursor.sessionId,
+              cursor.sortOrder,
+              cursor.messageId,
+              batchSize
+            )
+
+      if (rows.length === 0) break
+
+      for (const row of rows) {
+        cursor = {
+          sessionId: row.session_id,
+          sortOrder: row.sort_order,
+          messageId: row.message_id
+        }
+        if (matchedSessions.has(row.session_id)) continue
+        const visibleText = extractVisibleMessageTextFromRow(row)
+        if (!visibleText) continue
+        if (!visibleText.toLowerCase().includes(queryLower)) continue
+
+        matchedSessions.add(row.session_id)
+        hits.push({
+          session_id: row.session_id,
+          snippet: buildSearchSnippet(visibleText, query),
+          message_id: row.message_id,
+          sort_order: row.sort_order
+        })
+        if (hits.length >= maxHits) break
+      }
+
+      if (rows.length < batchSize) break
+    }
+
+    return hits
   }
   if (method === 'tasks-list') {
     const workspaceId = text(args.workspaceId, 'WORKSPACE')

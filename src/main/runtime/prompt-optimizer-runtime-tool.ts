@@ -46,7 +46,21 @@ export function createPromptOptimizerRuntimeTool(): ToolDefinition {
     inputSchema: {
       type: 'object',
       properties: {
-        options: { type: 'array', minItems: 1, maxItems: MAX_OPTIONS }
+        options: {
+          type: 'array',
+          minItems: 1,
+          maxItems: MAX_OPTIONS,
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Short title for this option' },
+              focus: { type: 'string', description: 'What this option improves' },
+              content: { type: 'string', description: 'The complete optimized prompt' }
+            },
+            required: ['title', 'focus', 'content'],
+            additionalProperties: false
+          }
+        }
       },
       required: ['options'],
       additionalProperties: false

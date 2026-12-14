@@ -5,6 +5,7 @@ import { olaDataRoot } from '../lib/ola-data-root'
 import { businessWriteCanary, businessWritePromotionStatus } from '../db/business-write-canary'
 import { loadOfflineWorkspaceIds } from '../remote/account-client'
 import { authorizeMessageSearchWorkspace } from './message-search-workspace'
+import { normalizeHistoryQuery, sanitizeHistorySnippet } from '../../shared/message-search'
 import { authorizeDbWorkspace } from './db-workspace-authorization'
 import { getRegisteredWindowWorkspace, getTrustedWorkspaceRegistrationWindow } from '../window-ipc'
 import * as sessionsDao from '../db/sessions-dao'
@@ -16,6 +17,7 @@ import * as tasksDao from '../db/tasks-dao'
 import * as goalsDao from '../db/goals-dao'
 import * as drawRunsDao from '../db/draw-runs-dao'
 import * as usageEventsDao from '../db/usage-events-dao'
+import { emitUsageSessionRecorded } from '../db/usage-session-notify'
 import { IPC } from '../../shared/ipc/contract'
 import { getGoalRuntimeService } from '../goals/goal-runtime'
 import { emitGoalCleared, emitGoalEventAdded, emitGoalUpdated } from '../goals/goal-sync'
@@ -87,6 +89,7 @@ import {
   USAGE_EVENTS_DAILY_MSGPACK_CHANNEL,
   USAGE_EVENTS_LIST_MSGPACK_CHANNEL,
   USAGE_EVENTS_OVERVIEW_MSGPACK_CHANNEL,
+  USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL,
   USAGE_EVENTS_TIMELINE_MSGPACK_CHANNEL,
   decodeMessagePackPayload,
   encodeMessagePackPayload
@@ -706,14 +709,22 @@ export async function registerDbHandlers(options: RegisterDbHandlersOptions = {}
     )
     const workspaceId = await requireDbWorkspace(event, args.workspaceId)
     await authorizeMessageSearchWorkspace(workspaceId, loadOfflineWorkspaceIds)
-    const matches = await messagesDao.searchMessageContent(
-      args.query,
-      args.limit ?? 50,
-      workspaceId
-    )
+    const query = normalizeHistoryQuery(args.query)
+    if (!query) {
+      return encodeMessagePackPayload([])
+    }
+    const matches = await messagesDao.searchMessageContent(query, args.limit ?? 50, workspaceId)
     const scoped = await Promise.all(
       matches.map(async (match) =>
-        (await sessionsDao.getSession(match.session_id, workspaceId)) ? match : null
+        (await sessionsDao.getSession(match.session_id, workspaceId))
+          ? {
+              ...match,
+              snippet:
+                typeof match.snippet === 'string'
+                  ? sanitizeHistorySnippet(match.snippet, query)
+                  : ''
+            }
+          : null
       )
     )
     await authorizeMessageSearchWorkspace(workspaceId, loadOfflineWorkspaceIds)
@@ -1050,6 +1061,12 @@ export async function registerDbHandlers(options: RegisterDbHandlersOptions = {}
       decodeMessagePackPayload<Parameters<typeof usageEventsDao.addUsageEvent>[0]>(bytes)
     await requireDbWorkspace(event, payload.workspace_id)
     await usageEventsDao.addUsageEvent(payload)
+    // The write is committed, so every window of this workspace may refresh the session's
+    // status row — the window that wrote already refreshed itself locally.
+    emitUsageSessionRecorded(
+      { workspaceId: payload.workspace_id, sessionId: payload.session_id },
+      safeSendMessagePackToWorkspaceWindows
+    )
     return encodeMessagePackPayload({ success: true })
   })
 
@@ -1090,6 +1107,24 @@ export async function registerDbHandlers(options: RegisterDbHandlersOptions = {}
     const query = decodeMessagePackPayload<usageEventsDao.UsageEventsQuery>(bytes)
     query.workspaceId = await requireDbWorkspace(event, query.workspaceId)
     return encodeMessagePackPayload(await usageEventsDao.listUsageEvents(query))
+  })
+
+  // Session-scoped usage totals for the composer status row. The session must belong to the
+  // authorized workspace, so a caller can never aggregate another workspace's events.
+  ipcMain.handle(USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL, async (event, bytes: Uint8Array) => {
+    const input = decodeMessagePackPayload<{ sessionId?: unknown; workspaceId?: unknown } | null>(
+      bytes
+    )
+    if (typeof input?.sessionId !== 'string' || !input.sessionId.trim()) {
+      throw new Error('invalid-session-usage-summary-request')
+    }
+    const workspaceId = await requireSessionWorkspace(event, input.sessionId, input.workspaceId)
+    const summary = await usageEventsDao.getSessionUsageSummary({
+      workspaceId,
+      sessionId: input.sessionId
+    })
+    await requireDbWorkspace(event, workspaceId)
+    return encodeMessagePackPayload(summary)
   })
 
   ipcMain.handle(USAGE_EVENTS_CLEAR_MSGPACK_CHANNEL, async (event, bytes: Uint8Array) => {

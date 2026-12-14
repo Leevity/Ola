@@ -50,6 +50,8 @@ export interface MessageInput {
 export interface MessageContentMatch {
   session_id: string
   snippet: string
+  message_id?: string
+  sort_order?: number
 }
 
 export interface MessageWindowResult {
@@ -442,6 +444,7 @@ export async function searchMessageContent(
   limit = 50,
   workspaceId?: string
 ): Promise<MessageContentMatch[]> {
+  if (!query.trim()) return []
   const writer = businessWriteCanary()
   if (writer) {
     if (!workspaceId) throw new Error('TS_BUSINESS_WORKSPACE_REQUIRED')

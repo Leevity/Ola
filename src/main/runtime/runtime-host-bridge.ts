@@ -1,5 +1,6 @@
 import {
   RuntimeError,
+  sanitizeUpstreamReason,
   TERMINAL_STATUSES,
   type RunRecord,
   type RunSnapshot,
@@ -108,6 +109,8 @@ export function createRuntimeHostBridge(options: RuntimeHostBridgeOptions): Runt
    */
   const awaitNested = async (child: RunRecord, signal: AbortSignal): Promise<RunSnapshot> => {
     let afterSeq = 0
+    // The last completed message can arrive in a different poll from the terminal status.
+    let finalMessage: RunSnapshot['events'][number] | undefined
     while (true) {
       if (signal.aborted) {
         await options.client
@@ -121,7 +124,13 @@ export function createRuntimeHostBridge(options: RuntimeHostBridgeOptions): Runt
         afterSeq
       })
       if (!snapshot) throw new RuntimeError('RUN_NOT_FOUND')
+      if (finalMessage && TERMINAL_STATUSES.has(snapshot.run.status)) {
+        return { ...snapshot, events: [finalMessage, ...snapshot.events] }
+      }
       if (TERMINAL_STATUSES.has(snapshot.run.status)) return snapshot
+      for (const event of snapshot.events) {
+        if (event.type === 'message.completed') finalMessage = event
+      }
       afterSeq = snapshot.run.seq
       await new Promise((resolve) => setTimeout(resolve, NESTED_POLL_MS))
     }
@@ -180,7 +189,16 @@ export function createRuntimeHostBridge(options: RuntimeHostBridgeOptions): Runt
         }
         options.client.sendHostStream({ streamId, end: true })
       } catch (error) {
-        options.client.sendHostStream({ streamId, end: true, error: failureCode(error) })
+        const upstreamReason =
+          error instanceof RuntimeError ? sanitizeUpstreamReason(error.upstreamReason) : undefined
+        const upstreamStatus = error instanceof RuntimeError ? error.upstreamStatus : undefined
+        options.client.sendHostStream({
+          streamId,
+          end: true,
+          error: failureCode(error),
+          ...(upstreamReason ? { upstreamReason } : {}),
+          ...(upstreamStatus === undefined ? {} : { upstreamStatus })
+        })
       } finally {
         streams.delete(streamId)
       }

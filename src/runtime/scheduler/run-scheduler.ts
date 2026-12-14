@@ -2,6 +2,7 @@ import { ModelBindingError } from '../../shared/runtime/model-source'
 import {
   parseRunSpec,
   RuntimeError,
+  sanitizeUpstreamReason,
   TERMINAL_STATUSES,
   type RunEvent,
   type RunRecord,
@@ -27,7 +28,19 @@ export interface ExecutionContext {
 }
 export type RunExecutor = (run: RunSpec, context: ExecutionContext) => Promise<void>
 
-/** Session ownership is held until the executor settles, including during cancellation. */
+function sessionLane(run: RunSpec): string {
+  // The prompt optimizer only returns draft suggestions. It must be able to
+  // finish while the visible turn runs, without allowing parallel chat turns.
+  const isPromptOptimization =
+    !run.assistantMessageId &&
+    !run.businessTaskId &&
+    !run.unattended &&
+    run.toolNames?.length === 1 &&
+    run.toolNames[0] === 'WriteOptimizedPrompts'
+  return JSON.stringify([run.workspaceId, run.sessionId, isPromptOptimization])
+}
+
+/** Session lane ownership is held until the executor settles, including during cancellation. */
 export class RunScheduler {
   private queue: RunRecord[] = []
   private running = new Map<
@@ -35,6 +48,7 @@ export class RunScheduler {
     { run: RunRecord; controller: AbortController; done: Promise<void> }
   >()
   private listeners = new Set<(event: RunEvent) => void>()
+  private pendingSynchronousNested = new Map<AbortSignal, number>()
   private commandTail: Promise<unknown> = Promise.resolve()
   private stopped = false
   private activeWorkspaceId = 'local-personal'
@@ -91,6 +105,14 @@ export class RunScheduler {
     })
   }
   cancel(runId: string, workspaceId: string): Promise<void> {
+    const active = this.running.get(runId)
+    if (
+      active?.run.workspaceId === workspaceId &&
+      this.pendingSynchronousNested.has(active.controller.signal)
+    ) {
+      // A nested submission can hold the command queue while authorizing.
+      active.controller.abort(new RuntimeError('RUN_CANCELLED'))
+    }
     return this.serialize(async () => {
       const snapshot = await this.journal.snapshot(runId, workspaceId)
       if (!snapshot) throw new RuntimeError('RUN_NOT_FOUND')
@@ -229,14 +251,8 @@ export class RunScheduler {
   private pump(): void {
     if (this.stopped) return
     while (this.running.size < this.concurrency) {
-      const sessions = new Set(
-        [...this.running.values()].map(({ run }) =>
-          JSON.stringify([run.workspaceId, run.sessionId])
-        )
-      )
-      const index = this.queue.findIndex(
-        (run) => !sessions.has(JSON.stringify([run.workspaceId, run.sessionId]))
-      )
+      const occupiedLanes = new Set([...this.running.values()].map(({ run }) => sessionLane(run)))
+      const index = this.queue.findIndex((run) => !occupiedLanes.has(sessionLane(run)))
       if (index < 0) return
       const [run] = this.queue.splice(index, 1)
       const controller = new AbortController()
@@ -304,9 +320,16 @@ export class RunScheduler {
             run.workspaceId,
             ['queued', 'running', 'cancelling', 'waiting_interaction', 'waiting_capability'],
             controller.signal.aborted ? 'cancelled' : 'failed',
-            error instanceof RuntimeError || error instanceof ModelBindingError
-              ? error.code
-              : 'EXECUTION_FAILED'
+            controller.signal.aborted
+              ? 'RUN_CANCELLED'
+              : (error instanceof RuntimeError || error instanceof ModelBindingError) &&
+                  /^[A-Z][A-Z0-9_]{0,79}$/.test(error.code)
+                ? error.code
+                : 'EXECUTION_FAILED',
+            error instanceof RuntimeError ? error.upstreamStatus : undefined,
+            error instanceof RuntimeError
+              ? error.upstreamReason
+              : sanitizeUpstreamReason(error instanceof Error ? error.message : undefined)
           )
         )
       }).catch(() => {
@@ -316,31 +339,94 @@ export class RunScheduler {
     }
   }
 
-  private async runNested(input: unknown, parentSignal: AbortSignal): Promise<RunSnapshot> {
-    const child = await this.submit(input)
-    while (true) {
+  private submitSynchronousNested(input: unknown, parentSignal: AbortSignal): Promise<RunRecord> {
+    return this.serialize(async () => {
       parentSignal.throwIfAborted()
-      const snapshot = await this.journal.snapshot(child.runId, child.workspaceId)
-      if (!snapshot) throw new RuntimeError('RUN_NOT_FOUND')
-      if (TERMINAL_STATUSES.has(snapshot.run.status)) return snapshot
-      await new Promise<void>((resolve, reject) => {
-        const abort = (): void => reject(parentSignal.reason ?? new RuntimeError('RUN_CANCELLED'))
-        const timer = setTimeout(() => {
-          parentSignal.removeEventListener('abort', abort)
-          resolve()
-        }, 40)
-        parentSignal.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timer)
-            abort()
-          },
-          { once: true }
+      if (this.stopped) throw new RuntimeError('RUNTIME_STOPPED')
+      const spec = parseRunSpec(input)
+      await this.authorize(spec)
+      parentSignal.throwIfAborted()
+      const result = await this.journal.create(spec)
+      if (!result.created) throw new RuntimeError('NESTED_RUN_ALREADY_EXISTS')
+
+      // Only a freshly created run belongs to this parent. Do not queue it until
+      // the last asynchronous submission step and cancellation check are complete.
+      try {
+        // Publish the committed queued event before compensating for cancellation.
+        const snapshot = await this.journal.snapshot(spec.runId, spec.workspaceId)
+        for (const event of snapshot?.events ?? []) this.publish(event)
+        parentSignal.throwIfAborted()
+      } catch (error) {
+        this.publish(
+          await this.journal.transition(spec.runId, spec.workspaceId, ['queued'], 'cancelled')
         )
-      }).catch(async (error) => {
-        await this.cancel(child.runId, child.workspaceId).catch(() => undefined)
         throw error
-      })
+      }
+      this.queue.push(result.run)
+      this.pump()
+      return result.run
+    })
+  }
+
+  private async runNested(input: unknown, parentSignal: AbortSignal): Promise<RunSnapshot> {
+    let child: RunRecord
+    this.pendingSynchronousNested.set(
+      parentSignal,
+      (this.pendingSynchronousNested.get(parentSignal) ?? 0) + 1
+    )
+    try {
+      child = await this.submitSynchronousNested(input, parentSignal)
+    } catch (error) {
+      if (parentSignal.aborted) throw parentSignal.reason ?? new RuntimeError('RUN_CANCELLED')
+      throw error
+    } finally {
+      const pending = this.pendingSynchronousNested.get(parentSignal) ?? 1
+      if (pending === 1) this.pendingSynchronousNested.delete(parentSignal)
+      else this.pendingSynchronousNested.set(parentSignal, pending - 1)
+    }
+    try {
+      const waitFor = <T>(operation: Promise<T>): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const abort = (): void => {
+            parentSignal.removeEventListener('abort', abort)
+            reject(parentSignal.reason ?? new RuntimeError('RUN_CANCELLED'))
+          }
+          parentSignal.addEventListener('abort', abort, { once: true })
+          if (parentSignal.aborted) abort()
+          void operation.then(
+            (value) => {
+              parentSignal.removeEventListener('abort', abort)
+              resolve(value)
+            },
+            (error) => {
+              parentSignal.removeEventListener('abort', abort)
+              reject(error)
+            }
+          )
+        })
+      while (true) {
+        parentSignal.throwIfAborted()
+        const snapshot = await waitFor(this.journal.snapshot(child.runId, child.workspaceId))
+        parentSignal.throwIfAborted()
+        if (!snapshot) throw new RuntimeError('RUN_NOT_FOUND')
+        if (TERMINAL_STATUSES.has(snapshot.run.status)) return snapshot
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await waitFor(
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 40)
+            })
+          )
+        } finally {
+          clearTimeout(timer)
+        }
+      }
+    } catch (error) {
+      if (parentSignal.aborted) {
+        await this.cancel(child.runId, child.workspaceId).catch(() => undefined)
+        throw parentSignal.reason ?? new RuntimeError('RUN_CANCELLED')
+      }
+      throw error
     }
   }
 

@@ -82,6 +82,8 @@ export interface HostStreamFrame {
   delta?: ModelDelta
   end?: boolean
   error?: string
+  upstreamStatus?: number
+  upstreamReason?: string
 }
 
 export interface HostRunRecordParams {

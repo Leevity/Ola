@@ -25,8 +25,14 @@ class DeltaBuffer {
 
   push(frame: HostStreamFrame): void {
     if (this.ended || this.failure) return
-    if (typeof frame.error === 'string') this.failure = new RuntimeError(frame.error)
-    else if (frame.delta) {
+    if (typeof frame.error === 'string') {
+      this.failure = new RuntimeError(
+        frame.error,
+        undefined,
+        frame.upstreamStatus,
+        frame.upstreamReason
+      )
+    } else if (frame.delta) {
       if (this.deltas.length >= MAX_BUFFERED_DELTAS) {
         this.failure = new RuntimeError('HOST_STREAM_OVERFLOW')
         return

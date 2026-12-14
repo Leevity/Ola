@@ -20,6 +20,7 @@ import {
   type InputDraftWriteRequest,
   type PersistedInputDraft
 } from '../../shared/input-draft-types'
+import { isConversationMode } from '../../shared/runtime/conversation-mode'
 
 let draftDirectory = join(olaDataRoot(), 'input-drafts')
 let indexPath = join(draftDirectory, 'index-v1.json')
@@ -110,11 +111,19 @@ function sanitizeContent(value: unknown): InputDraftContent {
         .map(sanitizeSelectedFile)
         .filter((item): item is InputDraftSelectedFile => item !== null)
     : []
+  const conversationMode = value.conversationMode
   return {
     text,
     images,
     skill: typeof value.skill === 'string' && value.skill.trim() ? value.skill : null,
-    selectedFiles
+    selectedFiles,
+    ...(isRecord(conversationMode) &&
+    typeof conversationMode.scope === 'string' &&
+    conversationMode.scope.trim() &&
+    conversationMode.scope.length <= 4096 &&
+    isConversationMode(conversationMode.mode)
+      ? { conversationMode: { scope: conversationMode.scope, mode: conversationMode.mode } }
+      : {})
   }
 }
 

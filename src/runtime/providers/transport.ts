@@ -1,7 +1,69 @@
-import { RuntimeError, type RunSpec } from '../../shared/runtime/contracts'
+import {
+  RuntimeError,
+  sanitizeUpstreamReason,
+  type RunSpec
+} from '../../shared/runtime/contracts'
 import type { AccountGateway } from '../../shared/runtime/host'
 import type { ModelOptions, ModelProtocol } from '../../shared/runtime/model'
 import { openResponsesWebSocket, ResponsesWebSocketPool } from './responses-websocket'
+
+const UPSTREAM_REASON_READ_LIMIT = 2_000
+const UPSTREAM_REASON_TIMEOUT_MS = 1_500
+
+function extractUpstreamMessage(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>
+      const error = record.error
+      if (typeof error === 'string') return error
+      if (error && typeof error === 'object' && !Array.isArray(error)) {
+        const nested = (error as Record<string, unknown>).message
+        if (typeof nested === 'string') return nested
+      }
+      for (const key of ['message', 'detail', 'error_description'] as const) {
+        const value = record[key]
+        if (typeof value === 'string') return value
+      }
+    }
+    return ''
+  } catch {
+    // Do not forward a raw or truncated structured response as an error reason.
+    return /^[{[<]/.test(trimmed) ? '' : trimmed
+  }
+}
+
+/**
+ * Reads a bounded prefix of an upstream error body and turns it into a short, desensitized
+ * reason. The body is always cancelled, and a slow or unreadable body never fails the run.
+ */
+async function readUpstreamReason(response: Response): Promise<string | undefined> {
+  const body = response.body
+  if (!body) return undefined
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  const read = (async (): Promise<void> => {
+    while (text.length < UPSTREAM_REASON_READ_LIMIT) {
+      const { done, value } = await reader.read()
+      if (done) break
+      text += decoder.decode(value, { stream: true })
+    }
+  })()
+  const timeout = new Promise<'timeout'>((resolve) => {
+    setTimeout(() => resolve('timeout'), UPSTREAM_REASON_TIMEOUT_MS)
+  })
+  try {
+    await Promise.race([read, timeout])
+  } catch {
+    // An aborted or broken error body simply carries no reason.
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  return sanitizeUpstreamReason(extractUpstreamMessage(text))
+}
 
 export interface ModelTarget {
   protocol: ModelProtocol
@@ -162,13 +224,17 @@ export class LocalModelTransport implements ModelTransport {
       throw new RuntimeError('PROVIDER_CONNECTION_FAILED')
     }
     if (!response.ok || !response.body) {
-      await response.body?.cancel()
+      const upstreamReason = response.ok ? undefined : await readUpstreamReason(response)
+      await response.body?.cancel().catch(() => undefined)
       throw new RuntimeError(
         response.status === 401 || response.status === 403
           ? 'PROVIDER_AUTH_REQUIRED'
           : response.status === 429
             ? 'PROVIDER_RATE_LIMITED'
-            : 'PROVIDER_REQUEST_FAILED'
+            : 'PROVIDER_REQUEST_FAILED',
+        undefined,
+        response.ok ? undefined : response.status,
+        upstreamReason
       )
     }
     return response
@@ -236,13 +302,17 @@ export class AccountGatewayTransport implements ModelTransport {
         signal
       })
       if (!response.ok || !response.body) {
-        await response.body?.cancel()
+        const upstreamReason = response.ok ? undefined : await readUpstreamReason(response)
+        await response.body?.cancel().catch(() => undefined)
         throw new RuntimeError(
           response.status === 401 || response.status === 403
             ? 'MODEL_UNAVAILABLE'
             : response.status === 429
               ? 'PROVIDER_RATE_LIMITED'
-              : 'PROVIDER_REQUEST_FAILED'
+              : 'PROVIDER_REQUEST_FAILED',
+          undefined,
+          response.ok ? undefined : response.status,
+          upstreamReason
         )
       }
       return response

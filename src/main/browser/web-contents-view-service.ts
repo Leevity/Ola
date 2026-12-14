@@ -108,8 +108,10 @@ export class WebContentsViewBrowserService {
         sandbox: true
       }
     })
-    window.contentView.addChildView(view)
+    view.setBorderRadius(16)
+    view.setVisible(false)
     view.setBounds(input.bounds)
+    window.contentView.addChildView(view)
     const ownership = this.ownership.register({
       tabId,
       workspaceId,
@@ -163,9 +165,10 @@ export class WebContentsViewBrowserService {
     return tab
   }
 
-  setBounds(tabId: string, hostWebContentsId: number, bounds: Rectangle): void {
+  setBounds(tabId: string, hostWebContentsId: number, bounds: Rectangle, visible = true): void {
     const tab = this.requireTab(tabId, hostWebContentsId)
-    tab.view.setBounds(bounds)
+    if (visible) tab.view.setBounds(bounds)
+    tab.view.setVisible(visible)
   }
 
   async navigate(

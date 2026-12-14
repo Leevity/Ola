@@ -312,6 +312,8 @@ export const IPC = {
   CHAT_SESSION_DELETED: 'chat:session-deleted',
   CHAT_PROJECT_UPDATED: 'chat:project-updated',
   CHAT_PROJECT_DELETED: 'chat:project-deleted',
+  /** Main → renderer: a usage event for this workspace/session finished persisting. */
+  USAGE_SESSION_RECORDED: 'usage:session-recorded',
 
   // Skills
   SKILLS_LIST: 'skills:list',

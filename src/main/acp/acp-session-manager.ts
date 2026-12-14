@@ -20,13 +20,18 @@ import {
 import { IPC } from '../../shared/ipc/contract'
 import { getProject } from '../db/projects-dao'
 import { addUsageEvent } from '../db/usage-events-dao'
+import { emitUsageSessionRecorded } from '../db/usage-session-notify'
 import { getAcpMcpServerConfigs } from '../ipc/mcp-handlers'
 import { buildShellEnvironment } from '../ipc/shell-environment'
 import {
   resolveMainProviderModel,
   resolveMainProviderSecret
 } from '../providers/provider-main-store'
-import { getRegisteredWindowWorkspace, safeSendMessagePackToWindow } from '../window-ipc'
+import {
+  getRegisteredWindowWorkspace,
+  safeSendMessagePackToWindow,
+  safeSendMessagePackToWorkspaceWindows
+} from '../window-ipc'
 import {
   acpUsageDelta,
   buildExternalAcpUsageEvent,
@@ -580,6 +585,12 @@ export class AcpSessionManager {
     )
     session.persistedUsage = usage
     if (reportedCost !== undefined) session.persistedCostUsd = reportedCost
+    // The event is durable at this point, so a status row in this or any other window of the
+    // workspace may merge one refresh. Nothing is emitted while the write is still in flight.
+    emitUsageSessionRecorded(
+      { workspaceId: session.workspaceId, sessionId: session.id },
+      safeSendMessagePackToWorkspaceWindows
+    )
   }
 
   async cancel(id: string): Promise<{ success: boolean }> {

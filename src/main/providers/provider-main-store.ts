@@ -116,6 +116,140 @@ export async function resolveMainProviderSecret(
   }
 }
 
+export interface MainProviderRuntimeAuth {
+  apiKey?: string
+  bearerToken?: string
+  accountId?: string
+  copilotApiUrl?: string
+}
+
+const FORBIDDEN_CUSTOM_HEADER_NAMES =
+  /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-goog-api-key|host|content-length)$/i
+const VALID_CUSTOM_HEADER_NAME = /^[A-Za-z0-9_-]{1,128}$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function isSafeHeaderValue(value: string): boolean {
+  if (value.length > 4096) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code < 32 || code === 127) return false
+  }
+  return true
+}
+
+function collectSafeHeaders(target: Record<string, string>, raw: unknown): void {
+  if (!isRecord(raw)) return
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value !== 'string') continue
+    const trimmedKey = key.trim()
+    if (!VALID_CUSTOM_HEADER_NAME.test(trimmedKey)) continue
+    if (FORBIDDEN_CUSTOM_HEADER_NAMES.test(trimmedKey)) continue
+    if (!isSafeHeaderValue(value)) continue
+    target[trimmedKey] = value
+  }
+}
+
+/**
+ * Resolves Main-owned runtime credentials for API-key, OAuth, and channel-backed
+ * providers without exposing secrets to the renderer or run records.
+ */
+export async function resolveMainProviderRuntimeAuth(
+  provider: SharedProviderRecord
+): Promise<MainProviderRuntimeAuth> {
+  const store = getProviderSecretStore()
+  let parsedBundle: Record<string, unknown> | null = null
+  if (typeof store.getAuthBundle === 'function') {
+    const rawBundle = await store.getAuthBundle(provider.id)
+    if (rawBundle) {
+      try {
+        const parsed: unknown = JSON.parse(rawBundle)
+        if (isRecord(parsed)) parsedBundle = parsed
+      } catch {
+        parsedBundle = null
+      }
+    }
+  }
+
+  const oauthRecord = isRecord(parsedBundle?.oauth)
+    ? parsedBundle.oauth
+    : isRecord(provider.oauth)
+      ? provider.oauth
+      : null
+  const channelRecord = isRecord(parsedBundle?.channel)
+    ? parsedBundle.channel
+    : isRecord(provider.channel)
+      ? provider.channel
+      : null
+  const authMode = provider.authMode ?? 'apiKey'
+
+  if (authMode === 'oauth' && oauthRecord) {
+    const copilotToken = readTrimmedString(oauthRecord.copilotAccessToken)
+    const accessToken = readTrimmedString(oauthRecord.accessToken)
+    const accountId = readTrimmedString(oauthRecord.accountId)
+    const copilotApiUrl = readTrimmedString(oauthRecord.copilotApiUrl)
+    const bearerToken =
+      provider.builtinId === 'copilot-oauth'
+        ? (copilotToken ?? accessToken)
+        : (accessToken ?? copilotToken)
+    return {
+      ...(bearerToken ? { bearerToken } : {}),
+      ...(accountId ? { accountId } : {}),
+      ...(copilotApiUrl ? { copilotApiUrl } : {})
+    }
+  }
+
+  if (authMode === 'channel' && channelRecord) {
+    const bearerToken = readTrimmedString(channelRecord.accessToken)
+    return {
+      ...(bearerToken ? { bearerToken } : {})
+    }
+  }
+
+  const secret = await resolveMainProviderSecret(provider.id, provider.apiKey)
+  return {
+    ...(secret ? { apiKey: secret } : {})
+  }
+}
+
+/**
+ * Builds Main-owned non-secret headers for a local model request from the
+ * persisted provider/model mirror (User-Agent, requestOverrides.headers, and
+ * OAuth account header when present).
+ */
+export function resolveMainProviderRuntimeHeaders(
+  provider: SharedProviderRecord,
+  model: SharedProviderRecord['models'][number],
+  options: { accountId?: string; userAgent?: string } = {}
+): Record<string, string> | undefined {
+  const headers: Record<string, string> = {}
+  const userAgent = readTrimmedString(options.userAgent ?? provider.userAgent)
+  if (userAgent && isSafeHeaderValue(userAgent)) {
+    headers['User-Agent'] = userAgent
+  }
+  const providerOverrides = isRecord(provider.requestOverrides)
+    ? provider.requestOverrides.headers
+    : undefined
+  const modelOverrides = isRecord(model.requestOverrides)
+    ? model.requestOverrides.headers
+    : undefined
+  collectSafeHeaders(headers, providerOverrides)
+  collectSafeHeaders(headers, modelOverrides)
+  const accountId = readTrimmedString(options.accountId)
+  if (accountId && isSafeHeaderValue(accountId)) {
+    headers['Chatgpt-Account-Id'] = accountId
+  }
+  return Object.keys(headers).length > 0 ? headers : undefined
+}
+
 /** Resolves the separately configured image model without borrowing the chat model. */
 export function resolveMainImageProviderModel(): {
   provider: SharedProviderRecord
