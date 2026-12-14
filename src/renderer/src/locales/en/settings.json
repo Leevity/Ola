@@ -2261,6 +2261,57 @@
   },
   "common": {
     "save": "Save",
-    "delete": "Delete"
+    "delete": "Delete",
+    "cancel": "Cancel"
+  },
+  "externalAgents": {
+    "title": "External Agents (ACP)",
+    "subtitle": "Configure local ACP-compatible CLI agents and unify them with Ola ACP delegation mode.",
+    "rescan": "Rescan Local CLIs",
+    "rescanDone": "Local ACP agent scan completed",
+    "openSessions": "Open ACP Sessions",
+    "fusionNotice": "External ACP agents share the same permission ceiling, working folder, cancellation propagation, and implementation/verification evidence gate as built-in sub-agents.",
+    "saved": "ACP agent settings saved",
+    "loading": "Scanning local ACP agents...",
+    "configure": "Configure",
+    "installHint": "Install:",
+    "status": {
+      "ready": "Ready",
+      "unavailable": "ACP Unavailable",
+      "notInstalled": "Not Installed"
+    },
+    "delegation": {
+      "title": "ACP Delegation Execution Backend",
+      "description": "Choose whether delegated tasks in ACP (Delegate) mode run on Ola built-in sub-agents or an enabled external ACP agent by default.",
+      "backendLabel": "Default delegation backend",
+      "backendDesc": "Switch between Ola built-in sub-agents and any enabled external ACP agent.",
+      "builtinOption": "Ola Built-in Sub-Agent (Default)"
+    },
+    "builtin": {
+      "title": "Built-in ACP Agents",
+      "description": "Auto-detected local CLI agents supporting the Agent Client Protocol (Claude Code, Codex, Gemini CLI, OpenCode).",
+      "empty": "No catalog agents found"
+    },
+    "fields": {
+      "executablePath": "Custom executable path (optional)",
+      "permissionMode": "Default permission mode",
+      "extraArgs": "Extra CLI arguments (space-separated)",
+      "mcpForwarding": "Forward MCP servers"
+    },
+    "custom": {
+      "title": "Custom ACP Agents",
+      "description": "Register any custom CLI or wrapper that speaks the Agent Client Protocol over stdio.",
+      "addButton": "Add Custom Agent",
+      "idLabel": "Agent ID",
+      "nameLabel": "Display Name",
+      "commandLabel": "Command",
+      "argsLabel": "Arguments",
+      "empty": "No custom ACP agents configured",
+      "invalidId": "Agent ID must use lowercase letters, digits, or hyphens (not subagent)",
+      "missingFields": "Name and command are required",
+      "duplicateId": "An agent with this ID already exists",
+      "added": "Custom ACP agent added",
+      "removed": "Custom ACP agent removed"
+    }
   }
 }

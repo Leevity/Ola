@@ -11,6 +11,7 @@ import {
 import { createSubAgentRuntimeTool } from '../../src/main/runtime/sub-agent-runtime-tool'
 import { createAgentExecutor } from '../../src/runtime/core/agent'
 import { resolveAcpAvailability } from '../../src/renderer/src/lib/conversation-mode'
+import { normalizeAcpAgentsConfig } from '../../src/shared/acp/config'
 import { parseRunSpec, type RunSnapshot, type RunSpec } from '../../src/shared/runtime/contracts'
 import type { ModelDelta, ProviderAdapter } from '../../src/shared/runtime/model'
 
@@ -636,5 +637,49 @@ describe('Main conversation mode execution boundary', () => {
         hasDelegationTool: false
       })
     ).toEqual({ available: false, reason: 'delegation-unavailable' })
+  })
+
+  it('normalizes external ACP multi-agent configuration safely', () => {
+    const normalized = normalizeAcpAgentsConfig({
+      defaultDelegationBackend: 'claude-code',
+      overrides: {
+        'claude-code': {
+          enabled: true,
+          executablePath: ' /usr/local/bin/claude ',
+          extraArgs: ['--model', 'sonnet', '  '],
+          permissionMode: 'approve-edits',
+          mcpServerIds: ['fs', 'git']
+        },
+        'INVALID ID!': { enabled: true }
+      },
+      customAgents: [
+        {
+          id: 'my-agent',
+          name: 'My ACP Agent',
+          enabled: true,
+          command: '/usr/local/bin/my-agent',
+          args: ['--acp'],
+          permissionMode: 'standard'
+        },
+        {
+          id: 'subagent',
+          name: 'Reserved ID should be dropped',
+          enabled: true,
+          command: '/bin/echo',
+          args: []
+        }
+      ]
+    })
+    expect(normalized.defaultDelegationBackend).toBe('claude-code')
+    expect(Object.keys(normalized.overrides)).toEqual(['claude-code'])
+    expect(normalized.overrides['claude-code']).toEqual({
+      enabled: true,
+      executablePath: '/usr/local/bin/claude',
+      extraArgs: ['--model', 'sonnet'],
+      permissionMode: 'approve-edits',
+      mcpServerIds: ['fs', 'git']
+    })
+    expect(normalized.customAgents).toHaveLength(1)
+    expect(normalized.customAgents[0].id).toBe('my-agent')
   })
 })

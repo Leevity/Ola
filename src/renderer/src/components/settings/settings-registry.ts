@@ -28,6 +28,7 @@ export type SettingsIcon =
   | 'messages'
   | 'globe'
   | 'network'
+  | 'bot'
   | 'user'
   | 'book'
   | 'flask'
@@ -45,6 +46,7 @@ export type SettingsPageId =
   | 'desktopAutomation'
   | 'credentials'
   | 'plugin'
+  | 'externalAgents'
   | 'extension'
   | 'mcp'
   | 'skillsmarket'
@@ -214,6 +216,18 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     icon: 'puzzle',
     layout: 'full',
     component: 'plugin'
+  },
+  {
+    id: 'externalAgents',
+    section: 'integrations',
+    titleKey: 'externalAgents.title',
+    descriptionKey: 'externalAgents.subtitle',
+    icon: 'bot',
+    layout: 'full',
+    component: 'externalAgents',
+    hidden: true,
+    parentPageId: 'plugin',
+    anchorId: 'externalAgents'
   },
   {
     id: 'extension',

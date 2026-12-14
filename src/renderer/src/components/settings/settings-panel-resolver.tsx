@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import { ChannelPanel } from './PluginPanel'
 import { CapabilityCenterPanel } from './CapabilityCenterPanel'
+import { ExternalAgentsPanel } from './ExternalAgentsPanel'
 import { IntegrationsHub, SecurityAndPermissionsHub } from './SettingsHubTabs'
 import { McpPanel } from './McpPanel'
 import { WebSearchPanel } from './WebSearchPanel'
@@ -27,6 +28,7 @@ const EXTERNAL_PANEL_BINDINGS: Partial<Record<SettingsPageId, SettingsPanelCompo
   desktopAutomation: DesktopAutomationPanel,
   credentials: CredentialsPanel,
   plugin: IntegrationsHub,
+  externalAgents: ExternalAgentsPanel,
   extension: CapabilityCenterPanel,
   mcp: McpPanel,
   skillsmarket: SkillsMarketPanel,

@@ -289,6 +289,8 @@ export const IPC = {
   GIT_OPERATION_STATE: 'git:operation-state',
   ACP_CATALOG_LIST: 'acp:catalog:list',
   ACP_CATALOG_RESCAN: 'acp:catalog:rescan',
+  ACP_CONFIG_GET: 'acp:config:get',
+  ACP_CONFIG_UPDATE: 'acp:config:update',
   ACP_SESSION_CREATE: 'acp:session:create',
   ACP_SESSION_PROMPT: 'acp:session:prompt',
   ACP_SESSION_CANCEL: 'acp:session:cancel',

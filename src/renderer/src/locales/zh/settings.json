@@ -2295,6 +2295,57 @@
   },
   "common": {
     "save": "保存",
-    "delete": "删除"
+    "delete": "删除",
+    "cancel": "取消"
+  },
+  "externalAgents": {
+    "title": "外部 Agent（ACP）",
+    "subtitle": "配置本机 ACP 协议外部代理并与 Ola 的 ACP 委派模式融合调度。",
+    "rescan": "重新扫描本机 CLI",
+    "rescanDone": "本机 ACP 代理扫描已完成",
+    "openSessions": "打开外部会话",
+    "fusionNotice": "外部 ACP 代理与内置子代理共用同一套权限上限、工作目录、父子取消联动及实施/验证证据门禁。",
+    "saved": "外部 ACP 代理配置已保存",
+    "loading": "正在扫描本机 ACP 代理...",
+    "configure": "配置",
+    "installHint": "安装命令：",
+    "status": {
+      "ready": "已就绪",
+      "unavailable": "ACP 不可用",
+      "notInstalled": "未安装"
+    },
+    "delegation": {
+      "title": "ACP 委派默认执行器",
+      "description": "选择会话在 ACP（委派）模式下默认由内置子代理还是外部 ACP 代理执行委派任务。",
+      "backendLabel": "默认委派执行器",
+      "backendDesc": "可在 Ola 内置子代理与任意已启用的外部 ACP 代理之间切换。",
+      "builtinOption": "Ola 内置子代理（默认）"
+    },
+    "builtin": {
+      "title": "内置目录 ACP 代理",
+      "description": "自动探测本机已安装且支持 Agent Client Protocol 的外部 CLI（Claude Code、Codex、Gemini CLI、OpenCode）。",
+      "empty": "未找到内置目录代理"
+    },
+    "fields": {
+      "executablePath": "自定义可执行文件路径（可选）",
+      "permissionMode": "默认权限模式",
+      "extraArgs": "额外启动参数（空格分隔）",
+      "mcpForwarding": "透传 MCP 服务"
+    },
+    "custom": {
+      "title": "自定义外部 ACP 代理",
+      "description": "添加任意通过 stdio 支持 Agent Client Protocol 的自定义 CLI 或包装脚本。",
+      "addButton": "添加自定义代理",
+      "idLabel": "代理 ID",
+      "nameLabel": "显示名称",
+      "commandLabel": "启动命令",
+      "argsLabel": "启动参数",
+      "empty": "暂未配置自定义 ACP 代理",
+      "invalidId": "代理 ID 需使用小写字母、数字或连字符，且不能为 subagent",
+      "missingFields": "请填写显示名称和启动命令",
+      "duplicateId": "该代理 ID 已存在",
+      "added": "已添加自定义 ACP 代理",
+      "removed": "已移除自定义 ACP 代理"
+    }
   }
 }

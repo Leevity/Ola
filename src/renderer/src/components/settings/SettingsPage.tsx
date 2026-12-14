@@ -22,6 +22,7 @@ import {
   MessagesSquare,
   MessageSquareQuote,
   Code2,
+  Bot,
   Network,
   KeyRound,
   ShieldCheck,
@@ -421,6 +422,7 @@ const settingsIcons: Record<SettingsIcon, React.ComponentType<{ className?: stri
   messages: MessagesSquare,
   globe: Globe,
   network: Network,
+  bot: Bot,
   user: UserRound,
   book: BookOpen,
   flask: FlaskConical
@@ -1888,22 +1890,24 @@ function MemoryPanel(): React.JSX.Element {
       </section>
 
       <section className="space-y-4">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2">
           {(Object.keys(files) as GlobalMemoryTabId[]).map((id) => {
             const entry = files[id]
             const isActive = activeTab === id
             return (
-              <Button
+              <button
                 key={id}
                 type="button"
-                size="sm"
-                variant={isActive ? 'default' : 'outline'}
                 aria-pressed={isActive}
-                className="h-8 text-sm"
+                className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                  isActive
+                    ? 'bg-foreground/8 text-foreground'
+                    : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+                }`}
                 onClick={() => setActiveTab(id)}
               >
                 {t(entry.titleKey)}
-              </Button>
+              </button>
             )
           })}
         </div>

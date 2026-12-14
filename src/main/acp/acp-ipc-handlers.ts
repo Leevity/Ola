@@ -1,5 +1,7 @@
 import { IPC } from '../../shared/ipc/contract'
+import type { AcpAgentsUserConfig } from '../../shared/acp/config'
 import { readAgentScanCache, scanAgentCatalog } from './agent-scanner'
+import { readAcpAgentsConfig, saveAcpAgentsConfig } from './acp-config-store'
 import { loadAgentCatalog } from './catalog-loader'
 import { registerMessagePackHandler } from '../ipc/messagepack-handler'
 import { acpSessionManager } from './acp-session-manager'
@@ -10,10 +12,17 @@ export function registerAcpCatalogHandlers(): void {
   registerMessagePackHandler<void>(IPC.ACP_CATALOG_LIST, async () => ({
     catalog: loadAgentCatalog(),
     scan: await readAgentScanCache(),
-    mcpServers: await getAcpMcpServerChoices()
+    mcpServers: await getAcpMcpServerChoices(),
+    config: await readAcpAgentsConfig()
   }))
   registerMessagePackHandler<void>(IPC.ACP_CATALOG_RESCAN, async () => {
     return { accepted: true, scan: await scanAgentCatalog() }
+  })
+  registerMessagePackHandler<void>(IPC.ACP_CONFIG_GET, async () => {
+    return await readAcpAgentsConfig()
+  })
+  registerMessagePackHandler<Partial<AcpAgentsUserConfig>>(IPC.ACP_CONFIG_UPDATE, async (patch) => {
+    return await saveAcpAgentsConfig(patch ?? {})
   })
   registerMessagePackHandler<AcpCreateSessionInput>(IPC.ACP_SESSION_CREATE, (input, event) =>
     acpSessionManager.create(input, event)

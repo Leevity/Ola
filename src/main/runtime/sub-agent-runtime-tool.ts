@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { RuntimeError, sanitizeUpstreamReason, type RunSnapshot } from '../../shared/runtime/contracts'
 import type { ToolContext, ToolDefinition } from '../../runtime/tools/tool-executor'
+import { readAcpAgentsConfig } from '../acp/acp-config-store'
+import { runExternalAcpDelegation } from '../acp/acp-delegation-runner'
 import { TeamRuntimeStore } from '../teams/team-runtime-store'
 import type { AgentInfo } from '../user-content/agent-catalog'
 import {
@@ -35,6 +37,7 @@ function validateTaskInput(value: unknown): {
   subagentType: string
   background: boolean
   delegationRole?: 'implement' | 'verify'
+  externalAgentId?: string
   teamName?: string
   name?: string
   taskId?: string
@@ -52,6 +55,9 @@ function validateTaskInput(value: unknown): {
     subagentType: optionalText(input.subagent_type, 128) ?? 'custom',
     background: input.run_in_background === true,
     ...(rawRole !== undefined ? { delegationRole: rawRole } : {}),
+    ...(input.external_agent_id !== undefined
+      ? { externalAgentId: text(input.external_agent_id, 64) }
+      : {}),
     ...(input.team_name !== undefined ? { teamName: text(input.team_name, 128) } : {}),
     ...(input.name !== undefined ? { name: text(input.name, 128) } : {}),
     ...(input.task_id !== undefined ? { taskId: text(input.task_id, 256) } : {})
@@ -119,6 +125,7 @@ export function createSubAgentRuntimeTool(
           ? { type: 'string', enum: [...agentsByName.keys(), 'custom'] }
           : { type: 'string', minLength: 1, maxLength: 128 },
         delegation_role: { type: 'string', enum: ['implement', 'verify'] },
+        external_agent_id: { type: 'string', minLength: 1, maxLength: 64 },
         run_in_background: { type: 'boolean', const: true },
         name: { type: 'string', minLength: 1, maxLength: 128 },
         team_name: { type: 'string', minLength: 1, maxLength: 128 },
@@ -142,10 +149,39 @@ export function createSubAgentRuntimeTool(
       if (isAcpDelegationConversation(context.run) && input.background) {
         throw new RuntimeError('ACP_BACKGROUND_DELEGATION_FORBIDDEN')
       }
+      if (context.run.unattended) throw new RuntimeError('UNATTENDED_SUBAGENT_FORBIDDEN')
+
+      let targetExternalAgentId = input.externalAgentId
+      if (!targetExternalAgentId && isAcpDelegationConversation(context.run) && input.subagentType === 'custom') {
+        const acpConfig = await readAcpAgentsConfig().catch(() => null)
+        if (acpConfig && acpConfig.defaultDelegationBackend !== 'subagent') {
+          targetExternalAgentId = acpConfig.defaultDelegationBackend
+        }
+      }
+      if (targetExternalAgentId) {
+        if (input.background) throw new RuntimeError('ACP_BACKGROUND_DELEGATION_FORBIDDEN')
+        const result = await runExternalAcpDelegation({
+          agentId: targetExternalAgentId,
+          prompt: input.prompt,
+          workingDirectory: context.run.workingDirectory,
+          context
+        })
+        return JSON.stringify({
+          runId: result.runId,
+          status: result.status,
+          description: input.description,
+          backend: 'external-acp',
+          externalAgentId: result.agentId,
+          externalAgentName: result.agentName,
+          ...(input.delegationRole ? { delegationRole: input.delegationRole } : {}),
+          ...(result.report ? { report: result.report } : {}),
+          ...(result.reason ? { reason: result.reason } : {})
+        })
+      }
+
       const selectedAgent = agentsByName.get(input.subagentType)
       if (agents && input.subagentType !== 'custom' && !selectedAgent)
         throw new RuntimeError('INVALID_TOOL_INPUT')
-      if (context.run.unattended) throw new RuntimeError('UNATTENDED_SUBAGENT_FORBIDDEN')
       if (!context.runNested && !context.submitNested)
         throw new RuntimeError('NESTED_RUNTIME_UNAVAILABLE')
 

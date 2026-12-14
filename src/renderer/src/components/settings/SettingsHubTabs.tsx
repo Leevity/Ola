@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { CredentialsPanel } from '@renderer/components/credentials/CredentialsPanel'
 import { CapabilityCenterPanel } from './CapabilityCenterPanel'
 import { DesktopAutomationPanel } from './DesktopAutomationPanel'
+import { ExternalAgentsPanel } from './ExternalAgentsPanel'
 import { McpPanel } from './McpPanel'
 import { PermissionPanel } from './PermissionPanel'
 import { ChannelPanel } from './PluginPanel'
@@ -67,7 +68,7 @@ function useHubTabState<T extends string>(
   return [tab, setTab]
 }
 
-function HubTabBar({
+export function SettingsHubTabBar({
   tabs,
   active,
   onChange
@@ -100,6 +101,8 @@ function HubTabBar({
     </div>
   )
 }
+
+const HubTabBar = SettingsHubTabBar
 
 const SECURITY_TABS = ['permission', 'credentials', 'desktopAutomation'] as const
 
@@ -135,6 +138,7 @@ export function SecurityAndPermissionsHub(): React.JSX.Element {
 
 const INTEGRATIONS_TABS = [
   'plugin',
+  'externalAgents',
   'skillsmarket',
   'mcp',
   'websearch',
@@ -152,6 +156,10 @@ export function IntegrationsHub(): React.JSX.Element {
         onChange={(id) => setTab(id as typeof tab)}
         tabs={[
           { id: 'plugin', label: t('plugin.title', { defaultValue: 'Plugins & Extensions' }) },
+          {
+            id: 'externalAgents',
+            label: t('externalAgents.title', { defaultValue: 'External Agents (ACP)' })
+          },
           { id: 'skillsmarket', label: t('skillsmarket.title', { defaultValue: 'Skills' }) },
           { id: 'mcp', label: t('mcp.title', { defaultValue: 'MCP' }) },
           { id: 'websearch', label: t('websearch.title', { defaultValue: 'Web Search' }) },
@@ -167,6 +175,8 @@ export function IntegrationsHub(): React.JSX.Element {
       <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
         {tab === 'plugin' ? (
           <CapabilityCenterPanel />
+        ) : tab === 'externalAgents' ? (
+          <ExternalAgentsPanel />
         ) : tab === 'skillsmarket' ? (
           <SkillsMarketPanel />
         ) : tab === 'mcp' ? (
