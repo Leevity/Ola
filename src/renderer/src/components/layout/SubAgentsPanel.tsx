@@ -184,6 +184,9 @@ export function SubAgentsPanel({
   const sessionMessages = useChatStore((s) =>
     activeSessionId ? s.getSessionMessages(activeSessionId) : EMPTY_SESSION_MESSAGES
   )
+  const streamingMessageId = useChatStore((s) =>
+    activeSessionId ? s.streamingMessages[activeSessionId] : null
+  )
   const { activeSubAgents, completedSubAgents, subAgentHistory } = useAgentStore((s) =>
     selectSessionScopedAgentState(s, activeSessionId)
   )
@@ -205,11 +208,12 @@ export function SubAgentsPanel({
       mergeSessionSubAgents({
         sessionId: activeSessionId,
         messages: sessionMessages,
+        streamingMessageId,
         activeSubAgents,
         completedSubAgents,
         subAgentHistory
       }),
-    [activeSessionId, activeSubAgents, completedSubAgents, sessionMessages, subAgentHistory]
+    [activeSessionId, activeSubAgents, completedSubAgents, sessionMessages, streamingMessageId, subAgentHistory]
   )
 
   const runningAgents = React.useMemo(
@@ -452,6 +456,7 @@ function SubAgentRunHoverContent({
   icon: React.ReactNode
   isFailed: boolean
 }): React.JSX.Element {
+  const { t } = useTranslation('layout')
   const summary = getAgentSummary(agent)
   const visibleToolCalls = agent.toolCalls.slice(-8)
 
@@ -473,11 +478,15 @@ function SubAgentRunHoverContent({
                 ? 'Queued'
                 : agent.isRunning
                   ? 'Running'
-                  : isFailed
-                    ? 'Failed'
-                    : agent.reportStatus === 'fallback'
-                      ? 'Synthesized'
-                      : 'Completed'}
+                  : agent.cancelled
+                    ? t('subAgentsPanel.cancelled', { defaultValue: 'Cancelled' })
+                    : isFailed
+                      ? t('detailPanel.error', { defaultValue: 'Failed' })
+                      : agent.success === null
+                        ? t('subAgentsPanel.noResult', { defaultValue: 'No result recorded' })
+                        : agent.reportStatus === 'fallback'
+                          ? 'Synthesized'
+                          : 'Completed'}
             </div>
           </div>
           <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-white/60">
@@ -581,7 +590,7 @@ function SubAgentRunCard({
   const previewText = getPreviewText(summary, agent.isRunning)
   const icon = getAgentIcon(displayName)
   const elapsed = formatElapsed((agent.completedAt ?? now) - agent.startedAt)
-  const isFailed = agent.success === false || !!agent.errorMessage
+  const isFailed = !agent.cancelled && (agent.success === false || !!agent.errorMessage)
 
   const header = (
     <button type="button" onClick={onToggle} className="w-full px-3 py-3 text-left">
@@ -599,7 +608,7 @@ function SubAgentRunCard({
               className={cn(
                 'h-4.5 rounded-full border border-border/60 bg-background/70 px-1.5 text-[9px] font-medium text-foreground/70',
                 agent.isQueued && 'border-amber-500/30 bg-amber-500/10 text-amber-200',
-                agent.isRunning && 'border-cyan-500/30 bg-cyan-500/10 text-cyan-100',
+                agent.isRunning && 'border-border/70 bg-foreground/10 text-foreground',
                 isFailed && 'border-destructive/40 bg-destructive/10 text-destructive'
               )}
             >
@@ -607,11 +616,15 @@ function SubAgentRunCard({
                 ? t('subAgentsPanel.queued', { defaultValue: 'Queued' })
                 : agent.isRunning
                   ? t('subAgentsPanel.running', { defaultValue: 'Running' })
-                  : isFailed
-                    ? t('detailPanel.error', { defaultValue: 'Failed' })
-                    : agent.reportStatus === 'fallback'
-                      ? t('subAgentsPanel.synthesized', { defaultValue: 'Synthesized' })
-                      : t('subAgentsPanel.completed', { defaultValue: 'Completed' })}
+                  : agent.cancelled
+                    ? t('subAgentsPanel.cancelled', { defaultValue: 'Cancelled' })
+                    : isFailed
+                      ? t('detailPanel.error', { defaultValue: 'Failed' })
+                      : agent.success === null
+                        ? t('subAgentsPanel.noResult', { defaultValue: 'No result recorded' })
+                        : agent.reportStatus === 'fallback'
+                          ? t('subAgentsPanel.synthesized', { defaultValue: 'Synthesized' })
+                          : t('subAgentsPanel.completed', { defaultValue: 'Completed' })}
             </Badge>
           </div>
 

@@ -197,6 +197,35 @@ export function supportsTsRuntimeAgentTools(input: {
  * turns are skipped as well, so a past tool round cannot disable later turns. The current prompt
  * and provider-specific features still fail closed.
  */
+export function diagnoseTsRuntimeProviderOptions(provider: ProviderConfig): string[] {
+  const issues: string[] = []
+  const headerIssue = inspectRequestOverrideHeaders(provider.requestOverrides?.headers)
+  if (headerIssue) issues.push(headerIssue)
+  if (projectRequestOverrides(provider.requestOverrides) === null && !headerIssue) {
+    if (
+      provider.requestOverrides?.body !== undefined &&
+      !isSafeBodyOverrides(provider.requestOverrides.body)
+    ) {
+      issues.push('requestOverrides.body')
+    }
+    if (
+      provider.requestOverrides?.omitBodyKeys !== undefined &&
+      !isSafeOmitBodyKeys(provider.requestOverrides.omitBodyKeys)
+    ) {
+      issues.push('requestOverrides.omitBodyKeys')
+    }
+  }
+  if (projectResponsesSessionScope(provider.responsesSessionScope) === null) {
+    issues.push('responsesSessionScope')
+  }
+  if (provider.responsesImageGeneration) issues.push('responsesImageGeneration')
+  if (provider.computerUseEnabled) issues.push('computerUseEnabled')
+  if (provider.thinkingEnabled && !provider.thinkingConfig) {
+    issues.push('thinkingEnabled (missing thinkingConfig)')
+  }
+  return issues
+}
+
 export function assessTsRuntimeTextEligibility(input: {
   messages: readonly UnifiedMessage[]
   modelSource: unknown
@@ -214,9 +243,7 @@ export function assessTsRuntimeTextEligibility(input: {
     requestOverrideOptions === null ||
     responsesSessionScope === null ||
     input.provider.responsesImageGeneration ||
-    input.provider.computerUseEnabled ||
-    input.provider.instructionsPrompt ||
-    input.provider.accountId
+    input.provider.computerUseEnabled
   )
     return { eligible: false, reason: 'PROVIDER_OPTIONS_NOT_MIGRATED' }
   if (input.provider.thinkingEnabled && !input.provider.thinkingConfig)
@@ -264,13 +291,19 @@ export function assessTsRuntimeTextEligibility(input: {
     return { eligible: false, reason: 'CURRENT_PROMPT_NOT_MIGRATED' }
   const historyMessages = [...input.messages.slice(0, currentUserIndex), ...trailingContext]
   const history = projectRuntimeHistoryMessages(historyMessages)
+  const effectiveSystemPrompt = [
+    input.provider.instructionsPrompt?.trim(),
+    input.provider.systemPrompt?.trim()
+  ]
+    .filter(Boolean)
+    .join('\n\n')
   return {
     eligible: true,
     prompt: currentContent.text || '[User attached images without additional text.]',
     promptImages: currentContent.images,
     history,
     modelOptions: {
-      ...(input.provider.systemPrompt ? { systemPrompt: input.provider.systemPrompt } : {}),
+      ...(effectiveSystemPrompt ? { systemPrompt: effectiveSystemPrompt } : {}),
       ...(input.provider.maxTokens ? { maxTokens: input.provider.maxTokens } : {}),
       ...(input.provider.temperature !== undefined
         ? { temperature: input.provider.temperature }
@@ -675,40 +708,70 @@ function isRuntimeImageType(value: string): value is RuntimeImage['mimeType'] {
   return ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(value)
 }
 
+const FORBIDDEN_REQUEST_OVERRIDE_HEADERS =
+  /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-goog-api-key|host|content-length)$/i
+const VALID_REQUEST_OVERRIDE_HEADER_NAME = /^[A-Za-z0-9_-]{1,128}$/
+
+function inspectRequestOverrideHeaders(headers: Record<string, string> | undefined): string | null {
+  if (!headers) return null
+  const entries = Object.entries(headers)
+  if (entries.length > 32) return 'requestOverrides.headers (too many headers)'
+  for (const [key, value] of entries) {
+    const trimmedKey = key.trim()
+    if (!VALID_REQUEST_OVERRIDE_HEADER_NAME.test(trimmedKey)) {
+      return `requestOverrides.headers (invalid header name: ${key})`
+    }
+    if (FORBIDDEN_REQUEST_OVERRIDE_HEADERS.test(trimmedKey)) {
+      return `requestOverrides.headers (forbidden header: ${trimmedKey})`
+    }
+    if (typeof value !== 'string' || value.length > 4096) {
+      return `requestOverrides.headers (invalid header value: ${trimmedKey})`
+    }
+    for (let index = 0; index < value.length; index += 1) {
+      const code = value.charCodeAt(index)
+      if (code < 32 || code === 127) {
+        return `requestOverrides.headers (control character in header: ${trimmedKey})`
+      }
+    }
+  }
+  return null
+}
+
+function isSafeBodyOverrides(body: unknown): body is Record<string, unknown> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false
+  let nodes = 0
+  const inspect = (value: unknown, depth: number): boolean => {
+    if (++nodes > 512 || depth > 8) return false
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
+    if (typeof value === 'number') return Number.isFinite(value)
+    if (Array.isArray(value)) return value.every((item) => inspect(item, depth + 1))
+    if (!value || typeof value !== 'object') return false
+    return Object.entries(value).every(([key, item]) => {
+      if (
+        !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(key) ||
+        /(api[-_]?key|authorization|cookie|credential|password|secret|token)/i.test(key)
+      )
+        return false
+      return inspect(item, depth + 1)
+    })
+  }
+  if (!inspect(body, 0)) return false
+  return new TextEncoder().encode(JSON.stringify(body)).byteLength <= 64 * 1024
+}
+
+function isSafeOmitBodyKeys(keys: readonly string[]): boolean {
+  return keys.length <= 64 && keys.every((key) => /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(key))
+}
+
 function projectRequestOverrides(
   overrides: ProviderConfig['requestOverrides']
 ): { bodyOverrides?: Record<string, unknown>; omitBodyKeys?: string[] } | null {
   if (!overrides) return {}
-  if (overrides.headers && Object.keys(overrides.headers).length) return null
-  if (overrides.body !== undefined) {
-    if (!overrides.body || typeof overrides.body !== 'object' || Array.isArray(overrides.body))
-      return null
-    let nodes = 0
-    const inspect = (value: unknown, depth: number): boolean => {
-      if (++nodes > 512 || depth > 8) return false
-      if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
-      if (typeof value === 'number') return Number.isFinite(value)
-      if (Array.isArray(value)) return value.every((item) => inspect(item, depth + 1))
-      if (!value || typeof value !== 'object') return false
-      return Object.entries(value).every(([key, item]) => {
-        if (
-          !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(key) ||
-          /(api[-_]?key|authorization|cookie|credential|password|secret|token)/i.test(key)
-        )
-          return false
-        return inspect(item, depth + 1)
-      })
-    }
-    if (!inspect(overrides.body, 0)) return null
-    if (new TextEncoder().encode(JSON.stringify(overrides.body)).byteLength > 64 * 1024) return null
-  }
-  if (overrides.omitBodyKeys) {
-    if (
-      overrides.omitBodyKeys.length > 64 ||
-      overrides.omitBodyKeys.some((key) => !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(key))
-    )
-      return null
-  }
+  // Safe non-secret custom headers are applied directly by Main's LocalModelTransport
+  // from the persisted provider mirror; reject auth/secret-smuggling or malformed headers.
+  if (inspectRequestOverrideHeaders(overrides.headers) !== null) return null
+  if (overrides.body !== undefined && !isSafeBodyOverrides(overrides.body)) return null
+  if (overrides.omitBodyKeys && !isSafeOmitBodyKeys(overrides.omitBodyKeys)) return null
   return {
     ...(overrides.body ? { bodyOverrides: overrides.body } : {}),
     ...(overrides.omitBodyKeys?.length ? { omitBodyKeys: overrides.omitBodyKeys } : {})

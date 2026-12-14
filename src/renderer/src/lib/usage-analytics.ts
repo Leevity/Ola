@@ -7,6 +7,8 @@ import type {
   TokenUsage
 } from '@renderer/lib/api/types'
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { IPC } from '@renderer/lib/ipc/channels'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useProviderStore } from '@renderer/stores/provider-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
@@ -29,8 +31,65 @@ import {
   USAGE_EVENTS_DAILY_MSGPACK_CHANNEL,
   USAGE_EVENTS_LIST_MSGPACK_CHANNEL,
   USAGE_EVENTS_OVERVIEW_MSGPACK_CHANNEL,
+  USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL,
   USAGE_EVENTS_TIMELINE_MSGPACK_CHANNEL
 } from '../../../shared/messagepack/binary-ipc'
+import type { SessionUsageSummaryRow } from './session-usage-summary'
+
+type SessionUsageRecordedListener = (payload: {
+  workspaceId: string
+  sessionId: string
+}) => void
+
+const sessionUsageRecordedListeners = new Set<SessionUsageRecordedListener>()
+
+/**
+ * Notifies after a usage event has been persisted, so a status row can merge one
+ * refresh instead of polling. The notification never carries usage numbers.
+ */
+export function subscribeSessionUsageRecorded(
+  listener: SessionUsageRecordedListener
+): () => void {
+  installUsageRecordedBridge()
+  sessionUsageRecordedListeners.add(listener)
+  return () => {
+    sessionUsageRecordedListeners.delete(listener)
+  }
+}
+
+let usageRecordedBridgeInstalled = false
+
+/**
+ * Main writes usage for paths the renderer never sees — an external ACP agent, or another
+ * window of the same workspace — so the same signal also arrives over IPC. The bridge is
+ * installed with the first subscriber, because a pane that shows no status row has nothing
+ * to refresh.
+ */
+function installUsageRecordedBridge(): void {
+  if (usageRecordedBridgeInstalled) return
+  usageRecordedBridgeInstalled = true
+  ipcClient.on(IPC.USAGE_SESSION_RECORDED, (data: unknown) => {
+    const payload = data as { workspaceId?: unknown; sessionId?: unknown } | null
+    if (typeof payload?.workspaceId !== 'string' || typeof payload?.sessionId !== 'string') return
+    notifySessionUsageRecorded({
+      workspaceId: payload.workspaceId,
+      sessionId: payload.sessionId
+    })
+  })
+}
+
+function notifySessionUsageRecorded(payload: {
+  workspaceId: string
+  sessionId: string
+}): void {
+  for (const listener of [...sessionUsageRecordedListeners]) {
+    try {
+      listener(payload)
+    } catch (error) {
+      console.error('[usage-analytics] session usage listener failed', error)
+    }
+  }
+}
 
 export interface UsageAnalyticsQuery {
   from: number
@@ -251,14 +310,15 @@ export async function recordUsageEvent(input: {
   }
   const costs = computeCosts(normalizedUsage, model)
   const createdAt = input.createdAt ?? Date.now()
+  const workspaceId = session?.workspaceId ?? useWorkspaceStore.getState().activeWorkspaceId
 
   await invokeMessagePackBinary(USAGE_EVENTS_ADD_MSGPACK_CHANNEL, {
     id: nanoid(),
-    workspace_id: session?.workspaceId ?? useWorkspaceStore.getState().activeWorkspaceId,
+    workspace_id: workspaceId,
     created_at: createdAt,
     request_started_at:
-      input.timing && typeof input.timing.totalMs === 'number'
-        ? createdAt - input.timing.totalMs
+      input.timing && Number.isFinite(input.timing.totalMs)
+        ? createdAt - Math.round(input.timing.totalMs)
         : null,
     request_finished_at: createdAt,
     session_id: input.sessionId ?? null,
@@ -300,6 +360,11 @@ export async function recordUsageEvent(input: {
     usage_raw_json: input.usage ? JSON.stringify(input.usage) : null,
     meta_json: input.meta ? JSON.stringify(input.meta) : null
   })
+
+  // The event is persisted at this point, so a status row may refresh its totals now.
+  if (input.sessionId) {
+    notifySessionUsageRecorded({ workspaceId, sessionId: input.sessionId })
+  }
 
   if (shouldAccrueAmbientPetExp(input.sourceKind)) {
     const tokens = usageTokensForPetExp(normalizedUsage)
@@ -357,6 +422,20 @@ export function listUsageEvents(query: UsageAnalyticsQuery): Promise<UsageAnalyt
 
 export function clearUsageEvents(query: UsageAnalyticsQuery): Promise<{ deleted: number }> {
   return invokeMessagePackBinary<{ deleted: number }>(USAGE_EVENTS_CLEAR_MSGPACK_CHANNEL, query)
+}
+
+/**
+ * Read-only totals for one session. Both scopes are required by the main process, which
+ * re-checks that the session belongs to the authorized workspace before aggregating.
+ */
+export function getSessionUsageSummary(input: {
+  sessionId: string
+  workspaceId?: string
+}): Promise<SessionUsageSummaryRow> {
+  return invokeMessagePackBinary<SessionUsageSummaryRow>(
+    USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL,
+    input
+  )
 }
 
 export function getUsageActivityOverview(

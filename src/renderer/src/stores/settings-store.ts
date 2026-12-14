@@ -1,6 +1,7 @@
 ﻿import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { ProviderType, ReasoningEffortLevel, ThinkingConfig } from '../lib/api/types'
+import { isConversationMode, type ConversationMode } from '../lib/conversation-mode'
 import { ipcStorage } from '../lib/ipc/ipc-storage'
 import { DEFAULT_THEME_MODE, normalizeThemePreferences } from '../lib/theme-preferences'
 export { DEFAULT_THEME_MODE } from '../lib/theme-preferences'
@@ -16,6 +17,11 @@ import {
   type AppThemePreset,
   type SshTerminalThemePreset
 } from '../lib/theme-presets'
+import {
+  DEFAULT_ASSIST_CONSENT,
+  normalizeAssistConsent,
+  type AssistConsent
+} from '../lib/recommendation/consent'
 import {
   LEFT_SIDEBAR_DEFAULT_WIDTH,
   clampLeftSidebarWidth
@@ -299,6 +305,7 @@ interface SettingsStore {
   defaultSoulTemplateId: string
   conversationGuideSeen: boolean
   defaultTaskProfile: DefaultTaskProfile
+  defaultConversationMode?: ConversationMode
   workProfileConfig: TaskProfileConfig
   codeProfileConfig: TaskProfileConfig
   memoryAutomationEnabled: boolean
@@ -352,6 +359,7 @@ interface SettingsStore {
   skillsMarketApiKey: string
 
   // Prompt Recommendation Settings
+  assistConsent: AssistConsent
   promptRecommendationModels: PromptRecommendationModelBindings
   newSessionDefaultModel: SessionDefaultModelBinding | null
   mainModelSelectionMode: MainModelSelectionMode
@@ -426,6 +434,7 @@ export const useSettingsStore = create<SettingsStore>()(
       defaultSoulTemplateId: '',
       conversationGuideSeen: false,
       defaultTaskProfile: 'work',
+      defaultConversationMode: undefined,
       workProfileConfig: { ...DEFAULT_WORK_PROFILE },
       codeProfileConfig: { ...DEFAULT_CODE_PROFILE },
       memoryAutomationEnabled: true,
@@ -470,6 +479,7 @@ export const useSettingsStore = create<SettingsStore>()(
       skillsMarketApiKey: '',
 
       // Prompt Recommendation Settings
+      assistConsent: { ...DEFAULT_ASSIST_CONSENT },
       promptRecommendationModels: {
         chat: null,
         clarify: null,
@@ -525,6 +535,17 @@ export const useSettingsStore = create<SettingsStore>()(
       name: 'ola-settings',
       version: 30,
       storage: createJSONStorage(() => ipcStorage),
+      merge: (persistedState: unknown, currentState: SettingsStore): SettingsStore => {
+        const persisted =
+          persistedState && typeof persistedState === 'object' && !Array.isArray(persistedState)
+            ? (persistedState as Record<string, unknown>)
+            : {}
+        return {
+          ...currentState,
+          ...persisted,
+          assistConsent: normalizeAssistConsent(persisted.assistConsent)
+        }
+      },
       migrate: (persisted: unknown) => {
         const state = persisted as Record<string, unknown>
         if (typeof state.language === 'string') {
@@ -587,6 +608,7 @@ export const useSettingsStore = create<SettingsStore>()(
           delete bindings.cowork
           delete bindings.acp
         }
+        state.assistConsent = normalizeAssistConsent(state.assistConsent)
         if (state.clarifyPlanModeAutoSwitchTarget === 'code') {
           state.clarifyPlanModeAutoSwitchTarget = 'execute'
         }
@@ -722,6 +744,9 @@ export const useSettingsStore = create<SettingsStore>()(
           state.conversationGuideSeen = false
         }
         state.defaultTaskProfile = state.defaultTaskProfile === 'code' ? 'code' : 'work'
+        state.defaultConversationMode = isConversationMode(state.defaultConversationMode)
+          ? state.defaultConversationMode
+          : undefined
         state.workProfileConfig = {
           ...DEFAULT_WORK_PROFILE,
           ...(state.workProfileConfig && typeof state.workProfileConfig === 'object'
@@ -841,6 +866,7 @@ export const useSettingsStore = create<SettingsStore>()(
         defaultSoulTemplateId: state.defaultSoulTemplateId,
         conversationGuideSeen: state.conversationGuideSeen,
         defaultTaskProfile: state.defaultTaskProfile,
+        defaultConversationMode: state.defaultConversationMode,
         workProfileConfig: state.workProfileConfig,
         codeProfileConfig: state.codeProfileConfig,
         memoryAutomationEnabled: state.memoryAutomationEnabled,
@@ -878,6 +904,7 @@ export const useSettingsStore = create<SettingsStore>()(
         skillsMarketProvider: state.skillsMarketProvider,
         skillsMarketApiKey: state.skillsMarketApiKey,
         // Prompt Recommendation Settings
+        assistConsent: normalizeAssistConsent(state.assistConsent),
         promptRecommendationModels: state.promptRecommendationModels,
         newSessionDefaultModel: state.newSessionDefaultModel,
         mainModelSelectionMode: state.mainModelSelectionMode,

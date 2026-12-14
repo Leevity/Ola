@@ -1,4 +1,4 @@
-import type { StreamEvent, TokenUsage } from '@renderer/lib/api/types'
+import type { RequestTiming, StreamEvent, TokenUsage } from '@renderer/lib/api/types'
 import type {
   PendingRuntimeInteraction,
   RunEvent,
@@ -9,6 +9,12 @@ export interface TsRuntimeInteractionEvent {
   type: 'runtime_interaction_requested'
   interaction: PendingRuntimeInteraction
 }
+
+/**
+ * The one message a cancelled run projects. Consumers match on it to finish a cancelled turn
+ * without a failure card, a red toast or a background inbox entry, so it must stay stable.
+ */
+export const TS_RUNTIME_CANCELLED_MESSAGE = 'TS runtime execution was cancelled.'
 
 /**
  * Runtime snapshots are delivered in small, independently projected batches.
@@ -55,6 +61,8 @@ function usage(value: unknown): TokenUsage | undefined {
   return {
     inputTokens: item.inputTokens,
     outputTokens: item.outputTokens,
+    // This event reports a single provider call, not the accumulated turn usage.
+    contextTokens: item.inputTokens,
     ...(typeof item.cacheReadTokens === 'number' ? { cacheReadTokens: item.cacheReadTokens } : {}),
     ...(typeof item.cacheCreationTokens === 'number'
       ? { cacheCreationTokens: item.cacheCreationTokens }
@@ -123,7 +131,16 @@ export function projectTsRuntimeEvents(
     } else if (event.type === 'thinking.delta' && typeof data?.text === 'string') {
       output.push({ type: 'thinking_delta', thinking: data.text })
     } else if (event.type === 'message.completed') {
-      output.push({ type: 'message_end', usage: usage(data?.usage) })
+      const metrics = record(data?.timing)
+      const timing: RequestTiming | undefined =
+        typeof metrics?.totalMs === 'number'
+          ? {
+              totalMs: metrics.totalMs,
+              ...(typeof metrics.ttftMs === 'number' ? { ttftMs: metrics.ttftMs } : {}),
+              ...(typeof metrics.tps === 'number' ? { tps: metrics.tps } : {})
+            }
+          : undefined
+      output.push({ type: 'message_end', usage: usage(data?.usage), ...(timing ? { timing } : {}) })
     } else if (event.type === 'run.status' && data?.status === 'completed') {
       // The renderer's full Agent flow expects a loop terminal event to commit a
       // successful run. The scheduler persists completion separately from the
@@ -175,11 +192,22 @@ export function projectTsRuntimeEvents(
       event.type === 'run.status' &&
       (data?.status === 'failed' || data?.status === 'interrupted')
     ) {
+      // The scheduler persists a desensitized upstream reason and status next to the reason
+      // code, so the user sees what the provider actually said instead of a generic line.
+      const upstreamReason =
+        typeof data.upstreamReason === 'string' && data.upstreamReason.trim()
+          ? data.upstreamReason
+          : undefined
+      const upstreamStatus =
+        typeof data.upstreamStatus === 'number' && Number.isFinite(data.upstreamStatus)
+          ? data.upstreamStatus
+          : undefined
       output.push({
         type: 'error',
         error: {
           type: typeof data.reason === 'string' ? data.reason : 'RUNTIME_FAILED',
-          message: 'TS runtime execution failed.'
+          message: upstreamReason ?? 'TS runtime execution failed.',
+          ...(upstreamStatus === undefined ? {} : { upstreamStatus })
         }
       })
     } else if (event.type === 'run.status' && data?.status === 'cancelled') {
@@ -187,12 +215,25 @@ export function projectTsRuntimeEvents(
         type: 'error',
         error: {
           type: 'RUN_CANCELLED',
-          message: 'TS runtime execution was cancelled.'
+          message: TS_RUNTIME_CANCELLED_MESSAGE
         }
       })
     }
   }
   return output
+}
+
+/**
+ * A cancelled run is a user or shutdown outcome, never a provider failure: consumers must
+ * finish it without drawing a failure card. Both the live turn and the reattach replay read
+ * this, so a cancellation looks the same in every window.
+ */
+export function isTsRuntimeCancellation(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { type?: unknown }).type === 'RUN_CANCELLED'
+  )
 }
 
 export function isTerminalTsRuntimeStatus(status: RunStatus): boolean {

@@ -17,7 +17,10 @@ export async function readInputDraft(key: string): Promise<InputDraftContent | n
     text: result.draft.text,
     images: result.draft.images.map((image) => ({ ...image })),
     skill: result.draft.skill,
-    selectedFiles: result.draft.selectedFiles.map((file) => ({ ...file }))
+    selectedFiles: result.draft.selectedFiles.map((file) => ({ ...file })),
+    ...(result.draft.conversationMode
+      ? { conversationMode: { ...result.draft.conversationMode } }
+      : {})
   }
 }
 

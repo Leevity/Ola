@@ -468,6 +468,7 @@ const MESSAGEPACK_EVENT_CHANNELS = new Set<string>([
   'chat:session-deleted',
   'chat:project-updated',
   'chat:project-deleted',
+  'usage:session-recorded',
   'settings:changed',
   'goal:updated',
   'goal:cleared',

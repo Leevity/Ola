@@ -32,6 +32,7 @@ export interface InputDraftValue {
   images: ImageAttachment[]
   skill: string | null
   selectedFiles: SelectedFileItem[]
+  conversationMode?: InputDraftContent['conversationMode']
 }
 
 interface InputDraftStore {
@@ -50,7 +51,8 @@ function cloneDraft(draft: InputDraftContent): InputDraftValue {
     text: draft.text,
     images: cloneImageAttachments(draft.images),
     skill: draft.skill,
-    selectedFiles: draft.selectedFiles.map((file) => ({ ...file }))
+    selectedFiles: draft.selectedFiles.map((file) => ({ ...file })),
+    ...(draft.conversationMode ? { conversationMode: { ...draft.conversationMode } } : {})
   }
 }
 
@@ -86,7 +88,8 @@ async function migrateLegacyDrafts(): Promise<void> {
         text: typeof draft.text === 'string' ? draft.text : '',
         images: Array.isArray(draft.images) ? draft.images : [],
         skill: typeof draft.skill === 'string' ? draft.skill : null,
-        selectedFiles: Array.isArray(draft.selectedFiles) ? draft.selectedFiles : []
+        selectedFiles: Array.isArray(draft.selectedFiles) ? draft.selectedFiles : [],
+        ...(draft.conversationMode ? { conversationMode: draft.conversationMode } : {})
       }
       if (!hasInputDraftContent(normalized)) continue
       await writeInputDraft(migrateLegacyKey(legacyKey), cloneDraft(normalized))
@@ -106,12 +109,13 @@ export const useInputDraftStore = create<InputDraftStore>((set, get) => ({
   hydrateDraft: async (key) => {
     if (!key || get().hydratedKeys[key]) return
     await migrateLegacyDrafts()
+    if (get().hydratedKeys[key]) return
     const existing = hydratePromises.get(key)
     if (existing) return await existing
 
     const hydration = (async () => {
       const draft = await readInputDraft(key)
-      set((state) => ({
+      set((state) => state.hydratedKeys[key] ? state : ({
         draftsByKey: draft
           ? { ...state.draftsByKey, [key]: cloneDraft(draft) }
           : Object.fromEntries(

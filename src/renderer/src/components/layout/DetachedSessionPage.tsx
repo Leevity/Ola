@@ -55,10 +55,13 @@ export function DetachedSessionPage({ sessionId }: DetachedSessionPageProps): Re
 
   return (
     <TooltipProvider delayDuration={0}>
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div
+        data-workbench-shell="detached"
+        className="flex h-screen min-h-0 min-w-0 flex-col overflow-hidden bg-(--workbench-canvas) text-(--workbench-fg)"
+      >
         <header
           className={cn(
-            'titlebar-drag relative flex h-10 shrink-0 items-center gap-3 bg-background/85 px-3 backdrop-blur-md',
+            'titlebar-drag relative flex h-10 shrink-0 items-center gap-3 border-b border-(--workbench-divider) bg-(--workbench-chrome) px-3',
             isMac ? 'pl-[78px]' : 'pr-[132px]'
           )}
           style={{ paddingRight: isMac ? undefined : 'calc(132px + 0.75rem)' }}
@@ -113,7 +116,13 @@ export function DetachedSessionPage({ sessionId }: DetachedSessionPageProps): Re
         </header>
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <SessionConversationPane sessionId={sessionId} allowOpenInNewWindow={false} />
+          {/* The window header above already names this conversation, so the pane keeps only
+              its "…" menu anchor instead of repeating the title. */}
+          <SessionConversationPane
+            sessionId={sessionId}
+            allowOpenInNewWindow={false}
+            windowHeaderOwnsTitle
+          />
           <WorkingFolderSheet sessionId={sessionId} />
           <RightPanel sessionId={sessionId} />
         </div>

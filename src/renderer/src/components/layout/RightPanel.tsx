@@ -26,6 +26,7 @@ import { SessionChangeReviewPanel } from '@renderer/components/layout/SessionCha
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { RIGHT_PANEL_DEFAULT_WIDTH, clampRightPanelWidth } from './right-panel-defs'
+import type { Placement } from './workbench-layout'
 
 const LocalTerminal = React.lazy(() =>
   import('@renderer/components/terminal/LocalTerminal').then((m) => ({ default: m.LocalTerminal }))
@@ -114,9 +115,18 @@ function TerminalTabContent({ processId }: { processId: string }): React.JSX.Ele
 interface RightPanelProps {
   compact?: boolean
   sessionId?: string | null
+  placement?: Placement
+  drawerOpen?: boolean
+  onCloseDrawer?: () => void
 }
 
-export function RightPanel({ compact = false, sessionId }: RightPanelProps): React.JSX.Element {
+export function RightPanel({
+  compact = false,
+  sessionId,
+  placement,
+  drawerOpen = false,
+  onCloseDrawer
+}: RightPanelProps): React.JSX.Element {
   const { t } = useTranslation('layout')
   const rightPanelOpen = useUIStore((state) => state.rightPanelOpen)
   const rightPanelWidth = useUIStore((state) => state.rightPanelWidth)
@@ -297,18 +307,56 @@ export function RightPanel({ compact = false, sessionId }: RightPanelProps): Rea
     )
   }
 
+  const resolvedPlacement: Placement = placement ?? (rightPanelOpen ? 'inline' : 'closed')
+  const isDrawer = resolvedPlacement === 'drawer'
+  const isPanelVisible = isDrawer ? rightPanelOpen && drawerOpen : rightPanelOpen
+
+  const handleClosePanel = (): void => {
+    if (isDrawer && onCloseDrawer) {
+      onCloseDrawer()
+      return
+    }
+    setRightPanelOpen(false)
+  }
+
   return (
     <div
       data-tour="right-panel"
-      className="relative z-40 h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-out"
-      style={{ width: rightPanelOpen ? targetPanelWidth : 0 }}
+      data-placement={resolvedPlacement}
+      className={cn(
+        'relative z-40 h-full shrink-0 overflow-hidden transition-[width] duration-300 ease-out',
+        isDrawer && 'w-0'
+      )}
+      style={{ width: resolvedPlacement === 'inline' && rightPanelOpen ? targetPanelWidth : 0 }}
     >
+      {isDrawer && isPanelVisible ? (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/25"
+          onClick={handleClosePanel}
+        />
+      ) : null}
       <aside
+        ref={(el) => {
+          if (el) el.inert = isDrawer && !isPanelVisible
+        }}
+        aria-hidden={isDrawer && !isPanelVisible ? true : undefined}
+        style={isDrawer ? { width: targetPanelWidth } : undefined}
         className={cn(
-          'relative flex h-full w-full flex-col border-l border-border/60 bg-background shadow-[-18px_0_42px_rgba(0,0,0,0.16)] transition-[opacity,transform] duration-300 ease-out',
-          rightPanelOpen
-            ? 'translate-x-0 opacity-100'
-            : 'pointer-events-none translate-x-full opacity-0'
+          'relative flex h-full w-full flex-col border-l border-border/60 bg-background transition-[opacity,transform] duration-180 ease-out',
+          isDrawer
+            ? cn(
+                'fixed inset-y-2 right-2 z-50 rounded-[16px] border border-(--desk-line) shadow-(--desk-shadow-floating)',
+                isPanelVisible
+                  ? 'translate-x-0 opacity-100'
+                  : 'pointer-events-none invisible translate-x-4 opacity-0'
+              )
+            : cn(
+                'shadow-[-18px_0_42px_rgba(0,0,0,0.16)]',
+                rightPanelOpen
+                  ? 'translate-x-0 opacity-100'
+                  : 'pointer-events-none translate-x-full opacity-0'
+              )
         )}
       >
         {rightPanelOpen ? (
@@ -322,7 +370,7 @@ export function RightPanel({ compact = false, sessionId }: RightPanelProps): Rea
               onOpenFiles={() => void handleOpenLocalFiles()}
               onOpenExecution={ensureExecutionTab}
               onAddBrowser={() => ensureBrowserTab(undefined, panelSessionId)}
-              onClosePanel={() => setRightPanelOpen(false)}
+              onClosePanel={handleClosePanel}
               t={t}
             />
 
@@ -343,7 +391,7 @@ export function RightPanel({ compact = false, sessionId }: RightPanelProps): Rea
               </AnimatePresence>
 
               {hasBrowserTab ? (
-                <div className={cn('absolute inset-0', activeTab?.kind !== 'browser' && 'hidden')}>
+                <div className="absolute inset-0" hidden={activeTab?.kind !== 'browser'}>
                   <BrowserPanel
                     key={browserPanelKey}
                     sessionId={browserSessionId}

@@ -15,8 +15,7 @@ import type {
 import { cn } from '@renderer/lib/utils'
 import { stopSessionStreaming, useChatActions } from '@renderer/hooks/use-chat-actions'
 import { getSubagentInputDraftKey } from '@renderer/stores/input-draft-store'
-import { parseSubAgentMeta } from '@renderer/lib/agent/sub-agents/create-tool'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { parseSubAgentToolResult } from './sub-agent-run-data'
 import {
   findSubAgentInSelection,
   selectSessionScopedAgentState
@@ -79,37 +78,9 @@ function buildLiveToolCallMap(toolCalls: ToolCallState[]): Map<string, ToolCallS
   return map
 }
 
-function extractToolResultText(content?: ToolResultContent): string {
-  if (!content) return ''
-  if (typeof content === 'string') return content
-  return content
-    .filter(
-      (block): block is Extract<ToolResultContent[number], { type: 'text' }> =>
-        block.type === 'text'
-    )
-    .map((block) => block.text)
-    .join('\n')
-    .trim()
-}
-
-function getFallbackReportFromToolOutput(content?: ToolResultContent): string {
-  const rawOutput = extractToolResultText(content)
-  if (!rawOutput.trim()) return ''
-
-  const { text } = parseSubAgentMeta(rawOutput)
-  const payloadText = text.trim() || rawOutput.trim()
-  const decoded = decodeStructuredToolResult(payloadText)
-
-  if (decoded && !Array.isArray(decoded)) {
-    if (typeof decoded.result === 'string' && decoded.result.trim()) {
-      return decoded.result.trim()
-    }
-    if (typeof decoded.error === 'string' && decoded.error.trim()) {
-      return decoded.error.trim()
-    }
-  }
-
-  return payloadText
+function getFallbackReportFromToolOutput(content?: ToolResultContent, isError = false): string {
+  const { error, report } = parseSubAgentToolResult(content, isError)
+  return [error, report].filter(Boolean).join('\n\n')
 }
 
 function getFallbackReportFromMessages(
@@ -126,7 +97,7 @@ function getFallbackReportFromMessages(
       const block = message.content[blockIndex]
       if (block.type !== 'tool_result' || block.toolUseId !== toolUseId) continue
 
-      const report = getFallbackReportFromToolOutput(block.content)
+      const report = getFallbackReportFromToolOutput(block.content, block.isError)
       if (report.trim()) return report.trim()
     }
   }

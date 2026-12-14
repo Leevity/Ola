@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from 'next-themes'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
@@ -28,7 +28,15 @@ import { workspaceLayoutStorageKey } from '@renderer/lib/workbench/workspace-lay
 import { SessionConversationPane } from './SessionConversationPane'
 import { SessionTabStrip } from './SessionTabStrip'
 import { ExtensionWorkbenchViewDialog } from './ExtensionWorkbenchViewDialog'
+import {
+  project,
+  resolveActiveDrawer,
+  resolveVisibleSplitPane,
+  type DrawerSide,
+  type SplitPaneFocus
+} from './workbench-layout'
 import { ErrorBoundary } from '@renderer/components/error-boundary'
+import { SurfaceStateView } from '@renderer/components/ui/SurfaceState'
 import { useUIStore, type AppMode } from '@renderer/stores/ui-store'
 import { useChatStore, type SessionMode } from '@renderer/stores/chat-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
@@ -49,6 +57,12 @@ import { PageTransition, PanelTransition } from '@renderer/components/animate-ui
 import { openSessionOrFocusDetached } from '@renderer/lib/session-window'
 import { useShallow } from 'zustand/react/shallow'
 import { selectSessionPendingApproval } from '@renderer/lib/agent/session-scoped-agent-state'
+import {
+  closeSessionInProjectGroup,
+  cycleSessionInProjectGroup,
+  getVisibleSessionTabsForProject,
+  projectKeyOf
+} from '@renderer/lib/workbench/project-session-tabs'
 
 const SkillsPage = lazy(async () => {
   const mod = await import('@renderer/components/skills/SkillsPage')
@@ -77,11 +91,6 @@ const SoulsPage = lazy(async () => {
   return { default: mod.SoulsPage }
 })
 
-const SyncPage = lazy(async () => {
-  const mod = await import('@renderer/components/sync/SyncPage')
-  return { default: mod.SyncPage }
-})
-
 const ResourcesPage = lazy(async () => {
   const mod = await import('@renderer/components/resources/ResourcesPage')
   return { default: mod.ResourcesPage }
@@ -102,16 +111,8 @@ const TasksPage = lazy(async () => {
   return { default: mod.TasksPage }
 })
 
-const MIN_MAIN_WORKSPACE_WIDTH_WITH_SIDEBAR = 720
-const MIN_VIEWPORT_WIDTH_WITH_SIDEBAR = 680
-const MULTI_RIGHT_PANEL_COLLAPSE_VIEWPORT = 1600
-
-function LazyPageFallback(): React.JSX.Element {
-  return (
-    <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" />
-    </div>
-  )
+function LazyPageFallback({ label }: { label: string }): React.JSX.Element {
+  return <SurfaceStateView state={{ kind: 'loading', label }} />
 }
 
 initializeWorkbenchRegistry()
@@ -139,6 +140,9 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const setLeftSidebarOpen = useUIStore((s) => s.setLeftSidebarOpen)
   const rightPanelOpen = useUIStore((s) => s.rightPanelOpen)
   const rightPanelWidth = useUIStore((s) => s.rightPanelWidth)
+  const rightPanelActiveTabId = useUIStore((s) => s.rightPanelActiveTabId)
+  const setRightPanelOpen = useUIStore((s) => s.setRightPanelOpen)
+  const ensureFilesTab = useUIStore((s) => s.ensureFilesTab)
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
   const splitSessionKey = workspaceLayoutStorageKey(activeWorkspaceId)
   const splitSessionId = useUIStore((s) => s.splitSessionByWorkspace[splitSessionKey] ?? null)
@@ -190,10 +194,20 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
 
   const { resolvedTheme, setTheme: ntSetTheme } = useTheme()
   const { stopStreaming } = useChatActions()
-  const [viewportWidth, setViewportWidth] = useState(() =>
+  const shellRef = useRef<HTMLDivElement | null>(null)
+  const [shellWidth, setShellWidth] = useState(() =>
     typeof window === 'undefined' ? 1440 : window.innerWidth
   )
-  const autoCollapsedSidebarForCrowdingRef = useRef(false)
+  const [drawer, setDrawer] = useState<DrawerSide>(null)
+  const [focusedSplitPane, setFocusedSplitPane] = useState<SplitPaneFocus>('primary')
+  const splitSession = useChatStore((s) =>
+    splitSessionId ? s.sessions.find((session) => session.id === splitSessionId) : null
+  )
+  const focusedSessionId =
+    splitSession && splitSession.id !== activeSessionId && focusedSplitPane === 'secondary'
+      ? (splitSession.id ?? activeSessionId)
+      : activeSessionId
+  const drawerReturnFocusRef = useRef<HTMLElement | null>(null)
 
   const runningSubAgentNamesSig = useAgentStore((s) => s.runningSubAgentNamesSig)
   const runningSubAgentCount = runningSubAgentNamesSig
@@ -218,9 +232,17 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const handleCreateChatSession = useCallback((): void => {
     const store = useChatStore.getState()
     const uiStore = useUIStore.getState()
-    store.setActiveProject(null)
-    uiStore.setMode('chat')
-    uiStore.navigateToHome()
+    // New conversations belong to the focused project. Tools with a saved source restore
+    // that project instead of silently creating an unfiled draft.
+    const focusedProjectId =
+      store.activeSessionId
+        ? (store.sessions.find((session) => session.id === store.activeSessionId)?.projectId ??
+          store.activeProjectId)
+        : (store.activeProjectId ?? uiStore.navigationReturnTarget?.projectId ?? null)
+    store.setActiveProject(focusedProjectId ?? null)
+    store.setActiveSession(null)
+    if (focusedProjectId) uiStore.navigateToProject()
+    else uiStore.navigateToHome()
   }, [])
 
   const handleImportSessions = useCallback((): void => {
@@ -285,7 +307,9 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
       }),
       registerWorkbenchAction({
         id: 'workspace.toggle-auto-approve',
-        title: t('shortcuts.toggleAutoApprove', { ns: 'settings' }),
+        title: t('layout.toggleGlobalToolApproval', {
+          defaultValue: 'Toggle global tool auto-approval'
+        }),
         keywords: ['tools', 'approve', 'permission'],
         group: t('commandPalette.actions'),
         shortcut: 'Ctrl+Shift+A',
@@ -293,17 +317,15 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
           const current = useSettingsStore.getState().autoApprove
           const nextAutoApprove = !current
           if (nextAutoApprove) {
-            const confirmed = await confirm({ title: t('layout.autoApproveConfirm') })
+            const confirmed = await confirm({
+              title: t('layout.globalToolApprovalConfirm', {
+                defaultValue:
+                  'Enable global tool auto-approval? This changes approval settings across conversations but does not change the permission policy or conversation mode. Applicable tool authorization rules still apply.'
+              })
+            })
             if (!confirmed) return
           }
-          const { permissionPolicy } = useSettingsStore.getState()
-          useSettingsStore.getState().updateSettings({
-            autoApprove: nextAutoApprove,
-            permissionPolicy: {
-              ...permissionPolicy,
-              enabled: nextAutoApprove
-            }
-          })
+          useSettingsStore.getState().updateSettings({ autoApprove: nextAutoApprove })
           toast.success(current ? t('layout.autoApproveOff') : t('layout.autoApproveOn'))
         }
       }),
@@ -417,7 +439,11 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         showInPalette: false,
         run: () => {
           const ui = useUIStore.getState()
-          ui.setCommandPaletteOpen(!ui.commandPaletteOpen)
+          if (ui.commandPaletteOpen) {
+            ui.setCommandPaletteOpen(false)
+          } else {
+            ui.openCommandPalette()
+          }
         }
       })
     ]
@@ -436,51 +462,34 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   }, [initBackgroundProcessTracking])
 
   useEffect(() => {
-    const handleResize = (): void => setViewportWidth(window.innerWidth)
-    window.addEventListener('resize', handleResize)
-    handleResize()
-    return () => window.removeEventListener('resize', handleResize)
-  }, [])
-
-  useEffect(() => {
-    const openRightSidePanelCount = Number(rightPanelOpen)
-    const rightSideWidth = rightPanelOpen ? rightPanelWidth : 0
-    const widthLeftForMainWorkspace =
-      viewportWidth - rightSideWidth - (leftSidebarOpen ? leftSidebarWidth : 0)
-    const rightSidePanelsNeedSpace =
-      openRightSidePanelCount >= 2 && viewportWidth < MULTI_RIGHT_PANEL_COLLAPSE_VIEWPORT
-    const narrowViewport = viewportWidth < MIN_VIEWPORT_WIDTH_WITH_SIDEBAR
-    const mainWorkspaceTooNarrow =
-      openRightSidePanelCount > 0 &&
-      widthLeftForMainWorkspace < MIN_MAIN_WORKSPACE_WIDTH_WITH_SIDEBAR
-    const shouldCollapseSidebar =
-      (chatView === 'session' || tasksPageOpen) &&
-      leftSidebarOpen &&
-      (narrowViewport || rightSidePanelsNeedSpace || mainWorkspaceTooNarrow)
-
-    if (!shouldCollapseSidebar) {
-      if (
-        !narrowViewport &&
-        (openRightSidePanelCount === 0 || viewportWidth >= MULTI_RIGHT_PANEL_COLLAPSE_VIEWPORT)
-      ) {
-        autoCollapsedSidebarForCrowdingRef.current = false
-      }
-      return
+    const target = shellRef.current
+    if (!target || typeof ResizeObserver === 'undefined') {
+      const handleResize = (): void => setShellWidth(window.innerWidth)
+      window.addEventListener('resize', handleResize)
+      handleResize()
+      return () => window.removeEventListener('resize', handleResize)
     }
 
-    if (autoCollapsedSidebarForCrowdingRef.current) return
-    autoCollapsedSidebarForCrowdingRef.current = true
-    setLeftSidebarOpen(false)
-  }, [
-    chatView,
-    leftSidebarOpen,
-    leftSidebarWidth,
-    rightPanelOpen,
-    rightPanelWidth,
-    setLeftSidebarOpen,
-    tasksPageOpen,
-    viewportWidth
-  ])
+    let frameId: number | null = null
+    const flushWidth = (nextWidth: number): void => {
+      if (nextWidth > 0) setShellWidth(nextWidth)
+    }
+    flushWidth(target.getBoundingClientRect().width)
+
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? target.getBoundingClientRect().width
+      if (frameId !== null) cancelAnimationFrame(frameId)
+      frameId = requestAnimationFrame(() => {
+        frameId = null
+        flushWidth(width)
+      })
+    })
+    observer.observe(target)
+    return () => {
+      if (frameId !== null) cancelAnimationFrame(frameId)
+      observer.disconnect()
+    }
+  }, [])
 
   // Update window title (show pending approvals + streaming state + SubAgent)
   useEffect(() => {
@@ -553,13 +562,21 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const setConversationGuideOpen = useUIStore((s) => s.setConversationGuideOpen)
   const skillsPageOpen = activeSurface === 'capabilities'
   const soulsPageOpen = activeSurface === 'personalization'
-  const syncPageOpen = activeSurface === 'data'
+  const syncRetiredNoticePending = useUIStore((s) => s.syncRetiredNoticePending)
+  const consumeSyncRetiredNotice = useUIStore((s) => s.consumeSyncRetiredNotice)
   const resourcesPageOpen = activeSurface === 'resources'
+
+  useEffect(() => {
+    if (!syncRetiredNoticePending) return
+    consumeSyncRetiredNotice()
+    toast.info(
+      t('layout.syncRetiredNotice', {
+        defaultValue: 'WebDAV and workspace sync have been retired. Your local history and account remain intact.'
+      })
+    )
+  }, [consumeSyncRetiredNotice, syncRetiredNoticePending, t])
   const drawPageOpen = activeSurface === 'draw'
   const translatePageOpen = activeSurface === 'translate'
-  const splitSession = useChatStore((s) =>
-    splitSessionId ? s.sessions.find((session) => session.id === splitSessionId) : null
-  )
   const activeWorkspaceSessionIds = useChatStore(
     useShallow((s) =>
       s.sessions
@@ -589,9 +606,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     }
     if (soulsPageOpen) {
       return { title: t('navRail.souls', { defaultValue: 'SOUL' }), subtitle: null }
-    }
-    if (syncPageOpen) {
-      return { title: t('navRail.sync', { defaultValue: 'Sync' }), subtitle: null }
     }
     if (settingsPageOpen) {
       return { title: t('navRail.settings', { defaultValue: 'Settings' }), subtitle: null }
@@ -632,7 +646,10 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     }
     if (chatView === 'session') {
       return {
-        title: '',
+        title:
+          !splitSession || splitSession.id === activeSessionId
+            ? (activeSessionTitle ?? t('sidebar.newChat', { defaultValue: 'New chat' }))
+            : '',
         subtitle: null,
         tooltip: null
       }
@@ -645,6 +662,8 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   }, [
     activeProjectName,
     activeProjectWorkingFolder,
+    activeSessionId,
+    activeSessionTitle,
     chatView,
     drawPageOpen,
     mode,
@@ -652,7 +671,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     settingsPageOpen,
     skillsPageOpen,
     soulsPageOpen,
-    syncPageOpen,
+    splitSession,
     t,
     tasksPageOpen,
     translatePageOpen
@@ -1045,7 +1064,245 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [activeSessionId, resolvedTheme, streamingMessageId, t])
 
-  const showEmbeddedSidebar = leftSidebarOpen && !usagePageOpen && !petStudioPageOpen
+  // Ctrl+Tab / Ctrl+Shift+Tab cycle only inside the focused project's open conversations.
+  useEffect(() => {
+    const handleTabCycle = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey || event.metaKey || event.altKey || event.key !== 'Tab') return
+      if (useUIStore.getState().activeSurface !== 'workspace') return
+      const chat = useChatStore.getState()
+      const ui = useUIStore.getState()
+      const scopeKey = workspaceLayoutStorageKey(activeWorkspaceId)
+      const openedIds = ui.sessionTabsByWorkspace[scopeKey] ?? []
+      if (openedIds.length === 0) return
+      const sessionById = new Map(
+        chat.sessions
+          .filter((session) => (session.workspaceId ?? 'local-personal') === activeWorkspaceId)
+          .map((session) => [session.id, session])
+      )
+      const focusedId = focusedSessionId ?? chat.activeSessionId
+      const targetSession =
+        (focusedId ? sessionById.get(focusedId) : undefined) ??
+        (chat.activeProjectId
+          ? { id: '', projectId: chat.activeProjectId }
+          : { id: '', projectId: null })
+      const projectKey = projectKeyOf(targetSession.projectId)
+      const visible = getVisibleSessionTabsForProject(openedIds, sessionById, projectKey)
+      if (visible.length === 0) return
+      event.preventDefault()
+      const nextId = cycleSessionInProjectGroup(
+        visible,
+        focusedSessionId ?? chat.activeSessionId,
+        event.shiftKey ? -1 : 1
+      )
+      if (nextId) void openSessionOrFocusDetached(nextId)
+    }
+    window.addEventListener('keydown', handleTabCycle)
+    return () => window.removeEventListener('keydown', handleTabCycle)
+  }, [activeWorkspaceId, focusedSessionId])
+
+  // The main process owns Mod+W and forwards it only for the primary window. Close the
+  // focused conversation tab; the last one returns to the same project's empty state.
+  useEffect(() => {
+    const handleCloseActiveTab = (): void => {
+      const ui = useUIStore.getState()
+      if (ui.activeSurface !== 'workspace') return
+      const chat = useChatStore.getState()
+      const closingId = focusedSessionId ?? chat.activeSessionId
+      if (!closingId) return
+      const scopeKey = workspaceLayoutStorageKey(activeWorkspaceId)
+      const openedIds = ui.sessionTabsByWorkspace[scopeKey] ?? []
+      const sessionById = new Map(
+        chat.sessions
+          .filter((session) => (session.workspaceId ?? 'local-personal') === activeWorkspaceId)
+          .map((session) => [session.id, session])
+      )
+      const closingSession = sessionById.get(closingId)
+      const projectKey = projectKeyOf(closingSession?.projectId ?? chat.activeProjectId)
+      const { nextActiveSessionId } = closeSessionInProjectGroup(
+        openedIds,
+        sessionById,
+        projectKey,
+        closingId,
+        closingId
+      )
+      ui.closeWorkspaceSessionTab(activeWorkspaceId, closingId, closingId)
+      if (nextActiveSessionId && sessionById.has(nextActiveSessionId)) {
+        void openSessionOrFocusDetached(nextActiveSessionId)
+        return
+      }
+      chat.setActiveSession(null)
+      chat.setActiveProject(projectKey === 'unfiled' ? null : projectKey.slice('project:'.length))
+      if (projectKey === 'unfiled') ui.navigateToHome()
+      else ui.navigateToProject()
+    }
+    window.addEventListener('ola:close-active-tab', handleCloseActiveTab)
+    return () => window.removeEventListener('ola:close-active-tab', handleCloseActiveTab)
+  }, [activeWorkspaceId, focusedSessionId])
+
+  const hasSplitPane = Boolean(splitSession && splitSession.id !== activeSessionId)
+  const projection = useMemo(
+    () =>
+      project({
+        width: shellWidth,
+        left: leftSidebarWidth,
+        right: rightPanelWidth,
+        split: hasSplitPane,
+        leftOpen: leftSidebarOpen,
+        rightOpen: rightPanelOpen
+      }),
+    [shellWidth, leftSidebarWidth, rightPanelWidth, hasSplitPane, leftSidebarOpen, rightPanelOpen]
+  )
+  const activeDrawer = resolveActiveDrawer(drawer, projection)
+
+  const openDrawer = useCallback((side: Exclude<DrawerSide, null>) => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      drawerReturnFocusRef.current = document.activeElement
+    }
+    setDrawer(side)
+  }, [])
+
+  const closeDrawer = useCallback(() => {
+    setDrawer(null)
+    const trigger = drawerReturnFocusRef.current
+    drawerReturnFocusRef.current = null
+    if (trigger && trigger.isConnected) {
+      queueMicrotask(() => trigger.focus())
+    }
+  }, [])
+
+  useEffect(() => {
+    if (drawer !== null && activeDrawer === null) {
+      setDrawer(null)
+    }
+  }, [activeDrawer, drawer])
+
+  useEffect(() => {
+    if (!hasSplitPane && focusedSplitPane !== 'primary') {
+      setFocusedSplitPane('primary')
+    }
+  }, [focusedSplitPane, hasSplitPane])
+
+  useEffect(() => {
+    if (!activeDrawer) return
+    const handleEscape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      event.preventDefault()
+      closeDrawer()
+    }
+    window.addEventListener('keydown', handleEscape)
+    return () => window.removeEventListener('keydown', handleEscape)
+  }, [activeDrawer, closeDrawer])
+
+  const showEmbeddedSidebar = !usagePageOpen && !petStudioPageOpen && projection.left === 'inline'
+  const showLeftDrawer =
+    !usagePageOpen && !petStudioPageOpen && projection.left === 'drawer' && activeDrawer === 'left'
+  const { showPrimary: showPrimarySplitPane, showSecondary: showSecondarySplitPane } =
+    resolveVisibleSplitPane(projection.onePaneVisible, focusedSplitPane)
+
+  const handleToggleSidebar = useCallback(() => {
+    if (!leftSidebarOpen) {
+      setLeftSidebarOpen(true)
+      const projectedIfOpen = project({
+        width: shellWidth,
+        left: leftSidebarWidth,
+        right: rightPanelWidth,
+        split: hasSplitPane,
+        leftOpen: true,
+        rightOpen: rightPanelOpen
+      })
+      if (projectedIfOpen.left === 'drawer') openDrawer('left')
+      return
+    }
+    if (projection.left === 'drawer') {
+      if (activeDrawer === 'left') closeDrawer()
+      else openDrawer('left')
+      return
+    }
+    setLeftSidebarOpen(false)
+  }, [
+    activeDrawer,
+    closeDrawer,
+    hasSplitPane,
+    leftSidebarOpen,
+    leftSidebarWidth,
+    openDrawer,
+    projection.left,
+    rightPanelOpen,
+    rightPanelWidth,
+    setLeftSidebarOpen,
+    shellWidth
+  ])
+
+  const handleToggleRightPanel = useCallback(() => {
+    if (!rightPanelOpen) {
+      setRightPanelOpen(true)
+      const projectedIfOpen = project({
+        width: shellWidth,
+        left: leftSidebarWidth,
+        right: rightPanelWidth,
+        split: hasSplitPane,
+        leftOpen: leftSidebarOpen,
+        rightOpen: true
+      })
+      if (projectedIfOpen.right === 'drawer') openDrawer('right')
+      return
+    }
+    if (projection.right === 'drawer') {
+      if (activeDrawer === 'right') closeDrawer()
+      else openDrawer('right')
+      return
+    }
+    setRightPanelOpen(false)
+  }, [
+    activeDrawer,
+    closeDrawer,
+    hasSplitPane,
+    leftSidebarOpen,
+    leftSidebarWidth,
+    openDrawer,
+    projection.right,
+    rightPanelOpen,
+    rightPanelWidth,
+    setRightPanelOpen,
+    shellWidth
+  ])
+
+  const handleOpenFiles = useCallback(() => {
+    const filesVisible =
+      rightPanelOpen &&
+      rightPanelActiveTabId === 'files' &&
+      (projection.right === 'inline' || activeDrawer === 'right')
+    if (filesVisible) {
+      if (projection.right === 'drawer') closeDrawer()
+      else setRightPanelOpen(false)
+      return
+    }
+    ensureFilesTab()
+    const projectedIfOpen = project({
+      width: shellWidth,
+      left: leftSidebarWidth,
+      right: rightPanelWidth,
+      split: hasSplitPane,
+      leftOpen: leftSidebarOpen,
+      rightOpen: true
+    })
+    if (projectedIfOpen.right === 'drawer') openDrawer('right')
+  }, [
+    activeDrawer,
+    closeDrawer,
+    ensureFilesTab,
+    hasSplitPane,
+    leftSidebarOpen,
+    leftSidebarWidth,
+    openDrawer,
+    projection.right,
+    rightPanelActiveTabId,
+    rightPanelOpen,
+    rightPanelWidth,
+    setRightPanelOpen,
+    shellWidth
+  ])
+
   const mainContent = accountAuthPageOpen ? (
     <div className="h-screen overflow-hidden bg-background">
       <PageTransition
@@ -1058,7 +1315,13 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   ) : usagePageOpen ? (
     <div className="h-screen overflow-hidden bg-background">
       <PageTransition key="usage-page-shell" className="h-full min-h-0 w-full overflow-hidden">
-        <Suspense fallback={<LazyPageFallback />}>
+        <Suspense
+          fallback={
+            <LazyPageFallback
+              label={t('surfaceState.pages.usage', { defaultValue: 'Usage & Analytics' })}
+            />
+          }
+        >
           <UsagePage />
         </Suspense>
       </PageTransition>
@@ -1066,22 +1329,54 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   ) : petStudioPageOpen ? (
     <div className="h-screen overflow-hidden bg-background">
       <PageTransition key="pet-studio-page-shell" className="h-full min-h-0 w-full overflow-hidden">
-        <Suspense fallback={<LazyPageFallback />}>
+        <Suspense
+          fallback={
+            <LazyPageFallback
+              label={t('surfaceState.pages.petStudio', { defaultValue: 'Pet Studio' })}
+            />
+          }
+        >
           <PetStudioPage />
         </Suspense>
       </PageTransition>
     </div>
   ) : (
-    <div className="flex h-screen overflow-hidden bg-background">
-      <AnimatePresence>
+    <div
+      ref={shellRef}
+      data-workbench-shell="main"
+      className="relative flex h-screen min-h-0 min-w-0 overflow-hidden bg-(--workbench-ground) text-(--workbench-fg)"
+    >
+      <AnimatePresence initial={false}>
         {showEmbeddedSidebar && (
           <PanelTransition side="left" disabled={false} className="z-10 h-full shrink-0">
-            <WorkspaceSidebar />
+            <WorkspaceSidebar placement="inline" />
           </PanelTransition>
         )}
       </AnimatePresence>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
+      {showLeftDrawer ? (
+        <>
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-40 bg-black/25"
+            onClick={closeDrawer}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('sidebar.workspaceNavigation', { defaultValue: 'Workspace navigation' })}
+            className="fixed inset-y-2 left-2 z-50 flex"
+          >
+            <WorkspaceSidebar placement="drawer" onCloseDrawer={closeDrawer} />
+          </div>
+        </>
+      ) : null}
+
+      <div
+        className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-(--workbench-canvas) ${
+          showEmbeddedSidebar ? 'border-l border-(--workbench-divider)' : ''
+        }`}
+      >
         <TitleBar
           updateInfo={updateInfo}
           onOpenUpdateDialog={onOpenUpdateDialog}
@@ -1090,9 +1385,19 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
           tooltip={contentHeader.tooltip}
           showSidebarToggle={!showEmbeddedSidebar}
           insetForMacTrafficLights={!showEmbeddedSidebar}
+          sidebarExpanded={showEmbeddedSidebar || showLeftDrawer}
+          onToggleSidebar={handleToggleSidebar}
+          rightPanelExpanded={
+            projection.right === 'inline' ? rightPanelOpen : activeDrawer === 'right'
+          }
+          onToggleRightPanel={handleToggleRightPanel}
+          onOpenFiles={handleOpenFiles}
+          focusedSessionId={focusedSessionId}
         />
 
-        {activeSurface === 'workspace' && <SessionTabStrip />}
+        {activeSurface === 'workspace' && (
+          <SessionTabStrip focusedSessionId={focusedSessionId} />
+        )}
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <AnimatePresence mode="wait">
@@ -1101,7 +1406,11 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="tasks-page"
                 className="flex-1 min-w-0 bg-background overflow-hidden"
               >
-                <Suspense fallback={<LazyPageFallback />}>
+                <Suspense
+                  fallback={
+                    <LazyPageFallback label={t('navRail.tasks', { defaultValue: 'Tasks' })} />
+                  }
+                >
                   <TasksPage />
                 </Suspense>
               </PageTransition>
@@ -1110,7 +1419,13 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="resources-page"
                 className="flex-1 min-w-0 bg-background overflow-hidden"
               >
-                <Suspense fallback={<LazyPageFallback />}>
+                <Suspense
+                  fallback={
+                    <LazyPageFallback
+                      label={t('navRail.resources', { defaultValue: 'Resources' })}
+                    />
+                  }
+                >
                   <ResourcesPage />
                 </Suspense>
               </PageTransition>
@@ -1119,7 +1434,11 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="skills-page"
                 className="flex-1 min-w-0 bg-background overflow-hidden"
               >
-                <Suspense fallback={<LazyPageFallback />}>
+                <Suspense
+                  fallback={
+                    <LazyPageFallback label={t('navRail.skills', { defaultValue: 'Skills' })} />
+                  }
+                >
                   <SkillsPage />
                 </Suspense>
               </PageTransition>
@@ -1128,17 +1447,12 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="souls-page"
                 className="flex-1 min-w-0 bg-background overflow-hidden"
               >
-                <Suspense fallback={<LazyPageFallback />}>
+                <Suspense
+                  fallback={
+                    <LazyPageFallback label={t('navRail.souls', { defaultValue: 'SOUL' })} />
+                  }
+                >
                   <SoulsPage />
-                </Suspense>
-              </PageTransition>
-            ) : syncPageOpen ? (
-              <PageTransition
-                key="sync-page"
-                className="flex-1 min-w-0 bg-background overflow-hidden"
-              >
-                <Suspense fallback={<LazyPageFallback />}>
-                  <SyncPage />
                 </Suspense>
               </PageTransition>
             ) : drawPageOpen ? (
@@ -1146,7 +1460,11 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="draw-page"
                 className="flex-1 min-w-0 bg-background overflow-hidden"
               >
-                <Suspense fallback={<LazyPageFallback />}>
+                <Suspense
+                  fallback={
+                    <LazyPageFallback label={t('navRail.draw', { defaultValue: 'Draw' })} />
+                  }
+                >
                   <DrawPage />
                 </Suspense>
               </PageTransition>
@@ -1155,7 +1473,13 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="translate-page"
                 className="flex-1 min-w-0 bg-background overflow-hidden"
               >
-                <Suspense fallback={<LazyPageFallback />}>
+                <Suspense
+                  fallback={
+                    <LazyPageFallback
+                      label={t('navRail.translate', { defaultValue: 'Translate' })}
+                    />
+                  }
+                >
                   <TranslatePage />
                 </Suspense>
               </PageTransition>
@@ -1175,7 +1499,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
               </PageTransition>
             ) : chatView === 'git' ? (
               <PageTransition
-                key="project-git"
+                key={`project-git-${activeProjectId ?? 'unfiled'}`}
                 className="flex flex-1 min-w-0 flex-col overflow-hidden"
               >
                 <GitPage />
@@ -1187,69 +1511,26 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
               >
                 <ErrorBoundary
                   renderFallback={(error, reset) => (
-                    <div className="flex flex-1 flex-col items-center justify-center gap-4 overflow-hidden p-8 text-center">
-                      <div className="flex size-12 items-center justify-center rounded-full bg-destructive/10">
-                        <svg
-                          className="size-6 text-destructive"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"
-                          />
-                        </svg>
-                      </div>
-                      <div className="space-y-1">
-                        <h3 className="text-sm font-semibold text-foreground">
-                          {t('layout.somethingWentWrong')}
-                        </h3>
-                        <p className="max-w-md text-xs text-muted-foreground">
-                          {error?.message || t('layout.unexpectedError')}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-                          onClick={reset}
-                        >
-                          {t('layout.tryAgain')}
-                        </button>
-                        <button
-                          className="rounded-md border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                          onClick={() => window.location.reload()}
-                        >
-                          {t('layout.reloadApp')}
-                        </button>
-                        <button
-                          className="rounded-md border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                          onClick={() => {
-                            const text = `Error: ${error?.message}\nStack: ${error?.stack}`
-                            navigator.clipboard.writeText(text)
-                          }}
-                        >
-                          {t('layout.copyError')}
-                        </button>
-                      </div>
-                      {error?.stack && (
-                        <details className="w-full max-w-lg text-left">
-                          <summary className="cursor-pointer text-[10px] text-muted-foreground transition-colors hover:text-foreground">
-                            {t('layout.errorDetails')}
-                          </summary>
-                          <pre className="mt-1 max-h-32 overflow-auto rounded-md bg-muted p-2 text-[10px] leading-relaxed text-muted-foreground">
-                            {error.stack}
-                          </pre>
-                        </details>
-                      )}
-                    </div>
+                    <SurfaceStateView
+                      state={{
+                        kind: 'error',
+                        title: t('layout.somethingWentWrong', {
+                          defaultValue: 'Something went wrong'
+                        }),
+                        detail:
+                          error?.message ||
+                          t('layout.unexpectedError', {
+                            defaultValue: 'An unexpected error occurred.'
+                          }),
+                        retry: reset,
+                        retryLabel: t('layout.tryAgain', { defaultValue: 'Try again' })
+                      }}
+                    />
                   )}
                 >
                   <div className="flex flex-1 overflow-hidden">
                     <div
-                      className="flex min-w-0 flex-1 overflow-hidden"
+                      className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
                       onDragOver={(event) => {
                         if (event.dataTransfer.types.includes('text/session-tab')) {
                           event.preventDefault()
@@ -1265,40 +1546,137 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                         }
                       }}
                     >
-                      <SessionConversationPane windowHeaderOwnsTitle />
-                      {splitSession && splitSession.id !== activeSessionId ? (
-                        <>
-                          <div
-                            role="separator"
-                            aria-label={t('layout.splitConversation', {
-                              defaultValue: 'Split conversation'
-                            })}
-                            className="w-px shrink-0 bg-border/70"
-                          />
-                          <div className="relative flex min-w-0 flex-1 overflow-hidden">
-                            <SessionConversationPane
-                              sessionId={splitSession.id}
-                              allowOpenInNewWindow
-                              windowHeaderOwnsTitle
-                            />
+                      {hasSplitPane && projection.onePaneVisible ? (
+                        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-(--workbench-divider) bg-(--workbench-shell) px-3 text-xs">
+                          <div className="flex min-w-0 items-center gap-1">
                             <button
                               type="button"
-                              aria-label={t('layout.closeSplitConversation', {
-                                defaultValue: 'Close split conversation'
-                              })}
-                              title={t('layout.closeSplitConversation', {
-                                defaultValue: 'Close split conversation'
-                              })}
-                              onClick={() => closeWorkspaceSplit(activeWorkspaceId)}
-                              className="absolute right-2 top-2 z-10 rounded-md border border-border/60 bg-background/90 p-1 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+                              aria-pressed={focusedSplitPane === 'primary'}
+                              onClick={() => setFocusedSplitPane('primary')}
+                              className={`max-w-44 truncate rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
+                                focusedSplitPane === 'primary'
+                                  ? 'bg-(--desk-selected) text-(--desk-on-selected)'
+                                  : 'text-(--desk-muted) hover:bg-(--desk-hover) hover:text-(--desk-ink)'
+                              }`}
                             >
-                              <X className="size-3.5" aria-hidden="true" />
+                              {activeSessionTitle ??
+                                t('sidebar.newChat', { defaultValue: 'New chat' })}
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={focusedSplitPane === 'secondary'}
+                              onClick={() => setFocusedSplitPane('secondary')}
+                              className={`max-w-44 truncate rounded-[6px] px-2.5 py-1 font-medium transition-colors ${
+                                focusedSplitPane === 'secondary'
+                                  ? 'bg-(--desk-selected) text-(--desk-on-selected)'
+                                  : 'text-(--desk-muted) hover:bg-(--desk-hover) hover:text-(--desk-ink)'
+                              }`}
+                            >
+                              {splitSession?.title ??
+                                t('sidebar.newChat', { defaultValue: 'New chat' })}
                             </button>
                           </div>
-                        </>
+                          <button
+                            type="button"
+                            aria-label={t('layout.closeSplitConversation', {
+                              defaultValue: 'Close split conversation'
+                            })}
+                            onClick={() => closeWorkspaceSplit(activeWorkspaceId)}
+                            className="inline-flex size-6 items-center justify-center rounded-[6px] text-(--desk-muted) hover:bg-(--desk-hover) hover:text-(--desk-ink)"
+                          >
+                            <X className="size-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
                       ) : null}
+                      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+                        {/* A single window lets the header and the active tab name the session, so the
+                            pane drops its duplicate title. Split view has two conversations in one
+                            window, so each pane keeps its own light title. */}
+                        <div
+                          ref={(el) => {
+                            if (el) el.inert = !showPrimarySplitPane
+                          }}
+                          aria-hidden={!showPrimarySplitPane ? true : undefined}
+                          onPointerDownCapture={() => {
+                            if (hasSplitPane) setFocusedSplitPane('primary')
+                          }}
+                          onFocusCapture={() => {
+                            if (hasSplitPane) setFocusedSplitPane('primary')
+                          }}
+                          className={
+                            showPrimarySplitPane
+                              ? `flex min-w-0 flex-1 overflow-hidden transition-colors duration-[120ms] ${
+                                  hasSplitPane && focusedSplitPane === 'primary'
+                                    ? 'workbench-pane-focused'
+                                    : ''
+                                }`
+                              : 'pointer-events-none absolute inset-0 -z-10 flex overflow-hidden opacity-0'
+                          }
+                        >
+                          <SessionConversationPane
+                            windowHeaderOwnsTitle={
+                              !splitSession || splitSession.id === activeSessionId
+                            }
+                          />
+                        </div>
+                        {hasSplitPane && splitSession ? (
+                          <>
+                            {!projection.onePaneVisible ? (
+                              <div
+                                role="separator"
+                                aria-label={t('layout.splitConversation', {
+                                  defaultValue: 'Split conversation'
+                                })}
+                                className="w-px shrink-0 bg-border/70"
+                              />
+                            ) : null}
+                            <div
+                              ref={(el) => {
+                                if (el) el.inert = !showSecondarySplitPane
+                              }}
+                              aria-hidden={!showSecondarySplitPane ? true : undefined}
+                              onPointerDownCapture={() => setFocusedSplitPane('secondary')}
+                              onFocusCapture={() => setFocusedSplitPane('secondary')}
+                              className={
+                                showSecondarySplitPane
+                                  ? `relative flex min-w-0 flex-1 overflow-hidden transition-colors duration-[120ms] ${
+                                      focusedSplitPane === 'secondary'
+                                        ? 'workbench-pane-focused'
+                                        : ''
+                                    }`
+                                  : 'pointer-events-none absolute inset-0 -z-10 flex overflow-hidden opacity-0'
+                              }
+                            >
+                              <SessionConversationPane
+                                sessionId={splitSession.id}
+                                allowOpenInNewWindow
+                              />
+                              {/* Sits left of the pane's own "…" menu instead of on top of it. */}
+                              {!projection.onePaneVisible ? (
+                                <button
+                                  type="button"
+                                  aria-label={t('layout.closeSplitConversation', {
+                                    defaultValue: 'Close split conversation'
+                                  })}
+                                  title={t('layout.closeSplitConversation', {
+                                    defaultValue: 'Close split conversation'
+                                  })}
+                                  onClick={() => closeWorkspaceSplit(activeWorkspaceId)}
+                                  className="absolute right-12 top-3 z-10 rounded-md border border-border/60 bg-background/90 p-1 text-muted-foreground shadow-sm backdrop-blur transition-colors hover:text-foreground"
+                                >
+                                  <X className="size-3.5" aria-hidden="true" />
+                                </button>
+                              ) : null}
+                            </div>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
-                    <RightPanel />
+                    <RightPanel
+                      placement={projection.right}
+                      drawerOpen={activeDrawer === 'right'}
+                      onCloseDrawer={closeDrawer}
+                    />
                   </div>
                 </ErrorBoundary>
               </PageTransition>
@@ -1318,7 +1696,6 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     !resourcesPageOpen &&
     !skillsPageOpen &&
     !soulsPageOpen &&
-    !syncPageOpen &&
     !drawPageOpen &&
     !translatePageOpen &&
     chatView !== 'home' &&

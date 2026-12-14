@@ -82,8 +82,8 @@ function TeamHistoryItem({
         onClick={onToggle}
         className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/30 transition-colors"
       >
-        <Users className="size-3.5 text-cyan-500 shrink-0" />
-        <span className="text-xs font-semibold text-cyan-600 dark:text-cyan-400 truncate flex-1">
+        <Users className="size-3.5 text-muted-foreground shrink-0" />
+        <span className="text-xs font-semibold text-foreground truncate flex-1">
           {team.name}
         </span>
         <span className="text-[9px] text-muted-foreground/50">
@@ -123,13 +123,13 @@ function TeamHistoryItem({
                         className={cn(
                           'size-1.5 rounded-full shrink-0',
                           m.status === 'working'
-                            ? 'bg-green-500 animate-pulse'
+                            ? 'bg-foreground/70 animate-pulse'
                             : m.status === 'stopped'
                               ? 'bg-muted-foreground/30'
-                              : 'bg-cyan-400'
+                              : 'bg-muted-foreground/60'
                         )}
                       />
-                      <span className="font-medium text-cyan-600 dark:text-cyan-400">{m.name}</span>
+                      <span className="font-medium text-foreground/90">{m.name}</span>
                       <span className="text-muted-foreground/40">{m.toolCalls.length} calls</span>
                       <span className="text-muted-foreground/40">{m.iteration} iters</span>
                       {m.completedAt && m.startedAt && (
@@ -171,7 +171,7 @@ function TeamHistoryItem({
                       </Badge>
                       <span className="truncate text-muted-foreground/70">{task.subject}</span>
                       {task.owner && (
-                        <span className="text-cyan-500/50 shrink-0">{task.owner}</span>
+                        <span className="text-muted-foreground/60 shrink-0">{task.owner}</span>
                       )}
                     </div>
                   ))}
@@ -689,15 +689,17 @@ export function DetailPanel({ embedded = false }: { embedded?: boolean }): React
                 ? content.title
                 : t('detailPanel.details')
 
+  // The panel title names the content type, so the icon stays neutral instead of adding a
+  // fourth accent hue to the workbench.
   const icon =
     content?.type === 'team' ? (
-      <Users className="size-4 text-cyan-500" />
+      <Users className="size-4 text-muted-foreground" />
     ) : content?.type === 'subagent' ? (
-      <Bot className="size-4 text-violet-500" />
+      <Bot className="size-4 text-muted-foreground" />
     ) : content?.type === 'terminal' ? (
-      <Terminal className="size-4 text-emerald-500" />
+      <Terminal className="size-4 text-muted-foreground" />
     ) : content?.type === 'change-review' ? (
-      <FileCode className="size-4 text-sky-400" />
+      <FileCode className="size-4 text-muted-foreground" />
     ) : (
       <FileText className="size-4 text-muted-foreground" />
     )

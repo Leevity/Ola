@@ -148,12 +148,13 @@ function normalizeToolCallStatus(status: string): ToolCallState['status'] {
     : 'completed'
 }
 
-function parseSubAgentToolResult(
+export function parseSubAgentToolResult(
   content?: ToolResultContent,
   isError = false
 ): {
   report: string
   error: string | null
+  status?: string
   meta: ReturnType<typeof parseSubAgentMeta>['meta']
 } {
   const rawOutput = extractToolResultText(content)
@@ -166,12 +167,20 @@ function parseSubAgentToolResult(
   const structured = decoded && !Array.isArray(decoded) ? decoded : null
   const structuredError =
     structured && typeof structured.error === 'string' ? structured.error.trim() : ''
-  const structuredResult =
-    structured && typeof structured.result === 'string' ? structured.result.trim() : ''
-  const error = structuredError || (isError ? payloadText : '')
-  const report = structuredResult || (!error ? (structured ? '' : payloadText) : '')
+  const structuredStatus =
+    structured && typeof structured.status === 'string' ? structured.status.trim() : ''
+  const structuredReason =
+    structured && typeof structured.reason === 'string' ? structured.reason.trim() : ''
+  const upstreamReason =
+    structured && typeof structured.upstreamReason === 'string' ? structured.upstreamReason.trim() : ''
+  const httpStatus =
+    structured && typeof structured.upstreamStatus === 'number' ? `HTTP ${structured.upstreamStatus}` : ''
+  const failed = structuredStatus === 'failed' || structuredStatus === 'interrupted'
+  const error = structuredError || (failed ? [structuredReason, httpStatus, upstreamReason].filter(Boolean).join(' · ') : isError ? payloadText : '')
+  const reportValue = structured?.report ?? structured?.result
+  const report = typeof reportValue === 'string' ? reportValue.trim() : !error && !structured ? payloadText : ''
 
-  return { report, error: error || null, meta }
+  return { report, error: error || null, status: structuredStatus, meta }
 }
 
 function getPromptText(input: Record<string, unknown>): string {
@@ -183,7 +192,8 @@ function getPromptText(input: Record<string, unknown>): string {
 
 function buildMessageSubAgents(
   messages: UnifiedMessage[],
-  sessionId: string | null
+  sessionId: string | null,
+  streamingMessageId?: string | null
 ): SubAgentState[] {
   if (!sessionId) return []
 
@@ -209,15 +219,18 @@ function buildMessageSubAgents(
     if (message.role !== 'assistant' || !Array.isArray(message.content)) continue
 
     for (const block of message.content) {
-      if (block.type !== 'tool_use' || block.name !== TASK_TOOL_NAME) continue
+      if (block.type !== 'tool_use' || (block.name !== TASK_TOOL_NAME && block.name !== 'Agent')) continue
       if (block.input.run_in_background === true) continue
 
       const result = toolResults.get(block.id)
       const parsedResult = result
         ? parseSubAgentToolResult(result.content, result.isError)
-        : { report: '', error: null, meta: null }
+        : { report: '', error: null, status: undefined, meta: null }
+      const isRunning = !result && message.id === streamingMessageId
+      const cancelled = parsedResult.status === 'cancelled' || (!result && message.meta?.runOutcome?.lifecycle === 'canceled')
+      const failed = result?.isError || parsedResult.error !== null || parsedResult.status === 'failed' || parsedResult.status === 'interrupted'
       const displayName = String(block.input.subagent_type ?? block.input.name ?? block.name)
-      const completedAt = result?.createdAt ?? null
+      const completedAt = result?.createdAt ?? (isRunning ? null : message.meta?.runOutcome?.completedAt ?? message.createdAt)
 
       agents.push({
         name: displayName,
@@ -226,9 +239,10 @@ function buildMessageSubAgents(
         sessionId,
         description: block.input.description ? String(block.input.description) : '',
         prompt: getPromptText(block.input),
-        isRunning: !result,
-        success: result ? !parsedResult.error : null,
-        errorMessage: parsedResult.error,
+        isRunning,
+        cancelled,
+        success: cancelled ? null : result ? !failed : null,
+        errorMessage: cancelled ? null : parsedResult.error,
         iteration: parsedResult.meta?.iterations ?? 0,
         toolCalls:
           parsedResult.meta?.toolCalls.map((toolCall) => ({
@@ -274,19 +288,21 @@ export function matchesAgentFilter(agent: SubAgentState, filter: SubAgentPanelFi
 export function mergeSessionSubAgents({
   sessionId,
   messages,
+  streamingMessageId,
   activeSubAgents,
   completedSubAgents,
   subAgentHistory
 }: {
   sessionId: string | null
   messages: UnifiedMessage[]
+  streamingMessageId?: string | null
   activeSubAgents: Record<string, SubAgentState>
   completedSubAgents: Record<string, SubAgentState>
   subAgentHistory: SubAgentState[]
 }): SubAgentState[] {
   const merged = new Map<string, SubAgentState>()
 
-  for (const agent of buildMessageSubAgents(messages, sessionId)) {
+  for (const agent of buildMessageSubAgents(messages, sessionId, streamingMessageId)) {
     merged.set(agent.toolUseId, agent)
   }
   for (const agent of subAgentHistory) {

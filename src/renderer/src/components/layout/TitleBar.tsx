@@ -1,31 +1,53 @@
 import {
+  ArrowLeft,
   Check,
-  Code2,
   Download,
+  ExternalLink,
   FolderOpen,
+  GitBranch,
   HelpCircle,
   ListChecks,
   Loader2,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Briefcase,
   SquareTerminal,
-  ShieldCheck
+  X
 } from 'lucide-react'
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
-import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { Button } from '@renderer/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
+import { openSessionOrFocusDetached, openDetachedSessionWindow } from '@renderer/lib/session-window'
+import { workspaceLayoutStorageKey } from '@renderer/lib/workbench/workspace-layout'
+import { isFullPageToolSurface } from '@renderer/lib/workbench/navigation-model'
+import {
+  deriveOpenProjectsFromSessionTabs,
+  projectIdFromKey,
+  projectKeyOf,
+  selectProjectNextSession,
+  type ProjectKey
+} from '@renderer/lib/workbench/project-session-tabs'
+import type { ProjectActionId } from '@renderer/lib/workbench/project-actions'
 import { useChatStore } from '@renderer/stores/chat-store'
-import { useSettingsStore } from '@renderer/stores/settings-store'
+import { useGitStore } from '@renderer/stores/git-store'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { cn } from '@renderer/lib/utils'
 import { PendingInboxPopover } from './PendingInboxPopover'
+import { ProjectTabStrip, type ProjectTabItem } from './ProjectTabStrip'
 import { WindowControls } from './WindowControls'
+import { getTitleBarToolPriority } from './workbench-layout'
 
 interface TitleBarUpdateInfo {
   newVersion: string
@@ -42,15 +64,27 @@ interface TitleBarProps {
   tooltip?: string | null
   showSidebarToggle?: boolean
   insetForMacTrafficLights?: boolean
+  sidebarExpanded?: boolean
+  onToggleSidebar?: () => void
+  rightPanelExpanded?: boolean
+  onToggleRightPanel?: () => void
+  onOpenFiles?: () => void
+  /** Session in the focused split pane; the top rows follow this, not the background pane. */
+  focusedSessionId?: string | null
 }
 
 export function TitleBar({
   updateInfo,
   onOpenUpdateDialog,
   title,
-  tooltip = null,
   showSidebarToggle = true,
-  insetForMacTrafficLights = false
+  insetForMacTrafficLights = false,
+  sidebarExpanded,
+  onToggleSidebar,
+  rightPanelExpanded,
+  onToggleRightPanel,
+  onOpenFiles,
+  focusedSessionId
 }: TitleBarProps): React.JSX.Element {
   const { t } = useTranslation('layout')
   const { t: tCommon } = useTranslation('common')
@@ -63,6 +97,23 @@ export function TitleBar({
   const setRightPanelOpen = useUIStore((s) => s.setRightPanelOpen)
   const toggleRightPanel = useUIStore((s) => s.toggleRightPanel)
   const ensureFilesTab = useUIStore((s) => s.ensureFilesTab)
+  const closeWorkspaceSessionTab = useUIStore((s) => s.closeWorkspaceSessionTab)
+  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
+  const activeSessionId = useChatStore((s) => s.activeSessionId)
+  const activeSurface = useUIStore((s) => s.activeSurface)
+  const isFullPageTool = isFullPageToolSurface(activeSurface)
+  const returnFromToolSurface = useUIStore((s) => s.returnFromToolSurface)
+  const projects = useChatStore((s) => s.projects)
+  const sessions = useChatStore((s) => s.sessions)
+  const activeProjectId = useChatStore((s) => s.activeProjectId)
+  const scopeKey = workspaceLayoutStorageKey(activeWorkspaceId)
+  const openProjectsState = useUIStore((s) => s.openProjectsByWorkspace[scopeKey])
+  const storedSessionIds = useUIStore((s) => s.sessionTabsByWorkspace[scopeKey])
+  const openWorkspaceProjectTab = useUIStore((s) => s.openWorkspaceProjectTab)
+  const closeWorkspaceProjectTab = useUIStore((s) => s.closeWorkspaceProjectTab)
+  const selectedRepoPath = useGitStore((s) => s.selectedRepoPath)
+  const repoDetailsByPath = useGitStore((s) => s.repoDetailsByPath)
+  const scanRepositories = useGitStore((s) => s.scanRepositories)
   const runtimeStatusPanelOpen = useUIStore((s) => s.runtimeStatusPanelOpen)
   const toggleRuntimeStatusPanel = useUIStore((s) => s.toggleRuntimeStatusPanel)
   const setBottomTerminalDockOpen = useUIStore((s) => s.setBottomTerminalDockOpen)
@@ -123,7 +174,171 @@ export function TitleBar({
       : false
   )
 
-  const autoApprove = useSettingsStore((s) => s.autoApprove)
+  const sessionById = new Map(
+    sessions
+      .filter((session) => (session.workspaceId ?? 'local-personal') === activeWorkspaceId)
+      .map((session) => [session.id, session])
+  )
+  const openedIds = storedSessionIds ?? []
+  const focusedId = focusedSessionId ?? activeSessionId
+  const openProjects =
+    openProjectsState ?? deriveOpenProjectsFromSessionTabs(openedIds, sessionById, activeSessionId)
+  const activeSession = focusedId ? sessionById.get(focusedId) : undefined
+  const activeProjectKey: ProjectKey = projectKeyOf(
+    activeSession?.projectId ?? activeProjectId ?? null
+  )
+  const activeProjectIdFromKey = projectIdFromKey(activeProjectKey)
+  const projectItems: ProjectTabItem[] = [
+    {
+      key: 'unfiled',
+      projectId: null,
+      name: t('topbar.unfiledProject', { defaultValue: 'Unfiled' })
+    },
+    ...projects
+      .filter((project) => (project.workspaceId ?? 'local-personal') === activeWorkspaceId)
+      .map((project) => ({
+        key: projectKeyOf(project.id),
+        projectId: project.id,
+        name: project.name,
+        path: project.workingFolder ?? null,
+        capabilities: {
+          hasWorkingFolder: Boolean(project.workingFolder),
+          isSshProject: Boolean(project.sshConnectionId),
+          hasSessions: [...sessionById.values()].some(
+            (session) => session.projectId === project.id
+          ),
+          isPinned: Boolean(project.pinned),
+          canDelete: !project.pluginId
+        }
+      }))
+  ]
+  const focusedProject = activeProjectIdFromKey
+    ? (projects.find((project) => project.id === activeProjectIdFromKey) ?? null)
+    : null
+  const showGitShortcut =
+    !isFullPageTool &&
+    chatView !== 'git' &&
+    (activeSession?.taskProfile ?? sessionContext.taskProfile) === 'code' &&
+    Boolean(focusedProject?.workingFolder) &&
+    !focusedProject?.sshConnectionId
+  const gitStatus = selectedRepoPath ? repoDetailsByPath[selectedRepoPath]?.status : undefined
+  const gitChangeCount = gitStatus
+    ? gitStatus.staged.length +
+      gitStatus.unstaged.length +
+      gitStatus.untracked.length +
+      gitStatus.conflicted.length
+    : 0
+
+  // The title-bar shortcut only reflects repositories that actually belong to the focused
+  // project. Scanning is read-only and never stages, commits or pushes.
+  useEffect(() => {
+    if (!showGitShortcut || !focusedProject?.workingFolder) return
+    void scanRepositories()
+  }, [focusedProject?.workingFolder, scanRepositories, showGitShortcut])
+
+  const handleSelectProject = (key: ProjectKey): void => {
+    const targetProjectId = projectIdFromKey(key)
+    const nextSessionId = selectProjectNextSession(openProjects, openedIds, sessionById, key)
+    const chat = useChatStore.getState()
+    chat.setActiveProject(targetProjectId)
+    openWorkspaceProjectTab(activeWorkspaceId, key, nextSessionId)
+    if (nextSessionId && sessionById.has(nextSessionId)) {
+      void openSessionOrFocusDetached(nextSessionId)
+      return
+    }
+    chat.setActiveSession(null)
+    const ui = useUIStore.getState()
+    if (targetProjectId) ui.navigateToProject()
+    else ui.navigateToHome()
+  }
+
+  const handleCloseProject = (key: ProjectKey): void => {
+    closeWorkspaceProjectTab(activeWorkspaceId, key)
+    if (key !== activeProjectKey) return
+    const nextKey = openProjects.order.find((item) => item !== key) ?? 'unfiled'
+    handleSelectProject(nextKey)
+  }
+
+  const handleOpenGitCommit = (): void => {
+    if (!activeProjectIdFromKey) return
+    const chat = useChatStore.getState()
+    chat.setActiveProject(activeProjectIdFromKey)
+    const ui = useUIStore.getState()
+    sessionStorage.setItem('ola:focus-git-commit', '1')
+    ui.navigateToGit(activeProjectIdFromKey)
+  }
+
+  const handleCreateProject = (): void => {
+    void useChatStore
+      .getState()
+      .createProject()
+      .then((projectId) => {
+        const key = projectKeyOf(projectId)
+        openWorkspaceProjectTab(activeWorkspaceId, key, null)
+        useChatStore.getState().setActiveProject(projectId)
+        useUIStore.getState().navigateToProject(projectId)
+      })
+  }
+
+  // One shared action matrix backs the project tab context menu; there is no second
+  // duplicated project menu in the left sidebar anymore.
+  const handleProjectAction = (key: ProjectKey, actionId: ProjectActionId): void => {
+    const projectId = projectIdFromKey(key)
+    if (!projectId) return
+    const chat = useChatStore.getState()
+    const ui = useUIStore.getState()
+    switch (actionId) {
+      case 'open':
+        handleSelectProject(key)
+        break
+      case 'new-session':
+        chat.setActiveProject(projectId)
+        chat.setActiveSession(null)
+        ui.navigateToProject(projectId)
+        break
+      case 'rename': {
+        const project = projects.find((item) => item.id === projectId)
+        if (!project) return
+        const nextName = window.prompt(
+          t('projectActions.rename', { defaultValue: 'Rename project' }),
+          project.name
+        )
+        if (nextName?.trim()) void chat.renameProject(projectId, nextName.trim())
+        break
+      }
+      case 'archive':
+        ui.navigateToArchive(projectId)
+        break
+      case 'channels':
+        ui.navigateToChannels(projectId)
+        break
+      case 'git':
+        chat.setActiveProject(projectId)
+        sessionStorage.setItem('ola:focus-git-commit', '1')
+        ui.navigateToGit(projectId)
+        break
+      case 'results':
+        ui.openTasksPage()
+        break
+      case 'wiki':
+      case 'codegraph':
+        ui.openSettingsPage('projectIntelligence')
+        break
+      case 'toggle-pin':
+        void chat.togglePinProject(projectId)
+        break
+      case 'delete':
+        if (window.confirm(t('projectActions.deleteConfirm', { defaultValue: 'Delete this project?' }))) {
+          void chat.deleteProject(projectId)
+        }
+        break
+      default:
+        // Folder binding, reveal, export and clear remain available from the project's
+        // own settings/manage surfaces rather than a second menu definition here.
+        ui.openSettingsPage('general')
+        break
+    }
+  }
 
   const chatSurfaceActive =
     !settingsPageOpen &&
@@ -148,11 +363,36 @@ export function TitleBar({
   const canOpenProjectTerminal = Boolean(
     sessionContext.terminalWorkingFolder || sessionContext.terminalSshConnectionId
   )
-  const showProjectToolGroup =
-    showRuntimeStatusToggle ||
-    showProjectTerminalToggle ||
-    showFileManagerToggle ||
-    showInspectorToggle
+  const toolPriority = getTitleBarToolPriority(mode, sessionContext.taskProfile)
+  const isSidebarExpanded = sidebarExpanded ?? leftSidebarOpen
+  const isRightExpanded = rightPanelExpanded ?? rightPanelOpen
+  const handleSidebarToggleClick = onToggleSidebar ?? toggleLeftSidebar
+  const handleRightPanelToggleClick = onToggleRightPanel ?? toggleRightPanel
+  const handleOpenFilesClick = (): void => {
+    if (!canOpenFileManager) return
+    if (onOpenFiles) {
+      onOpenFiles()
+      return
+    }
+    if (rightPanelOpen && rightPanelActiveTabId === 'files') {
+      setRightPanelOpen(false)
+    } else {
+      ensureFilesTab()
+    }
+  }
+  const handleCloseActiveSession = (): void => {
+    if (!activeSessionId) return
+    const nextId = closeWorkspaceSessionTab(activeWorkspaceId, activeSessionId, activeSessionId)
+    useChatStore.getState().setActiveSession(null)
+    useUIStore.getState().navigateToHome()
+    if (nextId) {
+      void openSessionOrFocusDetached(nextId)
+    }
+  }
+  // Terminal and runtime status are overflow-only: the first row is reserved for project
+  // navigation plus at least 48px of continuous native drag space.
+  const showInlineFiles = showFileManagerToggle && toolPriority.primaryTools.includes('files')
+  const showProjectToolGroup = showGitShortcut || showInlineFiles || showInspectorToggle
   const projectToolButtonClass =
     'workspace-titlebar-toolbutton titlebar-no-drag inline-flex size-[30px] items-center justify-center rounded-[11px] transition-all'
 
@@ -163,28 +403,56 @@ export function TitleBar({
     setBottomTerminalDockOpen(sessionContext.terminalProjectId, nextOpen)
   }
 
-  const handleToggleAutoApprove = async (): Promise<void> => {
-    const nextAutoApprove = !autoApprove
-    if (nextAutoApprove) {
-      const ok = await confirm({ title: t('layout.autoApproveConfirm') })
-      if (!ok) return
-    }
+  // Low-frequency chrome actions live in one overflow menu so the bar keeps only the sidebar
+  // toggle, the session identity, the panel switches and the system window controls.
+  const updateLabel = updateInfo
+    ? updateInfo.downloading
+      ? typeof updateInfo.downloadProgress === 'number'
+        ? tCommon('app.update.downloadingShort', {
+            progress: Math.round(updateInfo.downloadProgress)
+          })
+        : tCommon('app.update.downloading')
+      : updateInfo.downloaded
+        ? tCommon('app.update.readyShort', { version: updateInfo.newVersion })
+        : tCommon('app.update.buttonLabel', { version: updateInfo.newVersion })
+    : null
+  const moreActionsLabel = t('topbar.moreActions', { defaultValue: 'More actions' })
 
-    const { permissionPolicy } = useSettingsStore.getState()
-    useSettingsStore.getState().updateSettings({
-      autoApprove: nextAutoApprove,
-      permissionPolicy: {
-        ...permissionPolicy,
-        enabled: nextAutoApprove
-      }
-    })
-    toast.success(t(autoApprove ? 'autoApproveOff' : 'autoApproveOn'))
+  if (isFullPageTool) {
+    return (
+      <header
+        className={cn(
+          'workspace-titlebar-surface titlebar-drag relative flex h-10 w-full shrink-0 items-center gap-2 overflow-hidden border-b border-(--workbench-divider) bg-(--workbench-chrome) px-3',
+          isMac && insetForMacTrafficLights ? 'pl-[104px]' : ''
+        )}
+        style={{ paddingRight: isMac ? undefined : 'calc(132px + 0.75rem)' }}
+      >
+        <button
+          type="button"
+          data-testid="titlebar-back-to-conversation"
+          className="titlebar-no-drag inline-flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          onClick={() => returnFromToolSurface()}
+        >
+          <ArrowLeft className="size-3.5" aria-hidden="true" />
+          {t('topbar.backToConversation', { defaultValue: 'Back to conversation' })}
+        </button>
+        <div className="min-w-0 shrink-0 truncate text-sm font-semibold text-foreground/92">
+          {title}
+        </div>
+        <div aria-hidden="true" className="titlebar-drag h-full min-w-12 flex-1" />
+        {!isMac ? (
+          <div className="absolute right-0 top-0 z-10">
+            <WindowControls />
+          </div>
+        ) : null}
+      </header>
+    )
   }
 
   return (
     <header
       className={cn(
-        'workspace-titlebar-surface titlebar-drag relative flex h-10 w-full shrink-0 items-center gap-3 overflow-hidden px-3',
+        'workspace-titlebar-surface titlebar-drag relative flex h-10 w-full shrink-0 items-center gap-3 overflow-hidden border-b border-(--workbench-divider) bg-(--workbench-chrome) px-3',
         isMac && insetForMacTrafficLights ? 'pl-[104px]' : '',
         !isMac ? 'pr-[132px]' : ''
       )}
@@ -192,7 +460,7 @@ export function TitleBar({
         paddingRight: isMac ? undefined : 'calc(132px + 0.75rem)'
       }}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex min-w-12 flex-1 items-center gap-3">
         {showSidebarToggle ? (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -200,10 +468,12 @@ export function TitleBar({
                 variant="ghost"
                 size="icon"
                 aria-label={t('commandPalette.toggleSidebar')}
+                data-testid="workbench-sidebar-toggle"
+                aria-expanded={isSidebarExpanded}
                 className="workspace-titlebar-action titlebar-no-drag size-7 shrink-0 rounded-md text-muted-foreground hover:text-foreground"
-                onClick={toggleLeftSidebar}
+                onClick={handleSidebarToggleClick}
               >
-                {leftSidebarOpen ? (
+                {isSidebarExpanded ? (
                   <PanelLeftClose className="size-4" />
                 ) : (
                   <PanelLeftOpen className="size-4" />
@@ -214,196 +484,71 @@ export function TitleBar({
           </Tooltip>
         ) : null}
 
-        {sessionContext.taskProfile ? (
-          <div className="workspace-titlebar-action titlebar-no-drag inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground">
-            {sessionContext.taskProfile === 'code' ? (
-              <Code2 className="size-3.5 text-primary" />
-            ) : (
-              <Briefcase className="size-3.5 text-primary" />
-            )}
-            <span className="font-medium">
-              {sessionContext.taskProfile === 'code'
-                ? t('profile.code', { defaultValue: 'Code' })
-                : t('profile.work', { defaultValue: 'Work' })}
-            </span>
-          </div>
-        ) : null}
-
-        <div className="min-w-0 flex-1">
-          {title ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div className="flex min-w-0 items-center gap-2">
-                  <div className="truncate text-sm font-semibold text-foreground/92">{title}</div>
-                </div>
-              </TooltipTrigger>
-              {tooltip ? <TooltipContent>{tooltip}</TooltipContent> : null}
-            </Tooltip>
-          ) : null}
-        </div>
+        <ProjectTabStrip
+          openProjects={(openProjects.order.includes(activeProjectKey)
+            ? openProjects.order
+            : [activeProjectKey, ...openProjects.order]
+          )
+            .map((key) => projectItems.find((item) => item.key === key))
+            .filter((item): item is ProjectTabItem => Boolean(item))}
+          allProjects={projectItems}
+          activeKey={activeProjectKey}
+          onSelectProject={handleSelectProject}
+          onCloseProject={handleCloseProject}
+          onCreateProject={handleCreateProject}
+          onProjectAction={handleProjectAction}
+        />
       </div>
 
       <div className="flex min-w-0 shrink items-center justify-end gap-1 overflow-hidden pr-1">
-        {updateInfo && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                className="titlebar-no-drag hidden h-7 max-w-[min(16rem,24vw)] shrink overflow-hidden border-amber-500/30 bg-amber-500/10 px-2 text-[10px] text-amber-600 hover:bg-amber-500/15 dark:text-amber-400 xl:inline-flex"
-                onClick={onOpenUpdateDialog}
-              >
-                <span className="shrink-0">
-                  {updateInfo.downloading ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : updateInfo.downloaded ? (
-                    <Check className="size-3.5" />
-                  ) : (
-                    <Download className="size-3.5" />
-                  )}
-                </span>
-                <span className="truncate">
-                  {updateInfo.downloading
-                    ? typeof updateInfo.downloadProgress === 'number'
-                      ? tCommon('app.update.downloadingShort', {
-                          progress: Math.round(updateInfo.downloadProgress)
-                        })
-                      : tCommon('app.update.downloading')
-                    : updateInfo.downloaded
-                      ? tCommon('app.update.readyShort', { version: updateInfo.newVersion })
-                      : tCommon('app.update.buttonLabel', { version: updateInfo.newVersion })}
-                </span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {updateInfo.downloaded
-                ? tCommon('app.update.readyTooltip')
-                : tCommon('app.update.buttonTooltip')}
-            </TooltipContent>
-          </Tooltip>
-        )}
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-pressed={autoApprove}
-              aria-label={autoApprove ? t('topbar.autoApproveOn') : t('topbar.autoApproveOff')}
-              className={cn(
-                'titlebar-no-drag size-7 rounded-md transition-colors',
-                autoApprove
-                  ? 'bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400'
-                  : 'workspace-titlebar-action text-muted-foreground hover:text-accent-foreground'
-              )}
-              onClick={() => void handleToggleAutoApprove()}
-            >
-              <ShieldCheck className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {autoApprove ? t('topbar.autoApproveOn') : t('topbar.autoApproveOff')}
-          </TooltipContent>
-        </Tooltip>
-
         <PendingInboxPopover />
 
         {showProjectToolGroup && (
           <div className="titlebar-no-drag flex items-center gap-1">
-            {showRuntimeStatusToggle && (
+            {showGitShortcut && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    id="runtime-status-trigger"
-                    aria-controls="runtime-status-panel"
-                    aria-label={
-                      runtimeStatusPanelOpen
-                        ? t('topbar.closeRuntimeStatus')
-                        : t('topbar.openRuntimeStatus')
-                    }
-                    aria-pressed={runtimeStatusPanelOpen}
-                    data-active={runtimeStatusPanelOpen ? 'true' : 'false'}
-                    className={projectToolButtonClass}
-                    onClick={toggleRuntimeStatusPanel}
+                    data-testid="titlebar-git-commit"
+                    aria-label={t('topbar.gitCommit', { defaultValue: 'Commit changes' })}
+                    className={cn(projectToolButtonClass, 'relative')}
+                    onClick={handleOpenGitCommit}
                   >
-                    <ListChecks className="size-[14px]" />
+                    <GitBranch className="size-[14px]" />
+                    {gitChangeCount > 0 ? (
+                      <span className="absolute -right-0.5 -top-0.5 rounded-full bg-primary px-1 text-[9px] leading-[13px] text-primary-foreground">
+                        {gitChangeCount}
+                      </span>
+                    ) : null}
                   </button>
                 </TooltipTrigger>
-                <TooltipContent>
-                  {runtimeStatusPanelOpen
-                    ? t('topbar.closeRuntimeStatus')
-                    : t('topbar.openRuntimeStatus')}
-                </TooltipContent>
+                <TooltipContent>{t('topbar.gitCommit', { defaultValue: 'Commit changes' })}</TooltipContent>
               </Tooltip>
             )}
 
-            {showProjectTerminalToggle && sessionContext.terminalProjectId && (
+            {showInlineFiles && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-pressed={terminalDockOpen}
-                    data-active={terminalDockOpen ? 'true' : 'false'}
-                    aria-label={
-                      canOpenProjectTerminal
-                        ? terminalDockOpen
-                          ? t('topbar.closeProjectTerminal')
-                          : t('topbar.openProjectTerminal')
-                        : t('topbar.projectTerminalUnavailable')
-                    }
-                    aria-disabled={!canOpenProjectTerminal}
-                    className={cn(
-                      projectToolButtonClass,
-                      !canOpenProjectTerminal &&
-                        'cursor-not-allowed opacity-40 hover:bg-transparent'
-                    )}
-                    onClick={() => {
-                      void handleToggleProjectTerminal()
-                    }}
-                  >
-                    <SquareTerminal className="size-[14px]" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {canOpenProjectTerminal
-                    ? terminalDockOpen
-                      ? t('topbar.closeProjectTerminal')
-                      : t('topbar.openProjectTerminal')
-                    : t('topbar.projectTerminalUnavailable')}
-                </TooltipContent>
-              </Tooltip>
-            )}
-
-            {showFileManagerToggle && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-pressed={rightPanelOpen && rightPanelActiveTabId === 'files'}
+                    aria-pressed={isRightExpanded && rightPanelActiveTabId === 'files'}
                     data-active={
-                      rightPanelOpen && rightPanelActiveTabId === 'files' ? 'true' : 'false'
+                      isRightExpanded && rightPanelActiveTabId === 'files' ? 'true' : 'false'
                     }
                     aria-disabled={!canOpenFileManager}
                     className={cn(
                       projectToolButtonClass,
                       !canOpenFileManager && 'cursor-not-allowed opacity-40 hover:bg-transparent'
                     )}
-                    onClick={() => {
-                      if (!canOpenFileManager) return
-                      if (rightPanelOpen && rightPanelActiveTabId === 'files') {
-                        setRightPanelOpen(false)
-                      } else {
-                        ensureFilesTab()
-                      }
-                    }}
+                    onClick={handleOpenFilesClick}
                   >
                     <FolderOpen className="size-[14px]" />
                   </button>
                 </TooltipTrigger>
                 <TooltipContent>
                   {canOpenFileManager
-                    ? rightPanelOpen && rightPanelActiveTabId === 'files'
+                    ? isRightExpanded && rightPanelActiveTabId === 'files'
                       ? t('topbar.closeFileManager')
                       : t('topbar.openFileManager')
                     : t('topbar.fileManagerUnavailable')}
@@ -416,12 +561,12 @@ export function TitleBar({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-pressed={rightPanelOpen}
-                    data-active={rightPanelOpen ? 'true' : 'false'}
+                    aria-pressed={isRightExpanded}
+                    data-active={isRightExpanded ? 'true' : 'false'}
                     className={projectToolButtonClass}
-                    onClick={toggleRightPanel}
+                    onClick={handleRightPanelToggleClick}
                   >
-                    {rightPanelOpen ? (
+                    {isRightExpanded ? (
                       <PanelRightClose className="size-[14px]" />
                     ) : (
                       <PanelRightOpen className="size-[14px]" />
@@ -429,25 +574,102 @@ export function TitleBar({
                   </button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {rightPanelOpen ? t('topbar.closeInspector') : t('topbar.openInspector')}
+                  {isRightExpanded ? t('topbar.closeInspector') : t('topbar.openInspector')}
                 </TooltipContent>
               </Tooltip>
             )}
           </div>
         )}
 
-        <Tooltip>
-          <TooltipTrigger asChild>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="workspace-titlebar-action titlebar-no-drag inline-flex size-7 items-center justify-center rounded-md transition-all"
-              onClick={() => useUIStore.getState().setConversationGuideOpen(true)}
+              data-testid="workbench-titlebar-more"
+              aria-label={moreActionsLabel}
+              className="workspace-titlebar-action titlebar-no-drag relative inline-flex size-7 items-center justify-center rounded-md transition-all focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--workbench-focus)"
             >
-              <HelpCircle className="size-4" />
+              <MoreHorizontal className="size-4" />
             </button>
-          </TooltipTrigger>
-          <TooltipContent>{t('topbar.help')}</TooltipContent>
-        </Tooltip>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-60">
+            {updateInfo && updateLabel ? (
+              <DropdownMenuItem onClick={onOpenUpdateDialog}>
+                {updateInfo.downloading ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : updateInfo.downloaded ? (
+                  <Check className="size-4" />
+                ) : (
+                  <Download className="size-4" />
+                )}
+                {updateLabel}
+              </DropdownMenuItem>
+            ) : null}
+            {(showRuntimeStatusToggle || showFileManagerToggle || showProjectTerminalToggle) && (
+              <>
+                <DropdownMenuSeparator />
+                {showRuntimeStatusToggle ? (
+                  <DropdownMenuItem
+                    aria-pressed={runtimeStatusPanelOpen}
+                    onClick={toggleRuntimeStatusPanel}
+                  >
+                    <ListChecks className="size-4" />
+                    {runtimeStatusPanelOpen
+                      ? t('topbar.closeRuntimeStatus')
+                      : t('topbar.openRuntimeStatus')}
+                  </DropdownMenuItem>
+                ) : null}
+                {showFileManagerToggle ? (
+                  <DropdownMenuItem
+                    aria-pressed={isRightExpanded && rightPanelActiveTabId === 'files'}
+                    disabled={!canOpenFileManager}
+                    onClick={handleOpenFilesClick}
+                  >
+                    <FolderOpen className="size-4" />
+                    {isRightExpanded && rightPanelActiveTabId === 'files'
+                      ? t('topbar.closeFileManager')
+                      : t('topbar.openFileManager')}
+                  </DropdownMenuItem>
+                ) : null}
+                {showProjectTerminalToggle ? (
+                  <DropdownMenuItem
+                    aria-pressed={terminalDockOpen}
+                    disabled={!canOpenProjectTerminal}
+                    onClick={() => void handleToggleProjectTerminal()}
+                  >
+                    <SquareTerminal className="size-4" />
+                    {terminalDockOpen
+                      ? t('topbar.closeProjectTerminal')
+                      : t('topbar.openProjectTerminal')}
+                  </DropdownMenuItem>
+                ) : null}
+                {!showGitShortcut && activeProjectIdFromKey ? (
+                  <DropdownMenuItem onClick={handleOpenGitCommit}>
+                    <GitBranch className="size-4" />
+                    {t('topbar.gitCommit', { defaultValue: 'Commit changes' })}
+                  </DropdownMenuItem>
+                ) : null}
+              </>
+            )}
+            {chatSurfaceActive && chatView === 'session' && activeSessionId ? (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => void openDetachedSessionWindow(activeSessionId)}>
+                  <ExternalLink className="size-4" />
+                  {t('sidebar.openInNewWindow', { defaultValue: 'Open in new window' })}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={handleCloseActiveSession}>
+                  <X className="size-4" />
+                  {t('workspaceTabs.closeCurrent', { defaultValue: 'Close conversation' })}
+                </DropdownMenuItem>
+              </>
+            ) : null}
+            <DropdownMenuItem onClick={() => useUIStore.getState().setConversationGuideOpen(true)}>
+              <HelpCircle className="size-4" />
+              {t('topbar.help')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {!isMac && (

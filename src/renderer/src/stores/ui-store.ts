@@ -40,6 +40,20 @@ import {
   type SettingsNavigationTarget,
   type SettingsPageId
 } from '@renderer/components/settings/settings-registry'
+import {
+  isFullPageToolSurface,
+  resolveReturnTarget,
+  type ReturnTarget
+} from '@renderer/lib/workbench/navigation-model'
+import {
+  type OpenProjectsBySpace,
+  type ProjectKey
+} from '@renderer/lib/workbench/project-session-tabs'
+import {
+  makeSessionModeKey,
+  pruneSessionModeOverride,
+  type ConversationMode
+} from '@renderer/lib/conversation-mode'
 import type { ExtensionWorkbenchViewDefinition } from '../../../shared/extension-types'
 
 export type AppMode = 'chat' | 'clarify' | 'execute'
@@ -367,6 +381,18 @@ function rightPanelPreviewTabId(previewTabId: string): string {
 interface UIStore {
   workspaceLayouts: Record<string, WorkspaceLayoutSnapshot>
   sessionTabsByWorkspace: Record<string, string[]>
+  openProjectsByWorkspace: OpenProjectsBySpace
+  activeConversationPane: 'primary' | 'secondary'
+  setActiveConversationPane: (pane: 'primary' | 'secondary') => void
+  openWorkspaceProjectTab: (
+    workspaceId: string,
+    projectKey: ProjectKey,
+    sessionId?: string | null
+  ) => void
+  closeWorkspaceProjectTab: (workspaceId: string, projectKey: ProjectKey) => void
+  conversationModeBySession: Record<string, ConversationMode>
+  setSessionConversationMode: (workspaceId: string, sessionId: string, mode: ConversationMode) => void
+  clearSessionConversationMode: (workspaceId: string, sessionId: string) => void
   splitSessionByWorkspace: Record<string, string | null>
   openWorkspaceSessionTab: (workspaceId: string, sessionId: string) => void
   reorderWorkspaceSessionTab: (
@@ -489,7 +515,15 @@ interface UIStore {
   shortcutsOpen: boolean
   setShortcutsOpen: (open: boolean) => void
   commandPaletteOpen: boolean
+  commandPaletteRequestId: number
   setCommandPaletteOpen: (open: boolean) => void
+  openCommandPalette: () => void
+  navigationReturnTarget: ReturnTarget | null
+  captureNavigationReturnTarget: (workspaceId?: string) => void
+  clearNavigationReturnTarget: () => void
+  returnFromToolSurface: (workspaceId?: string) => void
+  syncRetiredNoticePending: boolean
+  consumeSyncRetiredNotice: () => void
   extensionWorkbenchView: {
     extensionId: string
     extensionName: string
@@ -1050,6 +1084,64 @@ export const useUIStore = create<UIStore>()(
     (set, get) => ({
       workspaceLayouts: {},
       sessionTabsByWorkspace: {},
+      openProjectsByWorkspace: {},
+      activeConversationPane: 'primary',
+      setActiveConversationPane: (pane) => set({ activeConversationPane: pane }),
+      openWorkspaceProjectTab: (workspaceId, projectKey, sessionId) =>
+        set((state) => {
+          const scopeKey = workspaceLayoutStorageKey(workspaceId)
+          const existing = state.openProjectsByWorkspace[scopeKey] ?? {
+            order: ['unfiled'],
+            lastSession: {}
+          }
+          const order = existing.order.includes(projectKey)
+            ? existing.order
+            : [...existing.order, projectKey]
+          const lastSession =
+            sessionId !== undefined
+              ? { ...existing.lastSession, [projectKey]: sessionId ?? undefined }
+              : existing.lastSession
+          return {
+            openProjectsByWorkspace: {
+              ...state.openProjectsByWorkspace,
+              [scopeKey]: { order, lastSession }
+            }
+          }
+        }),
+      closeWorkspaceProjectTab: (workspaceId, projectKey) =>
+        set((state) => {
+          const scopeKey = workspaceLayoutStorageKey(workspaceId)
+          const existing = state.openProjectsByWorkspace[scopeKey] ?? {
+            order: ['unfiled'],
+            lastSession: {}
+          }
+          const nextOrder = existing.order.filter((k) => k !== projectKey)
+          if (nextOrder.length === 0) nextOrder.push('unfiled')
+          const nextLastSession = { ...existing.lastSession }
+          delete nextLastSession[projectKey]
+          return {
+            openProjectsByWorkspace: {
+              ...state.openProjectsByWorkspace,
+              [scopeKey]: { order: nextOrder, lastSession: nextLastSession }
+            }
+          }
+        }),
+      conversationModeBySession: {},
+      setSessionConversationMode: (workspaceId, sessionId, mode) =>
+        set((state) => ({
+          conversationModeBySession: {
+            ...state.conversationModeBySession,
+            [makeSessionModeKey(workspaceId, sessionId)]: mode
+          }
+        })),
+      clearSessionConversationMode: (workspaceId, sessionId) =>
+        set((state) => ({
+          conversationModeBySession: pruneSessionModeOverride(
+            state.conversationModeBySession,
+            workspaceId,
+            sessionId
+          )
+        })),
       splitSessionByWorkspace: {},
       openWorkspaceSessionTab: (workspaceId, sessionId) =>
         set((state) => {
@@ -1522,7 +1614,75 @@ export const useUIStore = create<UIStore>()(
       settingsOpen: false,
       setSettingsOpen: (open) => set({ settingsOpen: open }),
       activeSurface: 'workspace',
-      setActiveSurface: (activeSurface) => set(activeSurfacePatch(activeSurface)),
+      navigationReturnTarget: null,
+      syncRetiredNoticePending: false,
+      consumeSyncRetiredNotice: () => set({ syncRetiredNoticePending: false }),
+      captureNavigationReturnTarget: (workspaceId) => {
+        const state = get()
+        if (state.activeSurface !== 'workspace') return
+        const chatState = useChatStore.getState()
+        const activeSession = chatState.sessions.find((s) => s.id === chatState.activeSessionId)
+        const resolvedWorkspaceId =
+          workspaceId ?? activeSession?.workspaceId ?? 'local-personal'
+        const paneSessionId = chatState.activeSessionId
+        const paneSession = chatState.sessions.find((s) => s.id === paneSessionId)
+        set({
+          navigationReturnTarget: {
+            workspaceId: resolvedWorkspaceId,
+            projectId: paneSession?.projectId ?? chatState.activeProjectId ?? null,
+            sessionId: paneSessionId ?? null,
+            pane: 'primary',
+            view: state.chatView
+          }
+        })
+      },
+      clearNavigationReturnTarget: () => set({ navigationReturnTarget: null }),
+      returnFromToolSurface: (workspaceId) => {
+        const state = get()
+        const chatState = useChatStore.getState()
+        const resolvedWorkspaceId =
+          workspaceId ??
+          state.navigationReturnTarget?.workspaceId ??
+          'local-personal'
+        const validSessionIds = new Set(
+          chatState.sessions
+            .filter((s) => (s.workspaceId ?? 'local-personal') === resolvedWorkspaceId)
+            .map((s) => s.id)
+        )
+        const validProjectIds = new Set(
+          chatState.projects
+            .filter((p) => (p.workspaceId ?? 'local-personal') === resolvedWorkspaceId)
+            .map((p) => p.id)
+        )
+        const resolved = resolveReturnTarget(state.navigationReturnTarget, {
+          workspaceId: resolvedWorkspaceId,
+          validSessionIds,
+          validProjectIds
+        })
+        if (resolved.sessionId) {
+          chatState.setActiveSession(resolved.sessionId)
+        } else if (resolved.projectId) {
+          chatState.setActiveProject(resolved.projectId)
+        }
+        set({
+          ...activeSurfacePatch('workspace'),
+          chatView: resolved.view,
+          navigationReturnTarget: null
+        })
+      },
+      setActiveSurface: (activeSurface) => {
+        if (activeSurface === 'data') {
+          set({
+            ...activeSurfacePatch('workspace'),
+            syncRetiredNoticePending: true
+          })
+          return
+        }
+        if (isFullPageToolSurface(activeSurface) || activeSurface === 'settings') {
+          get().captureNavigationReturnTarget()
+        }
+        set(activeSurfacePatch(activeSurface))
+      },
       settingsPageOpen: false,
       settingsTab: DEFAULT_SETTINGS_TAB,
       openSettingsPage: (tab) => {
@@ -1544,12 +1704,14 @@ export const useUIStore = create<UIStore>()(
         replaceSettingsRoute(target)
       },
       openUsagePage: () => {
+        get().captureNavigationReturnTarget()
         set({ ...activeSurfacePatch('usage'), settingsOpen: false, ...closeRightSidePanels() })
         if (window.location.hash !== buildUsageRoute()) {
           window.history.replaceState(null, '', buildUsageRoute())
         }
       },
       openPetStudioPage: () => {
+        get().captureNavigationReturnTarget()
         set({ ...activeSurfacePatch('petStudio'), settingsOpen: false, ...closeRightSidePanels() })
         if (window.location.hash !== buildPetStudioRoute()) {
           window.history.replaceState(null, '', buildPetStudioRoute())
@@ -1577,31 +1739,35 @@ export const useUIStore = create<UIStore>()(
         }
       },
       skillsPageOpen: false,
-      openSkillsPage: () =>
+      openSkillsPage: () => {
+        get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'skills',
           ...activeSurfacePatch('capabilities'),
           ...closeRightSidePanels()
-        }),
+        })
+      },
       closeSkillsPage: () => {
-        if (get().activeSurface === 'capabilities') set(activeSurfacePatch('workspace'))
+        if (get().activeSurface === 'capabilities') get().returnFromToolSurface()
       },
       soulsPageOpen: false,
-      openSoulsPage: () =>
+      openSoulsPage: () => {
+        get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'souls',
           ...activeSurfacePatch('personalization'),
           ...closeRightSidePanels()
-        }),
+        })
+      },
       closeSoulsPage: () => {
-        if (get().activeSurface === 'personalization') set(activeSurfacePatch('workspace'))
+        if (get().activeSurface === 'personalization') get().returnFromToolSurface()
       },
       syncPageOpen: false,
       openSyncPage: () =>
         set({
-          activeNavItem: 'sync',
-          ...activeSurfacePatch('data'),
-          ...closeRightSidePanels()
+          activeNavItem: 'chat',
+          ...activeSurfacePatch('workspace'),
+          syncRetiredNoticePending: true
         }),
       closeSyncPage: () => {
         if (get().activeSurface === 'data') set(activeSurfacePatch('workspace'))
@@ -1609,49 +1775,63 @@ export const useUIStore = create<UIStore>()(
       remoteWorkspaceSection: 'ssh',
       setRemoteWorkspaceSection: (remoteWorkspaceSection) => set({ remoteWorkspaceSection }),
       resourcesPageOpen: false,
-      openResourcesPage: () =>
+      openResourcesPage: () => {
+        get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'resources',
           ...activeSurfacePatch('resources'),
           ...closeRightSidePanels()
-        }),
+        })
+      },
       closeResourcesPage: () => {
-        if (get().activeSurface === 'resources') set(activeSurfacePatch('workspace'))
+        if (get().activeSurface === 'resources') get().returnFromToolSurface()
       },
       translatePageOpen: false,
-      openTranslatePage: () =>
+      openTranslatePage: () => {
+        get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'translate',
           ...activeSurfacePatch('translate'),
           ...closeRightSidePanels()
-        }),
+        })
+      },
       closeTranslatePage: () => {
-        if (get().activeSurface === 'translate') set(activeSurfacePatch('workspace'))
+        if (get().activeSurface === 'translate') get().returnFromToolSurface()
       },
       drawPageOpen: false,
-      openDrawPage: () =>
+      openDrawPage: () => {
+        get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'draw',
           ...activeSurfacePatch('draw'),
           ...closeRightSidePanels()
-        }),
+        })
+      },
       closeDrawPage: () => {
-        if (get().activeSurface === 'draw') set(activeSurfacePatch('workspace'))
+        if (get().activeSurface === 'draw') get().returnFromToolSurface()
       },
       tasksPageOpen: false,
-      openTasksPage: () =>
+      openTasksPage: () => {
+        get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'tasks',
           ...activeSurfacePatch('tasks'),
           ...closeRightSidePanels()
-        }),
+        })
+      },
       closeTasksPage: () => {
-        if (get().activeSurface === 'tasks') set(activeSurfacePatch('workspace'))
+        if (get().activeSurface === 'tasks') get().returnFromToolSurface()
       },
       shortcutsOpen: false,
       setShortcutsOpen: (open) => set({ shortcutsOpen: open }),
       commandPaletteOpen: false,
+      commandPaletteRequestId: 0,
       setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+      openCommandPalette: () =>
+        set((state) => ({
+          commandPaletteOpen: true,
+          commandPaletteRequestId: state.commandPaletteRequestId + 1
+        })),
       extensionWorkbenchView: null,
       openExtensionWorkbenchView: (extensionId, extensionName, view) =>
         set({ extensionWorkbenchView: { extensionId, extensionName, view } }),
@@ -2322,6 +2502,8 @@ export const useUIStore = create<UIStore>()(
       partialize: (state) => ({
         workspaceLayouts: state.workspaceLayouts,
         sessionTabsByWorkspace: state.sessionTabsByWorkspace,
+        openProjectsByWorkspace: state.openProjectsByWorkspace,
+        conversationModeBySession: state.conversationModeBySession,
         splitSessionByWorkspace: state.splitSessionByWorkspace,
         leftSidebarOpen: state.leftSidebarOpen,
         leftSidebarWidth: clampLeftSidebarWidth(state.leftSidebarWidth),

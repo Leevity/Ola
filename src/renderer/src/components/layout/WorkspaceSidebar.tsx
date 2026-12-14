@@ -1,68 +1,33 @@
 import { LOCAL_PERSONAL_WORKSPACE } from '@renderer/lib/workspace-context'
 import { localizeSessionTitle } from '@renderer/lib/session-display'
 import { OlaBrand } from '@renderer/components/brand/OlaBrand'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { ToolLibrary } from './ToolLibrary'
+import { ConversationHistory, type ConversationHistoryItem } from './ConversationHistory'
+import type { Placement } from './workbench-layout'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStoreWithEqualityFn } from 'zustand/traditional'
 import packageJson from '../../../../../package.json'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { cn } from '@renderer/lib/utils'
 import {
-  ArrowDownAZ,
-  BookOpen,
-  BriefcaseBusiness,
   Building2,
-  CalendarDays,
   Check,
-  ChevronDown,
-  ChevronRight,
   ChevronsUpDown,
-  CloudSync,
-  Code2,
-  Copy,
-  Download,
-  Eraser,
-  ExternalLink,
-  FileText,
-  FolderInput,
-  FolderOpen,
-  GitBranch,
   Home,
-  Image,
-  Languages,
-  ListFilter,
-  Loader2,
-  MessageSquare,
-  MoreHorizontal,
   PanelLeftClose,
   Pencil,
-  Pin,
-  PinOff,
-  Plus,
   Search,
   Settings,
-  UserCircle2,
-  Server,
-  Sparkles,
-  SquareKanban,
-  Trash2,
-  Upload,
-  Wand2
+  UserCircle2
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger
-} from '@renderer/components/ui/context-menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
@@ -83,6 +48,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@renderer/components/ui/dialog'
+import { WorkingFolderSelectorDialog } from '@renderer/components/chat/WorkingFolderSelectorDialog'
 import {
   useChatStore,
   type Project,
@@ -91,7 +57,6 @@ import {
 } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import type { TaskProfile } from '@renderer/lib/task-profile'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useTeamStore } from '@renderer/stores/team-store'
 import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
@@ -99,61 +64,28 @@ import { switchWorkspace } from '@renderer/lib/switch-workspace'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useBackgroundSessionStore } from '@renderer/stores/background-session-store'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
-import {
-  abortSession,
-  clearPendingSessionMessages,
-  getPendingSessionMessageCountForSession,
-  subscribePendingSessionMessages
-} from '@renderer/hooks/use-chat-actions'
-import {
-  exportSessionMarkdownFromDb,
-  exportSessionSnapshotFromDb
-} from '@renderer/lib/utils/export-chat'
-import { openDetachedSessionWindow, openSessionOrFocusDetached } from '@renderer/lib/session-window'
-import { cn } from '@renderer/lib/utils'
-import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import { IPC } from '@renderer/lib/ipc/channels'
-import { getDroppedLocalPaths, filterDirectories } from '@renderer/lib/drag-folder'
-import { generateSessionTitle } from '@renderer/lib/api/generate-title'
 import { resolveIntlLocale } from '@renderer/lib/i18n-language'
 import { clampLeftSidebarWidth, LEFT_SIDEBAR_DEFAULT_WIDTH } from './right-panel-defs'
-import { WorkingFolderSelectorDialog } from '@renderer/components/chat/WorkingFolderSelectorDialog'
-import { toast } from 'sonner'
-import { confirm } from '@renderer/components/ui/confirm-dialog'
-
-const DEFAULT_VISIBLE_SESSIONS_PER_PROJECT = 4
-const MINUTE_MS = 60 * 1000
-const HOUR_MS = 60 * MINUTE_MS
-const DAY_MS = 24 * HOUR_MS
-const WEEK_MS = 7 * DAY_MS
-const PROJECT_SORT_STORAGE_KEY = 'ola.workspaceSidebar.projectSortMode'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { IPC } from '@renderer/lib/ipc/channels'
+import { openSessionOrFocusDetached } from '@renderer/lib/session-window'
+import {
+  abortSession,
+  clearPendingSessionMessages
+} from '@renderer/hooks/use-chat-actions'
 const SIDEBAR_TREE_ROW_CLASS = 'workspace-sidebar-row min-h-8 rounded-lg border border-transparent'
 const SIDEBAR_TREE_ACTIVE_CLASS = 'workspace-sidebar-row--active text-sidebar-accent-foreground'
 const SIDEBAR_TREE_HOVER_CLASS =
   'workspace-sidebar-row--hover text-sidebar-foreground/75 hover:text-sidebar-foreground'
-const SIDEBAR_TREE_ACTION_BUTTON_CLASS = 'workspace-sidebar-row-action size-6 rounded-md'
-const SIDEBAR_TREE_LABEL_CLASS = 'text-[13px] leading-5'
-const SIDEBAR_TREE_META_CLASS = 'text-[11px]'
+// Session rows are exactly 32px, transparent at rest, and selected with the neutral workbench
+// background plus the main text colour — never an accent tint, a border or a shadow.
 const PROJECT_SORT_MODES = ['updatedAt', 'name', 'createdAt'] as const
 type ProjectSortMode = (typeof PROJECT_SORT_MODES)[number]
-
-const PROJECT_SORT_LABEL_KEYS: Record<ProjectSortMode, string> = {
-  updatedAt: 'sidebar.projectSortRecentlyUpdated',
-  name: 'sidebar.projectSortName',
-  createdAt: 'sidebar.projectSortCreatedAt'
-}
 
 type FolderPickerTarget =
   | { type: 'create'; projectName: string; preferredSection?: 'local' | 'ssh' }
   | { type: 'project'; projectId: string }
-type SessionListItem = ReturnType<typeof mapSession>
 type ProjectListItem = ReturnType<typeof mapProject>
-
-interface ProjectTreeGroup {
-  project: ProjectListItem
-  sessions: SessionListItem[]
-  isRunning: boolean
-}
 
 function mapSession(session: ReturnType<typeof useChatStore.getState>['sessions'][number]): {
   id: string
@@ -264,52 +196,7 @@ function deriveProjectNameFromFolder(
   return parts[parts.length - 1] || fallbackName
 }
 
-function downloadMarkdown(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/markdown' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
 
-function downloadJson(filename: string, data: unknown): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
-
-function sanitizeExportFileName(name: string): string {
-  const sanitized = name.replace(/[^a-zA-Z0-9-_ ]/g, '').trim()
-  return sanitized || 'conversation'
-}
-
-function isProjectSortMode(value: string | null): value is ProjectSortMode {
-  return PROJECT_SORT_MODES.includes(value as ProjectSortMode)
-}
-
-function readProjectSortMode(): ProjectSortMode {
-  try {
-    const stored = window.localStorage.getItem(PROJECT_SORT_STORAGE_KEY)
-    if (isProjectSortMode(stored)) return stored
-  } catch {
-    // Ignore storage failures and keep the existing default order.
-  }
-  return 'updatedAt'
-}
-
-function writeProjectSortMode(mode: ProjectSortMode): void {
-  try {
-    window.localStorage.setItem(PROJECT_SORT_STORAGE_KEY, mode)
-  } catch {
-    // Sorting still works for the current session if persistence is unavailable.
-  }
-}
 
 function compareProjectNames(
   left: ProjectListItem,
@@ -354,81 +241,22 @@ function sortProjects(
   )
 }
 
-function sortSessions(left: SessionListItem, right: SessionListItem): number {
-  if (!!left.pinned !== !!right.pinned) return left.pinned ? -1 : 1
-  return right.updatedAt - left.updatedAt
-}
 
-function formatRelativeTime(updatedAt: number, locale: string): string {
-  const elapsed = Date.now() - updatedAt
-  const rtf = new Intl.RelativeTimeFormat(locale, {
-    numeric: 'always',
-    style: 'narrow'
-  })
-  if (elapsed < HOUR_MS) {
-    return rtf.format(-Math.max(1, Math.round(elapsed / MINUTE_MS)), 'minute')
-  }
-  if (elapsed < DAY_MS) {
-    return rtf.format(-Math.max(1, Math.round(elapsed / HOUR_MS)), 'hour')
-  }
-  if (elapsed < WEEK_MS) {
-    return rtf.format(-Math.max(1, Math.round(elapsed / DAY_MS)), 'day')
-  }
-  return rtf.format(-Math.max(1, Math.round(elapsed / WEEK_MS)), 'week')
-}
 
-function getSessionMessageText(message: Session['messages'][number]): string {
-  if (typeof message.content === 'string') return message.content.trim()
-
-  const parts: string[] = []
-  for (const block of message.content) {
-    if (block.type === 'text') {
-      parts.push(block.text)
-    }
-  }
-  return parts.join('\n').trim()
-}
-
-function buildSmartRenameInput(session: Session): string {
-  const excerpts: string[] = []
-
-  for (const message of session.messages) {
-    if (message.role === 'system') continue
-    const text = getSessionMessageText(message)
-    if (!text) continue
-    excerpts.push(`${message.role}: ${text.slice(0, 1200)}`)
-    if (excerpts.length >= 16) break
-  }
-
-  const transcript = excerpts.join('\n\n').slice(0, 6000).trim()
-  if (!transcript) return ''
-
-  return [
-    'Generate a concise session title from this conversation.',
-    `Current title: ${session.title}`,
-    'Conversation excerpt:',
-    transcript
-  ].join('\n\n')
-}
-
-type ExportedSessionPayload = {
-  version: 1
-  type: 'session'
-  session: Session
-}
-
-type ExportedProjectPayload = {
-  version: 1
-  type: 'project'
-  project: Project
-  sessions: Session[]
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-export function WorkspaceSidebar(): React.JSX.Element {
+interface WorkspaceSidebarProps {
+  placement?: Placement
+  onCloseDrawer?: () => void
+}
+
+export function WorkspaceSidebar({
+  placement = 'inline',
+  onCloseDrawer
+}: WorkspaceSidebarProps = {}): React.JSX.Element {
   const { t } = useTranslation('layout')
   const { t: tCommon } = useTranslation('common')
   const isMac = /Mac/.test(navigator.userAgent)
@@ -477,23 +305,17 @@ export function WorkspaceSidebar(): React.JSX.Element {
   )
   const activeProjectId = useChatStore((state) => state.activeProjectId)
   const activeSessionId = useChatStore((state) => state.activeSessionId)
-  const updateSessionTaskProfile = useChatStore((state) => state.updateSessionTaskProfile)
   const streamingSessionIdsSig = useChatStore((state) =>
     Object.keys(state.streamingMessages).sort().join('\u0000')
   )
   const createProject = useChatStore((state) => state.createProject)
-  const setActiveProject = useChatStore((state) => state.setActiveProject)
   const setActiveProjectHome = useChatStore((state) => state.setActiveProjectHome)
   const renameProject = useChatStore((state) => state.renameProject)
   const deleteProject = useChatStore((state) => state.deleteProject)
-  const togglePinProject = useChatStore((state) => state.togglePinProject)
   const updateProjectDirectory = useChatStore((state) => state.updateProjectDirectory)
   const deleteSession = useChatStore((state) => state.deleteSession)
   const updateSessionTitle = useChatStore((state) => state.updateSessionTitle)
-  const updateSessionIcon = useChatStore((state) => state.updateSessionIcon)
-  const duplicateSession = useChatStore((state) => state.duplicateSession)
   const clearSessionMessages = useChatStore((state) => state.clearSessionMessages)
-  const togglePinSession = useChatStore((state) => state.togglePinSession)
   const importSession = useChatStore((state) => state.importSession)
   const importProjectArchive = useChatStore((state) => state.importProjectArchive)
   const runningSessions = useAgentStore((state) => state.runningSessions)
@@ -531,7 +353,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
     return [...ids].sort().join('\u0000')
   })
   const language = useSettingsStore((state) => state.language)
-  const defaultTaskProfile = useSettingsStore((state) => state.defaultTaskProfile)
   const relativeTimeLocale = useMemo(() => resolveIntlLocale(language), [language])
   const projectNameCollator = useMemo(
     () => new Intl.Collator(relativeTimeLocale, { numeric: true, sensitivity: 'base' }),
@@ -539,7 +360,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
   )
   const importSessionInputRef = useRef<HTMLInputElement>(null)
   const importProjectInputRef = useRef<HTMLInputElement>(null)
-  const treeScrollRef = useRef<HTMLDivElement>(null)
   const [renameDialog, setRenameDialog] = useState<
     | { type: 'project'; id: string; currentName: string }
     | { type: 'session'; id: string; currentName: string }
@@ -562,16 +382,10 @@ export function WorkspaceSidebar(): React.JSX.Element {
     clearableCount: number
     runningCount: number
   } | null>(null)
-  const [autoRenamingSessionId, setAutoRenamingSessionId] = useState<string | null>(null)
   const [folderPickerTarget, setFolderPickerTarget] = useState<FolderPickerTarget | null>(null)
-  const [featureMenuOpen, setFeatureMenuOpen] = useState(false)
-  const [projectsSectionCollapsed, setProjectsSectionCollapsed] = useState(false)
-  const [projectSortMode, setProjectSortMode] = useState<ProjectSortMode>(readProjectSortMode)
-  const [isFolderDragOver, setIsFolderDragOver] = useState(false)
-  const [chatsSectionCollapsed, setChatsSectionCollapsed] = useState(false)
-  const [collapsedProjectIds, setCollapsedProjectIds] = useState<Set<string>>(() => new Set())
-  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(() => new Set())
-  const featureMenuCloseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Project ordering lives in the top-bar project picker; the sidebar only needs a stable
+  // order for its folder-picker lookups.
+  const projectSortMode: ProjectSortMode = 'updatedAt'
   const runningSubAgentSessionIds = useMemo(
     () => new Set(runningSubAgentSessionIdsSig ? runningSubAgentSessionIdsSig.split('\u0000') : []),
     [runningSubAgentSessionIdsSig]
@@ -626,19 +440,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
     () => new Set(streamingSessionIdsSig ? streamingSessionIdsSig.split('\u0000') : []),
     [streamingSessionIdsSig]
   )
-  const pendingQueueSignature = useSyncExternalStore(
-    subscribePendingSessionMessages,
-    () =>
-      sessions
-        .map((session) => `${session.id}:${getPendingSessionMessageCountForSession(session.id)}`)
-        .join('|'),
-    () => ''
-  )
-  const activeSessionProjectId = useMemo(
-    () => sessions.find((session) => session.id === activeSessionId)?.projectId ?? null,
-    [activeSessionId, sessions]
-  )
-  const currentProjectId = activeSessionProjectId ?? activeProjectId ?? null
   const visibleProjects = useMemo(
     () =>
       projects
@@ -661,90 +462,61 @@ export function WorkspaceSidebar(): React.JSX.Element {
     !drawPageOpen &&
     !translatePageOpen &&
     !tasksPageOpen
-  const featureMenuActive =
-    resourcesPageOpen ||
-    skillsPageOpen ||
-    soulsPageOpen ||
-    syncPageOpen ||
-    drawPageOpen ||
-    translatePageOpen
-  const sessionsByProject = useMemo(() => {
-    const next = new Map<string, SessionListItem[]>()
-    for (const session of sessions) {
-      if (!session.projectId) continue
-      const bucket = next.get(session.projectId)
-      if (bucket) {
-        bucket.push(session)
-      } else {
-        next.set(session.projectId, [session])
-      }
+  const scopedProjectId = useMemo<string | null>(() => {
+    if (chatView === 'session' && activeSessionId) {
+      const activeSession = sessions.find((session) => session.id === activeSessionId)
+      if (activeSession) return activeSession.projectId ?? null
     }
-    for (const bucket of next.values()) {
-      bucket.sort(sortSessions)
-    }
-    return next
-  }, [sessions])
-  const chatSessions = useMemo(
+    return activeProjectId ?? null
+  }, [activeProjectId, activeSessionId, chatView, sessions])
+  const historyItems = useMemo<ConversationHistoryItem[]>(
     () =>
       sessions
-        .filter((session) => !session.projectId)
-        .slice()
-        .sort(sortSessions),
-    [sessions]
+        .filter((session) => (session.projectId ?? null) === scopedProjectId)
+        .map((session) => {
+          const project = projects.find((item) => item.id === session.projectId) ?? null
+          const attention = pendingActionSessionIds.includes(session.id)
+          const running =
+            runningSessions[session.id] === 'running' ||
+            runningSessions[session.id] === 'retrying' ||
+            streamingSessionIds.has(session.id)
+          return {
+            id: session.id,
+            title: localizeSessionTitle(session.title, (key: string) => t(key)),
+            projectId: session.projectId ?? null,
+            projectName: project?.name ?? null,
+            pinned: session.pinned,
+            updatedAt: session.updatedAt,
+            isActive:
+              chatSurfaceActive && chatView === 'session' && activeSessionId === session.id,
+            statusLabel: attention
+              ? t('sidebar.pending', { defaultValue: 'Pending' })
+              : running
+                ? t('sidebar.running', { defaultValue: 'Running' })
+                : null,
+            statusTone: attention ? 'attention' : running ? 'running' : null
+          }
+        }),
+    [
+      activeSessionId,
+      chatSurfaceActive,
+      chatView,
+      pendingActionSessionIds,
+      projects,
+      runningSessions,
+      scopedProjectId,
+      sessions,
+      streamingSessionIds,
+      t
+    ]
   )
-
-  const projectGroups = useMemo<ProjectTreeGroup[]>(() => {
-    return visibleProjects.map((project) => {
-      const projectSessions = sessionsByProject.get(project.id) ?? []
-      const isRunning = projectSessions.some((session) => {
-        return (
-          runningSessions[session.id] === 'running' ||
-          runningSessions[session.id] === 'retrying' ||
-          runningSubAgentSessionIds.has(session.id) ||
-          runningBackgroundSessionIds.has(session.id) ||
-          streamingSessionIds.has(session.id) ||
-          activeTeamSessionId === session.id
-        )
-      })
-      return {
-        project,
-        sessions: projectSessions,
-        isRunning
-      }
-    })
-  }, [
-    activeTeamSessionId,
-    runningBackgroundSessionIds,
-    runningSessions,
-    runningSubAgentSessionIds,
-    sessionsByProject,
-    streamingSessionIds,
-    visibleProjects
-  ])
-
-  useEffect(() => {
-    const projectId = activeSessionProjectId ?? activeProjectId
-    if (!projectId) return
-    setCollapsedProjectIds((current) => {
-      if (!current.has(projectId)) return current
-      const next = new Set(current)
-      next.delete(projectId)
-      return next
-    })
-  }, [activeProjectId, activeSessionProjectId])
 
   const currentSidebarWidth = clampLeftSidebarWidth(
     leftSidebarWidth || persistedLeftSidebarWidth || LEFT_SIDEBAR_DEFAULT_WIDTH
   )
 
   const openCommandPalette = useCallback(() => {
-    window.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'k',
-        ctrlKey: true,
-        bubbles: true
-      })
-    )
+    useUIStore.getState().openCommandPalette()
   }, [])
 
   const handleWorkspaceChange = useCallback(
@@ -777,67 +549,13 @@ export function WorkspaceSidebar(): React.JSX.Element {
     [setActiveProjectHome]
   )
 
-  const openProjectNewSession = useCallback(
-    (projectId: string) => {
-      const uiStore = useUIStore.getState()
-      setActiveProjectHome(projectId)
-      if (uiStore.mode === 'chat') {
-        uiStore.setMode('execute')
-      }
-      uiStore.navigateToHome()
-    },
-    [setActiveProjectHome]
-  )
-
   const handleCreateChatSession = useCallback(() => {
+    if (scopedProjectId) {
+      openProjectHome(scopedProjectId)
+      return
+    }
     openChatHome()
-  }, [openChatHome])
-
-  const handleTaskProfileChange = useCallback(
-    (profile: TaskProfile) => {
-      updateSettings({ defaultTaskProfile: profile })
-      const activeSession = activeSessionId
-        ? useChatStore.getState().sessions.find((session) => session.id === activeSessionId)
-        : null
-      if (activeSession && activeSession.messageCount === 0 && !activeSession.taskProfileLocked) {
-        updateSessionTaskProfile(activeSession.id, profile)
-      }
-    },
-    [activeSessionId, updateSessionTaskProfile, updateSettings]
-  )
-
-  const navigateProjectView = useCallback(
-    (projectId: string, view: 'project' | 'archive' | 'channels' | 'git' = 'project') => {
-      setActiveProject(projectId)
-      const ui = useUIStore.getState()
-      if (view === 'archive') {
-        ui.navigateToArchive(projectId)
-        return
-      }
-      if (view === 'channels') {
-        ui.navigateToChannels(projectId)
-        return
-      }
-      if (view === 'git') {
-        ui.navigateToGit(projectId)
-        return
-      }
-      ui.navigateToProject(projectId)
-    },
-    [setActiveProject]
-  )
-
-  const openProjectSession = useCallback(
-    (projectId: string) => {
-      const latestSession = (sessionsByProject.get(projectId) ?? [])[0]
-      if (!latestSession) {
-        openProjectHome(projectId)
-        return
-      }
-      void openSessionOrFocusDetached(latestSession.id)
-    },
-    [openProjectHome, sessionsByProject]
-  )
+  }, [openChatHome, openProjectHome, scopedProjectId])
 
   const openSession = useCallback((sessionId: string) => {
     void openSessionOrFocusDetached(sessionId)
@@ -909,91 +627,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
     [createProject, openProjectHome, t]
   )
 
-  const handleRevealProject = useCallback(
-    async (workingFolder?: string | null) => {
-      if (!workingFolder) return
-      const result = (await ipcClient.invoke(IPC.SHELL_SHOW_ITEM_IN_FOLDER, workingFolder)) as
-        | { error?: string }
-        | undefined
-      if (result && typeof result === 'object' && typeof result.error === 'string') {
-        toast.error(t('sidebar_toast.revealFailed'), { description: result.error })
-      }
-    },
-    [t]
-  )
-
-  const handleDropFolders = useCallback(
-    async (dataTransfer: DataTransfer | null) => {
-      const localPaths = getDroppedLocalPaths(dataTransfer)
-      if (localPaths.length === 0) return
-      const folders = await filterDirectories(localPaths)
-      if (folders.length === 0) {
-        toast.error(t('sidebar_toast.dropNotFolder'))
-        return
-      }
-      if (folders.length === 1) {
-        await handleCreateProjectWithDirectory(folders[0], null)
-        return
-      }
-      let createdCount = 0
-      for (const folder of folders) {
-        try {
-          await createProject({
-            name: deriveProjectNameFromFolder(folder, t('sidebar.newProject')),
-            workingFolder: folder
-          })
-          createdCount += 1
-        } catch {
-          // Continue importing other folders and report the partial result below.
-        }
-      }
-      if (createdCount > 0) {
-        toast.success(t('sidebar_toast.projectsCreatedCount', { count: createdCount }))
-      }
-      if (createdCount < folders.length) toast.error(t('sidebar_toast.projectCreateFailed'))
-    },
-    [createProject, handleCreateProjectWithDirectory, t]
-  )
-
-  const handleCreateSession = useCallback(
-    (projectId: string) => {
-      openProjectNewSession(projectId)
-    },
-    [openProjectNewSession]
-  )
-
-  const handleProjectSortModeChange = useCallback((value: string) => {
-    if (!isProjectSortMode(value)) return
-    setProjectSortMode(value)
-    writeProjectSortMode(value)
-  }, [])
-
-  const handleClearChatSessions = useCallback(async () => {
-    const chatSessionIds = useChatStore
-      .getState()
-      .sessions.filter((session) => !session.projectId)
-      .map((session) => session.id)
-    const total = chatSessionIds.length
-    if (total === 0) {
-      toast.info(t('sidebar.noConversations'))
-      return
-    }
-    const ok = await confirm({
-      title: t('sidebar.deleteAllConfirm', { count: total }),
-      variant: 'destructive'
-    })
-    if (!ok) return
-    let deletedCount = 0
-    for (const sessionId of chatSessionIds) {
-      if (await deleteSession(sessionId)) {
-        clearPendingSessionMessages(sessionId)
-        deletedCount += 1
-      }
-    }
-    if (deletedCount === chatSessionIds.length) toast.success(t('sidebar_toast.allDeleted'))
-    else toast.error(t('sidebar_toast.deleteFailed'))
-  }, [deleteSession, t])
-
   const confirmClearSessionMessages = useCallback(async () => {
     if (!clearSessionTarget) return
     if (!(await clearSessionMessages(clearSessionTarget.id))) return
@@ -1059,59 +692,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
     toast.success(tCommon('action.rename'))
   }, [renameDialog, renameProject, renameValue, t, tCommon, updateSessionTitle])
 
-  const handleSmartRenameSession = useCallback(
-    async (sessionId: string) => {
-      if (autoRenamingSessionId) return
-      setAutoRenamingSessionId(sessionId)
-
-      try {
-        await useChatStore.getState().loadRecentSessionMessages(sessionId, true, 30)
-        const session = useChatStore.getState().sessions.find((item) => item.id === sessionId)
-        if (!session) return
-
-        const titleInput = buildSmartRenameInput(session)
-        if (!titleInput) {
-          toast.error(t('sidebar_toast.smartRenameNoContent'))
-          return
-        }
-
-        const result = await generateSessionTitle(titleInput, {
-          maxInputChars: 6000,
-          sessionId,
-          workspace: {
-            projectId: session.projectId,
-            workingFolder: session.workingFolder,
-            sshConnectionId: session.sshConnectionId,
-            target: session.sshConnectionId ? 'ssh' : 'local'
-          }
-        })
-        const nextTitle = result?.title.trim()
-        const nextIcon = result?.icon.trim()
-        if (!nextTitle) {
-          toast.error(t('sidebar_toast.smartRenameFailed'))
-          return
-        }
-
-        updateSessionTitle(sessionId, nextTitle)
-        if (nextIcon) {
-          updateSessionIcon(sessionId, nextIcon)
-        }
-        toast.success(t('sidebar_toast.smartRenameSuccess'))
-      } catch (error) {
-        toast.error(t('sidebar_toast.smartRenameFailed'), {
-          description: error instanceof Error ? error.message : String(error)
-        })
-      } finally {
-        setAutoRenamingSessionId((current) => (current === sessionId ? null : current))
-      }
-    },
-    [autoRenamingSessionId, t, updateSessionIcon, updateSessionTitle]
-  )
-
-  const deferDropdownAction = useCallback((action: () => void) => {
-    window.setTimeout(action, 0)
-  }, [])
-
   const confirmDelete = useCallback(async () => {
     if (!deleteTarget) return
     if (deleteTarget.type === 'project') {
@@ -1154,35 +734,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
     t
   ])
 
-  const startRename = useCallback((dialog: NonNullable<typeof renameDialog>) => {
-    setRenameDialog(dialog)
-    setRenameValue(dialog.currentName)
-  }, [])
-
-  const toggleProjectCollapsed = useCallback((projectId: string) => {
-    setCollapsedProjectIds((current) => {
-      const next = new Set(current)
-      if (next.has(projectId)) {
-        next.delete(projectId)
-      } else {
-        next.add(projectId)
-      }
-      return next
-    })
-  }, [])
-
-  const toggleProjectExpansion = useCallback((projectId: string) => {
-    setExpandedProjectIds((current) => {
-      const next = new Set(current)
-      if (next.has(projectId)) {
-        next.delete(projectId)
-      } else {
-        next.add(projectId)
-      }
-      return next
-    })
-  }, [])
-
   const navItems = [
     {
       key: 'new-chat',
@@ -1197,20 +748,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
       icon: <Search className="size-4 shrink-0" />,
       active: false,
       onClick: openCommandPalette
-    },
-    {
-      key: 'automation',
-      label: t('sidebar.automationLabel'),
-      icon: <CalendarDays className="size-4 shrink-0" />,
-      active: tasksPageOpen,
-      onClick: () => useUIStore.getState().openTasksPage()
-    },
-    {
-      key: 'remote',
-      label: t('navRail.remote', { defaultValue: 'Remote' }),
-      icon: <Server className="size-4 shrink-0" />,
-      active: false,
-      onClick: openRemoteWindow
     }
   ]
 
@@ -1230,259 +767,13 @@ export function WorkspaceSidebar(): React.JSX.Element {
     </button>
   )
 
-  const renderSessionItem = (
-    session: SessionListItem,
-    locale: string,
-    active: boolean
-  ): React.JSX.Element => {
-    void pendingQueueSignature
-    const sessionRunStatus = runningSessions[session.id]
-    const isRunning =
-      sessionRunStatus === 'running' ||
-      sessionRunStatus === 'retrying' ||
-      runningSubAgentSessionIds.has(session.id) ||
-      runningBackgroundSessionIds.has(session.id) ||
-      streamingSessionIds.has(session.id) ||
-      activeTeamSessionId === session.id
-    const hasWaitingReply = waitingReplySessionIds.has(session.id)
-    const hasWaitingApproval = waitingApprovalSessionIds.has(session.id)
-    const pendingCount = getPendingSessionMessageCountForSession(session.id)
-    const canClearSession = session.messageCount > 0 || pendingCount > 0
-
-    return (
-      <ContextMenu key={session.id}>
-        <ContextMenuTrigger asChild>
-          <button
-            type="button"
-            className={cn(
-              'group/session flex w-full items-center gap-1.5 px-1.5 py-1 text-left transition-colors',
-              SIDEBAR_TREE_ROW_CLASS,
-              active ? SIDEBAR_TREE_ACTIVE_CLASS : SIDEBAR_TREE_HOVER_CLASS
-            )}
-            onClick={() => openSession(session.id)}
-          >
-            <span className="inline-flex size-3.5 shrink-0 items-center justify-center">
-              {isRunning ? (
-                <Loader2
-                  className={`size-3.5 shrink-0 animate-spin ${
-                    sessionRunStatus === 'retrying' ? 'text-amber-500' : 'text-primary'
-                  }`}
-                />
-              ) : session.pinned ? (
-                <Pin className="size-3.5 text-amber-500" />
-              ) : (
-                <span aria-hidden="true" className="size-3.5 shrink-0" />
-              )}
-            </span>
-            <span className={cn('min-w-0 flex-1 truncate font-medium', SIDEBAR_TREE_LABEL_CLASS)}>
-              {localizeSessionTitle(session.title, (key: string) => t(key))}
-            </span>
-            <span className="ml-auto flex shrink-0 items-center gap-1">
-              {hasWaitingApproval && (
-                <span className="whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400 animate-pulse">
-                  {t('sidebar.waitingApproval', { defaultValue: 'Pending approval' })}
-                </span>
-              )}
-              {!hasWaitingApproval && hasWaitingReply && (
-                <span className="whitespace-nowrap rounded-full bg-amber-500/12 px-1.5 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                  {t('sidebar.waitingReply', { defaultValue: 'Waiting reply' })}
-                </span>
-              )}
-              {pendingCount > 0 && (
-                <span className="rounded-full bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">
-                  {pendingCount > 99 ? '99+' : pendingCount}
-                </span>
-              )}
-              <span className={cn('text-muted-foreground/80', SIDEBAR_TREE_META_CLASS)}>
-                {formatRelativeTime(session.updatedAt, locale)}
-              </span>
-            </span>
-          </button>
-        </ContextMenuTrigger>
-        <ContextMenuContent className="w-52">
-          <ContextMenuItem onClick={() => openSession(session.id)}>
-            <MessageSquare className="size-4" />
-            {t('topbar.openSession')}
-          </ContextMenuItem>
-          <ContextMenuItem onClick={() => void openDetachedSessionWindow(session.id)}>
-            <ExternalLink className="size-4" />
-            {t('sidebar.openInNewWindow')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            onSelect={() =>
-              deferDropdownAction(() =>
-                startRename({
-                  type: 'session',
-                  id: session.id,
-                  currentName: session.title
-                })
-              )
-            }
-          >
-            <Pencil className="size-4" />
-            {tCommon('action.rename')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            disabled={!!autoRenamingSessionId || session.messageCount === 0}
-            onClick={() => {
-              void handleSmartRenameSession(session.id)
-            }}
-          >
-            {autoRenamingSessionId === session.id ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Wand2 className="size-4" />
-            )}
-            {autoRenamingSessionId === session.id
-              ? t('sidebar.smartRenaming')
-              : t('sidebar.smartRename')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            onClick={() => {
-              togglePinSession(session.id)
-              toast.success(
-                session.pinned ? t('sidebar_toast.unpinned') : t('sidebar_toast.pinnedMsg')
-              )
-            }}
-          >
-            {session.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
-            {session.pinned ? tCommon('action.unpin') : t('sidebar.pinToTop')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            onClick={async () => {
-              await duplicateSession(session.id)
-              toast.success(t('sidebar_toast.sessionDuplicated'))
-            }}
-          >
-            <Copy className="size-4" />
-            {tCommon('action.duplicate')}
-          </ContextMenuItem>
-          {session.messageCount > 0 && (
-            <ContextMenuItem
-              onClick={async () => {
-                const snapshot = useChatStore
-                  .getState()
-                  .sessions.find((item) => item.id === session.id)
-                if (!snapshot) return
-                downloadMarkdown(
-                  `${sanitizeExportFileName(snapshot.title)}.md`,
-                  await exportSessionMarkdownFromDb(snapshot)
-                )
-                toast.success(t('sidebar_toast.exportedOne'))
-              }}
-            >
-              <FileText className="size-4" />
-              {t('sidebar.exportAsMarkdown')}
-            </ContextMenuItem>
-          )}
-          <ContextMenuItem
-            onClick={async () => {
-              const snapshot = useChatStore
-                .getState()
-                .sessions.find((item) => item.id === session.id)
-              if (!snapshot) return
-              downloadJson(`${sanitizeExportFileName(snapshot.title)}.json`, {
-                version: 1,
-                type: 'session',
-                session: await exportSessionSnapshotFromDb(snapshot)
-              } satisfies ExportedSessionPayload)
-              toast.success(t('sidebar_toast.exportedAsJson'))
-            }}
-          >
-            <Download className="size-4" />
-            {t('sidebar.exportAsJson')}
-          </ContextMenuItem>
-          <ContextMenuItem
-            disabled={!canClearSession}
-            onSelect={() =>
-              deferDropdownAction(() =>
-                setClearSessionTarget({
-                  id: session.id,
-                  title: session.title,
-                  pendingCount
-                })
-              )
-            }
-          >
-            <Eraser className="size-4" />
-            {t('sidebar.clearMessages')}
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            variant="destructive"
-            onSelect={() =>
-              deferDropdownAction(() =>
-                setDeleteTarget({
-                  type: 'session',
-                  id: session.id,
-                  title: session.title
-                })
-              )
-            }
-          >
-            <Trash2 className="size-4" />
-            {tCommon('action.delete')}
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-    )
-  }
-
-  const handleExportProject = useCallback(
-    async (project: ProjectListItem) => {
-      const projectSessions = useChatStore
-        .getState()
-        .sessions.filter((session) => session.projectId === project.id)
-      const snapshotSessions = await Promise.all(projectSessions.map(exportSessionSnapshotFromDb))
-      downloadJson(`${sanitizeExportFileName(project.name)}.json`, {
-        version: 1,
-        type: 'project',
-        project,
-        sessions: snapshotSessions
-      } satisfies ExportedProjectPayload)
-      toast.success(t('sidebar_toast.exportedAsJson'))
-    },
-    [t]
-  )
-
-  const clearFeatureMenuCloseTimer = useCallback(() => {
-    if (!featureMenuCloseTimerRef.current) return
-    clearTimeout(featureMenuCloseTimerRef.current)
-    featureMenuCloseTimerRef.current = null
-  }, [])
-
-  const openFeatureMenu = useCallback(() => {
-    clearFeatureMenuCloseTimer()
-    setFeatureMenuOpen(true)
-  }, [clearFeatureMenuCloseTimer])
-
-  const closeFeatureMenu = useCallback(() => {
-    clearFeatureMenuCloseTimer()
-    setFeatureMenuOpen(false)
-  }, [clearFeatureMenuCloseTimer])
-
-  const scheduleFeatureMenuClose = useCallback(() => {
-    clearFeatureMenuCloseTimer()
-    featureMenuCloseTimerRef.current = setTimeout(() => {
-      setFeatureMenuOpen(false)
-      featureMenuCloseTimerRef.current = null
-    }, 120)
-  }, [clearFeatureMenuCloseTimer])
-
-  useEffect(() => clearFeatureMenuCloseTimer, [clearFeatureMenuCloseTimer])
-
-  const projectSortLabel = t(PROJECT_SORT_LABEL_KEYS[projectSortMode])
-  const ProjectSortIcon =
-    projectSortMode === 'name'
-      ? ArrowDownAZ
-      : projectSortMode === 'createdAt'
-        ? CalendarDays
-        : ListFilter
-
   return (
     <>
       <aside
-        className="workspace-sidebar-surface relative flex h-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground"
+        className={cn(
+          'workspace-sidebar-surface relative flex h-full shrink-0 flex-col bg-(--workbench-sidebar) text-(--workbench-fg)',
+          placement === 'drawer' ? 'shadow-(--desk-shadow-floating)' : ''
+        )}
         style={{ width: currentSidebarWidth }}
       >
         <div
@@ -1495,7 +786,9 @@ export function WorkspaceSidebar(): React.JSX.Element {
             variant="ghost"
             size="icon"
             className="workspace-titlebar-action titlebar-no-drag size-7 shrink-0 rounded-md text-sidebar-foreground/70 hover:text-sidebar-foreground"
-            onClick={toggleLeftSidebar}
+            onClick={() =>
+              placement === 'drawer' && onCloseDrawer ? onCloseDrawer() : toggleLeftSidebar()
+            }
             title={t('commandPalette.toggleSidebar')}
           >
             <PanelLeftClose className="size-4" />
@@ -1510,6 +803,7 @@ export function WorkspaceSidebar(): React.JSX.Element {
             <DropdownMenuTrigger asChild>
               <button
                 id="ola-workspace-switcher"
+                data-active-workspace-id={activeWorkspaceId}
                 type="button"
                 aria-label={t('sidebar.workspaceSwitcher', { defaultValue: 'Switch workspace' })}
                 className="flex h-8 w-full items-center gap-2 rounded-lg border border-border/50 bg-background/60 px-2.5 text-left text-[12.5px] font-medium text-sidebar-foreground transition-colors hover:border-border/80 hover:bg-background/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -1551,6 +845,7 @@ export function WorkspaceSidebar(): React.JSX.Element {
                 return (
                   <DropdownMenuItem
                     key={workspace.id}
+                    data-workspace-id={workspace.id}
                     onSelect={() => void handleWorkspaceChange(workspace.id)}
                     className="flex items-center gap-2 text-xs"
                   >
@@ -1564,815 +859,35 @@ export function WorkspaceSidebar(): React.JSX.Element {
           </DropdownMenu>
         </div>
 
-        <div className="shrink-0 px-2 pb-1.5">
-          <div
-            role="radiogroup"
-            aria-label={t('sidebar.taskProfileSwitcher', { defaultValue: 'Switch work mode' })}
-            className="grid grid-cols-2 gap-1 rounded-lg bg-muted/45 p-0.5"
-          >
-            {(['work', 'code'] as const).map((profile) => {
-              const selected = defaultTaskProfile === profile
-              const Icon = profile === 'work' ? BriefcaseBusiness : Code2
-              return (
-                <button
-                  key={profile}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => handleTaskProfileChange(profile)}
-                  className={cn(
-                    'flex h-7 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors',
-                    selected
-                      ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  <Icon className="size-3.5 shrink-0" />
-                  <span className="truncate">
-                    {t(`sidebar.taskProfile.${profile}.title`, {
-                      defaultValue: profile === 'work' ? 'Work' : 'Code'
-                    })}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="space-y-1 px-2 py-1.5">
-            {navItems.slice(0, 3).map(renderNavItem)}
+            {navItems.map(renderNavItem)}
 
-            <DropdownMenu
-              modal={false}
-              open={featureMenuOpen}
-              onOpenChange={(open) => {
-                if (open) {
-                  openFeatureMenu()
-                } else {
-                  closeFeatureMenu()
-                }
-              }}
-            >
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  onMouseEnter={openFeatureMenu}
-                  onMouseLeave={scheduleFeatureMenuClose}
-                  className={cn(
-                    'flex h-8 w-full items-center gap-2 px-2 text-[13px] font-medium transition-colors',
-                    SIDEBAR_TREE_ROW_CLASS,
-                    featureMenuActive || featureMenuOpen
-                      ? SIDEBAR_TREE_ACTIVE_CLASS
-                      : SIDEBAR_TREE_HOVER_CLASS
-                  )}
-                >
-                  <FolderOpen className="size-4 shrink-0" />
-                  <span className="truncate">{t('sidebar.extensionsLabel')}</span>
-                  <ChevronRight className="ml-auto size-3.5 shrink-0" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                side="right"
-                align="start"
-                sideOffset={6}
-                className="w-40"
-                onMouseEnter={openFeatureMenu}
-                onMouseLeave={scheduleFeatureMenuClose}
-              >
-                <DropdownMenuItem
-                  onSelect={() => useUIStore.getState().openResourcesPage()}
-                  className={cn(resourcesPageOpen && 'bg-accent text-accent-foreground')}
-                >
-                  <FolderOpen className="size-4" />
-                  <span>{t('navRail.resources')}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => useUIStore.getState().openDrawPage()}
-                  className={cn(drawPageOpen && 'bg-accent text-accent-foreground')}
-                >
-                  <Image className="size-4" />
-                  <span>{t('navRail.draw')}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => useUIStore.getState().openSkillsPage()}
-                  className={cn(skillsPageOpen && 'bg-accent text-accent-foreground')}
-                >
-                  <Wand2 className="size-4" />
-                  <span>{t('navRail.skills')}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => useUIStore.getState().openSoulsPage()}
-                  className={cn(soulsPageOpen && 'bg-accent text-accent-foreground')}
-                >
-                  <Sparkles className="size-4" />
-                  <span>{t('navRail.souls')}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => useUIStore.getState().openSyncPage()}
-                  className={cn(syncPageOpen && 'bg-accent text-accent-foreground')}
-                >
-                  <CloudSync className="size-4" />
-                  <span>{t('navRail.sync')}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => useUIStore.getState().openTranslatePage()}
-                  className={cn(translatePageOpen && 'bg-accent text-accent-foreground')}
-                >
-                  <Languages className="size-4" />
-                  <span>{t('navRail.translate')}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {navItems.slice(3).map(renderNavItem)}
-
-            {pendingActionSessionIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => openSession(pendingActionSessionIds[0])}
-                className="mt-1 flex w-full items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-left text-xs font-medium text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
-              >
-                <span className="flex min-w-0 items-center gap-1.5 truncate">
-                  <span className="size-1.5 shrink-0 rounded-full bg-amber-500 animate-pulse" />
-                  <span className="truncate">
-                    {t('sidebar.pendingInbox', { defaultValue: 'Pending approvals' })}
-                  </span>
-                </span>
-                <span className="shrink-0 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold">
-                  {pendingActionSessionIds.length}
-                </span>
-              </button>
-            )}
+            <ToolLibrary onOpenRemoteWindow={openRemoteWindow} />
           </div>
 
-          <div
-            ref={treeScrollRef}
-            className={cn(
-              'min-h-0 flex-1 overflow-y-auto px-2 pb-2',
-              isFolderDragOver && 'rounded-lg ring-2 ring-primary/50 ring-inset'
-            )}
-            onDragOver={(event) => {
-              if (!Array.from(event.dataTransfer.types).includes('Files')) return
-              event.preventDefault()
-              event.dataTransfer.dropEffect = 'copy'
-              if (!isFolderDragOver) setIsFolderDragOver(true)
-            }}
-            onDragLeave={(event) => {
-              const next = event.relatedTarget as Node | null
-              if (next && event.currentTarget.contains(next)) return
-              setIsFolderDragOver(false)
-            }}
-            onDrop={(event) => {
-              if (!Array.from(event.dataTransfer.types).includes('Files')) return
-              event.preventDefault()
-              setIsFolderDragOver(false)
-              void handleDropFolders(event.dataTransfer)
-            }}
-          >
-            <div className="mb-2 flex items-center justify-between gap-2 px-1">
-              <button
-                type="button"
-                aria-expanded={!projectsSectionCollapsed}
-                className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-left transition-colors hover:bg-accent/70 hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                onClick={() => setProjectsSectionCollapsed((collapsed) => !collapsed)}
-                title={projectsSectionCollapsed ? t('rightPanel.expand') : t('rightPanel.collapse')}
-              >
-                {projectsSectionCollapsed ? (
-                  <ChevronRight className="size-3 text-muted-foreground/80" />
-                ) : (
-                  <ChevronDown className="size-3 text-muted-foreground/80" />
-                )}
-                <span className="text-[11px] font-semibold tracking-[0.04em] text-muted-foreground">
-                  {t('sidebar.projects')}
-                </span>
-                <span className="rounded-full border border-border/60 bg-muted/45 px-1 py-0.5 text-[11px] text-muted-foreground">
-                  {projectGroups.length}
-                </span>
-              </button>
-              <div className="flex items-center gap-0.5">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-6"
-                      title={t('sidebar.projectSortTitle', { sort: projectSortLabel })}
-                      aria-label={t('sidebar.projectSortTitle', { sort: projectSortLabel })}
-                    >
-                      <ProjectSortIcon className="size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-48">
-                    <DropdownMenuLabel className="px-2 py-1 text-[11px] text-muted-foreground">
-                      {t('sidebar.projectSortBy')}
-                    </DropdownMenuLabel>
-                    <DropdownMenuRadioGroup
-                      value={projectSortMode}
-                      onValueChange={handleProjectSortModeChange}
-                    >
-                      {PROJECT_SORT_MODES.map((mode) => {
-                        const SortOptionIcon =
-                          mode === 'name'
-                            ? ArrowDownAZ
-                            : mode === 'createdAt'
-                              ? CalendarDays
-                              : ListFilter
-                        return (
-                          <DropdownMenuRadioItem key={mode} value={mode}>
-                            <SortOptionIcon className="size-4" />
-                            <span>{t(PROJECT_SORT_LABEL_KEYS[mode])}</span>
-                          </DropdownMenuRadioItem>
-                        )
-                      })}
-                    </DropdownMenuRadioGroup>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6"
-                  onClick={() => importProjectInputRef.current?.click()}
-                  title={t('sidebar.importProject')}
-                >
-                  <Upload className="size-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-6"
-                  onClick={() =>
-                    setFolderPickerTarget({
-                      type: 'create',
-                      projectName: t('sidebar.newProject'),
-                      preferredSection: 'local'
-                    })
-                  }
-                  title={t('sidebar.newProject')}
-                >
-                  <Plus className="size-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            <div
-              className={cn(
-                'grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out',
-                projectsSectionCollapsed
-                  ? 'grid-rows-[0fr] opacity-0'
-                  : 'grid-rows-[1fr] opacity-100'
-              )}
-            >
-              <div className="min-h-0 overflow-hidden">
-                {projectGroups.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border/60 px-3.5 py-5 text-center text-[12px] text-muted-foreground">
-                    {t('sidebar.noProjects')}
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    {projectGroups.map((group) => {
-                      const project = group.project
-                      const isCollapsed = collapsedProjectIds.has(project.id)
-                      const isProjectActive =
-                        chatSurfaceActive && currentProjectId === project.id && chatView !== 'home'
-                      const defaultVisibleSessions = group.sessions.filter(
-                        (session, index) =>
-                          index < DEFAULT_VISIBLE_SESSIONS_PER_PROJECT ||
-                          session.id === activeSessionId
-                      )
-                      const displayedSessions = expandedProjectIds.has(project.id)
-                        ? group.sessions
-                        : defaultVisibleSessions
-                      const remainingSessions = Math.max(
-                        0,
-                        group.sessions.length - displayedSessions.length
-                      )
-                      const canToggleExpansion =
-                        group.sessions.length > DEFAULT_VISIBLE_SESSIONS_PER_PROJECT
-                      const runningProjectSessionCount = group.sessions.filter((session) =>
-                        isSessionRunning(session.id)
-                      ).length
-                      const clearableProjectSessionCount =
-                        group.sessions.length - runningProjectSessionCount
-                      const projectToggleTitle = isCollapsed
-                        ? t('rightPanel.expand')
-                        : t('rightPanel.collapse')
-                      const ProjectIcon = project.sshConnectionId ? Server : SquareKanban
-                      const handleProjectRowKeyDown = (
-                        event: React.KeyboardEvent<HTMLDivElement>
-                      ): void => {
-                        if (event.target !== event.currentTarget) return
-                        if (event.key !== 'Enter' && event.key !== ' ') return
-                        event.preventDefault()
-                        toggleProjectCollapsed(project.id)
-                      }
-
-                      return (
-                        <div key={project.id} className="space-y-0.5">
-                          <ContextMenu>
-                            <ContextMenuTrigger asChild>
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                aria-label={`${project.name} ${projectToggleTitle}`}
-                                className={cn(
-                                  'group/project flex w-full items-center gap-1.5 px-1.5 py-1 transition-colors',
-                                  SIDEBAR_TREE_ROW_CLASS,
-                                  SIDEBAR_TREE_HOVER_CLASS,
-                                  isProjectActive && 'text-foreground'
-                                )}
-                                onClick={() => toggleProjectCollapsed(project.id)}
-                                onKeyDown={handleProjectRowKeyDown}
-                                title={project.workingFolder ?? project.name}
-                              >
-                                <ProjectIcon
-                                  className={cn(
-                                    'size-3.5 shrink-0',
-                                    isProjectActive ? 'text-primary/80' : 'text-muted-foreground/80'
-                                  )}
-                                />
-
-                                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                                  <span
-                                    className={cn(
-                                      'truncate font-semibold text-foreground',
-                                      SIDEBAR_TREE_LABEL_CLASS
-                                    )}
-                                  >
-                                    {project.name}
-                                  </span>
-                                  {project.sshConnectionId ? (
-                                    <span
-                                      className="inline-flex shrink-0 items-center gap-0.5 rounded border border-sky-500/30 bg-sky-500/10 px-1 py-px text-[9px] font-semibold leading-none text-sky-600 dark:text-sky-300"
-                                      title={t('sidebar.sshProject')}
-                                    >
-                                      <Server className="size-2.5" />
-                                      {t('sidebar.sshLabel')}
-                                    </span>
-                                  ) : null}
-                                </div>
-
-                                <div className="relative flex h-6 w-[88px] shrink-0 items-center justify-end overflow-hidden">
-                                  <div
-                                    className={cn(
-                                      'absolute inset-0 flex items-center justify-end gap-1 text-muted-foreground transition-opacity',
-                                      SIDEBAR_TREE_META_CLASS,
-                                      isProjectActive
-                                        ? 'pointer-events-none opacity-0'
-                                        : 'opacity-100 group-hover/project:opacity-0'
-                                    )}
-                                  >
-                                    {group.isRunning ? (
-                                      <Loader2 className="size-3.5 animate-spin text-primary" />
-                                    ) : null}
-                                    {project.pinned ? (
-                                      <Pin className="size-3.5 text-amber-500" />
-                                    ) : null}
-                                    <span className="text-muted-foreground/80">
-                                      {project.sshConnectionId
-                                        ? t('sidebar.sshLabel')
-                                        : t('sidebar.localLabel')}
-                                    </span>
-                                    <span>{group.sessions.length}</span>
-                                    <ChevronRight
-                                      className={cn(
-                                        'size-3.5 transition-transform duration-200 ease-out',
-                                        !isCollapsed && 'rotate-90'
-                                      )}
-                                    />
-                                  </div>
-
-                                  <div
-                                    className={cn(
-                                      'absolute inset-0 flex items-center justify-end gap-0.5 transition-opacity',
-                                      isProjectActive
-                                        ? 'opacity-100'
-                                        : 'pointer-events-none opacity-0 group-hover/project:pointer-events-auto group-hover/project:opacity-100'
-                                    )}
-                                  >
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className={SIDEBAR_TREE_ACTION_BUTTON_CLASS}
-                                      onClick={(event) => {
-                                        event.stopPropagation()
-                                        handleCreateSession(project.id)
-                                      }}
-                                      title={t('sidebar.newChat')}
-                                    >
-                                      <Plus className="size-3.5" />
-                                    </Button>
-                                    <DropdownMenu>
-                                      <DropdownMenuTrigger asChild>
-                                        <Button
-                                          variant="ghost"
-                                          size="icon"
-                                          className={SIDEBAR_TREE_ACTION_BUTTON_CLASS}
-                                          onClick={(event) => event.stopPropagation()}
-                                          title={tCommon('action.more')}
-                                        >
-                                          <MoreHorizontal className="size-3.5" />
-                                        </Button>
-                                      </DropdownMenuTrigger>
-                                      <DropdownMenuContent align="end" className="w-52">
-                                        <DropdownMenuItem
-                                          onClick={() => openProjectSession(project.id)}
-                                        >
-                                          <ProjectIcon className="size-4" />
-                                          {t('sidebar.openProject')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          onSelect={() =>
-                                            deferDropdownAction(() =>
-                                              startRename({
-                                                type: 'project',
-                                                id: project.id,
-                                                currentName: project.name
-                                              })
-                                            )
-                                          }
-                                        >
-                                          <Pencil className="size-4" />
-                                          {tCommon('action.rename')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          onSelect={() =>
-                                            deferDropdownAction(() =>
-                                              setFolderPickerTarget({
-                                                type: 'project',
-                                                projectId: project.id
-                                              })
-                                            )
-                                          }
-                                        >
-                                          <FolderInput className="size-4" />
-                                          {t('sidebar.changeWorkingFolder')}
-                                        </DropdownMenuItem>
-                                        {project.workingFolder && !project.sshConnectionId && (
-                                          <DropdownMenuItem
-                                            onClick={() =>
-                                              void handleRevealProject(project.workingFolder)
-                                            }
-                                          >
-                                            <ExternalLink className="size-4" />
-                                            {t('sidebar.revealInFolder')}
-                                          </DropdownMenuItem>
-                                        )}
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                          onClick={() => navigateProjectView(project.id, 'archive')}
-                                        >
-                                          <BookOpen className="size-4" />
-                                          {t('sidebar.projectArchive')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          onClick={() =>
-                                            navigateProjectView(project.id, 'channels')
-                                          }
-                                        >
-                                          <MessageSquare className="size-4" />
-                                          {t('sidebar.projectChannels')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          onClick={() => navigateProjectView(project.id, 'git')}
-                                        >
-                                          <GitBranch className="size-4" />
-                                          {t('sidebar.projectGit')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                          onClick={() => void handleExportProject(project)}
-                                        >
-                                          <Download className="size-4" />
-                                          {t('sidebar.exportProjectAsJson')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          variant="destructive"
-                                          disabled={clearableProjectSessionCount === 0}
-                                          onSelect={() =>
-                                            deferDropdownAction(() =>
-                                              setClearProjectSessionsTarget({
-                                                id: project.id,
-                                                name: project.name,
-                                                clearableCount: clearableProjectSessionCount,
-                                                runningCount: runningProjectSessionCount
-                                              })
-                                            )
-                                          }
-                                        >
-                                          <Eraser className="size-4" />
-                                          {t('sidebar.clearProjectSessions')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          onClick={async () => {
-                                            if (await togglePinProject(project.id))
-                                              toast.success(
-                                                project.pinned
-                                                  ? t('sidebar_toast.projectUnpinned')
-                                                  : t('sidebar_toast.projectPinned')
-                                              )
-                                          }}
-                                        >
-                                          {project.pinned ? (
-                                            <PinOff className="size-4" />
-                                          ) : (
-                                            <Pin className="size-4" />
-                                          )}
-                                          {project.pinned
-                                            ? tCommon('action.unpin')
-                                            : t('sidebar.pinToTop')}
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                          variant="destructive"
-                                          onSelect={() =>
-                                            deferDropdownAction(() =>
-                                              setDeleteTarget({
-                                                type: 'project',
-                                                id: project.id,
-                                                name: project.name,
-                                                sessionCount: group.sessions.length
-                                              })
-                                            )
-                                          }
-                                        >
-                                          <Trash2 className="size-4" />
-                                          {tCommon('action.delete')}
-                                        </DropdownMenuItem>
-                                      </DropdownMenuContent>
-                                    </DropdownMenu>
-                                  </div>
-                                </div>
-                              </div>
-                            </ContextMenuTrigger>
-                            <ContextMenuContent className="w-52">
-                              <ContextMenuItem onClick={() => openProjectSession(project.id)}>
-                                <ProjectIcon className="size-4" />
-                                {t('sidebar.openProject')}
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onSelect={() =>
-                                  deferDropdownAction(() =>
-                                    startRename({
-                                      type: 'project',
-                                      id: project.id,
-                                      currentName: project.name
-                                    })
-                                  )
-                                }
-                              >
-                                <Pencil className="size-4" />
-                                {tCommon('action.rename')}
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onSelect={() =>
-                                  deferDropdownAction(() =>
-                                    setFolderPickerTarget({
-                                      type: 'project',
-                                      projectId: project.id
-                                    })
-                                  )
-                                }
-                              >
-                                <FolderInput className="size-4" />
-                                {t('sidebar.changeWorkingFolder')}
-                              </ContextMenuItem>
-                              {project.workingFolder && !project.sshConnectionId && (
-                                <ContextMenuItem
-                                  onClick={() => void handleRevealProject(project.workingFolder)}
-                                >
-                                  <ExternalLink className="size-4" />
-                                  {t('sidebar.revealInFolder')}
-                                </ContextMenuItem>
-                              )}
-                              <ContextMenuSeparator />
-                              <ContextMenuItem
-                                onClick={() => navigateProjectView(project.id, 'archive')}
-                              >
-                                <BookOpen className="size-4" />
-                                {t('sidebar.projectArchive')}
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onClick={() => navigateProjectView(project.id, 'channels')}
-                              >
-                                <MessageSquare className="size-4" />
-                                {t('sidebar.projectChannels')}
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onClick={() => navigateProjectView(project.id, 'git')}
-                              >
-                                <GitBranch className="size-4" />
-                                {t('sidebar.projectGit')}
-                              </ContextMenuItem>
-                              <ContextMenuSeparator />
-                              <ContextMenuItem onClick={() => void handleExportProject(project)}>
-                                <Download className="size-4" />
-                                {t('sidebar.exportProjectAsJson')}
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                variant="destructive"
-                                disabled={clearableProjectSessionCount === 0}
-                                onSelect={() =>
-                                  deferDropdownAction(() =>
-                                    setClearProjectSessionsTarget({
-                                      id: project.id,
-                                      name: project.name,
-                                      clearableCount: clearableProjectSessionCount,
-                                      runningCount: runningProjectSessionCount
-                                    })
-                                  )
-                                }
-                              >
-                                <Eraser className="size-4" />
-                                {t('sidebar.clearProjectSessions')}
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onClick={async () => {
-                                  if (await togglePinProject(project.id))
-                                    toast.success(
-                                      project.pinned
-                                        ? t('sidebar_toast.projectUnpinned')
-                                        : t('sidebar_toast.projectPinned')
-                                    )
-                                }}
-                              >
-                                {project.pinned ? (
-                                  <PinOff className="size-4" />
-                                ) : (
-                                  <Pin className="size-4" />
-                                )}
-                                {project.pinned ? tCommon('action.unpin') : t('sidebar.pinToTop')}
-                              </ContextMenuItem>
-                              <ContextMenuSeparator />
-                              <ContextMenuItem
-                                variant="destructive"
-                                onSelect={() =>
-                                  deferDropdownAction(() =>
-                                    setDeleteTarget({
-                                      type: 'project',
-                                      id: project.id,
-                                      name: project.name,
-                                      sessionCount: group.sessions.length
-                                    })
-                                  )
-                                }
-                              >
-                                <Trash2 className="size-4" />
-                                {tCommon('action.delete')}
-                              </ContextMenuItem>
-                            </ContextMenuContent>
-                          </ContextMenu>
-
-                          <div
-                            className={cn(
-                              'grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out',
-                              isCollapsed
-                                ? 'grid-rows-[0fr] opacity-0'
-                                : 'grid-rows-[1fr] opacity-100'
-                            )}
-                          >
-                            <div
-                              className="min-h-0 space-y-0.5 overflow-hidden"
-                              title={project.workingFolder ?? project.name}
-                            >
-                              {displayedSessions.length > 0 ? (
-                                <>
-                                  {displayedSessions.map((session) =>
-                                    renderSessionItem(
-                                      session,
-                                      relativeTimeLocale,
-                                      chatSurfaceActive &&
-                                        chatView === 'session' &&
-                                        session.id === activeSessionId
-                                    )
-                                  )}
-                                  {canToggleExpansion ? (
-                                    <button
-                                      type="button"
-                                      className={cn(
-                                        'flex w-full items-center gap-1.5 px-1.5 py-1 text-left text-[10px] transition-colors',
-                                        SIDEBAR_TREE_ROW_CLASS,
-                                        SIDEBAR_TREE_HOVER_CLASS
-                                      )}
-                                      onClick={() => toggleProjectExpansion(project.id)}
-                                    >
-                                      {expandedProjectIds.has(project.id) ? (
-                                        <ChevronDown className="size-3" />
-                                      ) : (
-                                        <ChevronRight className="size-3" />
-                                      )}
-                                      <span>
-                                        {expandedProjectIds.has(project.id)
-                                          ? t('sidebar.showLessSessions')
-                                          : t('sidebar.showMoreSessions', {
-                                              count: remainingSessions
-                                            })}
-                                      </span>
-                                    </button>
-                                  ) : null}
-                                </>
-                              ) : null}
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-2 pt-1">
-              <div className="flex items-center justify-between gap-2 px-1">
-                <button
-                  type="button"
-                  aria-expanded={!chatsSectionCollapsed}
-                  className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 text-left transition-colors hover:bg-accent/70 hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                  onClick={() => setChatsSectionCollapsed((collapsed) => !collapsed)}
-                  title={chatsSectionCollapsed ? t('rightPanel.expand') : t('rightPanel.collapse')}
-                >
-                  {chatsSectionCollapsed ? (
-                    <ChevronRight className="size-3 text-muted-foreground/80" />
-                  ) : (
-                    <ChevronDown className="size-3 text-muted-foreground/80" />
-                  )}
-                  <span className="text-[11px] font-semibold tracking-[0.04em] text-muted-foreground">
-                    {t('sidebar.chats')}
-                  </span>
-                  <span className="rounded-full border border-border/60 bg-muted/45 px-1 py-0.5 text-[11px] text-muted-foreground">
-                    {chatSessions.length}
-                  </span>
-                </button>
-                <div className="flex items-center gap-0.5">
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-4"
-                        title={tCommon('action.more')}
-                      >
-                        <MoreHorizontal className="size-2.5" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52">
-                      <DropdownMenuItem onClick={() => importSessionInputRef.current?.click()}>
-                        <Upload className="size-4" />
-                        {t('sidebar.importSession')}
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onSelect={() => deferDropdownAction(() => void handleClearChatSessions())}
-                        disabled={chatSessions.length === 0}
-                      >
-                        <Trash2 className="size-4" />
-                        {t('sidebar.deleteAllSessions')}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-4"
-                    onClick={handleCreateChatSession}
-                    title={t('sidebar.newChat')}
-                  >
-                    <Plus className="size-2.5" />
-                  </Button>
-                </div>
-              </div>
-
-              <div
-                className={cn(
-                  'mt-2 grid overflow-hidden transition-[grid-template-rows,opacity] duration-200 ease-out',
-                  chatsSectionCollapsed
-                    ? 'grid-rows-[0fr] opacity-0'
-                    : 'grid-rows-[1fr] opacity-100'
-                )}
-              >
-                <div className="min-h-0 space-y-0.5 overflow-hidden">
-                  {chatSessions.length > 0 ? (
-                    chatSessions.map((session) =>
-                      renderSessionItem(
-                        session,
-                        relativeTimeLocale,
-                        chatSurfaceActive &&
-                          chatView === 'session' &&
-                          session.id === activeSessionId
-                      )
-                    )
-                  ) : (
-                    <div className="px-1.5 py-1 text-[10px] text-muted-foreground">
-                      {t('sidebar.noChats')}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+          <div className="mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            <ConversationHistory
+              items={historyItems}
+              onSelect={(sessionId) => void openSession(sessionId)}
+              onNewConversation={handleCreateChatSession}
+            />
           </div>
         </div>
-        <div className="mt-auto px-2 pb-2 pt-1.5">
+
+        <div className="mt-auto space-y-1 border-t border-(--workbench-divider) px-2 pb-2 pt-1.5">
+          <button
+            type="button"
+            onClick={() => useUIStore.getState().openSettingsPage('general')}
+            className={cn(
+              'flex h-8 w-full items-center gap-2.5 px-2.5 text-[13px] font-medium transition-colors',
+              SIDEBAR_TREE_ROW_CLASS,
+              settingsPageOpen ? SIDEBAR_TREE_ACTIVE_CLASS : SIDEBAR_TREE_HOVER_CLASS
+            )}
+          >
+            <Settings className="size-4 shrink-0" />
+            <span className="truncate">{t('sidebar.systemSettings')}</span>
+          </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -2428,11 +943,6 @@ export function WorkspaceSidebar(): React.JSX.Element {
                   {t('sidebar.accountMenu.signIn', { defaultValue: 'Sign in to Ola' })}
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onClick={() => useUIStore.getState().openSettingsPage('general')}>
-                <Settings className="size-4" />
-                {t('sidebar.systemSettings')}
-                <span className="ml-auto text-[10px] text-muted-foreground">⌘,</span>
-              </DropdownMenuItem>
               {account && (
                 <DropdownMenuItem onClick={() => useRemoteAccountStore.getState().logout()}>
                   <UserCircle2 className="size-4" />
@@ -2462,7 +972,7 @@ export function WorkspaceSidebar(): React.JSX.Element {
           onChange={handleImportProjectFile}
         />
         <div
-          className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize transition-colors hover:bg-primary/20"
+          className="titlebar-no-drag absolute -right-[4px] top-0 h-full w-2 cursor-col-resize rounded transition-colors hover:bg-(--workbench-stroke)"
           onMouseDown={(event) => {
             event.preventDefault()
             const startX = event.clientX

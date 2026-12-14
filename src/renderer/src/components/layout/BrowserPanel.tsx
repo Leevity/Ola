@@ -266,12 +266,18 @@ export function BrowserPanel({
       if (!canNavigateTo(normalized)) return
       setBrowserErrorInfo(null, sessionId, projectId)
       setBrowserLoading(true, sessionId, projectId)
+      // The first URL mounts the browser host; there is no tab to navigate yet.
+      if (!committedUrl) {
+        setCommittedUrl(normalized)
+        return
+      }
       void navigateThroughMain('goto', normalized).then((navigated) => {
         if (navigated) setCommittedUrl(normalized)
       })
     },
     [
       canNavigateTo,
+      committedUrl,
       navigateThroughMain,
       projectId,
       sessionId,
@@ -490,11 +496,36 @@ export function BrowserPanel({
     if (!useWebContentsView || !viewHostRef.current || !committedUrl) return
     const host = viewHostRef.current
     const tabId = browserTabIdRef.current.tabId
+    const nativeBounds = (rect: DOMRect) => ({
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.max(1, Math.floor(rect.width)),
+      height: Math.max(1, Math.floor(rect.height))
+    })
+    let lastGeometry = ''
+    let frame = 0
     const updateBounds = (): void => {
-      const rect = host.getBoundingClientRect()
-      void ipcClient.invoke(IPC.BROWSER_VIEW_SET_BOUNDS, {
-        tabId,
-        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        if (!viewCreatedRef.current) return
+        const rect = host.getBoundingClientRect()
+        // Native views sit above renderer portals and do not inherit CSS visibility.
+        const modal = document.querySelector(
+          '[data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [role="dialog"], .settings-page'
+        )
+        const menuOverlaps = Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]'))
+          .some((menu) => {
+            const popup = menu.getBoundingClientRect()
+            return popup.right > rect.left && popup.left < rect.right &&
+              popup.bottom > rect.top && popup.top < rect.bottom
+          })
+        const visible = rect.width > 0 && rect.height > 0 && !modal && !menuOverlaps
+        const bounds = nativeBounds(rect)
+        const geometry = JSON.stringify({ visible, bounds })
+        if (geometry === lastGeometry) return
+        lastGeometry = geometry
+        void ipcClient.invoke(IPC.BROWSER_VIEW_SET_BOUNDS, { tabId, bounds, visible })
       })
     }
     let disposed = false
@@ -506,7 +537,7 @@ export function BrowserPanel({
         profileId: useDefaultBrowserSession
           ? 'external-user-data'
           : browserPartitionForWorkspace(workspaceId),
-        bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        bounds: nativeBounds(rect),
         ...(useDefaultBrowserSession
           ? { userAgent: runtimeBrowserUserAgent }
           : { partition: browserPartitionForWorkspace(workspaceId) }),
@@ -566,8 +597,18 @@ export function BrowserPanel({
     })
     const observer = new ResizeObserver(updateBounds)
     observer.observe(host)
+    const overlays = new MutationObserver(updateBounds)
+    overlays.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ['hidden', 'aria-hidden', 'data-state']
+    })
+    window.addEventListener('resize', updateBounds)
     return () => {
       disposed = true
+      cancelAnimationFrame(frame)
+      window.removeEventListener('resize', updateBounds)
+      overlays.disconnect()
       observer.disconnect()
       if (viewCreatedRef.current) {
         void ipcClient.invoke(IPC.BROWSER_VIEW_DESTROY, { tabId }).catch(() => undefined)
@@ -762,7 +803,9 @@ export function BrowserPanel({
             {...webviewSessionProps}
           />
         )}
-        {committedUrl && useWebContentsView && <div ref={viewHostRef} className="size-full" />}
+        {committedUrl && useWebContentsView && (
+          <div ref={viewHostRef} data-testid="native-browser-host" className="size-full" />
+        )}
         {errorInfo ? (
           <>
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground">

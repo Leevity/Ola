@@ -33,6 +33,12 @@ import { getTailToolExecutionState } from '@renderer/components/chat/transcript-
 import { clearPendingSessionMessages } from '@renderer/hooks/use-pending-session-queue'
 import type { MessageSource, SendMessageOptions } from '@renderer/hooks/send-message-options'
 import {
+  mapConversationModeToSendParams,
+  resolveEffectiveConversationMode,
+  type ConversationMode
+} from '@renderer/lib/conversation-mode'
+import { useWorkspaceStore } from '@renderer/stores/workspace-store'
+import {
   acquireGoalContinuationListener,
   buildDeletedMessages,
   collectAvailableContinuationToolResults,
@@ -542,7 +548,8 @@ export function useChatActions(): {
   const manualCompressContext = useCallback(async (focusPrompt?: string) => {
     await ensureTokenEncoder()
     const compressionToastId = 'manual-context-compression'
-    toast.dismiss(compressionToastId)
+    // Every branch below reuses this id, so an earlier compression toast is replaced in place.
+    // Dismissing it first makes Sonner drop the toast that is created right after it.
     const chatStore = useChatStore.getState()
     const agentStore = useAgentStore.getState()
     const sessionId = chatStore.activeSessionId
@@ -683,16 +690,21 @@ export function useChatActions(): {
         compressedMessages: compressed
       })
       if (!merged) {
-        toast.error(i18n.t('context.compression.failedTitle', { ns: 'cowork' }), {
+        toast.error(i18n.t('input.contextCompressionFailed', { ns: 'chat' }), {
           id: compressionToastId,
           description: i18n.t('context.compression.mergeFailed', { ns: 'cowork' })
         })
         return 'failed'
       }
+      // A manual compression has to say that it landed; the composer keeps its own status
+      // state, but the toast is what tells the user the transcript was actually rewritten.
+      toast.success(i18n.t('input.contextCompressed', { ns: 'chat' }), {
+        id: compressionToastId
+      })
       return 'compressed'
     } catch (err) {
       console.error('[Manual Compress Error]', err)
-      toast.error(i18n.t('context.compression.failedTitle', { ns: 'cowork' }), {
+      toast.error(i18n.t('input.contextCompressionFailed', { ns: 'chat' }), {
         id: compressionToastId,
         description: i18n.t('context.compression.unexpectedFailure', { ns: 'cowork' })
       })
@@ -713,6 +725,55 @@ export function useChatActions(): {
   }
 }
 
+/** Apply an idle mode choice to a session. Next turn only; never touches history. */
+export function applyConversationModeToSession(
+  mode: ConversationMode,
+  sessionId?: string | null
+): void {
+  const params = mapConversationModeToSendParams(mode)
+  const ui = useUIStore.getState()
+  ui.setMode(params.appMode)
+  if (!sessionId) return
+  ui.setSessionConversationMode(useWorkspaceStore.getState().activeWorkspaceId, sessionId, mode)
+  if (params.enablePlanMode) ui.enterPlanMode(sessionId)
+  else if (ui.planModesBySession[sessionId]) ui.exitPlanMode(sessionId)
+  const session = useChatStore.getState().sessions.find((item) => item.id === sessionId)
+  if (!session) return
+  if (session.mode !== params.appMode) {
+    useChatStore.getState().updateSessionMode(sessionId, params.appMode)
+  }
+  if (params.taskProfile && session.taskProfile !== params.taskProfile) {
+    useChatStore.getState().updateSessionTaskProfile(sessionId, params.taskProfile)
+  }
+}
+
+/**
+ * Resolve the mode a fresh turn would use from the session's own history and the
+ * renderer-only per-session override. Shared by external triggers so they cannot
+ * silently fall back to a stale global default.
+ */
+export function resolveConversationModeForSession(sessionId?: string | null): ConversationMode {
+  const chatState = useChatStore.getState()
+  const uiState = useUIStore.getState()
+  const settings = useSettingsStore.getState()
+  const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
+  const session = sessionId ? chatState.sessions.find((item) => item.id === sessionId) : undefined
+  const planEnabled = session ? Boolean(uiState.planModesBySession[session.id]) : false
+  return resolveEffectiveConversationMode({
+    workspaceId,
+    sessionId: session?.id ?? null,
+    hasActivePlanOrApproval: planEnabled,
+    sessionAppMode: session?.mode,
+    sessionTaskProfile: session?.taskProfile,
+    sessionEnablePlanMode: planEnabled,
+    prefs: {
+      defaultConversationMode: settings.defaultConversationMode,
+      nextBySession: uiState.conversationModeBySession
+    },
+    legacyDefaultProfile: settings.defaultTaskProfile
+  }).mode
+}
+
 /**
  * Trigger sendMessage from outside the hook (e.g. plugin auto-reply).
  * Must be called after useChatActions has mounted at least once.
@@ -727,7 +788,9 @@ export function triggerSendMessage(
     console.error('[triggerSendMessage] sendMessage not initialized yet')
     return
   }
-  void sendMessageHandler(text, images, undefined, targetSessionId)
+  void sendMessageHandler(text, images, undefined, targetSessionId, undefined, undefined, {
+    conversationMode: resolveConversationModeForSession(targetSessionId)
+  })
 }
 
 /** Start a user-selected business task in its owning session with a durable run link. */

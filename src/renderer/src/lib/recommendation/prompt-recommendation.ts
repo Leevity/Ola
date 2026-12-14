@@ -16,6 +16,7 @@ import { useChatStore } from '@renderer/stores/chat-store'
 import { modelSupportsVision, useProviderStore } from '@renderer/stores/provider-store'
 import type { AppMode } from '@renderer/stores/ui-store'
 import { resolveLanguageName, type AppLanguage } from '@renderer/lib/i18n-language'
+import { canRunAssist, type AssistKind } from './consent'
 
 const RECOMMENDATION_TIMEOUT_MS = 15000
 const RECENT_CONVERSATION_LIMIT = 4
@@ -31,6 +32,7 @@ export interface PromptRecommendationContext {
   images: ImageAttachment[]
   fallbackLanguage: AppLanguage
   sessionId?: string | null
+  assistKind?: AssistKind
 }
 
 export interface PromptRecommendationResponse {
@@ -108,7 +110,7 @@ function sanitizeRecommendationText(value: string): string {
     : cleaned
 }
 
-function resolveRecommendationConfig(mode: AppMode): ResolvedRecommendationConfig | null {
+export function resolveRecommendationConfig(mode: AppMode): ResolvedRecommendationConfig | null {
   const { promptRecommendationModels } = useSettingsStore.getState()
   const binding = promptRecommendationModels[mode]
   const providerStore = useProviderStore.getState()
@@ -249,15 +251,38 @@ export async function requestPromptRecommendation(
   context: PromptRecommendationContext,
   signal?: AbortSignal
 ): Promise<PromptRecommendationResponse> {
+  const settingsState = useSettingsStore.getState()
+  const hydrated = useSettingsStore.persist?.hasHydrated?.() ?? true
   const resolved = resolveRecommendationConfig(context.mode)
-  if (!resolved) {
+  const assistKind: AssistKind = context.assistKind ?? 'inline'
+
+  if (
+    !canRunAssist({
+      kind: assistKind,
+      hydrated,
+      consent: settingsState.assistConsent,
+      binding: settingsState.promptRecommendationModels[context.mode],
+      providerAvailable: Boolean(resolved)
+    }) ||
+    !resolved
+  ) {
+    return { status: 'disabled' }
+  }
+
+  if (assistKind === 'inline' && !context.draftText.trim()) {
     return { status: 'disabled' }
   }
 
   const { config, supportsVision } = resolved
-  const agentsContent = await loadAgentsFile()
-  const promptText = buildUserPrompt(context, agentsContent)
-  const requestContent = buildRequestContent(promptText, context.images, supportsVision)
+  const isInline = assistKind === 'inline'
+  const agentsContent = isInline ? undefined : await loadAgentsFile()
+  const safeContext = isInline ? { ...context, images: [] } : context
+  const promptText = buildUserPrompt(safeContext, agentsContent)
+  const requestContent = buildRequestContent(
+    promptText,
+    safeContext.images,
+    isInline ? false : supportsVision
+  )
 
   const requestMessages: UnifiedMessage[] = [
     {

@@ -1,7 +1,7 @@
 import type { RightPanelTabKind } from '@renderer/stores/ui-store'
 
-export const LEFT_SIDEBAR_DEFAULT_WIDTH = 292
-export const LEFT_SIDEBAR_MIN_WIDTH = 272
+export const LEFT_SIDEBAR_DEFAULT_WIDTH = 248
+export const LEFT_SIDEBAR_MIN_WIDTH = 224
 export const LEFT_SIDEBAR_MAX_WIDTH = 420
 
 export const RIGHT_PANEL_DEFAULT_WIDTH = 384

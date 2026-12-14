@@ -9,6 +9,7 @@ import {
   type RuntimeTextMessage
 } from '../../../../shared/runtime/contracts'
 import type { ModelOptions } from '../../../../shared/runtime/model'
+import type { ConversationMode } from '../../../../shared/runtime/conversation-mode'
 import { invokeMessagePackBinary } from './messagepack-ipc-client'
 import { bindRunToRemoteSession } from '../remote/remote-auto-approval'
 import {
@@ -111,6 +112,7 @@ export interface TsRuntimeTextTurn {
   promptImages?: RuntimeImage[]
   history?: RuntimeTextMessage[]
   environmentId?: string
+  conversationMode?: ConversationMode
   workingDirectory?: string
   sshConnectionId?: string
   extensionIds?: string[]
@@ -235,6 +237,7 @@ export async function* streamTsRuntimeTextTurn(
     ...(input.teamContext ? { teamContext: input.teamContext } : {}),
     workspaceId: input.workspaceId,
     environmentId: input.environmentId ?? 'local',
+    ...(input.conversationMode ? { conversationMode: input.conversationMode } : {}),
     ...(input.workingDirectory ? { workingDirectory: input.workingDirectory } : {}),
     ...(input.sshConnectionId ? { sshConnectionId: input.sshConnectionId } : {}),
     ...(input.extensionIds?.length ? { extensionIds: input.extensionIds } : {}),
@@ -429,11 +432,15 @@ export async function* streamTsRuntimeTextTurn(
       lastSeq = event.seq
       publishRemoteRunEvent(run.runId, event)
       yield* projectTsRuntimeEvents([event], projectionState)
+      // Only snapshots carry the authoritative pending set. Advancing lastSeq
+      // before reading it coalesces duplicate pushes and events it already covers.
+      if (event.type === 'interaction.requested') {
+        reconcile = true
+        continue
+      }
       const data = event.data as { status?: unknown } | null
       if (event.type !== 'run.status' || typeof data?.status !== 'string') continue
       if (isTerminalTsRuntimeStatus(data.status as RunStatus)) return
-      // A run that starts waiting for an answer published no interaction event;
-      // read the pending set once, then go back to waiting for pushes.
       if (data.status === 'waiting_interaction') reconcile = true
     }
   } finally {
