@@ -96,7 +96,8 @@ npm run verify:ts-migration-exit    # Strict final gate; expected to fail until 
 
 - `npm run test:runtime` — isolated Agent, scheduler, model binding, SQLite, transport and CLI tests
 - `npm run verify:local-ci` — mirrors CI `quality` + `desktop-smoke` locally and reports every
-  failing step in one pass; run it before pushing UI, routing, i18n or verification-script changes
+  failing step in one pass; run it before pushing UI, routing, i18n or verification-script changes.
+  See `docs/local-ci-mirror.md` for coverage, options and troubleshooting.
 - `npm run typecheck:runtime` — staged Node runtime and test types
 - `npm run typecheck` — TypeScript compilation check across both main and renderer
 - `npm run lint` — Biome static analysis

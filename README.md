@@ -153,6 +153,7 @@ npm run dev
 | `npm run typecheck:runtime`   | TypeScript check for the isolated Agent runtime and tests      |
 | `npm run test:runtime`        | Run Vitest behavioral & contract test suite (`tests/runtime/`) |
 | `npm run verify:i18n`         | Strict i18n catalog audit across namespaces                    |
+| `npm run verify:local-ci`     | Run the full CI quality + desktop-smoke gates locally          |
 | `npm run verify:ts-codegraph` | Verify the TypeScript/WASM CodeGraph runtime                   |
 
 > **Data directory:** `~/.ola/` — SQLite database, config, credentials, extensions, agents, skills, and logs (never commit its contents).
@@ -170,6 +171,7 @@ npm run dev
 
 - Full documentation site: **[lbxai.cn](https://lbxai.cn/)**
 - Developer guide, module rules, and Conventional Commits specification: [AGENTS.md](AGENTS.md)
+- Local CI mirror and pre-push verification guide: [docs/local-ci-mirror.md](docs/local-ci-mirror.md)
 
 ## 📜 License
 

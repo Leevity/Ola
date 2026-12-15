@@ -153,6 +153,7 @@ npm run dev
 | `npm run typecheck:runtime`   | 独立 Agent 运行时与测试集类型检查                     |
 | `npm run test:runtime`        | 运行 Vitest 行为与契约测试集（`tests/runtime/`）      |
 | `npm run verify:i18n`         | 执行严格的 i18n 词条完整性审计                        |
+| `npm run verify:local-ci`     | 本地运行 CI 全部门禁（quality + desktop-smoke）       |
 | `npm run verify:ts-codegraph` | 验证 TypeScript/WASM CodeGraph 运行时                 |
 
 > **数据目录：** `~/.ola/` — 本地 SQLite 数据库、配置、加密凭据、扩展、智能体与运行日志（请勿提交至版本库）。
@@ -170,6 +171,7 @@ npm run dev
 
 - 完整文档站点：**[lbxai.cn](https://lbxai.cn/)**
 - 开发规范、架构边界与 Conventional Commits 提交格式请参阅：[AGENTS.md](AGENTS.md)
+- 本地 CI 镜像与提交前验证说明请参阅：[docs/local-ci-mirror.md](docs/local-ci-mirror.md)
 
 ## 📜 许可证
 
