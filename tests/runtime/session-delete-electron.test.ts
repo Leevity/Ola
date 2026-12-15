@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -20,6 +20,9 @@ type DevToolsSocket = {
 const WebSocket = require('ws') as { new (url: string): DevToolsSocket; OPEN: number }
 const electronBinary = require('electron') as string
 const enabled = process.env.RUN_SESSION_DELETE_ELECTRON_E2E === '1'
+const evidenceDir =
+  process.env.OLA_E2E_EVIDENCE_DIR ||
+  join(process.cwd(), 'docs', 'migrations', 'ts-runtime', 'evidence')
 
 let root: string | undefined
 let child: ChildProcess | undefined
@@ -467,13 +470,10 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
     const screenshot = await call(detached, 'Page.captureScreenshot', { format: 'png' })
     const screenshotData = (screenshot.result as { data?: string } | undefined)?.data
     expect(screenshotData).toBeTruthy()
+    await mkdir(evidenceDir, { recursive: true })
     await writeFile(
       join(
-        process.cwd(),
-        'docs',
-        'migrations',
-        'ts-runtime',
-        'evidence',
+        evidenceDir,
         `session-delete-failure-${packagedExe ? 'installed' : 'source'}-2026-10-04.png`
       ),
       Buffer.from(screenshotData!, 'base64')
@@ -566,13 +566,10 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
     const primaryScreenshot = await call(primary, 'Page.captureScreenshot', { format: 'png' })
     const primaryScreenshotData = (primaryScreenshot.result as { data?: string } | undefined)?.data
     expect(primaryScreenshotData).toBeTruthy()
+    await mkdir(evidenceDir, { recursive: true })
     await writeFile(
       join(
-        process.cwd(),
-        'docs',
-        'migrations',
-        'ts-runtime',
-        'evidence',
+        evidenceDir,
         `session-delete-response-lost-primary-${packagedExe ? 'installed' : 'source'}-2026-10-04.png`
       ),
       Buffer.from(primaryScreenshotData!, 'base64')

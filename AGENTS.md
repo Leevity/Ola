@@ -69,6 +69,7 @@ npm run lint         # Biome lint (biome.json)
 npm run typecheck    # TypeScript check (tsc --noEmit for both tsconfig.node.json & tsconfig.web.json)
 npm run format       # Biome format (single quotes, no semicolons, 100-col width)
 npm run postinstall  # Prepare native Electron dependencies
+npm run verify:local-ci  # Local mirror of CI quality + desktop-smoke; keeps going to list every failure
 npm run verify:ts-migration-ledger  # Check migration acceptance inventory
 npm run verify:ts-migration-exit    # Strict final gate; expected to fail until full migration
 ```
@@ -94,12 +95,16 @@ npm run verify:ts-migration-exit    # Strict final gate; expected to fail until 
 **Behavioral tests use Vitest** (`tests/runtime/`); the staged Node runtime has its own typecheck. Validation includes:
 
 - `npm run test:runtime` — isolated Agent, scheduler, model binding, SQLite, transport and CLI tests
+- `npm run verify:local-ci` — mirrors CI `quality` + `desktop-smoke` locally and reports every
+  failing step in one pass; run it before pushing UI, routing, i18n or verification-script changes
 - `npm run typecheck:runtime` — staged Node runtime and test types
 - `npm run typecheck` — TypeScript compilation check across both main and renderer
 - `npm run lint` — Biome static analysis
 - Manual smoke testing via `npm run dev`
 
-When adding behavioral changes, run the affected behavioral tests and typechecks.
+When adding behavioral changes, run the affected behavioral tests and typechecks. Text files are
+checked in with LF (`.gitattributes`); if a Windows checkout still contains CRLF, refresh the
+working tree before blaming formatter output.
 
 `src/runtime/` is the TypeScript implementation, but full Agent, channel, Cron and CodeGraph parity
 has not passed. See `docs/migrations/ts-runtime/SUPPLEMENTAL-ACCEPTANCE.md` and
