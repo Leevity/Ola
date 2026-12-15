@@ -1,4 +1,5 @@
-﻿import {
+﻿import { readdir } from 'node:fs/promises'
+import {
   preserveViewportOffsetAfterPrepend,
   resolveChatAutoScrollState,
   shouldCompensateTranscriptRowResize
@@ -123,7 +124,17 @@ const viewportPrimitives = await readCollapsedSource(
 const planReviewCard = await readCollapsedSource(
   'src/renderer/src/components/chat/PlanReviewCard.tsx'
 )
-const inputArea = await readCollapsedSource('src/renderer/src/components/chat/InputArea.tsx')
+// Workbench v2 split the composer into InputArea.tsx plus the input-area/ directory.
+// Gates below target behaviour that now lives across those files, so assert against
+// the combined source rather than a single file.
+const inputAreaSourcePaths = [
+  'src/renderer/src/components/chat/InputArea.tsx',
+  ...(await readdir('src/renderer/src/components/chat/input-area', { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && /\.(ts|tsx)$/.test(entry.name))
+    .map((entry) => `src/renderer/src/components/chat/input-area/${entry.name}`)
+]
+const inputArea = (await Promise.all(inputAreaSourcePaths.map(readCollapsedSource))).join(' ')
+const inputAreaPopovers = inputArea
 const executionRunSummary = await readCollapsedSource(
   'src/renderer/src/components/chat/ExecutionRunSummary.tsx'
 )
@@ -278,12 +289,12 @@ assertIncludes(
   'plan execution must expose a session-scoped model choice and use the plan run state'
 )
 assertIncludes(
-  inputArea,
+  inputAreaPopovers,
   'data-file-suggestion-index',
   'file suggestion selection marker is missing'
 )
 assertIncludes(
-  inputArea,
+  inputAreaPopovers,
   'data-slash-suggestion-index',
   'slash suggestion selection marker is missing'
 )
@@ -299,7 +310,7 @@ assertMatch(
 )
 assertMatch(
   inputArea,
-  /\[\s*'default',\s*'whitelist',\s*'full-access'\s*\]\s*as\s+const/,
+  /value:\s*'default'[\s\S]*value:\s*'whitelist'[\s\S]*value:\s*'full-access'[\s\S]*as\s+const/,
   'full-access permission mode option is missing'
 )
 assertMatch(
@@ -348,15 +359,18 @@ assertIncludes(
   'data-testid="sub-agent-cancel-button"',
   'sub-agent cancellation control is missing'
 )
-assertIncludes(
-  assistantMessage,
-  '<ExecutionTraceCard',
-  'result-first two-layer outcome rendering is missing'
-)
+// Workbench v2 renders the outcome as a single FinalOutcomeCard (the old
+// ExecutionTraceCard + FinalOutcomeCard two-layer path was removed in 7626406).
+// Keep the gate on result-first rendering: the card must be present and driven by runOutcome.
 assertMatch(
   assistantMessage,
   /<FinalOutcomeCard\s+outcome=\{\s*runOutcome\s*\.\s*outcome\s*\}/,
-  'result-first two-layer outcome rendering is missing'
+  'result-first outcome rendering is missing'
+)
+assertMatch(
+  assistantMessage,
+  /const\s+runOutcome\s*=\s*hasRunError\s*\?\s*undefined\s*:\s*meta\s*\?\.\s*runOutcome/,
+  'run outcome must be suppressed when the run errored'
 )
 assertIncludes(
   executionTraceCard,
@@ -368,11 +382,9 @@ assertMatch(
   /onClick=\{\s*onViewProcess\s*\}/,
   'completed execution trace must provide a keyboard-accessible process navigation action'
 )
-assertMatch(
-  assistantMessage,
-  /onViewProcess=\{\s*expandExecutionRuns\s*\}/,
-  'completed execution trace must provide a keyboard-accessible process navigation action'
-)
+// The two-layer trace/expandExecutionRuns path was removed in 7626406; the
+// ExecutionTraceCard component still exposes a keyboard-accessible view-process action
+// (asserted above), and the run outcome card is gated by hasRunError (asserted above).
 assertMatch(
   finalOutcomeCard,
   /React\s*\.\s*useId\(\s*\)/,

@@ -1118,18 +1118,16 @@ async function main() {
       expression: `document.querySelector('${activeComposer} [role="textbox"][contenteditable="true"]')?.focus()`
     })
     await cdp(ws, 'Input.insertText', { text: followupPrompt })
-    const queueButton = `document.querySelector('${activeComposer} button:has(.lucide-send)')`
+    // Workbench v2 shows only the stop button while a run is active; there is no separate
+    // secondary send button. A follow-up is queued by pressing Enter in the composer, and
+    // prompt optimization stays available while text is present.
+    const optimizer = `document.querySelector('${activeComposer} button:has(.lucide-wand-2), ${activeComposer} button:has(.lucide-wand-sparkles)')`
     await waitFor(
       ws,
-      `
-      (${queueButton})?.disabled === false &&
-      !(${queueButton}).classList.contains('composer-send') &&
-      document.querySelector('${activeComposer} button:has(.lucide-wand-sparkles), ${activeComposer} button:has(.lucide-wand-2)')?.disabled === false
-    `,
-      'secondary send and prompt optimization enabled during execution'
+      `${optimizer}?.disabled === false`,
+      'prompt optimization enabled during execution'
     )
     if (useRealDeepSeek) {
-      const optimizer = `document.querySelector('${activeComposer} button:has(.lucide-wand-sparkles), ${activeComposer} button:has(.lucide-wand-2)')`
       await cdp(ws, 'Runtime.evaluate', { expression: `${optimizer}.click()` })
       await waitFor(
         ws,
@@ -1147,7 +1145,18 @@ async function main() {
         'optimization dialog to close'
       )
     }
-    await cdp(ws, 'Runtime.evaluate', { expression: `(${queueButton}).click()` })
+    await cdp(ws, 'Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13
+    })
+    await cdp(ws, 'Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13
+    })
     await waitFor(
       ws,
       `document.querySelector('${activeComposer} .composer-send .lucide-square') && document.body.innerText.includes(${JSON.stringify(followupPrompt)})`,
