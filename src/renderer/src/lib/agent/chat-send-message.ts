@@ -508,7 +508,10 @@ export async function sendChatMessage(
         if (currentSession.mode !== sendModeParams.appMode) {
           useChatStore.getState().updateSessionMode(sessionId, sendModeParams.appMode)
         }
-        if (sendModeParams.taskProfile && currentSession.taskProfile !== sendModeParams.taskProfile) {
+        if (
+          sendModeParams.taskProfile &&
+          currentSession.taskProfile !== sendModeParams.taskProfile
+        ) {
           useChatStore.getState().updateSessionTaskProfile(sessionId, sendModeParams.taskProfile)
         }
       }
@@ -1761,7 +1764,9 @@ export async function sendChatMessage(
             ? streamTsRuntimeTextTurn({
                 workspaceId: tsAgentWorkspaceId,
                 sessionId,
-                ...(effectiveConversationMode ? { conversationMode: effectiveConversationMode } : {}),
+                ...(effectiveConversationMode
+                  ? { conversationMode: effectiveConversationMode }
+                  : {}),
                 ...(options?.businessTaskId ? { businessTaskId: options.businessTaskId } : {}),
                 assistantMessageId: assistantMsgId,
                 ...(activeTeam

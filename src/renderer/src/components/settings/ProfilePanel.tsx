@@ -317,9 +317,7 @@ function StatTile({
     <div className="min-w-0 rounded-lg border border-border/60 bg-background/70 px-3 py-3">
       <div className="text-lg font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</div>
       <div className="mt-0.5 text-xs text-muted-foreground">{label}</div>
-      {detail ? (
-        <div className="mt-1 text-xs text-muted-foreground/70">{detail}</div>
-      ) : null}
+      {detail ? <div className="mt-1 text-xs text-muted-foreground/70">{detail}</div> : null}
     </div>
   )
 }
@@ -478,9 +476,11 @@ function ActivityHeatmap({
               <span
                 key={`${item.weekIndex}-${item.label}`}
                 className={`whitespace-nowrap ${index % 2 === 0 ? '' : 'hidden @xl:block'}`}
-                style={item.weekIndex > weeks.length - 5
-                  ? { gridColumnEnd: -1, justifySelf: 'end' }
-                  : { gridColumnStart: item.weekIndex + 1 }}
+                style={
+                  item.weekIndex > weeks.length - 5
+                    ? { gridColumnEnd: -1, justifySelf: 'end' }
+                    : { gridColumnStart: item.weekIndex + 1 }
+                }
               >
                 {item.label}
               </span>

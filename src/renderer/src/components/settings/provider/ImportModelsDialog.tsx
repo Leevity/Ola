@@ -93,10 +93,7 @@ export function ImportModelsDialog({
   const visibleRows = useMemo(() => filterImportRows(rows ?? [], query), [rows, query])
   const allVisibleChecked =
     visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.key))
-  const upstreamCount = useMemo(
-    () => (rows ?? []).filter((row) => row.fromUpstream).length,
-    [rows]
-  )
+  const upstreamCount = useMemo(() => (rows ?? []).filter((row) => row.fromUpstream).length, [rows])
   const localOnlyCount = (rows?.length ?? 0) - upstreamCount
   const suggestedBaseUrl = useMemo(
     () => (error ? extractSuggestedBaseUrlFromError(error) : null),

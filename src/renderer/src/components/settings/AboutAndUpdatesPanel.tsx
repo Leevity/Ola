@@ -262,11 +262,7 @@ export function AboutAndUpdatesPanel(): React.JSX.Element {
           </div>
         </SettingRow>
 
-        <SettingRow
-          title={t('general.autoUpdate')}
-          description={t('general.autoUpdateDesc')}
-          last
-        >
+        <SettingRow title={t('general.autoUpdate')} description={t('general.autoUpdateDesc')} last>
           <Switch
             id="settings-auto-update"
             checked={autoUpdateEnabled}

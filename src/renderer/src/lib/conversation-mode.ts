@@ -122,7 +122,10 @@ export function resolveEffectiveConversationMode(params: {
     }
   }
 
-  if (params.sessionId && (params.sessionAppMode || params.sessionTaskProfile || params.sessionEnablePlanMode)) {
+  if (
+    params.sessionId &&
+    (params.sessionAppMode || params.sessionTaskProfile || params.sessionEnablePlanMode)
+  ) {
     const derived = deriveModeFromLegacySession({
       appMode: params.sessionAppMode,
       taskProfile: params.sessionTaskProfile,

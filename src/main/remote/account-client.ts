@@ -1263,7 +1263,9 @@ export async function ensureControlPlanePublicKey(forceRefresh = false): Promise
 
 export function getActiveRemoteNodeId(): string {
   const deviceId = memoryState?.device?.id
-  return typeof deviceId === 'string' && deviceId.trim() ? `node-${deviceId.trim()}` : 'node-desktop-local'
+  return typeof deviceId === 'string' && deviceId.trim()
+    ? `node-${deviceId.trim()}`
+    : 'node-desktop-local'
 }
 
 export async function acknowledgeRemoteAgentNotification(notificationId: string): Promise<boolean> {

@@ -8,10 +8,7 @@ import { useAgentStore } from '@renderer/stores/agent-store'
 import { useBackgroundSessionStore } from '@renderer/stores/background-session-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useExtensionStore } from '@renderer/stores/extension-store'
-import {
-  buildCacheShapeDebugInfo,
-  withCacheShapeDebugInfo
-} from '@renderer/lib/agent/cache-shape'
+import { buildCacheShapeDebugInfo, withCacheShapeDebugInfo } from '@renderer/lib/agent/cache-shape'
 import { prependTurnContextToLastUserMessage } from '@renderer/lib/agent/turn-context'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import type {

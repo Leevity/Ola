@@ -172,13 +172,24 @@ export function parseSubAgentToolResult(
   const structuredReason =
     structured && typeof structured.reason === 'string' ? structured.reason.trim() : ''
   const upstreamReason =
-    structured && typeof structured.upstreamReason === 'string' ? structured.upstreamReason.trim() : ''
+    structured && typeof structured.upstreamReason === 'string'
+      ? structured.upstreamReason.trim()
+      : ''
   const httpStatus =
-    structured && typeof structured.upstreamStatus === 'number' ? `HTTP ${structured.upstreamStatus}` : ''
+    structured && typeof structured.upstreamStatus === 'number'
+      ? `HTTP ${structured.upstreamStatus}`
+      : ''
   const failed = structuredStatus === 'failed' || structuredStatus === 'interrupted'
-  const error = structuredError || (failed ? [structuredReason, httpStatus, upstreamReason].filter(Boolean).join(' · ') : isError ? payloadText : '')
+  const error =
+    structuredError ||
+    (failed
+      ? [structuredReason, httpStatus, upstreamReason].filter(Boolean).join(' · ')
+      : isError
+        ? payloadText
+        : '')
   const reportValue = structured?.report ?? structured?.result
-  const report = typeof reportValue === 'string' ? reportValue.trim() : !error && !structured ? payloadText : ''
+  const report =
+    typeof reportValue === 'string' ? reportValue.trim() : !error && !structured ? payloadText : ''
 
   return { report, error: error || null, status: structuredStatus, meta }
 }
@@ -219,7 +230,8 @@ function buildMessageSubAgents(
     if (message.role !== 'assistant' || !Array.isArray(message.content)) continue
 
     for (const block of message.content) {
-      if (block.type !== 'tool_use' || (block.name !== TASK_TOOL_NAME && block.name !== 'Agent')) continue
+      if (block.type !== 'tool_use' || (block.name !== TASK_TOOL_NAME && block.name !== 'Agent'))
+        continue
       if (block.input.run_in_background === true) continue
 
       const result = toolResults.get(block.id)
@@ -227,10 +239,18 @@ function buildMessageSubAgents(
         ? parseSubAgentToolResult(result.content, result.isError)
         : { report: '', error: null, status: undefined, meta: null }
       const isRunning = !result && message.id === streamingMessageId
-      const cancelled = parsedResult.status === 'cancelled' || (!result && message.meta?.runOutcome?.lifecycle === 'canceled')
-      const failed = result?.isError || parsedResult.error !== null || parsedResult.status === 'failed' || parsedResult.status === 'interrupted'
+      const cancelled =
+        parsedResult.status === 'cancelled' ||
+        (!result && message.meta?.runOutcome?.lifecycle === 'canceled')
+      const failed =
+        result?.isError ||
+        parsedResult.error !== null ||
+        parsedResult.status === 'failed' ||
+        parsedResult.status === 'interrupted'
       const displayName = String(block.input.subagent_type ?? block.input.name ?? block.name)
-      const completedAt = result?.createdAt ?? (isRunning ? null : message.meta?.runOutcome?.completedAt ?? message.createdAt)
+      const completedAt =
+        result?.createdAt ??
+        (isRunning ? null : (message.meta?.runOutcome?.completedAt ?? message.createdAt))
 
       agents.push({
         name: displayName,

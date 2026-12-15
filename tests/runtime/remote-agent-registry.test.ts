@@ -54,7 +54,8 @@ describe('AgentSessionRegistry (T04)', () => {
       kind: 'ola-runtime',
       listProfiles: () => [],
       listSessions: () => [makeSummary('ola-runtime', 'shared-1', 'ws-1')],
-      getSession: (_ctx, id) => (id === 'shared-1' ? makeSummary('ola-runtime', id, 'ws-1') : undefined),
+      getSession: (_ctx, id) =>
+        id === 'shared-1' ? makeSummary('ola-runtime', id, 'ws-1') : undefined,
       attach: async () => {
         throw new Error('not used')
       }
@@ -64,7 +65,8 @@ describe('AgentSessionRegistry (T04)', () => {
       kind: 'local-pty',
       listProfiles: () => [],
       listSessions: () => [makeSummary('local-pty', 'shared-1', 'ws-1')],
-      getSession: (_ctx, id) => (id === 'shared-1' ? makeSummary('local-pty', id, 'ws-1') : undefined),
+      getSession: (_ctx, id) =>
+        id === 'shared-1' ? makeSummary('local-pty', id, 'ws-1') : undefined,
       attach: async () => {
         throw new Error('not used')
       }

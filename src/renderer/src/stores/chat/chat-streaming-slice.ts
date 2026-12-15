@@ -1,9 +1,4 @@
-import type {
-  ContentBlock,
-  ThinkingBlock,
-  ToolUseBlock,
-  UnifiedMessage
-} from '../../lib/api/types'
+import type { ContentBlock, ThinkingBlock, ToolUseBlock, UnifiedMessage } from '../../lib/api/types'
 import { mergeUsageSnapshot } from '../../lib/agent/usage-merge'
 import { summarizeToolInputForHistory } from '../../lib/tools/tool-input-sanitizer'
 import { useAgentStore } from '../agent-store'
@@ -92,10 +87,7 @@ type ChatStreamingSlice = Pick<
   | 'scheduleSessionMaintenance'
 >
 
-export function createChatStreamingSlice(
-  set: ChatStoreSet,
-  get: ChatStoreGet
-): ChatStreamingSlice {
+export function createChatStreamingSlice(set: ChatStoreSet, get: ChatStoreGet): ChatStreamingSlice {
   return {
     removeLastAssistantMessage: (sessionId) => {
       const session = get().sessions.find((s) => s.id === sessionId)

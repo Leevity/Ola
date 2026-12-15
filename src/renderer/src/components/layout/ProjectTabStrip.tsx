@@ -111,8 +111,7 @@ export function ProjectTabStrip({
       .filter((item): item is ProjectTabItem => Boolean(item))
     if (!q) return list
     return list.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) || (item.path ?? '').toLowerCase().includes(q)
+      (item) => item.name.toLowerCase().includes(q) || (item.path ?? '').toLowerCase().includes(q)
     )
   }, [overflow, itemByKey, overflowQuery])
 
@@ -154,13 +153,17 @@ export function ProjectTabStrip({
             wiki: t('workspaceHome.wiki', { defaultValue: 'Wiki' }),
             codegraph: t('workspaceHome.codegraph', { defaultValue: 'Code graph' }),
             export: t('projectActions.export', { defaultValue: 'Export' }),
-            'clear-sessions': t('projectActions.clearSessions', { defaultValue: 'Clear conversations' }),
+            'clear-sessions': t('projectActions.clearSessions', {
+              defaultValue: 'Clear conversations'
+            }),
             'toggle-pin': t('projectActions.togglePin', { defaultValue: 'Toggle pin' }),
             delete: t('projectActions.delete', { defaultValue: 'Delete' })
           }
           const actions =
             onProjectAction && item.projectId && item.capabilities
-              ? getProjectActionDescriptors(item.capabilities).filter((descriptor) => descriptor.visible)
+              ? getProjectActionDescriptors(item.capabilities).filter(
+                  (descriptor) => descriptor.visible
+                )
               : []
           return (
             <ContextMenu key={key}>
@@ -194,7 +197,9 @@ export function ProjectTabStrip({
                   {order.length > 1 && (
                     <button
                       type="button"
-                      aria-label={t('projectTabs.closeProject', { defaultValue: 'Close project tab' })}
+                      aria-label={t('projectTabs.closeProject', {
+                        defaultValue: 'Close project tab'
+                      })}
                       onClick={(e) => {
                         e.stopPropagation()
                         onCloseProject(key)

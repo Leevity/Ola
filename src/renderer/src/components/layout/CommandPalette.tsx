@@ -171,10 +171,10 @@ export function CommandPalette(): React.JSX.Element {
     [allSessions, workspaceId]
   )
   const activeSessionId = useChatStore((s) => s.activeSessionId)
-  useChatStore((s) => activeSessionId ? s.streamingMessages[activeSessionId] : undefined)
-  useAgentStore((s) => activeSessionId ? s.runningSessions[activeSessionId] : undefined)
+  useChatStore((s) => (activeSessionId ? s.streamingMessages[activeSessionId] : undefined))
+  useAgentStore((s) => (activeSessionId ? s.runningSessions[activeSessionId] : undefined))
   useAgentStore((s) => selectSessionPendingApproval(s, activeSessionId).pendingApprovalCount)
-  usePlanStore((s) => activeSessionId ? s.plansBySession[activeSessionId]?.status : undefined)
+  usePlanStore((s) => (activeSessionId ? s.plansBySession[activeSessionId]?.status : undefined))
   useUIStore((s) => s.chatView)
   useUIStore((s) => s.splitSessionByWorkspace[workspaceId])
 
@@ -697,24 +697,35 @@ export function CommandPalette(): React.JSX.Element {
                     <CommandGroup heading={t('commandPalette.switchProfile')}>
                       {filteredModes.map((item) => {
                         const reason = getCurrentModeBlockReason(item)
-                        const reasonText = reason === 'running'
-                          ? t('conversationMode.lockedRunning', { ns: 'chat', defaultValue: 'Mode is locked while the current turn is running' })
-                          : reason === 'pending-approval'
-                            ? t('conversationMode.lockedApproval', { ns: 'chat', defaultValue: 'Resolve pending approval before switching mode' })
-                            : reason === 'active-plan'
-                              ? t('commandPalette.modeActivePlan', { defaultValue: 'Finish the active plan before switching mode' })
-                              : reason === 'project-required'
-                                ? t('commandPalette.modeProjectRequired', { defaultValue: 'Plan mode requires a project session' })
-                                : reason === 'acp-unavailable'
-                                  ? t('conversationMode.acp.unavailable', {
-                                      ns: 'chat',
-                                      defaultValue: 'Delegation is unavailable in this session'
+                        const reasonText =
+                          reason === 'running'
+                            ? t('conversationMode.lockedRunning', {
+                                ns: 'chat',
+                                defaultValue: 'Mode is locked while the current turn is running'
+                              })
+                            : reason === 'pending-approval'
+                              ? t('conversationMode.lockedApproval', {
+                                  ns: 'chat',
+                                  defaultValue: 'Resolve pending approval before switching mode'
+                                })
+                              : reason === 'active-plan'
+                                ? t('commandPalette.modeActivePlan', {
+                                    defaultValue: 'Finish the active plan before switching mode'
+                                  })
+                                : reason === 'project-required'
+                                  ? t('commandPalette.modeProjectRequired', {
+                                      defaultValue: 'Plan mode requires a project session'
                                     })
-                                  : reason === 'no-session'
-                                    ? t('commandPalette.modeSessionRequired', {
-                                        defaultValue: 'Open a single session to switch its mode'
+                                  : reason === 'acp-unavailable'
+                                    ? t('conversationMode.acp.unavailable', {
+                                        ns: 'chat',
+                                        defaultValue: 'Delegation is unavailable in this session'
                                       })
-                                    : undefined
+                                    : reason === 'no-session'
+                                      ? t('commandPalette.modeSessionRequired', {
+                                          defaultValue: 'Open a single session to switch its mode'
+                                        })
+                                      : undefined
                         return (
                           <CommandItem
                             key={item}
@@ -726,8 +737,11 @@ export function CommandPalette(): React.JSX.Element {
                                 useChatStore.getState().activeSessionId !== activeSessionId ||
                                 useWorkspaceStore.getState().activeWorkspaceId !== workspaceId ||
                                 getCurrentModeBlockReason(item)
-                              ) return
-                              runAndClose(() => applyConversationModeToSession(item, activeSessionId))
+                              )
+                                return
+                              runAndClose(() =>
+                                applyConversationModeToSession(item, activeSessionId)
+                              )
                             }}
                           >
                             <MessageSquare className="size-4" />
@@ -744,7 +758,6 @@ export function CommandPalette(): React.JSX.Element {
                     </CommandGroup>
                   </>
                 )}
-
               </>
             )}
           </CommandList>

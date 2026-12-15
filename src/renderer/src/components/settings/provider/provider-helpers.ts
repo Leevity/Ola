@@ -4,10 +4,7 @@ import {
   normalizeProviderBaseUrl,
   type ManagedModelConfig
 } from '@renderer/stores/provider-store'
-import {
-  buildMoonshotCommonHeaders,
-  isMoonshotProviderConfig
-} from '@renderer/lib/auth/oauth'
+import { buildMoonshotCommonHeaders, isMoonshotProviderConfig } from '@renderer/lib/auth/oauth'
 import type {
   ProviderType,
   AIModelConfig,
@@ -365,4 +362,3 @@ export async function fetchModelsFromProvider(
   }
   return []
 }
-

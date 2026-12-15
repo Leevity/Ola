@@ -122,10 +122,7 @@ export async function resolveExternalAcpAgent(
 
   const permissionMode = override?.permissionMode ?? 'standard'
   const permissionFlag = entry.acp.permissionModes?.[permissionMode]
-  const args = [
-    ...commandSpec.args,
-    ...(permissionFlag ? [permissionFlag] : [])
-  ]
+  const args = [...commandSpec.args, ...(permissionFlag ? [permissionFlag] : [])]
 
   return {
     id: entry.id,
@@ -135,9 +132,12 @@ export async function resolveExternalAcpAgent(
     ...(override?.env ? { env: override.env } : {}),
     permissionMode,
     mcpServerIds: override?.mcpServerIds ?? [],
-    ...(entry.capabilities.mcpConfigFlag ? { mcpConfigFlag: entry.capabilities.mcpConfigFlag } : {}),
+    ...(entry.capabilities.mcpConfigFlag
+      ? { mcpConfigFlag: entry.capabilities.mcpConfigFlag }
+      : {}),
     supportsMcpConfig: entry.capabilities.supportsMcpConfig,
-    enabled: override?.enabled ?? (scanEntry ? Boolean(scanEntry.found && scanEntry.acpAvailable) : true),
+    enabled:
+      override?.enabled ?? (scanEntry ? Boolean(scanEntry.found && scanEntry.acpAvailable) : true),
     isCustom: false
   }
 }

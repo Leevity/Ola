@@ -24,12 +24,7 @@ export const RUN_STATUS_STALL_MS = 20_000
  */
 const STALL_WATCHDOG_MS = 5_000
 
-export type RunStatusPhase =
-  | 'waiting_user'
-  | 'retrying'
-  | 'executing'
-  | 'generating'
-  | 'preparing'
+export type RunStatusPhase = 'waiting_user' | 'retrying' | 'executing' | 'generating' | 'preparing'
 
 export interface RunStatusLineProps {
   sessionId: string | null
@@ -168,7 +163,10 @@ export function RunStatusLine({
         {motionProfile.transform ? (
           <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" />
         ) : (
-          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current opacity-60" />
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-current opacity-60"
+          />
         )}
         <span>{label}</span>
         {stalled ? (

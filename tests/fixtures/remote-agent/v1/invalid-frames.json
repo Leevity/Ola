@@ -9,9 +9,7 @@
         "kind": "agent.hello",
         "requestId": "req-old-1",
         "ticket": "t1",
-        "features": [
-          "agent-session-v1"
-        ]
+        "features": ["agent-session-v1"]
       }
     },
     {
@@ -47,10 +45,7 @@
         "workspaceId": "ws-1",
         "profileId": "external-acp-claude",
         "executable": "/bin/sh",
-        "args": [
-          "-c",
-          "id"
-        ]
+        "args": ["-c", "id"]
       }
     },
     {

@@ -1121,11 +1121,7 @@ export class AgentRpcGateway {
         }
 
         case 'agent.notification.ack': {
-          const grant = this.authorization.authorize(
-            connectionId,
-            msg.grantId,
-            'notification.ack'
-          )
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'notification.ack')
           activeGrant = grant
           const acknowledgedAt = new Date().toISOString()
           await this.onNotificationAck?.(msg.notificationId, grant, acknowledgedAt)
@@ -1220,10 +1216,7 @@ export class AgentRpcGateway {
         )
         return
       }
-      this.send(
-        connectionId,
-        createRemoteAgentError('INTERNAL_ERROR', errorMessage, { requestId })
-      )
+      this.send(connectionId, createRemoteAgentError('INTERNAL_ERROR', errorMessage, { requestId }))
     }
   }
 }

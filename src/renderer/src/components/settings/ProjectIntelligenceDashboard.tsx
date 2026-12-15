@@ -25,9 +25,13 @@ export function ProjectIntelligenceDashboard(): React.JSX.Element {
         description={t('projectIntelligence.description')}
       />
       <SettingsInfoNotice>
-        {projectRoot
-          ? <span className="[overflow-wrap:anywhere]">{t('projectIntelligence.activeProject', { path: projectRoot })}</span>
-          : t('projectIntelligence.noProject')}
+        {projectRoot ? (
+          <span className="[overflow-wrap:anywhere]">
+            {t('projectIntelligence.activeProject', { path: projectRoot })}
+          </span>
+        ) : (
+          t('projectIntelligence.noProject')
+        )}
       </SettingsInfoNotice>
       <SettingsPanelSection title={t('projectIntelligence.wikiTitle')}>
         <ProjectWikiPanel projectRoot={projectRoot ?? null} embedded />

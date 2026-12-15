@@ -274,11 +274,10 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     const uiStore = useUIStore.getState()
     // New conversations belong to the focused project. Tools with a saved source restore
     // that project instead of silently creating an unfiled draft.
-    const focusedProjectId =
-      store.activeSessionId
-        ? (store.sessions.find((session) => session.id === store.activeSessionId)?.projectId ??
-          store.activeProjectId)
-        : (store.activeProjectId ?? uiStore.navigationReturnTarget?.projectId ?? null)
+    const focusedProjectId = store.activeSessionId
+      ? (store.sessions.find((session) => session.id === store.activeSessionId)?.projectId ??
+        store.activeProjectId)
+      : (store.activeProjectId ?? uiStore.navigationReturnTarget?.projectId ?? null)
     store.setActiveProject(focusedProjectId ?? null)
     store.setActiveSession(null)
     if (focusedProjectId) uiStore.navigateToProject()
@@ -1469,9 +1468,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
           focusedSessionId={focusedSessionId}
         />
 
-        {activeSurface === 'workspace' && (
-          <SessionTabStrip focusedSessionId={focusedSessionId} />
-        )}
+        {activeSurface === 'workspace' && <SessionTabStrip focusedSessionId={focusedSessionId} />}
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <AnimatePresence mode="wait">
@@ -1586,9 +1583,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
               >
                 <Suspense
                   fallback={
-                    <LazyPageFallback
-                      label={t('sidebar.projectGit', { defaultValue: 'Git' })}
-                    />
+                    <LazyPageFallback label={t('sidebar.projectGit', { defaultValue: 'Git' })} />
                   }
                 >
                   <GitPage />

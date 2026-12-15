@@ -286,7 +286,8 @@ export class DesktopRuntime {
           providerType: resolved.provider.type,
           providerBuiltinId: resolved.provider.builtinId,
           baseUrl,
-          category: typeof resolved.model.category === 'string' ? resolved.model.category : undefined
+          category:
+            typeof resolved.model.category === 'string' ? resolved.model.category : undefined
         })
         return {
           protocol: protocol(resolvedProtocol),

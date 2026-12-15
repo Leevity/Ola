@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { InMemoryAgentTaskRepository } from '../../src/main/remote/agents/agent-task-repository'
 import { AgentTaskQueue } from '../../src/main/remote/agents/agent-task-queue'
 import { AgentTaskScheduler } from '../../src/main/remote/agents/agent-task-scheduler'
-import { AgentSummaryPublisher, redactAgentSessionSummary } from '../../src/main/remote/agents/agent-summary-publisher'
+import {
+  AgentSummaryPublisher,
+  redactAgentSessionSummary
+} from '../../src/main/remote/agents/agent-summary-publisher'
 import { AgentSessionRegistry } from '../../src/main/remote/agents/agent-session-registry'
 import { TerminalInputLeaseManager } from '../../src/main/remote/agents/terminal-input-lease'
 
@@ -174,7 +177,9 @@ describe('T17 & T21: Redacted directory publisher and terminal input lease recla
     expect(l1.mode).toBe('read-write')
 
     // Second connection cannot grab read-write lease simultaneously
-    expect(() => leases.acquire('conn-2', 'local-pty:t1', 'read-write')).toThrow(/LEASE_CONFLICT|already has an active write lease/)
+    expect(() => leases.acquire('conn-2', 'local-pty:t1', 'read-write')).toThrow(
+      /LEASE_CONFLICT|already has an active write lease/
+    )
 
     // Read-only lease is allowed concurrently
     const ro = leases.acquire('conn-2', 'local-pty:t1', 'read-only')

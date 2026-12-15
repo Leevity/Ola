@@ -268,7 +268,10 @@ export function cloneMessagesForNewSession(messages: UnifiedMessage[]): UnifiedM
   })
 }
 
-export function trimSessionMessageWindow(session: Session, preserve: 'head' | 'tail' = 'tail'): void {
+export function trimSessionMessageWindow(
+  session: Session,
+  preserve: 'head' | 'tail' = 'tail'
+): void {
   if (session.messages.length <= MESSAGE_WINDOW_MAX_SIZE) return
   const removableCount = session.messages.length - MESSAGE_WINDOW_MAX_SIZE
 

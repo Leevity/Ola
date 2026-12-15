@@ -1,5 +1,8 @@
 import { useWorkspaceProviders } from '@renderer/hooks/use-workspace-models'
-import { isProviderAvailableForModelSelection, useProviderStore } from '@renderer/stores/provider-store'
+import {
+  isProviderAvailableForModelSelection,
+  useProviderStore
+} from '@renderer/stores/provider-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import * as React from 'react'
 import type { TFunction } from 'i18next'
@@ -711,7 +714,12 @@ export function TasksPage(): React.JSX.Element {
 
       setEditorOpen(false)
       await refreshAll()
-      if (editorMode === 'create' && result && typeof result === 'object' && 'id' in (result as Record<string, unknown>)) {
+      if (
+        editorMode === 'create' &&
+        result &&
+        typeof result === 'object' &&
+        'id' in (result as Record<string, unknown>)
+      ) {
         setActiveTab('tasks')
         setSelectedJobId(String((result as { id: string }).id))
       }
@@ -726,7 +734,16 @@ export function TasksPage(): React.JSX.Element {
     } finally {
       setSubmitting(false)
     }
-  }, [editorForm, editorMode, projects, refreshAll, sessionSummaryById, setActiveTab, t, workspaceId])
+  }, [
+    editorForm,
+    editorMode,
+    projects,
+    refreshAll,
+    sessionSummaryById,
+    setActiveTab,
+    t,
+    workspaceId
+  ])
 
   const handleRunNow = React.useCallback(
     async (jobId: string) => {
@@ -798,9 +815,7 @@ export function TasksPage(): React.JSX.Element {
         toast.error(String((result as { error: string }).error))
         return
       }
-      toast.success(
-        t('tasksPage.toastPlanDeleted', { defaultValue: '计划已删除，历史记录已保留' })
-      )
+      toast.success(t('tasksPage.toastPlanDeleted', { defaultValue: '计划已删除，历史记录已保留' }))
       await refreshAll()
     },
     [refreshAll, t, workspaceId]
@@ -874,9 +889,13 @@ export function TasksPage(): React.JSX.Element {
         <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <span className="truncate">
             {formatDateTimeLabel(run.startedAt, language)}
-            {run.runKind === 'trial' ? ` · ${t('tasksPage.trialRun', { defaultValue: '试运行' })}` : ''}
+            {run.runKind === 'trial'
+              ? ` · ${t('tasksPage.trialRun', { defaultValue: '试运行' })}`
+              : ''}
           </span>
-          <span className="shrink-0 tabular-nums">{formatDurationMs(run.startedAt, run.finishedAt)}</span>
+          <span className="shrink-0 tabular-nums">
+            {formatDurationMs(run.startedAt, run.finishedAt)}
+          </span>
         </div>
         {(run.error || run.outputSummary) && (
           <p className="mt-1 truncate text-[11px] text-muted-foreground/80">
@@ -976,9 +995,7 @@ export function TasksPage(): React.JSX.Element {
               <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] tabular-nums">
                 {filteredRuns.length}
               </span>
-              {anyRunning && (
-                <span className="size-1.5 rounded-full bg-blue-500 animate-pulse" />
-              )}
+              {anyRunning && <span className="size-1.5 rounded-full bg-blue-500 animate-pulse" />}
             </button>
           </div>
 
@@ -989,7 +1006,9 @@ export function TasksPage(): React.JSX.Element {
               <Input
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder={t('tasksPage.searchPlaceholder', { defaultValue: '搜索任务或记录...' })}
+                placeholder={t('tasksPage.searchPlaceholder', {
+                  defaultValue: '搜索任务或记录...'
+                })}
                 className="h-8 pl-8 text-xs"
               />
             </div>
@@ -1000,7 +1019,9 @@ export function TasksPage(): React.JSX.Element {
                 value={sessionFilter}
                 onChange={(event) => setSessionFilter(event.target.value)}
               >
-                <option value="all">{t('tasksPage.allSessions', { defaultValue: '全部会话' })}</option>
+                <option value="all">
+                  {t('tasksPage.allSessions', { defaultValue: '全部会话' })}
+                </option>
                 {sessionSummaries.map((session) => (
                   <option key={session.id} value={session.id}>
                     {session.title}
@@ -1073,10 +1094,7 @@ export function TasksPage(): React.JSX.Element {
                           </div>
                         )}
                       </div>
-                      <div
-                        className="pt-0.5 shrink-0"
-                        onClick={(event) => event.stopPropagation()}
-                      >
+                      <div className="pt-0.5 shrink-0" onClick={(event) => event.stopPropagation()}>
                         <Switch
                           size="sm"
                           checked={job.enabled}
@@ -1114,7 +1132,8 @@ export function TasksPage(): React.JSX.Element {
               {groupedRuns.earlier.length > 0 && (
                 <div>
                   <div className="mb-1.5 px-1.5 text-[11px] font-medium text-muted-foreground">
-                    {t('tasksPage.groupEarlier', { defaultValue: '更早' })} ({groupedRuns.earlier.length})
+                    {t('tasksPage.groupEarlier', { defaultValue: '更早' })} (
+                    {groupedRuns.earlier.length})
                   </div>
                   <div className="space-y-1">{groupedRuns.earlier.map(renderRunListItem)}</div>
                 </div>
@@ -1157,9 +1176,7 @@ export function TasksPage(): React.JSX.Element {
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {selectedJob.sourceSessionTitle
-                        ? `${selectedJob.sourceSessionTitle} · `
-                        : ''}
+                      {selectedJob.sourceSessionTitle ? `${selectedJob.sourceSessionTitle} · ` : ''}
                       {selectedJob.model ??
                         t('tasksPage.placeholderModelDefault', { defaultValue: '默认继承模型' })}
                     </p>
@@ -1383,7 +1400,9 @@ export function TasksPage(): React.JSX.Element {
                       getStatusClass(selectedRun.status)
                     )}
                   >
-                    {selectedRun.status === 'running' && <Loader2 className="size-3 animate-spin" />}
+                    {selectedRun.status === 'running' && (
+                      <Loader2 className="size-3 animate-spin" />
+                    )}
                     {getStatusLabel(selectedRun.status, t)}
                   </span>
                   {selectedRun.runKind === 'trial' && (
@@ -1514,7 +1533,9 @@ export function TasksPage(): React.JSX.Element {
             <div className="flex max-w-sm flex-col items-center gap-2 text-center text-muted-foreground">
               <History className="size-10 opacity-25" />
               <div className="text-sm font-medium text-foreground/80">
-                {t('tasksPage.selectRunToViewDetails', { defaultValue: '选择一条执行记录查看回放' })}
+                {t('tasksPage.selectRunToViewDetails', {
+                  defaultValue: '选择一条执行记录查看回放'
+                })}
               </div>
             </div>
           </div>
@@ -1606,9 +1627,7 @@ export function TasksPage(): React.JSX.Element {
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() =>
-                      setEditorForm((state) => ({ ...state, scheduleMode: tab.id }))
-                    }
+                    onClick={() => setEditorForm((state) => ({ ...state, scheduleMode: tab.id }))}
                     className={cn(
                       'rounded-md py-1.5 text-xs font-medium transition-colors',
                       editorForm.scheduleMode === tab.id
@@ -1776,7 +1795,9 @@ export function TasksPage(): React.JSX.Element {
                   }
                 >
                   <option value="">
-                    {t('tasksPage.placeholderModelDefault', { defaultValue: '默认继承 (会话/全局)' })}
+                    {t('tasksPage.placeholderModelDefault', {
+                      defaultValue: '默认继承 (会话/全局)'
+                    })}
                   </option>
                   {editorForm.model &&
                     !chatModelOptions.some((opt) => opt.modelId === editorForm.model) && (

@@ -88,19 +88,12 @@ const settingsIcons: Record<SettingsIcon, React.ComponentType<{ className?: stri
 function AiModelsPanel(): React.JSX.Element {
   const settingsTab = useUIStore((state) => state.settingsTab)
   const initialTab =
-    settingsTab === 'modelManagement'
-      ? 'management'
-      : settingsTab === 'model'
-        ? 'routing'
-        : 'chat'
+    settingsTab === 'modelManagement' ? 'management' : settingsTab === 'model' ? 'routing' : 'chat'
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-        <ProviderPanel
-          initialSelectedProviderId={null}
-          initialTab={initialTab}
-        />
+        <ProviderPanel initialSelectedProviderId={null} initialTab={initialTab} />
       </div>
     </div>
   )
@@ -198,9 +191,7 @@ function SettingsSearchResultsView({
 
           {matchedPages.length > 0 && (
             <div className="space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                {t('page.matchingPages')}
-              </p>
+              <p className="text-xs font-medium text-muted-foreground">{t('page.matchingPages')}</p>
               <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60 bg-card">
                 {matchedPages.map((page) => {
                   const Icon = settingsIcons[page.icon]

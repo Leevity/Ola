@@ -22,7 +22,10 @@ import {
   MAX_CONTEXT_COMPRESSION_THRESHOLD,
   MIN_CONTEXT_COMPRESSION_THRESHOLD
 } from '@renderer/lib/agent/context-compression'
-import { previewNotificationSound, type NotificationSoundKind } from '@renderer/lib/notification-sounds'
+import {
+  previewNotificationSound,
+  type NotificationSoundKind
+} from '@renderer/lib/notification-sounds'
 import {
   isProviderAvailableForModelSelection,
   useProviderStore
@@ -190,11 +193,7 @@ function GeneralAppPane(): React.JSX.Element {
   return (
     <div className={SETTINGS_PANEL_CLASS}>
       <SettingGroup title={t('general.groups.basic', { defaultValue: 'Basic' })}>
-        <SettingRow
-          title={t('general.language')}
-          description={t('general.languageDesc')}
-          wide
-        >
+        <SettingRow title={t('general.language')} description={t('general.languageDesc')} wide>
           <Select
             value={settings.language}
             onValueChange={(v) =>
@@ -391,11 +390,13 @@ function GeneralAgentPane(): React.JSX.Element {
     ? `${settings.contextCompressionModel.providerId}::${settings.contextCompressionModel.modelId}`
     : 'current'
 
-  const makeBoundedIntTransform = (min: number, max: number) => (draft: string): string | null => {
-    const parsed = Number.parseInt(draft.trim(), 10)
-    if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null
-    return String(parsed)
-  }
+  const makeBoundedIntTransform =
+    (min: number, max: number) =>
+    (draft: string): string | null => {
+      const parsed = Number.parseInt(draft.trim(), 10)
+      if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null
+      return String(parsed)
+    }
 
   return (
     <div className={SETTINGS_PANEL_CLASS}>
@@ -442,18 +443,13 @@ function GeneralAgentPane(): React.JSX.Element {
               </div>
             </SettingRow>
 
-            <SettingRow
-              title={t('general.contextCompressionModel')}
-              wide
-              last
-            >
+            <SettingRow title={t('general.contextCompressionModel')} wide last>
               <Select
                 value={compressionValue}
                 onValueChange={(value) => {
                   const [providerId, modelId] = value === 'current' ? [] : value.split('::')
                   settings.updateSettings({
-                    contextCompressionModel:
-                      providerId && modelId ? { providerId, modelId } : null
+                    contextCompressionModel: providerId && modelId ? { providerId, modelId } : null
                   })
                 }}
               >

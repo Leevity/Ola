@@ -72,7 +72,10 @@ export function WorkModesPanel(): React.JSX.Element {
     <section className={SETTINGS_PANEL_CLASS}>
       <SettingsPageHeader title={t('workModes.title')} description={t('workModes.subtitle')} />
 
-      <div className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2" role="tablist">
+      <div
+        className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2"
+        role="tablist"
+      >
         {(
           [
             ['work', BriefcaseBusiness, 'workModes.work'],

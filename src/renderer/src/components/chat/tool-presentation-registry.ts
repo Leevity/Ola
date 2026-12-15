@@ -6,13 +6,7 @@ import type { ToolExecutionCategory, ToolExecutionStatus } from './execution-out
  * execution category: the summary only names a behaviour the user can recognize, and an
  * unmapped tool is `other` instead of leaking its raw call name.
  */
-export type ToolDisplayKind =
-  | 'read'
-  | 'search'
-  | 'command'
-  | 'change'
-  | 'orchestration'
-  | 'other'
+export type ToolDisplayKind = 'read' | 'search' | 'command' | 'change' | 'orchestration' | 'other'
 
 const DISPLAY_KINDS: Array<[RegExp, ToolDisplayKind]> = [
   [/^Read$/i, 'read'],

@@ -262,7 +262,9 @@ describe('T15 cross-provider Remote Agent P0 integration gate', () => {
       .get('conn-1')
       ?.find((m) => m.kind === 'agent.session.attach.ok' && m.sessionId === ptySummary.sessionId)
     const leaseId =
-      ptyAttachOk && ptyAttachOk.kind === 'agent.session.attach.ok' ? ptyAttachOk.leaseId ?? '' : ''
+      ptyAttachOk && ptyAttachOk.kind === 'agent.session.attach.ok'
+        ? (ptyAttachOk.leaseId ?? '')
+        : ''
     expect(leaseId.length).toBeGreaterThan(0)
 
     // 4. Prompt idempotency (same requestId + same payload executes once)

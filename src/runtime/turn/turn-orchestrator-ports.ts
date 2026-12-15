@@ -10,7 +10,14 @@
 import type { ConversationMode } from '../../shared/runtime/conversation-mode'
 import type { TurnMessageLike } from './turn-policy'
 
-export type TurnMessageSource = 'user' | 'queued' | 'quoted' | 'continue' | 'team' | 'remote' | 'cron'
+export type TurnMessageSource =
+  | 'user'
+  | 'queued'
+  | 'quoted'
+  | 'continue'
+  | 'team'
+  | 'remote'
+  | 'cron'
 
 export type TurnLoopEndReason = 'completed' | 'max_iterations' | 'aborted' | 'error' | null
 
@@ -109,9 +116,7 @@ export interface HeadlessTurnResult {
 
 export interface TurnOrchestratorHost {
   getSession(sessionId: string): Promise<TurnSessionSnapshot | null>
-  createSession?(input: {
-    conversationMode?: ConversationMode
-  }): Promise<TurnSessionSnapshot>
+  createSession?(input: { conversationMode?: ConversationMode }): Promise<TurnSessionSnapshot>
   resolveProvider(input: {
     session: TurnSessionSnapshot
     latestUserInput: string

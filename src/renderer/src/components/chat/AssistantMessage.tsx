@@ -2844,7 +2844,6 @@ export function AssistantMessage({
     setBookmarked(toggleConversationBookmark(sessionId, msgId))
   }, [msgId, sessionId])
 
-
   const handleFork = useCallback(async (): Promise<void> => {
     if (!sessionId || !msgId || forking) return
 

@@ -475,11 +475,13 @@ function AgentsPane({
                 {title}
               </span>
               <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground/70">
-                <span className={cn(
-                  agent.cancelled && !running
-                    ? 'text-amber-600 dark:text-amber-400'
-                    : agent.success === false && !running && 'text-destructive'
-                )}>
+                <span
+                  className={cn(
+                    agent.cancelled && !running
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : agent.success === false && !running && 'text-destructive'
+                  )}
+                >
                   {statusText}
                 </span>
                 <span className="tabular-nums">· {formatDurationMs(elapsed)}</span>

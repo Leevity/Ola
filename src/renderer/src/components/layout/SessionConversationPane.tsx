@@ -278,7 +278,9 @@ export function SessionConversationPane({
   const defaultConversationMode = useSettingsStore((state) => state.defaultConversationMode)
   const legacyDefaultProfile = useSettingsStore((state) => state.defaultTaskProfile)
   const hasPendingApproval = useAgentStore((state) =>
-    resolvedSessionId ? selectSessionPendingApproval(state, resolvedSessionId).pendingApprovalCount > 0 : false
+    resolvedSessionId
+      ? selectSessionPendingApproval(state, resolvedSessionId).pendingApprovalCount > 0
+      : false
   )
   const resolvedConversationMode = useMemo(
     () =>
@@ -340,9 +342,7 @@ export function SessionConversationPane({
       ui.setSessionConversationMode(effectiveWorkspaceId, resolvedSessionId, nextMode)
       if (params.enablePlanMode) ui.enterPlanMode(resolvedSessionId)
       else if (planActive) ui.exitPlanMode(resolvedSessionId)
-      const session = useChatStore
-        .getState()
-        .sessions.find((item) => item.id === resolvedSessionId)
+      const session = useChatStore.getState().sessions.find((item) => item.id === resolvedSessionId)
       if (session) {
         if (session.mode !== params.appMode) {
           useChatStore.getState().updateSessionMode(resolvedSessionId, params.appMode)

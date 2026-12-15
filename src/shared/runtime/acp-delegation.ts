@@ -14,7 +14,8 @@ export interface AcpDelegationEvidenceResult {
     | 'DELEGATION_CANCELLED'
 }
 
-const VERIFY_SUBAGENT_RE = /\b(verify|verifier|review|reviewer|audit|qa|test|tester|check|validate)\b/i
+const VERIFY_SUBAGENT_RE =
+  /\b(verify|verifier|review|reviewer|audit|qa|test|tester|check|validate)\b/i
 const VERIFY_DESCRIPTION_RE =
   /(verify|verification|validate|review|audit|regression|test|check|验证|验收|核验|回归|测试|复核)/i
 

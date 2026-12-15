@@ -176,10 +176,7 @@ function ThemeAppearancePane(): React.JSX.Element {
       </SettingGroup>
 
       <SettingGroup title={t('general.motionLevel')}>
-        <SettingField
-          title={t('general.motionLevel')}
-          description={t('general.motionLevelDesc')}
-        >
+        <SettingField title={t('general.motionLevel')} description={t('general.motionLevelDesc')}>
           <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
             {MOTION_LEVELS.map((level) => {
               const active = settings.motionLevel === level
@@ -294,8 +291,14 @@ export function AppearanceAndPreferencesHub({
         active={tab}
         onChange={(id) => setTab(id as PreferencesSubTab)}
         tabs={[
-          { id: 'theme', label: t('preferences.tabs.theme', { defaultValue: 'Theme & Appearance' }) },
-          { id: 'shortcuts', label: t('preferences.tabs.shortcuts', { defaultValue: 'Shortcuts' }) },
+          {
+            id: 'theme',
+            label: t('preferences.tabs.theme', { defaultValue: 'Theme & Appearance' })
+          },
+          {
+            id: 'shortcuts',
+            label: t('preferences.tabs.shortcuts', { defaultValue: 'Shortcuts' })
+          },
           { id: 'memory', label: t('preferences.tabs.memory', { defaultValue: 'Memory Files' }) },
           {
             id: 'profileModes',

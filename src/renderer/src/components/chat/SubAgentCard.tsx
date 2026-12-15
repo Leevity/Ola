@@ -22,13 +22,7 @@ import {
   findSubAgentInSelection,
   selectSessionScopedAgentState
 } from '@renderer/lib/agent/session-scoped-agent-state'
-import {
-  ExecutionRow,
-  ExecutionSurface,
-  RowChevron,
-  RowIcon,
-  RowText
-} from './ExecutionSurface'
+import { ExecutionRow, ExecutionSurface, RowChevron, RowIcon, RowText } from './ExecutionSurface'
 
 interface SubAgentCardProps {
   name: string

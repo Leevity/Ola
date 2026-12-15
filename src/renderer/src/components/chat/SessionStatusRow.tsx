@@ -13,11 +13,7 @@ import {
   Server,
   Unlink
 } from 'lucide-react'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger
-} from '@renderer/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { cn } from '@renderer/lib/utils'
 import { formatTokens } from '@renderer/lib/format-tokens'
 import type { SessionUsageSummary } from '@renderer/lib/session-usage-summary'

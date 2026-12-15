@@ -12,11 +12,7 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
 import { resolveSessionModelSelection } from '@renderer/lib/session-model-resolution'
-import {
-  formatCacheHitRate,
-  formatTokens,
-  getUsageCacheHitRate
-} from '@renderer/lib/format-tokens'
+import { formatCacheHitRate, formatTokens, getUsageCacheHitRate } from '@renderer/lib/format-tokens'
 import { buildSystemPromptParts } from '@renderer/lib/agent/system-prompt'
 import {
   estimateContextBreakdown,
@@ -178,8 +174,7 @@ export function ContextRing({
           defaultValue: 'Context usage: {{percent}}%',
           percent: percentLabel
         })
-  const compactNumber =
-    pct === null ? '–' : pct > 99 ? '99' : String(Math.round(pct))
+  const compactNumber = pct === null ? '–' : pct > 99 ? '99' : String(Math.round(pct))
   const tone = (pct ?? 0) >= 75 ? 'danger' : (pct ?? 0) >= 60 ? 'warn' : 'normal'
   const strokeColor =
     tone === 'danger'

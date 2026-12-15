@@ -115,14 +115,18 @@ export const useInputDraftStore = create<InputDraftStore>((set, get) => ({
 
     const hydration = (async () => {
       const draft = await readInputDraft(key)
-      set((state) => state.hydratedKeys[key] ? state : ({
-        draftsByKey: draft
-          ? { ...state.draftsByKey, [key]: cloneDraft(draft) }
-          : Object.fromEntries(
-              Object.entries(state.draftsByKey).filter(([itemKey]) => itemKey !== key)
-            ),
-        hydratedKeys: { ...state.hydratedKeys, [key]: true }
-      }))
+      set((state) =>
+        state.hydratedKeys[key]
+          ? state
+          : {
+              draftsByKey: draft
+                ? { ...state.draftsByKey, [key]: cloneDraft(draft) }
+                : Object.fromEntries(
+                    Object.entries(state.draftsByKey).filter(([itemKey]) => itemKey !== key)
+                  ),
+              hydratedKeys: { ...state.hydratedKeys, [key]: true }
+            }
+      )
     })().finally(() => hydratePromises.delete(key))
     hydratePromises.set(key, hydration)
     return await hydration

@@ -1000,7 +1000,11 @@ export function ModelSwitcher({
               <button
                 type="button"
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-foreground/80 transition-colors hover:bg-muted/60 hover:text-foreground"
-                aria-label={isAutoModeActive && triggerAriaLabel !== triggerLabel ? `${triggerAriaLabel}: ${triggerLabel}` : triggerLabel}
+                aria-label={
+                  isAutoModeActive && triggerAriaLabel !== triggerLabel
+                    ? `${triggerAriaLabel}: ${triggerLabel}`
+                    : triggerLabel
+                }
               >
                 {isAutoModeActive ? (
                   autoRoutingState === 'routing' ? (

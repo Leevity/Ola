@@ -1709,25 +1709,51 @@ if (gotSingleInstanceLock) {
     // Peripheral & diagnostic Main modules register through FeatureModuleRegistry (A15/A16/A18)
     // so non-core initialization failures are isolated while preserving 100% IPC compatibility.
     mainFeatureModules
-      .register({ id: 'cron', category: 'peripheral', register: registerCronHandlers, dispose: cancelAllJobs })
+      .register({
+        id: 'cron',
+        category: 'peripheral',
+        register: registerCronHandlers,
+        dispose: cancelAllJobs
+      })
       .register({ id: 'screenshot', category: 'peripheral', register: registerScreenshotHandlers })
-      .register({ id: 'desktop-flow', category: 'peripheral', register: registerDesktopFlowHandlers })
+      .register({
+        id: 'desktop-flow',
+        category: 'peripheral',
+        register: registerDesktopFlowHandlers
+      })
       .register({ id: 'hooks', category: 'peripheral', register: registerHooksHandlers })
-      .register({ id: 'code-graph', category: 'peripheral', register: registerCodeGraphHandlers, dispose: stopCodeGraphSync })
+      .register({
+        id: 'code-graph',
+        category: 'peripheral',
+        register: registerCodeGraphHandlers,
+        dispose: stopCodeGraphSync
+      })
       .register({ id: 'notify', category: 'peripheral', register: registerNotifyHandlers })
       .register({ id: 'web-search', category: 'peripheral', register: registerWebSearchHandlers })
       .register({ id: 'browser', category: 'peripheral', register: registerBrowserHandlers })
       .register({ id: 'image-gif', category: 'peripheral', register: registerImageGifHandlers })
       .register({ id: 'draw-graph', category: 'peripheral', register: registerDrawGraphHandlers })
-      .register({ id: 'media-runtime', category: 'peripheral', register: registerMediaRuntimeHandlers })
+      .register({
+        id: 'media-runtime',
+        category: 'peripheral',
+        register: registerMediaRuntimeHandlers
+      })
       .register({ id: 'billing', category: 'peripheral', register: registerBillingHandlers })
       .register({ id: 'e2e', category: 'peripheral', register: registerE2eHandlers })
       .register({ id: 'migration', category: 'peripheral', register: registerMigrationHandlers })
       .register({ id: 'sync', category: 'peripheral', register: registerSyncHandlers })
       .register({ id: 'wiki', category: 'peripheral', register: registerWikiHandlers })
-      .register({ id: 'image-generation', category: 'peripheral', register: registerImageGenerationHandlers })
+      .register({
+        id: 'image-generation',
+        category: 'peripheral',
+        register: registerImageGenerationHandlers
+      })
       .register({ id: 'run-trace', category: 'diagnostic', register: registerRunTraceHandlers })
-      .register({ id: 'data-maintenance', category: 'peripheral', register: registerDataMaintenanceHandlers })
+      .register({
+        id: 'data-maintenance',
+        category: 'peripheral',
+        register: registerDataMaintenanceHandlers
+      })
     mainFeatureModules.activateAllSync({
       onError: (moduleId, error) => {
         console.error(`[FeatureModules] Failed to activate module ${moduleId}:`, error)

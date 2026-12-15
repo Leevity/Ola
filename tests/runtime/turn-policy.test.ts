@@ -52,9 +52,9 @@ describe('runtime/turn/turn-policy', () => {
   })
 
   it('suppresses cancelled and disposed CancellationTokenSource errors only', () => {
-    expect(shouldSuppressTransientRuntimeError('Run cancelled by user', 'Run cancelled by user')).toBe(
-      true
-    )
+    expect(
+      shouldSuppressTransientRuntimeError('Run cancelled by user', 'Run cancelled by user')
+    ).toBe(true)
     expect(shouldSuppressTransientRuntimeError('CancellationTokenSource has been disposed')).toBe(
       true
     )
@@ -88,9 +88,7 @@ describe('runtime/turn/turn-policy', () => {
     )
     expect(evaluateLongRunningAutoContinue({ ...base, activeRunStatus: 'running' })).toBe(false)
     expect(evaluateLongRunningAutoContinue({ ...base, hasUnfinishedTasks: true })).toBe(true)
-    expect(evaluateLongRunningAutoContinue({ ...base, loopEndReason: 'max_iterations' })).toBe(
-      true
-    )
+    expect(evaluateLongRunningAutoContinue({ ...base, loopEndReason: 'max_iterations' })).toBe(true)
 
     // Tool-only run caps at 1 verification pass
     expect(
@@ -184,10 +182,9 @@ describe('runtime/turn/turn-policy', () => {
     )
     expect(areAllTasksCompleted([{ status: 'completed' }])).toBe(true)
     expect(
-      formatTeamLeadDrainMessage(
-        [{ from: 'worker-1', content: 'done' }],
-        { tasks: [{ status: 'completed' }] }
-      )
+      formatTeamLeadDrainMessage([{ from: 'worker-1', content: 'done' }], {
+        tasks: [{ status: 'completed' }]
+      })
     ).toContain('All tasks completed')
   })
 })
@@ -232,10 +229,15 @@ describe('runtime/turn/prompt-context-builder', () => {
   it('builds user message blocks and selected file context reminders safely', () => {
     expect(buildUserMessageContentBlocks('hello', undefined, [], (x) => x)).toBe('hello')
     expect(
-      buildUserMessageContentBlocks('hello', ['img1'], [{ type: 'text', text: 'prefix' }], (img) => ({
-        type: 'image',
-        id: img
-      }))
+      buildUserMessageContentBlocks(
+        'hello',
+        ['img1'],
+        [{ type: 'text', text: 'prefix' }],
+        (img) => ({
+          type: 'image',
+          id: img
+        })
+      )
     ).toEqual([
       { type: 'text', text: 'prefix' },
       { type: 'text', text: 'hello' },
@@ -259,10 +261,9 @@ describe('runtime/turn/prompt-context-builder', () => {
     expect(formatSelectedFilesContextReminder([section])).toContain('<selected_files>')
 
     expect(
-      resolveSessionWorkingFolderFromRecords(
-        { projectId: 'proj-1', workingFolder: '' },
-        [{ id: 'proj-1', workingFolder: '/work/proj-1' }]
-      )
+      resolveSessionWorkingFolderFromRecords({ projectId: 'proj-1', workingFolder: '' }, [
+        { id: 'proj-1', workingFolder: '/work/proj-1' }
+      ])
     ).toBe('/work/proj-1')
   })
 })

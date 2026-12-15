@@ -17,16 +17,29 @@ import type { ModelDelta, ProviderAdapter } from '../../src/shared/runtime/model
 
 const directories: string[] = []
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })))
+  await Promise.all(
+    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))
+  )
 })
 
-function run(mode: 'chat' | 'plan' | 'acp', root: string, overrides: Partial<RunSpec> = {}): RunSpec {
+function run(
+  mode: 'chat' | 'plan' | 'acp',
+  root: string,
+  overrides: Partial<RunSpec> = {}
+): RunSpec {
   return {
-    runId: 'parent', taskId: 'task', requestId: 'request', traceId: 'trace',
-    sessionId: 'session', workspaceId: 'local-personal', environmentId: 'local',
-    workingDirectory: root, conversationMode: mode,
+    runId: 'parent',
+    taskId: 'task',
+    requestId: 'request',
+    traceId: 'trace',
+    sessionId: 'session',
+    workspaceId: 'local-personal',
+    environmentId: 'local',
+    workingDirectory: root,
+    conversationMode: mode,
     modelSource: { kind: 'local', providerId: 'provider', modelId: 'model' },
-    prompt: 'test', unattended: false,
+    prompt: 'test',
+    unattended: false,
     toolNames: [
       'read_text_file',
       'Write',
@@ -100,54 +113,86 @@ async function directory(): Promise<string> {
 }
 
 describe('Main conversation mode execution boundary', () => {
-  it.each(['chat', 'plan'] as const)('%s excludes writes, shells, plugins, MCP and delegation at catalog and dispatch', async (mode) => {
-    const root = await directory()
-    const spec = run(mode, root)
-    const authorize = vi.fn(async () => true)
-    const executor = createReadOnlyConversationExecutor(spec, root, authorize)
-    expect(executor.catalog().map((tool) => tool.name)).toEqual(['read_text_file'])
-    const record = vi.fn(async (_type: string, _data: unknown) => {})
-    const calls = [
-      { id: 'read', name: 'read_text_file', input: { path: 'file.txt' } },
-      { id: 'write', name: 'Write', input: { file_path: join(root, 'file.txt'), content: 'changed' } },
-      { id: 'edit', name: 'Edit', input: { file_path: join(root, 'file.txt'), old_string: 'original', new_string: 'changed' } },
-      { id: 'bash', name: 'Bash', input: { command: `echo changed > '${join(root, 'file.txt')}'` } },
-      { id: 'shell', name: 'run_shell_command', input: { command: `echo changed > '${join(root, 'file.txt')}'` } },
-      { id: 'mcp', name: 'mcp__server__write', input: {} },
-      { id: 'plugin', name: 'extension_write', input: {} },
-      { id: 'task', name: 'Task', input: { description: 'write', prompt: 'write' } }
-    ]
-    const results = await executor.executeAll(calls, { run: spec, signal: new AbortController().signal }, record)
-    expect(results[0]).toMatchObject({ output: 'original' })
-    expect(results.slice(1).every((result) => result.isError && result.output === 'UNKNOWN_TOOL')).toBe(true)
-    expect(await readFile(join(root, 'file.txt'), 'utf8')).toBe('original')
-    expect(record.mock.calls.filter(([type]) => type === 'tool.started')).toHaveLength(1)
-    expect(authorize).toHaveBeenCalledTimes(1)
-    expect(authorize).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'read_text_file', effect: 'read' }),
-      expect.objectContaining({ path: 'file.txt' }),
-      expect.objectContaining({ run: spec }),
-      calls[0]
-    )
-  })
-
-  it.each(['chat', 'plan'] as const)('%s denies reads when authorization rejects or is missing', async (mode) => {
-    const root = await directory()
-    const spec = run(mode, root)
-    const authorize = vi.fn(async () => false)
-    const call = { id: 'read', name: 'read_text_file', input: { path: 'file.txt' } }
-    const context = { run: spec, signal: new AbortController().signal }
-    const record = vi.fn(async () => {})
-    for (const executor of [
-      createReadOnlyConversationExecutor(spec, root, authorize),
-      createReadOnlyConversationExecutor(spec, root)
-    ]) {
-      const result = await executor.executeAll([call], context, record)
-      expect(result[0]).toMatchObject({ isError: true, output: 'PERMISSION_DENIED' })
+  it.each(['chat', 'plan'] as const)(
+    '%s excludes writes, shells, plugins, MCP and delegation at catalog and dispatch',
+    async (mode) => {
+      const root = await directory()
+      const spec = run(mode, root)
+      const authorize = vi.fn(async () => true)
+      const executor = createReadOnlyConversationExecutor(spec, root, authorize)
+      expect(executor.catalog().map((tool) => tool.name)).toEqual(['read_text_file'])
+      const record = vi.fn(async (_type: string, _data: unknown) => {})
+      const calls = [
+        { id: 'read', name: 'read_text_file', input: { path: 'file.txt' } },
+        {
+          id: 'write',
+          name: 'Write',
+          input: { file_path: join(root, 'file.txt'), content: 'changed' }
+        },
+        {
+          id: 'edit',
+          name: 'Edit',
+          input: {
+            file_path: join(root, 'file.txt'),
+            old_string: 'original',
+            new_string: 'changed'
+          }
+        },
+        {
+          id: 'bash',
+          name: 'Bash',
+          input: { command: `echo changed > '${join(root, 'file.txt')}'` }
+        },
+        {
+          id: 'shell',
+          name: 'run_shell_command',
+          input: { command: `echo changed > '${join(root, 'file.txt')}'` }
+        },
+        { id: 'mcp', name: 'mcp__server__write', input: {} },
+        { id: 'plugin', name: 'extension_write', input: {} },
+        { id: 'task', name: 'Task', input: { description: 'write', prompt: 'write' } }
+      ]
+      const results = await executor.executeAll(
+        calls,
+        { run: spec, signal: new AbortController().signal },
+        record
+      )
+      expect(results[0]).toMatchObject({ output: 'original' })
+      expect(
+        results.slice(1).every((result) => result.isError && result.output === 'UNKNOWN_TOOL')
+      ).toBe(true)
+      expect(await readFile(join(root, 'file.txt'), 'utf8')).toBe('original')
+      expect(record.mock.calls.filter(([type]) => type === 'tool.started')).toHaveLength(1)
+      expect(authorize).toHaveBeenCalledTimes(1)
+      expect(authorize).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'read_text_file', effect: 'read' }),
+        expect.objectContaining({ path: 'file.txt' }),
+        expect.objectContaining({ run: spec }),
+        calls[0]
+      )
     }
-    expect(authorize).toHaveBeenCalledTimes(1)
-    expect(record).not.toHaveBeenCalled()
-  })
+  )
+
+  it.each(['chat', 'plan'] as const)(
+    '%s denies reads when authorization rejects or is missing',
+    async (mode) => {
+      const root = await directory()
+      const spec = run(mode, root)
+      const authorize = vi.fn(async () => false)
+      const call = { id: 'read', name: 'read_text_file', input: { path: 'file.txt' } }
+      const context = { run: spec, signal: new AbortController().signal }
+      const record = vi.fn(async () => {})
+      for (const executor of [
+        createReadOnlyConversationExecutor(spec, root, authorize),
+        createReadOnlyConversationExecutor(spec, root)
+      ]) {
+        const result = await executor.executeAll([call], context, record)
+        expect(result[0]).toMatchObject({ isError: true, output: 'PERMISSION_DENIED' })
+      }
+      expect(authorize).toHaveBeenCalledTimes(1)
+      expect(record).not.toHaveBeenCalled()
+    }
+  )
 
   it.each(['mode', 'runId', 'toolNames'] as const)(
     'rejects mismatched %s before calling authorization',
@@ -156,9 +201,12 @@ describe('Main conversation mode execution boundary', () => {
       const spec = run('chat', root)
       const authorize = vi.fn(async () => true)
       const executor = createReadOnlyConversationExecutor(spec, root, authorize)
-      const contextRun: RunSpec = mismatch === 'mode'
-        ? { ...spec, conversationMode: 'execute' }
-        : mismatch === 'runId' ? { ...spec, runId: 'other' } : spec
+      const contextRun: RunSpec =
+        mismatch === 'mode'
+          ? { ...spec, conversationMode: 'execute' }
+          : mismatch === 'runId'
+            ? { ...spec, runId: 'other' }
+            : spec
       if (mismatch === 'toolNames') spec.toolNames = []
       const result = await executor.executeAll(
         [{ id: 'read', name: 'read_text_file', input: { path: 'file.txt' } }],
@@ -170,42 +218,67 @@ describe('Main conversation mode execution boundary', () => {
     }
   )
 
-  it.each([false, true])('gates AskUserQuestion authorization when unattended=%s', async (unattended) => {
-    const root = await directory()
-    const spec = { ...run('chat', root), unattended, toolNames: ['AskUserQuestion'] }
-    const authorize = vi.fn(async () => false)
-    const requestInteraction = vi.fn(async () => ({}))
-    const executor = createReadOnlyConversationExecutor(spec, root, authorize)
-    const result = await executor.executeAll(
-      [{ id: 'ask', name: 'AskUserQuestion', input: { questions: [{
-        question: 'Choose?', header: 'Choice', options: [
-          { label: 'A', description: 'First' }, { label: 'B', description: 'Second' }
-        ]
-      }] } }],
-      { run: spec, signal: new AbortController().signal, requestInteraction },
-      async () => {}
-    )
-    expect(result[0]).toMatchObject({ isError: true, output: 'PERMISSION_DENIED' })
-    expect(authorize).toHaveBeenCalledTimes(unattended ? 0 : 1)
-    expect(requestInteraction).not.toHaveBeenCalled()
-  })
+  it.each([false, true])(
+    'gates AskUserQuestion authorization when unattended=%s',
+    async (unattended) => {
+      const root = await directory()
+      const spec = { ...run('chat', root), unattended, toolNames: ['AskUserQuestion'] }
+      const authorize = vi.fn(async () => false)
+      const requestInteraction = vi.fn(async () => ({}))
+      const executor = createReadOnlyConversationExecutor(spec, root, authorize)
+      const result = await executor.executeAll(
+        [
+          {
+            id: 'ask',
+            name: 'AskUserQuestion',
+            input: {
+              questions: [
+                {
+                  question: 'Choose?',
+                  header: 'Choice',
+                  options: [
+                    { label: 'A', description: 'First' },
+                    { label: 'B', description: 'Second' }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        { run: spec, signal: new AbortController().signal, requestInteraction },
+        async () => {}
+      )
+      expect(result[0]).toMatchObject({ isError: true, output: 'PERMISSION_DENIED' })
+      expect(authorize).toHaveBeenCalledTimes(unattended ? 0 : 1)
+      expect(requestInteraction).not.toHaveBeenCalled()
+    }
+  )
 
   it('rejects ACP admission and coordinator creation when delegation tools or interactive capability are missing', async () => {
     const root = await directory()
     const noDelegation = run('acp', root, { toolNames: ['read_text_file', 'Write', 'Bash'] })
-    expect(() => assertConversationModeAvailable(noDelegation)).toThrow('ACP_DELEGATION_UNAVAILABLE')
-    expect(() => createAcpCoordinatorExecutor(noDelegation, { root })).toThrow('ACP_DELEGATION_UNAVAILABLE')
+    expect(() => assertConversationModeAvailable(noDelegation)).toThrow(
+      'ACP_DELEGATION_UNAVAILABLE'
+    )
+    expect(() => createAcpCoordinatorExecutor(noDelegation, { root })).toThrow(
+      'ACP_DELEGATION_UNAVAILABLE'
+    )
 
     const unattended = run('acp', root, { unattended: true })
     expect(() => assertConversationModeAvailable(unattended)).toThrow('ACP_DELEGATION_UNAVAILABLE')
-    expect(() => createAcpCoordinatorExecutor(unattended, { root })).toThrow('ACP_DELEGATION_UNAVAILABLE')
+    expect(() => createAcpCoordinatorExecutor(unattended, { root })).toThrow(
+      'ACP_DELEGATION_UNAVAILABLE'
+    )
 
     const nested = vi.fn()
     const task = createSubAgentRuntimeTool()
-    await expect(task.execute(
-      task.validate({ description: 'implement', prompt: 'modify the file' }),
-      { run: noDelegation, signal: new AbortController().signal, runNested: nested }
-    )).rejects.toThrow('ACP_DELEGATION_UNAVAILABLE')
+    await expect(
+      task.execute(task.validate({ description: 'implement', prompt: 'modify the file' }), {
+        run: noDelegation,
+        signal: new AbortController().signal,
+        runNested: nested
+      })
+    ).rejects.toThrow('ACP_DELEGATION_UNAVAILABLE')
     expect(nested).not.toHaveBeenCalled()
     expect(await readFile(join(root, 'file.txt'), 'utf8')).toBe('original')
   })
@@ -231,10 +304,26 @@ describe('Main conversation mode execution boundary', () => {
     })
 
     const directMutationCalls = [
-      { id: 'write', name: 'Write', input: { file_path: join(root, 'file.txt'), content: 'direct-write' } },
-      { id: 'edit', name: 'Edit', input: { file_path: join(root, 'file.txt'), old_string: 'original', new_string: 'direct-edit' } },
+      {
+        id: 'write',
+        name: 'Write',
+        input: { file_path: join(root, 'file.txt'), content: 'direct-write' }
+      },
+      {
+        id: 'edit',
+        name: 'Edit',
+        input: {
+          file_path: join(root, 'file.txt'),
+          old_string: 'original',
+          new_string: 'direct-edit'
+        }
+      },
       { id: 'bash', name: 'Bash', input: { command: `echo pwn > '${join(root, 'file.txt')}'` } },
-      { id: 'shell', name: 'run_shell_command', input: { command: `echo pwn > '${join(root, 'file.txt')}'` } },
+      {
+        id: 'shell',
+        name: 'run_shell_command',
+        input: { command: `echo pwn > '${join(root, 'file.txt')}'` }
+      },
       { id: 'mcp', name: 'mcp__server__write', input: {} },
       { id: 'plugin', name: 'extension_write', input: {} },
       { id: 'ax', name: 'desktop_ax_click', input: {} }
@@ -252,8 +341,16 @@ describe('Main conversation mode execution boundary', () => {
     const delegationFlow = await executor.executeAll(
       [
         { id: 'read-1', name: 'read_text_file', input: { path: 'file.txt' } },
-        { id: 'impl-1', name: 'Task', input: { description: 'implement edit', prompt: 'Implement file update' } },
-        { id: 'verify-1', name: 'Agent', input: { description: 'verify edit', prompt: 'Verify updated file' } }
+        {
+          id: 'impl-1',
+          name: 'Task',
+          input: { description: 'implement edit', prompt: 'Implement file update' }
+        },
+        {
+          id: 'verify-1',
+          name: 'Agent',
+          input: { description: 'verify edit', prompt: 'Verify updated file' }
+        }
       ],
       { run: spec, signal: new AbortController().signal, runNested },
       async () => {}
@@ -308,7 +405,12 @@ describe('Main conversation mode execution boundary', () => {
         {
           id: 't-bg',
           name: 'Task',
-          input: { description: 'bg', prompt: 'Run background', run_in_background: true, team_name: 't' }
+          input: {
+            description: 'bg',
+            prompt: 'Run background',
+            run_in_background: true,
+            team_name: 't'
+          }
         }
       ],
       { run: spec, signal: new AbortController().signal, runNested },
@@ -336,7 +438,8 @@ describe('Main conversation mode execution boundary', () => {
       {
         run: spec,
         signal: new AbortController().signal,
-        runNested: async (input) => childSnapshot(input as RunSpec, 'failed', '', 'CHILD_TEST_FAILED')
+        runNested: async (input) =>
+          childSnapshot(input as RunSpec, 'failed', '', 'CHILD_TEST_FAILED')
       },
       async () => {}
     )
@@ -355,10 +458,11 @@ describe('Main conversation mode execution boundary', () => {
       )
     ).rejects.toThrow()
     await expect(
-      taskTool.execute(
-        taskTool.validate({ description: 'impl', prompt: 'Implement' }),
-        { run: spec, signal: controller.signal, runNested }
-      )
+      taskTool.execute(taskTool.validate({ description: 'impl', prompt: 'Implement' }), {
+        run: spec,
+        signal: controller.signal,
+        runNested
+      })
     ).rejects.toThrow('RUN_CANCELLED')
     expect(runNested).not.toHaveBeenCalled()
   })

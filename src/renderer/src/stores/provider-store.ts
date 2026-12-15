@@ -2054,7 +2054,8 @@ function ensureBuiltinPresets(): void {
       const bothOpenAiFamily =
         (existing.type === 'openai-chat' || existing.type === 'openai-responses') &&
         (preset.type === 'openai-chat' || preset.type === 'openai-responses')
-      const preserveUserOpenAiProtocol = bothOpenAiFamily && (preset.authMode ?? 'apiKey') !== 'oauth'
+      const preserveUserOpenAiProtocol =
+        bothOpenAiFamily && (preset.authMode ?? 'apiKey') !== 'oauth'
       if (existing.type !== preset.type && !preserveUserOpenAiProtocol) {
         patch.type = preset.type
       }

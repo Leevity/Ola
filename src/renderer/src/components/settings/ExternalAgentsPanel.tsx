@@ -95,24 +95,18 @@ export function ExternalAgentsPanel(): React.JSX.Element {
     void loadData()
   }, [loadData])
 
-  const persistConfig = useCallback(
-    async (next: AcpAgentsUserConfig, successMessage?: string) => {
-      setSaving(true)
-      try {
-        const saved = (await ipcClient.invoke(
-          IPC.ACP_CONFIG_UPDATE,
-          next
-        )) as AcpAgentsUserConfig
-        setConfig(saved)
-        if (successMessage) toast.success(successMessage)
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : String(error))
-      } finally {
-        setSaving(false)
-      }
-    },
-    []
-  )
+  const persistConfig = useCallback(async (next: AcpAgentsUserConfig, successMessage?: string) => {
+    setSaving(true)
+    try {
+      const saved = (await ipcClient.invoke(IPC.ACP_CONFIG_UPDATE, next)) as AcpAgentsUserConfig
+      setConfig(saved)
+      if (successMessage) toast.success(successMessage)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSaving(false)
+    }
+  }, [])
 
   const handleRescan = async (): Promise<void> => {
     setRescanning(true)
@@ -186,10 +180,7 @@ export function ExternalAgentsPanel(): React.JSX.Element {
       )
       return
     }
-    const args = newCustomArgs
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
+    const args = newCustomArgs.trim().split(/\s+/).filter(Boolean)
     const entry: CustomAcpAgentConfig = {
       id,
       name,
@@ -249,7 +240,8 @@ export function ExternalAgentsPanel(): React.JSX.Element {
       const scanEntry = scan?.entries[entry.id]
       const override = config.overrides[entry.id]
       const enabled =
-        override?.enabled ?? (scanEntry ? Boolean(scanEntry.found && scanEntry.acpAvailable) : false)
+        override?.enabled ??
+        (scanEntry ? Boolean(scanEntry.found && scanEntry.acpAvailable) : false)
       if (!enabled) continue
       items.push({
         id: entry.id,
@@ -383,7 +375,10 @@ export function ExternalAgentsPanel(): React.JSX.Element {
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium text-foreground">{entry.name}</span>
-                        <Badge variant={isDetected ? 'default' : 'secondary'} className="text-[11px]">
+                        <Badge
+                          variant={isDetected ? 'default' : 'secondary'}
+                          className="text-[11px]"
+                        >
                           {isDetected
                             ? t('externalAgents.status.ready', { defaultValue: 'Ready' })
                             : scanEntry?.found
@@ -412,7 +407,9 @@ export function ExternalAgentsPanel(): React.JSX.Element {
                       <Switch
                         checked={isEnabled}
                         disabled={saving || !entry.capabilities.supportsAcp}
-                        onCheckedChange={(checked) => updateOverride(entry.id, { enabled: checked })}
+                        onCheckedChange={(checked) =>
+                          updateOverride(entry.id, { enabled: checked })
+                        }
                       />
                       <Button
                         size="sm"
@@ -484,10 +481,7 @@ export function ExternalAgentsPanel(): React.JSX.Element {
                           placeholder="--model sonnet"
                           onChange={(event) =>
                             updateOverride(entry.id, {
-                              extraArgs: event.target.value
-                                .trim()
-                                .split(/\s+/)
-                                .filter(Boolean)
+                              extraArgs: event.target.value.trim().split(/\s+/).filter(Boolean)
                             })
                           }
                         />
@@ -539,11 +533,7 @@ export function ExternalAgentsPanel(): React.JSX.Element {
         })}
         icon={Plus}
         action={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setShowAddCustom((value) => !value)}
-          >
+          <Button size="sm" variant="outline" onClick={() => setShowAddCustom((value) => !value)}>
             <Plus className="mr-1.5 size-3.5" />
             {t('externalAgents.custom.addButton', { defaultValue: 'Add Custom Agent' })}
           </Button>

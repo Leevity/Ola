@@ -89,10 +89,7 @@ export function ModalityModelsView({
     [providers, modality]
   )
 
-  const enabledGroups = useMemo(
-    () => groups.filter((g) => g.enabledModels.length > 0),
-    [groups]
-  )
+  const enabledGroups = useMemo(() => groups.filter((g) => g.enabledModels.length > 0), [groups])
 
   const activeDefaultProviderId =
     modality === 'image'
@@ -101,11 +98,7 @@ export function ModalityModelsView({
         ? activeSpeechProviderId
         : null
   const activeDefaultModelId =
-    modality === 'image'
-      ? activeImageModelId
-      : modality === 'speech'
-        ? activeSpeechModelId
-        : ''
+    modality === 'image' ? activeImageModelId : modality === 'speech' ? activeSpeechModelId : ''
 
   const activeDefaultValue =
     activeDefaultProviderId && activeDefaultModelId
@@ -146,7 +139,12 @@ export function ModalityModelsView({
               </p>
             </div>
           </div>
-          <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={onOpenCatalog}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-8 gap-1.5 text-xs"
+            onClick={onOpenCatalog}
+          >
             <Plus className="size-3.5" />
             {t('provider.addProviderCatalogTitle', { defaultValue: '添加供应商' })}
           </Button>

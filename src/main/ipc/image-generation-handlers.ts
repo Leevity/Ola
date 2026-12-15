@@ -34,7 +34,10 @@ type ImageGenerationResult = {
   mediaType: string
 }
 
-function parseDataUrl(dataUrl: string, fallbackMediaType = 'image/png'): {
+function parseDataUrl(
+  dataUrl: string,
+  fallbackMediaType = 'image/png'
+): {
   mediaType: string
   base64: string
 } | null {
@@ -183,8 +186,7 @@ async function generateWithGoogleNative(
         results.push({
           sourceType: 'base64',
           data,
-          mediaType:
-            (part.inlineData?.mimeType ?? part.inline_data?.mime_type) || 'image/png'
+          mediaType: (part.inlineData?.mimeType ?? part.inline_data?.mime_type) || 'image/png'
         })
       }
     }

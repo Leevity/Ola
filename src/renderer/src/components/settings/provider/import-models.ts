@@ -88,10 +88,7 @@ export function initialImportSelection(rows: readonly ImportModelRow[]): Set<str
 }
 
 /** Case-insensitive search across model ID and display name. */
-export function filterImportRows(
-  rows: readonly ImportModelRow[],
-  query: string
-): ImportModelRow[] {
+export function filterImportRows(rows: readonly ImportModelRow[], query: string): ImportModelRow[] {
   const q = query.trim().toLowerCase()
   if (!q) return [...rows]
   return rows.filter(

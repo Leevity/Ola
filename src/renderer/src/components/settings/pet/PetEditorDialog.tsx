@@ -66,7 +66,10 @@ export function PetEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-dialog flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl" aria-describedby={undefined}>
+      <DialogContent
+        className="settings-dialog flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        aria-describedby={undefined}
+      >
         <Header
           pet={pet}
           headerStats={headerStats}
@@ -201,7 +204,10 @@ function Tabs({
 }): React.JSX.Element {
   const { t } = useTranslation('pet')
   return (
-    <div data-pet-editor-tabs className="flex shrink-0 flex-wrap gap-1 border-b border-border/60 bg-muted/10 px-4 py-2 sm:px-5">
+    <div
+      data-pet-editor-tabs
+      className="flex shrink-0 flex-wrap gap-1 border-b border-border/60 bg-muted/10 px-4 py-2 sm:px-5"
+    >
       {EDITOR_TABS.map((id) => (
         <Button
           key={id}

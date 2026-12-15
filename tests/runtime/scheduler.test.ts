@@ -52,7 +52,9 @@ describe('durable scheduler', () => {
     await expect
       .poll(async () => (await journal.snapshot('mode-run', 'local-personal'))?.run.status)
       .toBe('completed')
-    expect((await journal.snapshot('mode-run', 'local-personal'))?.run.conversationMode).toBe('plan')
+    expect((await journal.snapshot('mode-run', 'local-personal'))?.run.conversationMode).toBe(
+      'plan'
+    )
   })
 
   it('persists a verified shell output from a real tool execution', async () => {
@@ -520,10 +522,12 @@ describe('durable scheduler', () => {
       if (run.runId === 'parent') {
         const addListener = context.signal.addEventListener.bind(context.signal)
         let listeners = 0
-        vi.spyOn(context.signal, 'addEventListener').mockImplementation((type, listener, options) => {
-          if (type === 'abort' && ++listeners === 2) waiting.resolve()
-          return addListener(type, listener, options)
-        })
+        vi.spyOn(context.signal, 'addEventListener').mockImplementation(
+          (type, listener, options) => {
+            if (type === 'abort' && ++listeners === 2) waiting.resolve()
+            return addListener(type, listener, options)
+          }
+        )
         try {
           await context.runNested?.(spec('child'))
         } catch (error) {

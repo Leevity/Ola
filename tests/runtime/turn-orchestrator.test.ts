@@ -144,11 +144,13 @@ describe('runtime/turn/turn-orchestrator', () => {
   })
 
   it('auto-continues when unfinished tasks remain and stops once completed', async () => {
-    const dispatchSpy = vi.fn(async (_input: TurnRunDispatchInput): Promise<TurnRunDispatchResult> => ({
-      loopEndReason: 'completed',
-      runUsedTools: true,
-      usage: { inputTokens: 40, outputTokens: 20 }
-    }))
+    const dispatchSpy = vi.fn(
+      async (_input: TurnRunDispatchInput): Promise<TurnRunDispatchResult> => ({
+        loopEndReason: 'completed',
+        runUsedTools: true,
+        usage: { inputTokens: 40, outputTokens: 20 }
+      })
+    )
 
     const { host } = createInMemoryHost({
       dispatchImpl: dispatchSpy,

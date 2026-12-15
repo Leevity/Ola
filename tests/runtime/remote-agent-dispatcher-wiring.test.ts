@@ -337,7 +337,8 @@ describe('RemoteRpcDispatcher <-> createDesktopAgentGateway wiring (P0-2)', () =
         }),
         subscribe: (listener) => {
           listeners.add(listener as unknown as (ev: Record<string, unknown>) => void)
-          return () => listeners.delete(listener as unknown as (ev: Record<string, unknown>) => void)
+          return () =>
+            listeners.delete(listener as unknown as (ev: Record<string, unknown>) => void)
         },
         detach: () => undefined
       }),

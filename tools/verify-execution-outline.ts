@@ -182,7 +182,10 @@ assert.deepEqual(basenameReads.groups, [{ kind: 'read', count: 2, unit: 'files' 
 const translate = (key: string, options?: Record<string, unknown>): string =>
   `${key}:${String(options?.count ?? '')}`
 const compact = formatExecutionSummary(ordered, translate)
-assert.equal(compact.text, 'executionSummary.command:1 · executionSummary.search:1 · executionSummary.readFiles:1 · executionSummary.change:1')
+assert.equal(
+  compact.text,
+  'executionSummary.command:1 · executionSummary.search:1 · executionSummary.readFiles:1 · executionSummary.change:1'
+)
 assert.deepEqual(
   compact.hiddenGroups.map((group) => group.kind),
   ['orchestration', 'other']

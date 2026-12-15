@@ -54,10 +54,7 @@ describe('RunTraceStore diagnostics (A17/A18)', () => {
   })
 
   it('enforces zero Electron/Main/Renderer imports inside src/runtime/core/run-trace.ts', () => {
-    const source = readFileSync(
-      resolve(__dirname, '../../src/runtime/core/run-trace.ts'),
-      'utf8'
-    )
+    const source = readFileSync(resolve(__dirname, '../../src/runtime/core/run-trace.ts'), 'utf8')
     expect(source).not.toMatch(/from\s+['"]electron['"]/)
     expect(source).not.toMatch(/from\s+['"][^'"]*\/main\//)
     expect(source).not.toMatch(/from\s+['"][^'"]*\/renderer\//)

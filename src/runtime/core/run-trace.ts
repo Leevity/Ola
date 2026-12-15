@@ -205,7 +205,7 @@ export class RunTraceStore {
   }
 
   exportRedactedJson(runId?: string): string {
-    const payload = runId ? this.getRun(runId) ?? null : this.listRuns(this.maxRuns)
+    const payload = runId ? (this.getRun(runId) ?? null) : this.listRuns(this.maxRuns)
     return JSON.stringify(
       {
         schemaVersion: 'ola-run-trace/v1',

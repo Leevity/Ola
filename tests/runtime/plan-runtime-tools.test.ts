@@ -110,7 +110,6 @@ describe('Main TS plan runtime tools', () => {
     db.getPlanBySession.mockResolvedValue({ ...plan, file_path: null })
     await expect(exit.execute({}, makeContext())).rejects.toThrow('PLAN_CONTENT_REQUIRED')
   })
-
 })
 
 async function mkdirPlanFile(filePath: string): Promise<void> {

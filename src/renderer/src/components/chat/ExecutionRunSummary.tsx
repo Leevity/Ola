@@ -8,13 +8,7 @@ import {
   formatExecutionSummary,
   toExecutionSummaryItems
 } from './execution-summary'
-import {
-  ExecutionRow,
-  ExecutionSurface,
-  RowChevron,
-  RowIcon,
-  RowText
-} from './ExecutionSurface'
+import { ExecutionRow, ExecutionSurface, RowChevron, RowIcon, RowText } from './ExecutionSurface'
 import { CollapsibleHeightPanel } from './CollapsibleHeightPanel'
 
 interface ExecutionRunSummaryProps {
@@ -65,7 +59,10 @@ export function ExecutionRunSummary({
         <ExecutionRow>
           <RowIcon>
             {run.status === 'running' ? (
-              <Loader2 className="size-[13px] animate-spin text-muted-foreground" aria-hidden="true" />
+              <Loader2
+                className="size-[13px] animate-spin text-muted-foreground"
+                aria-hidden="true"
+              />
             ) : failed ? (
               <X className="size-[13px] text-destructive" aria-hidden="true" />
             ) : run.status === 'pending-approval' ? (

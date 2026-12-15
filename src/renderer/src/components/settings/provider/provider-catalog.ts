@@ -78,7 +78,10 @@ export function inferModelVendor(
   const combined = `${id} ${name}`
 
   // Explicit namespace prefix (e.g. openrouter "anthropic/claude-...", "openai/gpt-...")
-  if (id.startsWith('openai/') || /(^|[/\-_.])(gpt|chatgpt|o1|o3|o4|whisper|dall-e|sora|codex)([\-_.]|$)/.test(id)) {
+  if (
+    id.startsWith('openai/') ||
+    /(^|[/\-_.])(gpt|chatgpt|o1|o3|o4|whisper|dall-e|sora|codex)([\-_.]|$)/.test(id)
+  ) {
     return 'openai'
   }
   if (id.startsWith('anthropic/') || id.includes('claude')) {
@@ -93,25 +96,43 @@ export function inferModelVendor(
   if (id.startsWith('qwen/') || /(^|[/\-_.])(qwen|qwq|qvq|wanx|wan2)([\-_.]|$)/.test(id)) {
     return 'qwen'
   }
-  if (id.startsWith('z-ai/') || id.startsWith('zhipu/') || /(^|[/\-_.])(glm|cogview|cogvideo|chatglm)([\-_.]|$)/.test(id)) {
+  if (
+    id.startsWith('z-ai/') ||
+    id.startsWith('zhipu/') ||
+    /(^|[/\-_.])(glm|cogview|cogvideo|chatglm)([\-_.]|$)/.test(id)
+  ) {
     return 'zhipu'
   }
-  if (id.startsWith('moonshotai/') || id.startsWith('moonshot/') || /(^|[/\-_.])(kimi|moonshot)([\-_.]|$)/.test(id)) {
+  if (
+    id.startsWith('moonshotai/') ||
+    id.startsWith('moonshot/') ||
+    /(^|[/\-_.])(kimi|moonshot)([\-_.]|$)/.test(id)
+  ) {
     return 'moonshot'
   }
   if (id.startsWith('minimax/') || id.includes('minimax') || /(^|[/\-_.])abab/.test(id)) {
     return 'minimax'
   }
-  if (id.startsWith('bytedance/') || /(^|[/\-_.])(doubao|seedance|seedream|skylark)([\-_.]|$)/.test(id)) {
+  if (
+    id.startsWith('bytedance/') ||
+    /(^|[/\-_.])(doubao|seedance|seedream|skylark)([\-_.]|$)/.test(id)
+  ) {
     return 'doubao'
   }
   if (id.startsWith('x-ai/') || id.startsWith('xai/') || /(^|[/\-_.])grok([\-_.]|$)/.test(id)) {
     return 'xai'
   }
-  if (id.startsWith('meta-llama/') || id.startsWith('meta/') || /(^|[/\-_.])llama([\-_.]|$)/.test(id)) {
+  if (
+    id.startsWith('meta-llama/') ||
+    id.startsWith('meta/') ||
+    /(^|[/\-_.])llama([\-_.]|$)/.test(id)
+  ) {
     return 'meta'
   }
-  if (id.startsWith('mistralai/') || /(^|[/\-_.])(mistral|mixtral|codestral|pixtral|ministral)([\-_.]|$)/.test(id)) {
+  if (
+    id.startsWith('mistralai/') ||
+    /(^|[/\-_.])(mistral|mixtral|codestral|pixtral|ministral)([\-_.]|$)/.test(id)
+  ) {
     return 'mistral'
   }
 
@@ -123,7 +144,8 @@ export function inferModelVendor(
   if (combined.includes('glm') || combined.includes('智谱')) return 'zhipu'
   if (combined.includes('kimi') || combined.includes('moonshot')) return 'moonshot'
   if (combined.includes('minimax')) return 'minimax'
-  if (combined.includes('doubao') || combined.includes('豆包') || combined.includes('seedance')) return 'doubao'
+  if (combined.includes('doubao') || combined.includes('豆包') || combined.includes('seedance'))
+    return 'doubao'
   if (combined.includes('grok')) return 'xai'
   if (combined.includes('llama')) return 'meta'
   if (combined.includes('mistral')) return 'mistral'
@@ -139,12 +161,7 @@ export function inferModelVendor(
   return 'other'
 }
 
-export type ProviderCatalogTab =
-  | 'recommended'
-  | 'domestic'
-  | 'aggregator'
-  | 'overseas'
-  | 'local'
+export type ProviderCatalogTab = 'recommended' | 'domestic' | 'aggregator' | 'overseas' | 'local'
 
 export interface ProviderCatalogTabMeta {
   id: ProviderCatalogTab

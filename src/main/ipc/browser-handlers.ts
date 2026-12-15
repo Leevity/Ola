@@ -183,7 +183,12 @@ export function registerBrowserHandlers(): void {
       ) {
         return { success: false, error: 'Invalid WebContentsView bounds' }
       }
-      webContentsViewBrowserService.setBounds(input.tabId, event.sender.id, input.bounds, input.visible)
+      webContentsViewBrowserService.setBounds(
+        input.tabId,
+        event.sender.id,
+        input.bounds,
+        input.visible
+      )
       return { success: true }
     } catch (error) {
       return { success: false, error: getErrorMessage(error) }

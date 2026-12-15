@@ -71,10 +71,7 @@ export function createDesktopAgentGateway(
 
   const verifier =
     options.verifier ??
-    createEd25519TicketVerifier(
-      options.getControlPlanePublicKey ?? (() => null),
-      resolveNodeId
-    )
+    createEd25519TicketVerifier(options.getControlPlanePublicKey ?? (() => null), resolveNodeId)
 
   const authorization = new AgentAuthorizationService({
     verifier,

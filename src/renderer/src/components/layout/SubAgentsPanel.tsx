@@ -213,7 +213,14 @@ export function SubAgentsPanel({
         completedSubAgents,
         subAgentHistory
       }),
-    [activeSessionId, activeSubAgents, completedSubAgents, sessionMessages, streamingMessageId, subAgentHistory]
+    [
+      activeSessionId,
+      activeSubAgents,
+      completedSubAgents,
+      sessionMessages,
+      streamingMessageId,
+      subAgentHistory
+    ]
   )
 
   const runningAgents = React.useMemo(

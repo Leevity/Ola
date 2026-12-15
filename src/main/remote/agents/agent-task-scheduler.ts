@@ -89,7 +89,10 @@ export class AgentTaskScheduler {
   private readonly maxConcurrentTasks: number
   private readonly onTaskUpdated?: (summary: RemoteAgentTaskSummary) => void
 
-  private readonly activeTasks = new Map<string, { workspaceId: string; controller: AbortController }>()
+  private readonly activeTasks = new Map<
+    string,
+    { workspaceId: string; controller: AbortController }
+  >()
   private readonly activeWorkspaces = new Set<string>()
   private pumping = false
 
@@ -194,7 +197,11 @@ export class AgentTaskScheduler {
       })
       .catch((error) => {
         const latest = this.queue.get(task.taskId)
-        if (controller.signal.aborted || latest?.state === 'cancelling' || latest?.state === 'cancelled') {
+        if (
+          controller.signal.aborted ||
+          latest?.state === 'cancelling' ||
+          latest?.state === 'cancelled'
+        ) {
           const cancelled = this.queue.markCancelled(task.taskId)
           if (cancelled) this.onTaskUpdated?.(toTaskSummary(cancelled))
           return

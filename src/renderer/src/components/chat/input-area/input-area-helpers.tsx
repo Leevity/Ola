@@ -262,7 +262,8 @@ export function getRestoredComposerMode(
 ): ConversationMode | undefined {
   if (!draft) return undefined
   const restored = draft.conversationMode
-  return restored?.scope === scope && isConversationMode(restored.mode) &&
+  return restored?.scope === scope &&
+    isConversationMode(restored.mode) &&
     (restored.mode !== 'plan' || projectScoped)
     ? restored.mode
     : 'chat'
@@ -291,4 +292,3 @@ export function resolveComposerConversationMode(
     }
   })
 }
-

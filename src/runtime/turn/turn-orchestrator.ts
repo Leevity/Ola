@@ -29,8 +29,7 @@ import { getGlobalRunTraceStore } from '../core/run-trace'
 
 export function calculateTokenCacheReadRatio(usage: TurnTokenUsage): number | undefined {
   const cacheRead = usage.cacheReadTokens ?? 0
-  const totalInput =
-    usage.inputTokens + cacheRead + (usage.cacheCreationTokens ?? 0)
+  const totalInput = usage.inputTokens + cacheRead + (usage.cacheCreationTokens ?? 0)
   if (totalInput <= 0 || cacheRead <= 0) return undefined
   return cacheRead / totalInput
 }
@@ -38,7 +37,9 @@ export function calculateTokenCacheReadRatio(usage: TurnTokenUsage): number | un
 export function mergeTokenUsage(
   target: TurnTokenUsage,
   incoming: TurnTokenUsage,
-  computeCacheReadRatio: (usage: TurnTokenUsage) => number | undefined = calculateTokenCacheReadRatio
+  computeCacheReadRatio: (
+    usage: TurnTokenUsage
+  ) => number | undefined = calculateTokenCacheReadRatio
 ): void {
   target.inputTokens += incoming.inputTokens
   target.outputTokens += incoming.outputTokens
@@ -359,10 +360,7 @@ export class TurnOrchestrator {
       return result
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error)
-      const suppressed = shouldSuppressTransientRuntimeError(
-        rawMessage,
-        request.cancelledMessage
-      )
+      const suppressed = shouldSuppressTransientRuntimeError(rawMessage, request.cancelledMessage)
       const normalizedError = normalizeContinuationErrorMessage(rawMessage)
       this.host.onTurnError?.({
         sessionId,

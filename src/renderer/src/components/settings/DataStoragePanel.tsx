@@ -30,11 +30,7 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
-import {
-  SETTINGS_PANEL_CLASS,
-  SettingGroup,
-  SettingRow
-} from './settings-primitives'
+import { SETTINGS_PANEL_CLASS, SettingGroup, SettingRow } from './settings-primitives'
 
 interface DataStorageStats {
   dataDir: string

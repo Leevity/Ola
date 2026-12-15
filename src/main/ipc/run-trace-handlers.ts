@@ -12,7 +12,7 @@ export function registerRunTraceHandlers(): void {
   })
 
   registerMessagePackHandler<{ runId: string }>('run-trace:get', (args) => {
-    return { run: args?.runId ? store.getRun(args.runId) ?? null : null }
+    return { run: args?.runId ? (store.getRun(args.runId) ?? null) : null }
   })
 
   registerMessagePackHandler<{ requestId: string }>('run-trace:find-by-request', (args) => {

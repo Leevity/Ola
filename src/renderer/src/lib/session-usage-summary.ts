@@ -64,8 +64,7 @@ export function mapSessionUsageRow(
     cacheReadTokens,
     cacheWriteTokens: toCount(row?.cache_creation_tokens),
     cacheHitRate: denominator > 0 ? cacheReadTokens / denominator : null,
-    latestTps:
-      typeof rawTps === 'number' && Number.isFinite(rawTps) && rawTps > 0 ? rawTps : null,
+    latestTps: typeof rawTps === 'number' && Number.isFinite(rawTps) && rawTps > 0 ? rawTps : null,
     knownCostUsd,
     unpricedRequests
   }
@@ -110,7 +109,5 @@ export function shouldApplySessionUsageResult(input: {
   activeVersion: number
   resultVersion: number
 }): boolean {
-  return (
-    input.activeKey === input.resultKey && input.activeVersion === input.resultVersion
-  )
+  return input.activeKey === input.resultKey && input.activeVersion === input.resultVersion
 }

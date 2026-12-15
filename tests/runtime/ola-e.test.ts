@@ -141,7 +141,9 @@ describe('Task E unified command palette history search & message target locator
     let resolveFirst!: (hits: HistoryHit[]) => void
     const searchFn = vi.fn((query: { query: string }) =>
       query.query === 'first'
-        ? new Promise<HistoryHit[]>((resolve) => { resolveFirst = resolve })
+        ? new Promise<HistoryHit[]>((resolve) => {
+            resolveFirst = resolve
+          })
         : Promise.resolve([{ session_id: query.query, snippet: query.query }])
     )
     const results: HistoryHit[][] = []

@@ -6134,7 +6134,9 @@ function dispatch(method, args = {}) {
       const sessionCount = Number(
         (workspaceId
           ? db
-              .prepare('SELECT COUNT(*) AS count FROM sessions WHERE plugin_id IS NULL AND workspace_id=?')
+              .prepare(
+                'SELECT COUNT(*) AS count FROM sessions WHERE plugin_id IS NULL AND workspace_id=?'
+              )
               .get(workspaceId)
           : db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE plugin_id IS NULL').get()
         )?.count ?? 0

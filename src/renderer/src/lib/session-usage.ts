@@ -31,8 +31,9 @@ export function useSessionUsageSummary(input: {
   enabled?: boolean
 }): SessionUsageState {
   const { workspaceId, sessionId, enabled = true } = input
-  const activeKey = enabled && workspaceId && sessionId ? sessionUsageKey(workspaceId, sessionId) : null
-  const [state, setState] = useState<SessionUsageState & { key: string } | null>(null)
+  const activeKey =
+    enabled && workspaceId && sessionId ? sessionUsageKey(workspaceId, sessionId) : null
+  const [state, setState] = useState<(SessionUsageState & { key: string }) | null>(null)
   const trackerRef = useRef(createSessionUsageRequestTracker())
   const inFlightRef = useRef<{ key: string; version: number } | null>(null)
   const pendingRef = useRef(false)

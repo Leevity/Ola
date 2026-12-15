@@ -11,11 +11,7 @@ import {
   UserRound,
   Wand2
 } from 'lucide-react'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger
-} from '@renderer/components/ui/popover'
+import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { cn } from '@renderer/lib/utils'
 import {
   getVisibleToolLibraryEntries,
@@ -30,11 +26,7 @@ interface ToolLibraryProps {
   className?: string
 }
 
-const GROUP_ORDER: readonly ToolLibraryGroup[] = [
-  'tasksAndContent',
-  'capabilities',
-  'connections'
-]
+const GROUP_ORDER: readonly ToolLibraryGroup[] = ['tasksAndContent', 'capabilities', 'connections']
 
 function renderEntryIcon(id: string): React.JSX.Element {
   const cls = 'size-4 shrink-0 text-muted-foreground'

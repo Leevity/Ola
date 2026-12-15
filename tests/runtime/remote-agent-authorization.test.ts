@@ -50,7 +50,9 @@ describe('AgentAuthorizationService & AgentSubscriptionRegistry (T07)', () => {
     expect(grant.connectionId).toBe('conn-A')
 
     // Connection B cannot use Connection A's grant
-    expect(() => auth.authorize('conn-B', grant.grantId, 'session.read')).toThrow(/Unknown or unbound/)
+    expect(() => auth.authorize('conn-B', grant.grantId, 'session.read')).toThrow(
+      /Unknown or unbound/
+    )
 
     // Cross-workspace rejected
     expect(() =>
@@ -163,13 +165,17 @@ describe('AgentAuthorizationService & AgentSubscriptionRegistry (T07)', () => {
       cleanup: () => undefined
     })
     expect(subB.leaseId).toBeUndefined()
-    expect(() => subs.assertTerminalLease('conn-B', 'local-pty:p1', subA.leaseId!)).toThrow(/lease/i)
+    expect(() => subs.assertTerminalLease('conn-B', 'local-pty:p1', subA.leaseId!)).toThrow(
+      /lease/i
+    )
     expect(() => subs.assertTerminalLease('conn-A', 'local-pty:p1', subA.leaseId!)).not.toThrow()
 
     // Disconnecting A cleans up subscription and releases lease
     subs.removeConnection('conn-A')
     expect(cleanedA).toBe(true)
-    expect(() => subs.assertTerminalLease('conn-A', 'local-pty:p1', subA.leaseId!)).toThrow(/lease/i)
+    expect(() => subs.assertTerminalLease('conn-A', 'local-pty:p1', subA.leaseId!)).toThrow(
+      /lease/i
+    )
   })
 
   it('resolves expectedTargetNodeId dynamically after login/device registration', async () => {
@@ -216,8 +222,6 @@ describe('AgentAuthorizationService & AgentSubscriptionRegistry (T07)', () => {
     expect(claims.targetNodeId).toBe('node-dev-real')
 
     // Foreign target node is still rejected with DEVICE_FORBIDDEN
-    expect(() => verifier(signTicket('node-foreign-device'))).toThrow(
-      /target node does not match/i
-    )
+    expect(() => verifier(signTicket('node-foreign-device'))).toThrow(/target node does not match/i)
   })
 })

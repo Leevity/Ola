@@ -717,7 +717,9 @@ it('rejects a run submission for a workspace not owned by the calling window', a
 })
 
 it('refuses ACP submissions until delegation is available', async () => {
-  expect(await invoke('ts-runtime:run-submit', { ...teamRun, conversationMode: 'acp' })).toMatchObject({
+  expect(
+    await invoke('ts-runtime:run-submit', { ...teamRun, conversationMode: 'acp' })
+  ).toMatchObject({
     accepted: false,
     error: 'ACP_DELEGATION_UNAVAILABLE'
   })

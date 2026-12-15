@@ -396,10 +396,7 @@ function withImageQualityConfig(
   }
 }
 
-function withImageSizeConfig(
-  config: ProviderConfig,
-  size: DrawImageSizeOption
-): ProviderConfig {
+function withImageSizeConfig(config: ProviderConfig, size: DrawImageSizeOption): ProviderConfig {
   if (size === 'auto') return config
 
   if (config.type === 'openai-responses') {
@@ -2216,23 +2213,25 @@ export function DrawPage(): React.JSX.Element {
               </div>
             )}
 
-            {selectedProvider && selectedModel && (!selectedProvider.enabled || !selectedModel.enabled) && (
-              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                <span className="min-w-0 flex-1">
-                  {!selectedProvider.enabled
-                    ? t('drawPage.providerDisabled')
-                    : t('drawPage.modelDisabled')}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-6 shrink-0 px-2 text-[11px]"
-                  onClick={() => openSettingsPage('provider')}
-                >
-                  {t('drawPage.openProviderSettings')}
-                </Button>
-              </div>
-            )}
+            {selectedProvider &&
+              selectedModel &&
+              (!selectedProvider.enabled || !selectedModel.enabled) && (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                  <span className="min-w-0 flex-1">
+                    {!selectedProvider.enabled
+                      ? t('drawPage.providerDisabled')
+                      : t('drawPage.modelDisabled')}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-6 shrink-0 px-2 text-[11px]"
+                    onClick={() => openSettingsPage('provider')}
+                  >
+                    {t('drawPage.openProviderSettings')}
+                  </Button>
+                </div>
+              )}
 
             {drawMode === 'gif' && (
               <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 p-2">

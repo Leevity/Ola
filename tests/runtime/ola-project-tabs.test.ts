@@ -91,12 +91,7 @@ describe('Two-level project and session tabs', () => {
     expect(PROJECT_TAB_MAX_WIDTH).toBe(168)
     expect(TITLEBAR_MIN_DRAG_SPACE).toBe(48)
 
-    const order = [
-      projectKeyOf('p1'),
-      projectKeyOf('p2'),
-      projectKeyOf('p3'),
-      projectKeyOf('p4')
-    ]
+    const order = [projectKeyOf('p1'), projectKeyOf('p2'), projectKeyOf('p3'), projectKeyOf('p4')]
     const result = computeVisibleProjectTabs(order, 'project:p4', 320, 128, 48)
     expect(result.visible).toContain('project:p4')
     expect(result.visible.length).toBe(2)

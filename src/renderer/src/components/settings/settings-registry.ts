@@ -448,7 +448,16 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     subTab: 'app',
     titleKey: 'general.projectDefaultDirectory.title',
     defaultTitle: 'Default Project Directory',
-    keywords: ['directory', 'folder', 'workspace', 'project', 'default path', '项目目录', '默认目录', '文件夹']
+    keywords: [
+      'directory',
+      'folder',
+      'workspace',
+      'project',
+      'default path',
+      '项目目录',
+      '默认目录',
+      '文件夹'
+    ]
   },
   {
     page: 'general',
@@ -572,7 +581,18 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     subTab: 'theme',
     titleKey: 'general.appearance.title',
     defaultTitle: 'Theme & Appearance',
-    keywords: ['theme', 'dark', 'light', 'preset', 'appearance', '主题', '外观', '暗黑', '亮色', '预设']
+    keywords: [
+      'theme',
+      'dark',
+      'light',
+      'preset',
+      'appearance',
+      '主题',
+      '外观',
+      '暗黑',
+      '亮色',
+      '预设'
+    ]
   },
   {
     page: 'preferences',
@@ -625,14 +645,33 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     subTab: 'memory',
     titleKey: 'memory.title',
     defaultTitle: 'Global Persona & Memory (SOUL / USER / MEMORY)',
-    keywords: ['memory', 'soul', 'user.md', 'memory.md', 'daily', 'remember', '全局记忆', '人格', '记忆文件']
+    keywords: [
+      'memory',
+      'soul',
+      'user.md',
+      'memory.md',
+      'daily',
+      'remember',
+      '全局记忆',
+      '人格',
+      '记忆文件'
+    ]
   },
   {
     page: 'preferences',
     subTab: 'profileModes',
     titleKey: 'profile.title',
     defaultTitle: 'Profile',
-    keywords: ['profile', 'avatar', 'display name', 'activity', '个人资料', '头像', '昵称', '活跃度']
+    keywords: [
+      'profile',
+      'avatar',
+      'display name',
+      'activity',
+      '个人资料',
+      '头像',
+      '昵称',
+      '活跃度'
+    ]
   },
 
   // AI Providers
@@ -723,7 +762,18 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     subTab: 'channel',
     titleKey: 'channel.title',
     defaultTitle: 'Messaging Channels',
-    keywords: ['channel', 'feishu', 'dingtalk', 'discord', 'qq', 'bot', '机器人', '消息渠道', '飞书', '钉钉']
+    keywords: [
+      'channel',
+      'feishu',
+      'dingtalk',
+      'discord',
+      'qq',
+      'bot',
+      '机器人',
+      '消息渠道',
+      '飞书',
+      '钉钉'
+    ]
   },
   {
     page: 'plugin',
@@ -760,7 +810,17 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     subTab: 'permission',
     titleKey: 'permission.title',
     defaultTitle: 'Tool Permissions & Rules',
-    keywords: ['permission', 'approve', 'whitelist', 'bash', 'sandbox', 'security', '权限', '规则', '安全']
+    keywords: [
+      'permission',
+      'approve',
+      'whitelist',
+      'bash',
+      'sandbox',
+      'security',
+      '权限',
+      '规则',
+      '安全'
+    ]
   },
   {
     page: 'permission',
@@ -782,7 +842,19 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     page: 'usage',
     titleKey: 'analytics.title',
     defaultTitle: 'Usage Analytics & Cost',
-    keywords: ['usage', 'analytics', 'token', 'cost', 'cache', 'bill', 'log', '使用统计', '费用', '缓存命中率', '日志']
+    keywords: [
+      'usage',
+      'analytics',
+      'token',
+      'cost',
+      'cache',
+      'bill',
+      'log',
+      '使用统计',
+      '费用',
+      '缓存命中率',
+      '日志'
+    ]
   },
 
   // Data & Storage
@@ -802,13 +874,34 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     page: 'data',
     titleKey: 'dataStorage.cleanupTitle',
     defaultTitle: 'Clean Up History & Attachments',
-    keywords: ['cleanup', 'clean', 'purge', 'attachments', 'history', 'clear', '清理', '附件', '清空历史']
+    keywords: [
+      'cleanup',
+      'clean',
+      'purge',
+      'attachments',
+      'history',
+      'clear',
+      '清理',
+      '附件',
+      '清空历史'
+    ]
   },
   {
     page: 'data',
     titleKey: 'general.data.title',
     defaultTitle: 'Backup, Restore & Reset',
-    keywords: ['backup', 'restore', 'export', 'import', 'json', 'reset', '备份', '恢复', '导出', '重置']
+    keywords: [
+      'backup',
+      'restore',
+      'export',
+      'import',
+      'json',
+      'reset',
+      '备份',
+      '恢复',
+      '导出',
+      '重置'
+    ]
   },
 
   // Desktop Pet
@@ -842,7 +935,17 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     page: 'experimental',
     titleKey: 'general.devMode',
     defaultTitle: 'Developer Mode & RunTrace Diagnostics',
-    keywords: ['dev', 'developer', 'debug', 'runtrace', 'trace', 'diagnostics', '开发者模式', '链路追踪', '诊断']
+    keywords: [
+      'dev',
+      'developer',
+      'debug',
+      'runtrace',
+      'trace',
+      'diagnostics',
+      '开发者模式',
+      '链路追踪',
+      '诊断'
+    ]
   },
 
   // About & Updates
@@ -850,7 +953,17 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     page: 'about',
     titleKey: 'general.autoUpdate',
     defaultTitle: 'Software Updates & Auto-Update',
-    keywords: ['update', 'auto update', 'upgrade', 'version', 'changelog', '更新', '自动更新', '检查更新', '版本']
+    keywords: [
+      'update',
+      'auto update',
+      'upgrade',
+      'version',
+      'changelog',
+      '更新',
+      '自动更新',
+      '检查更新',
+      '版本'
+    ]
   },
   {
     page: 'about',

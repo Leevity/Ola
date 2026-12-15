@@ -124,13 +124,12 @@ export function ShortcutsSettingsPane(): React.JSX.Element {
     <div className={SETTINGS_PANEL_CLASS}>
       <SettingsPageHeader title={t('shortcuts.title')} description={t('shortcuts.subtitle')} />
 
-      <SettingGroup
-        title={t('shortcuts.customizable', { defaultValue: 'Customizable Shortcuts' })}
-      >
+      <SettingGroup title={t('shortcuts.customizable', { defaultValue: 'Customizable Shortcuts' })}>
         <SettingRow
           title={t('shortcuts.openSettings', { defaultValue: 'Open Settings' })}
           description={t('shortcuts.openSettingsDesc', {
-            defaultValue: 'Click to record a new key combination (Cmd/Ctrl or Alt + key). Press Esc to cancel.'
+            defaultValue:
+              'Click to record a new key combination (Cmd/Ctrl or Alt + key). Press Esc to cancel.'
           })}
           last
         >

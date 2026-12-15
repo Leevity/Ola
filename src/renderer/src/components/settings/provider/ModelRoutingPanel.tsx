@@ -145,9 +145,7 @@ export function ModelRoutingPanel(): React.JSX.Element {
     imageProvider && activeImageModelId ? buildModelValue(imageProvider.id, activeImageModelId) : ''
 
   const speechProviderGroups = enabledProviders
-    .filter(
-      (provider) => provider.type === 'openai-chat' || provider.type === 'openai-responses'
-    )
+    .filter((provider) => provider.type === 'openai-chat' || provider.type === 'openai-responses')
     .map((provider) => ({
       provider,
       models: provider.models.filter((m) => m.enabled && m.category === 'speech')

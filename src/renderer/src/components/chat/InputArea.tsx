@@ -1066,7 +1066,8 @@ export function InputArea({
 
     void Promise.resolve(sendResult)
       .then(() => {
-        if (!activeDraftKey || pendingSendDraftsRef.current.get(activeDraftKey) !== sendToken) return
+        if (!activeDraftKey || pendingSendDraftsRef.current.get(activeDraftKey) !== sendToken)
+          return
         pendingSendDraftsRef.current.delete(activeDraftKey)
         if (
           canRestoreSubmittedDraft(
@@ -1300,10 +1301,7 @@ export function InputArea({
             onRemoveImage={removeImage}
           />
 
-          <ImagePreviewDialog
-            previewImage={previewImage}
-            onClose={() => setPreviewImage(null)}
-          />
+          <ImagePreviewDialog previewImage={previewImage} onClose={() => setPreviewImage(null)} />
 
           {isOptimizing && (
             <div className="shrink-0 px-3 pt-3 pb-1">

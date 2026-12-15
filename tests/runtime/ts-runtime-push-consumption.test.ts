@@ -316,9 +316,7 @@ it('projects each pending interaction once across repeated reconciles and keeps 
           status: 'waiting_interaction',
           events: [],
           pending:
-            snapshotCalls === 1
-              ? [pending('ask-1', 1)]
-              : [pending('ask-1', 1), pending('ask-2', 2)]
+            snapshotCalls === 1 ? [pending('ask-1', 1)] : [pending('ask-1', 1), pending('ask-2', 2)]
         })
       }
     }

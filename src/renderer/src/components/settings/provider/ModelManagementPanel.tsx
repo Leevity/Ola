@@ -44,11 +44,7 @@ import {
   toModelConfig,
   type ManagedModelProviderSource
 } from './provider-helpers'
-import {
-  inferModelVendor,
-  MODEL_VENDORS,
-  type ModelVendorId
-} from './provider-catalog'
+import { inferModelVendor, MODEL_VENDORS, type ModelVendorId } from './provider-catalog'
 import { ModelFormDialog } from './ModelFormDialog'
 import { ThinkingConfigDialog } from './ThinkingConfigDialog'
 
@@ -158,8 +154,7 @@ export function ModelManagementPanel({
     return preVendorFiltered.filter((entry) => entry.vendor === selectedVendor)
   }, [preVendorFiltered, selectedVendor])
 
-  const activeVendorLabel =
-    MODEL_VENDORS.find((v) => v.id === selectedVendor)?.label ?? '全部模型'
+  const activeVendorLabel = MODEL_VENDORS.find((v) => v.id === selectedVendor)?.label ?? '全部模型'
 
   const handleSaveManagedModel = (model: AIModelConfig, currentKey?: string): boolean => {
     const nextKey = normalizeModelKey(model.id)
@@ -238,12 +233,8 @@ export function ModelManagementPanel({
                   disabled={syncingRemoteCatalog}
                   onClick={onSyncRemoteCatalog}
                 >
-                  <RefreshCw
-                    className={`size-3.5 ${syncingRemoteCatalog ? 'animate-spin' : ''}`}
-                  />
-                  <span>
-                    {t('provider.syncLatestCatalog', { defaultValue: '同步最新目录' })}
-                  </span>
+                  <RefreshCw className={`size-3.5 ${syncingRemoteCatalog ? 'animate-spin' : ''}`} />
+                  <span>{t('provider.syncLatestCatalog', { defaultValue: '同步最新目录' })}</span>
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="text-xs">
@@ -330,7 +321,10 @@ export function ModelManagementPanel({
                   ? t('provider.noManagedModels')
                   : t('provider.noMatchResults')}
               </p>
-              {(modelSearch || modalityFilter !== 'all' || onlyConnected || selectedVendor !== 'all') && (
+              {(modelSearch ||
+                modalityFilter !== 'all' ||
+                onlyConnected ||
+                selectedVendor !== 'all') && (
                 <Button
                   variant="ghost"
                   size="sm"

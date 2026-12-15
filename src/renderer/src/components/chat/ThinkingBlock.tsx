@@ -101,7 +101,9 @@ export const ThinkingBlock = memo(function ThinkingBlock({
         aria-expanded={expanded}
         className="group/row flex min-h-[26px] w-full items-center gap-2 bg-transparent py-0.5 pl-[21px] pr-1 text-left transition-colors hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
-        <RowIcon className={cn('text-muted-foreground', isThinking && 'animate-pulse text-foreground')}>
+        <RowIcon
+          className={cn('text-muted-foreground', isThinking && 'animate-pulse text-foreground')}
+        >
           <BrainCircuit className="size-[13px]" />
         </RowIcon>
         <RowText tone="action" className="min-w-0 flex-1 truncate">

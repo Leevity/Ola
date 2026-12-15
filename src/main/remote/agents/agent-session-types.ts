@@ -67,9 +67,7 @@ export interface AgentProviderAttachment {
   streamId: string
   epoch: string
   getSnapshot: () => Promise<AgentProviderSnapshot> | AgentProviderSnapshot
-  getEventsAfter?: (
-    afterSeq: number
-  ) =>
+  getEventsAfter?: (afterSeq: number) =>
     | Promise<{
         events: AgentProviderStreamEvent[]
         firstAvailableSeq: number

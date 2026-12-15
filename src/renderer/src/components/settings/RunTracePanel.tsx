@@ -42,9 +42,7 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
   onExportJson,
   onClear
 }) => {
-  const [selectedRunId, setSelectedRunId] = React.useState<string | null>(
-    runs[0]?.runId ?? null
-  )
+  const [selectedRunId, setSelectedRunId] = React.useState<string | null>(runs[0]?.runId ?? null)
   const selected = runs.find((r) => r.runId === selectedRunId) ?? runs[0] ?? null
 
   return (
@@ -58,7 +56,11 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
         </div>
         <div className="flex items-center gap-2">
           {onRefresh && (
-            <button type="button" onClick={onRefresh} className="px-2.5 py-1 rounded border text-xs">
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="px-2.5 py-1 rounded border text-xs"
+            >
               Refresh
             </button>
           )}

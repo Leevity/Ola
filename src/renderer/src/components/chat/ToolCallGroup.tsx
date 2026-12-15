@@ -135,7 +135,10 @@ export function ToolCallGroup({
         <ExecutionRow>
           <RowIcon>
             {isActive ? (
-              <Loader2 className="size-[13px] animate-spin text-muted-foreground" aria-hidden="true" />
+              <Loader2
+                className="size-[13px] animate-spin text-muted-foreground"
+                aria-hidden="true"
+              />
             ) : failed ? (
               <X className="size-[13px] text-destructive" aria-hidden="true" />
             ) : (

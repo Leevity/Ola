@@ -40,9 +40,7 @@ const adj = new Map<string, string[]>()
 for (const file of files) {
   const txt = fs.readFileSync(file, 'utf8')
   const edges = new Set<string>()
-  for (const match of txt.matchAll(
-    /^\s*import\s+(?!type\b)[\s\S]*?from\s+["']([^"']+)["']/gm
-  )) {
+  for (const match of txt.matchAll(/^\s*import\s+(?!type\b)[\s\S]*?from\s+["']([^"']+)["']/gm)) {
     const target = resolveImport(file, match[1])
     if (target) edges.add(target)
   }
@@ -90,4 +88,6 @@ if (cycles.length > 0) {
   process.exit(1)
 }
 
-console.log(`Renderer cycle gate passed: 0 cross-layer cycles across ${files.length} files (stores <-> lib/agent)`)
+console.log(
+  `Renderer cycle gate passed: 0 cross-layer cycles across ${files.length} files (stores <-> lib/agent)`
+)

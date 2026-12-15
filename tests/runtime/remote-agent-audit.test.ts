@@ -53,7 +53,7 @@ describe('remote-agent audit & privacy center (T24)', () => {
   })
 
   it('prunes entries older than 30-day retention and supports clear()', () => {
-    let clock = Date.parse('2026-12-14T12:00:00Z')
+    const clock = Date.parse('2026-12-14T12:00:00Z')
     const log = new RemoteAgentAuditLog({ now: () => clock })
     log.record({
       requestId: 'req-old',

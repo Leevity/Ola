@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { RemoteAgentRpcMessage, RemoteAgentSessionSummary } from '../../src/shared/remote-agent-protocol'
+import type {
+  RemoteAgentRpcMessage,
+  RemoteAgentSessionSummary
+} from '../../src/shared/remote-agent-protocol'
 import { attachStreamWithReplay } from '../../src/main/remote/agents/agent-stream-broker'
 import type { AgentProviderStreamEvent } from '../../src/main/remote/agents/agent-session-types'
 

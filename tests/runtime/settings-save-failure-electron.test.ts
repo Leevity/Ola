@@ -671,7 +671,9 @@ app.whenReady().then(() => {
     // The steps below drive these pages by title, so a registry change that hides one of them has
     // to fail here with a readable message instead of timing out much later.
     for (const requiredPage of ['通用设置', 'AI 服务商', '系统设置', '插件']) {
-      expect(settingsPages, `missing required settings page ${requiredPage}`).toContain(requiredPage)
+      expect(settingsPages, `missing required settings page ${requiredPage}`).toContain(
+        requiredPage
+      )
     }
     const responsivePages: Array<{
       title: string
@@ -1108,7 +1110,9 @@ app.whenReady().then(() => {
       Boolean,
       'plugin settings before keyboard navigation'
     )
-    await evaluate(`([...document.querySelectorAll('.settings-page button[aria-pressed]')].find((button) => button.textContent?.trim() === '插件'))?.click()`)
+    await evaluate(
+      `([...document.querySelectorAll('.settings-page button[aria-pressed]')].find((button) => button.textContent?.trim() === '插件'))?.click()`
+    )
     await waitFor<boolean>(
       `Boolean(document.getElementById('app-plugin-tab-image'))`,
       Boolean,

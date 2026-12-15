@@ -106,7 +106,10 @@ export function PermissionModeDropdown({
             <DropdownMenuItem
               key={option.value}
               onSelect={() => onChangeMode(option.value)}
-              className={cn('flex items-start gap-2.5 rounded-xl px-2.5 py-2', selected && 'bg-primary/8')}
+              className={cn(
+                'flex items-start gap-2.5 rounded-xl px-2.5 py-2',
+                selected && 'bg-primary/8'
+              )}
             >
               {option.value === 'full-access' ? (
                 <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />

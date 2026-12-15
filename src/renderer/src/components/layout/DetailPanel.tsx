@@ -83,9 +83,7 @@ function TeamHistoryItem({
         className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-muted/30 transition-colors"
       >
         <Users className="size-3.5 text-muted-foreground shrink-0" />
-        <span className="text-xs font-semibold text-foreground truncate flex-1">
-          {team.name}
-        </span>
+        <span className="text-xs font-semibold text-foreground truncate flex-1">{team.name}</span>
         <span className="text-[9px] text-muted-foreground/50">
           {t('detailPanel.membersCount', { count: team.members.length })}
         </span>

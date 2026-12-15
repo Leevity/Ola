@@ -389,7 +389,11 @@ interface UIStore {
   ) => void
   closeWorkspaceProjectTab: (workspaceId: string, projectKey: ProjectKey) => void
   conversationModeBySession: Record<string, ConversationMode>
-  setSessionConversationMode: (workspaceId: string, sessionId: string, mode: ConversationMode) => void
+  setSessionConversationMode: (
+    workspaceId: string,
+    sessionId: string,
+    mode: ConversationMode
+  ) => void
   clearSessionConversationMode: (workspaceId: string, sessionId: string) => void
   splitSessionByWorkspace: Record<string, string | null>
   openWorkspaceSessionTab: (workspaceId: string, sessionId: string) => void
@@ -1615,8 +1619,7 @@ export const useUIStore = create<UIStore>()(
         if (state.activeSurface !== 'workspace') return
         const chatState = useChatStore.getState()
         const activeSession = chatState.sessions.find((s) => s.id === chatState.activeSessionId)
-        const resolvedWorkspaceId =
-          workspaceId ?? activeSession?.workspaceId ?? 'local-personal'
+        const resolvedWorkspaceId = workspaceId ?? activeSession?.workspaceId ?? 'local-personal'
         const paneSessionId = chatState.activeSessionId
         const paneSession = chatState.sessions.find((s) => s.id === paneSessionId)
         set({
@@ -1634,9 +1637,7 @@ export const useUIStore = create<UIStore>()(
         const state = get()
         const chatState = useChatStore.getState()
         const resolvedWorkspaceId =
-          workspaceId ??
-          state.navigationReturnTarget?.workspaceId ??
-          'local-personal'
+          workspaceId ?? state.navigationReturnTarget?.workspaceId ?? 'local-personal'
         const validSessionIds = new Set(
           chatState.sessions
             .filter((s) => (s.workspaceId ?? 'local-personal') === resolvedWorkspaceId)

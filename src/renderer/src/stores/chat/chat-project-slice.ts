@@ -51,10 +51,7 @@ type ChatProjectSlice = Pick<
   | 'updateProjectDirectory'
 >
 
-export function createChatProjectSlice(
-  set: ChatStoreSet,
-  get: ChatStoreGet
-): ChatProjectSlice {
+export function createChatProjectSlice(set: ChatStoreSet, get: ChatStoreGet): ChatProjectSlice {
   return {
     ensureDefaultProject: async () => {
       // The historical default project belongs only to the offline local workspace.

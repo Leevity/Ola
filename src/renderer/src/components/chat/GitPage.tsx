@@ -1187,7 +1187,11 @@ export function GitPage(): React.JSX.Element {
                   )}
                 </ScmSectionHeader>
 
-                <div ref={commitSectionRef} data-git-commit-section className="border-t border-border p-2">
+                <div
+                  ref={commitSectionRef}
+                  data-git-commit-section
+                  className="border-t border-border p-2"
+                >
                   <div className="relative">
                     <Textarea
                       value={commitMessage}

@@ -168,7 +168,6 @@ export const continuingToolExecutionSessions = new Set<string>()
 const pendingGoalContinuationSessions = new Set<string>()
 const scheduledGoalContinuationSessions = new Set<string>()
 
-
 export function refreshTsRuntimePlan(sessionId: string, toolName: string, status: string): void {
   if (status !== 'completed' || !['EnterPlanMode', 'ExitPlanMode'].includes(toolName)) return
   void usePlanStore
@@ -358,8 +357,6 @@ export function resolveActiveMcpContext(projectId?: string | null): {
   return { activeMcps, activeMcpTools }
 }
 
-
-
 function resolveSelectedFileReferences(
   text: string,
   options: SendMessageOptions | undefined,
@@ -401,8 +398,6 @@ type ReadTextFileLinesResult = {
   truncated?: boolean
   error?: string
 }
-
-
 
 export async function buildSelectedFileReadContext(args: {
   text: string
@@ -854,8 +849,6 @@ export async function resolveHealthyAutoProvider(options: {
   }
 }
 
-
-
 export function hasActiveSessionRun(sessionId: string): boolean {
   const hasAbortController = hasSessionAbortController(sessionId)
   const hasStreamingMessage = Boolean(useChatStore.getState().streamingMessages[sessionId])
@@ -1021,8 +1014,6 @@ export interface ResolvedUserCommand {
   userText: string
   titleInput: string
 }
-
-
 
 export async function resolveUserCommand(
   rawText: string,
@@ -1234,8 +1225,6 @@ export function findEditableUserMessageById(
     draft: extractEditableUserMessageDraft(message.content)
   }
 }
-
-
 
 export function findRetryAssistantTarget(
   messages: UnifiedMessage[],
@@ -1550,7 +1539,6 @@ let _teamLeadListenerActive = false
 /** Counter for consecutive auto-triggered turns (reset on user-initiated sendMessage) */
 let _autoTriggerCount = 0
 const MAX_AUTO_TRIGGERS = 10
-
 
 /** Debounce timer for batching teammate reports before draining */
 let _drainTimer: ReturnType<typeof setTimeout> | null = null

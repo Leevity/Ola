@@ -255,7 +255,10 @@ export function buildSystemPromptParts(options: BuildSystemPromptOptions): Syste
     `\n**IMPORTANT: You MUST respond in ${resolveLanguageName(language)} unless the user explicitly requests otherwise.**`
   )
 
-  push('system', `\n${buildModePromptBody(options.mode, environmentContext, Boolean(hasActiveTeam))}`)
+  push(
+    'system',
+    `\n${buildModePromptBody(options.mode, environmentContext, Boolean(hasActiveTeam))}`
+  )
 
   push(
     'system',

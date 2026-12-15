@@ -196,7 +196,10 @@ export function computeVisibleProjectTabs(
 } {
   if (order.length === 0) return { visible: [], overflow: [] }
   const usableWidth = Math.max(0, availableWidth - minDragSpace)
-  const maxTabs = Math.max(1, Math.floor(usableWidth / Math.min(estimatedTabWidth, PROJECT_TAB_MAX_WIDTH)))
+  const maxTabs = Math.max(
+    1,
+    Math.floor(usableWidth / Math.min(estimatedTabWidth, PROJECT_TAB_MAX_WIDTH))
+  )
 
   if (order.length <= maxTabs) {
     return { visible: [...order], overflow: [] }

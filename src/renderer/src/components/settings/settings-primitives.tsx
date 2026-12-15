@@ -120,7 +120,12 @@ export class SettingsErrorBoundary extends Component<
                 </p>
               ) : null}
             </div>
-            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={this.handleRetry}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 text-xs"
+              onClick={this.handleRetry}
+            >
               <RotateCcw className="size-3.5" />
               Retry
             </Button>
@@ -201,10 +206,7 @@ export function DraftInput({
       min={min}
       max={max}
       step={step}
-      className={cn(
-        invalid && 'border-destructive focus-visible:ring-destructive',
-        className
-      )}
+      className={cn(invalid && 'border-destructive focus-visible:ring-destructive', className)}
       onFocus={() => {
         focusedRef.current = true
       }}

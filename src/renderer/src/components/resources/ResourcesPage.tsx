@@ -249,9 +249,7 @@ function TemplatePanel({
               >
                 <div className="mt-0.5 text-muted-foreground">{MODE_META[mode].icon}</div>
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-foreground">
-                    {getModeLabel(t, mode)}
-                  </div>
+                  <div className="text-xs font-medium text-foreground">{getModeLabel(t, mode)}</div>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
                     {getModeDesc(t, mode)}
                   </p>
@@ -456,20 +454,15 @@ export function ResourcesPage(): React.JSX.Element {
         </div>
       </div>
 
-      <div
-        className="flex flex-wrap items-center gap-1 border-b px-4 py-2 shrink-0"
-        role="tablist"
-      >
+      <div className="flex flex-wrap items-center gap-1 border-b px-4 py-2 shrink-0" role="tablist">
         {filterTabs.map((filter) => {
-          const count =
-            showTemplates
-              ? filter === 'all'
-                ? workspaceTemplates.length
-                : workspaceTemplates.filter((tpl) => tpl.modes.includes(filter)).length
-              : filter === 'all'
-                ? currentItems.length
-                : currentItems.filter((item) => resourceMatchesMode(item.profileMeta, filter))
-                    .length
+          const count = showTemplates
+            ? filter === 'all'
+              ? workspaceTemplates.length
+              : workspaceTemplates.filter((tpl) => tpl.modes.includes(filter)).length
+            : filter === 'all'
+              ? currentItems.length
+              : currentItems.filter((item) => resourceMatchesMode(item.profileMeta, filter)).length
           return (
             <button
               key={filter}

@@ -87,8 +87,7 @@ export const USAGE_EVENTS_BY_MODEL_MSGPACK_CHANNEL = 'usage-events:by-model:msgp
 export const USAGE_EVENTS_BY_PROVIDER_MSGPACK_CHANNEL = 'usage-events:by-provider:msgpack'
 export const USAGE_EVENTS_LIST_MSGPACK_CHANNEL = 'usage-events:list:msgpack'
 export const USAGE_EVENTS_CLEAR_MSGPACK_CHANNEL = 'usage-events:clear:msgpack'
-export const USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL =
-  'usage-events:session-summary:msgpack'
+export const USAGE_EVENTS_SESSION_SUMMARY_MSGPACK_CHANNEL = 'usage-events:session-summary:msgpack'
 export const USAGE_ACTIVITY_OVERVIEW_MSGPACK_CHANNEL = 'usage-activity:overview:msgpack'
 export const USAGE_ACTIVITY_DAILY_MSGPACK_CHANNEL = 'usage-activity:daily:msgpack'
 export const USAGE_ACTIVITY_BY_MODEL_MSGPACK_CHANNEL = 'usage-activity:by-model:msgpack'

@@ -253,11 +253,7 @@ export class AgentAuthorizationService {
           'Requested workspace is outside grant scope'
         )
       }
-      if (
-        !target?.workspaceId &&
-        WRITE_ACTIONS.has(action) &&
-        action !== 'notification.ack'
-      ) {
+      if (!target?.workspaceId && WRITE_ACTIONS.has(action) && action !== 'notification.ack') {
         throw new RemoteAgentError(
           'WORKSPACE_FORBIDDEN',
           'Workspace-scoped grant requires matching workspaceId for write actions'

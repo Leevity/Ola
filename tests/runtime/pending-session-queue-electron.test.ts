@@ -2038,12 +2038,22 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       }
     })()`
     type Bounds = { x: number; y: number; width: number; height: number }
-    type NativeBrowserView = { count: number; same: boolean; visible: boolean; title?: string; bounds?: Bounds }
+    type NativeBrowserView = {
+      count: number
+      same: boolean
+      visible: boolean
+      title?: string
+      bounds?: Bounds
+    }
     const assertBrowserVisible = async (operation: 'capture' | 'read'): Promise<void> => {
       await waitForExpression<NativeBrowserView>(
         mainSocket!,
         nativeView(operation),
-        (view) => view?.count === 1 && view.same && view.visible && view.title === 'E2E native browser panel',
+        (view) =>
+          view?.count === 1 &&
+          view.same &&
+          view.visible &&
+          view.title === 'E2E native browser panel',
         'the same visible native browser view with its fixture loaded'
       )
       const hostBounds = await waitForExpression<Bounds>(
@@ -2059,8 +2069,13 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
       await waitForExpression<NativeBrowserView>(
         mainSocket!,
         nativeView('read'),
-        (view) => view?.same === true && view.visible && view.bounds !== undefined &&
-          (Object.keys(hostBounds) as Array<keyof Bounds>).every((key) => view.bounds?.[key] === hostBounds[key]),
+        (view) =>
+          view?.same === true &&
+          view.visible &&
+          view.bounds !== undefined &&
+          (Object.keys(hostBounds) as Array<keyof Bounds>).every(
+            (key) => view.bounds?.[key] === hostBounds[key]
+          ),
         'the native view bounds to match the browser host bounds'
       )
     }
@@ -2228,7 +2243,8 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
           background: getComputedStyle(selected).backgroundColor
         }
       })()`,
-      (value) => value?.selected === true && !value.underline && value.background !== 'rgba(0, 0, 0, 0)',
+      (value) =>
+        value?.selected === true && !value.underline && value.background !== 'rgba(0, 0, 0, 0)',
       'the selected session tab to use a neutral background'
     )
 
@@ -3239,7 +3255,8 @@ describe.skipIf(!RUN_ELECTRON_E2E)('pending session queue Electron recovery', ()
     })
     expect(sendFinalScenario.result?.value).toBe(true)
     // The template requests an inline report, not a file write or command.
-    const reportMaterial = 'Release notes: version 2 adds audit logging and fixes an upload timeout.'
+    const reportMaterial =
+      'Release notes: version 2 adds audit logging and fixes an upload timeout.'
     const reportRequestReceived = (): boolean =>
       modelRequestBodies.slice(requestsBeforeReport).some((body) => body.includes(reportMaterial))
     for (let attempt = 0; attempt < 40 && !reportRequestReceived(); attempt += 1) {

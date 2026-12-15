@@ -39,9 +39,7 @@ export function PetPanel({ embedded = false }: { embedded?: boolean }): React.JS
 
   return (
     <div className={embedded ? SETTINGS_PANEL_CLASS : `${SETTINGS_PANEL_CLASS} px-5 py-5`}>
-      {!embedded ? (
-        <SettingsPageHeader title={t('title')} description={t('subtitle')} />
-      ) : null}
+      {!embedded ? <SettingsPageHeader title={t('title')} description={t('subtitle')} /> : null}
       <PetListTab />
     </div>
   )

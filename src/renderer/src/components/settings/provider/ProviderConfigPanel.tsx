@@ -797,7 +797,8 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
 
   const isOpenAiFamily = provider.type === 'openai-chat' || provider.type === 'openai-responses'
   const actualRequestUrl = useMemo(
-    () => previewProviderRequestUrl(provider.baseUrl || builtinPreset?.defaultBaseUrl, provider.type),
+    () =>
+      previewProviderRequestUrl(provider.baseUrl || builtinPreset?.defaultBaseUrl, provider.type),
     [provider.baseUrl, builtinPreset?.defaultBaseUrl, provider.type]
   )
 
@@ -1606,7 +1607,11 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
                 {(
                   [
                     { id: 'openai', label: 'OpenAI 格式', active: isOpenAiFamily },
-                    { id: 'anthropic', label: 'Anthropic 格式', active: provider.type === 'anthropic' },
+                    {
+                      id: 'anthropic',
+                      label: 'Anthropic 格式',
+                      active: provider.type === 'anthropic'
+                    },
                     { id: 'gemini', label: 'Gemini', active: provider.type === 'gemini' }
                   ] as const
                 ).map((item) => (

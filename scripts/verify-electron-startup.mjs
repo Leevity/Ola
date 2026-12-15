@@ -67,10 +67,13 @@ const modelServer = createServer((request, response) => {
       try {
         const payload = JSON.parse(body)
         const isStartup = payload.messages.some(
-          (message) => message.role === 'user' && JSON.stringify(message.content).includes(startupPrompt)
+          (message) =>
+            message.role === 'user' && JSON.stringify(message.content).includes(startupPrompt)
         )
         if (!releaseStartupReply && isStartup) {
-          await new Promise((resolve) => { releaseStartupReply = resolve })
+          await new Promise((resolve) => {
+            releaseStartupReply = resolve
+          })
         }
         const upstream = await fetch('https://api.deepseek.com/chat/completions', {
           method: 'POST',
@@ -101,9 +104,10 @@ const modelServer = createServer((request, response) => {
       return
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
-    const finish = () => response.end(
-      `data: {"choices":[{"delta":{"content":${JSON.stringify(startupReply)}}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":24000,"completion_tokens":20}}\n\ndata: [DONE]\n\n`
-    )
+    const finish = () =>
+      response.end(
+        `data: {"choices":[{"delta":{"content":${JSON.stringify(startupReply)}}}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":24000,"completion_tokens":20}}\n\ndata: [DONE]\n\n`
+      )
     if (modelTranscript.length === 1 && body.includes(startupPrompt)) {
       response.flushHeaders()
       releaseStartupReply = finish
@@ -257,7 +261,11 @@ async function captureSettings(ws) {
   const select = async (selector, index = 0) => {
     await click(selector, index)
     const tab = `${buttons(selector)}[${index}]`
-    await waitFor(ws, `['aria-pressed','aria-selected'].some(attr => ${tab}?.getAttribute(attr) === 'true')`, `${selector} #${index} selected`)
+    await waitFor(
+      ws,
+      `['aria-pressed','aria-selected'].some(attr => ${tab}?.getAttribute(attr) === 'true')`,
+      `${selector} #${index} selected`
+    )
   }
   const scan = async (selector, prefix, count) => {
     const found = await evaluate(`${buttons(selector)}.length`)
@@ -279,19 +287,40 @@ async function captureSettings(ws) {
     await click(`${dialog} [data-slot=dialog-close]`)
     await waitFor(ws, `!document.querySelector('.settings-dialog')`, `${name} to close`)
   }
-  for (const [size, width, height] of [['regular', 1200, 820], ['narrow', 660, 470]]) {
-    await cdp(ws, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-    const account = await evaluate(`${buttons('button')}.findIndex(el => /未登录|Not signed in/i.test(el.innerText))`)
+  for (const [size, width, height] of [
+    ['regular', 1200, 820],
+    ['narrow', 660, 470]
+  ]) {
+    await cdp(ws, 'Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    const account = await evaluate(
+      `${buttons('button')}.findIndex(el => /未登录|Not signed in/i.test(el.innerText))`
+    )
     if (account < 0) throw new Error('Account menu trigger missing')
     await click('button', account)
     const menu = '[role=menuitem]'
-    const settings = await evaluate(`${buttons(menu)}.findIndex(el => el.querySelector('.lucide-settings'))`)
+    const settings = await evaluate(
+      `${buttons(menu)}.findIndex(el => el.querySelector('.lucide-settings'))`
+    )
     if (settings < 0) throw new Error('Settings entry missing from the account menu')
     await click(menu, settings)
     await waitFor(ws, `document.querySelector('${page}')`, 'settings overlay')
     const pages = await evaluate(`${buttons(nav)}.map(el => el.title)`)
-    if (pages.length !== 7) throw new Error(`Expected seven settings pages: ${JSON.stringify(pages)}`)
-    for (const [index, id] of ['general', 'provider', 'permission', 'system', 'plugin', 'memory', 'pet'].entries()) {
+    if (pages.length !== 7)
+      throw new Error(`Expected seven settings pages: ${JSON.stringify(pages)}`)
+    for (const [index, id] of [
+      'general',
+      'provider',
+      'permission',
+      'system',
+      'plugin',
+      'memory',
+      'pet'
+    ].entries()) {
       const name = `settings-${size}-${id}`
       await click(nav, index)
       await waitFor(ws, `${buttons(nav)}[${index}].getAttribute('aria-current') === 'page'`, id)
@@ -315,7 +344,11 @@ async function captureSettings(ws) {
         if (size === 'narrow') {
           const picker = `${page} button[aria-controls="settings-provider-list"]`
           await click(picker)
-          await waitFor(ws, `document.querySelector('#settings-provider-list input')?.getClientRects().length`, 'provider search')
+          await waitFor(
+            ws,
+            `document.querySelector('#settings-provider-list input')?.getClientRects().length`,
+            'provider search'
+          )
           await shot(`${name}-picker`)
           await click(picker)
           await clickLabel(`${page} button`, '/添加自定义服务商|Add Custom Provider/i')
@@ -326,13 +359,21 @@ async function captureSettings(ws) {
         await clickLabel(`${page} button`, '/提交服务商|Request Provider/i')
         await captureDialog(`${name}-catalog-feedback`)
         await click(`${page} .provider-settings-container button:has(.lucide-refresh-cw) + button`)
-        await waitFor(ws, `!document.querySelector('.provider-settings-container')`, 'model routing panel')
+        await waitFor(
+          ws,
+          `!document.querySelector('.provider-settings-container')`,
+          'model routing panel'
+        )
         await shot(`${name}-routing`)
         const search = `${page} aside input`
         await click(search)
         await cdp(ws, 'Input.insertText', { text: 'Model Management' })
         await clickLabel(nav, '/模型管理|Model Management/i')
-        await waitFor(ws, `/模型管理|Model Management/i.test(document.querySelector('.settings-page aside + div > div')?.innerText)`, 'model management panel')
+        await waitFor(
+          ws,
+          `/模型管理|Model Management/i.test(document.querySelector('.settings-page aside + div > div')?.innerText)`,
+          'model management panel'
+        )
         await shot(`${name}-model-management`)
       } else if (id === 'plugin') {
         for (let i = 1; i < 6; i++) {
@@ -355,8 +396,15 @@ async function captureSettings(ws) {
         await select(`${page} #capability-tab-builtin`)
       } else if (id === 'memory') {
         const memoryTabs = `${page} button`
-        for (const label of [/^SOUL(?:\.md)?$/i, /^USER(?:\.md)?$/i, /^MEMORY(?:\.md)?$/i, /^Daily|今日记忆/i]) {
-          const index = await evaluate(`${buttons(memoryTabs)}.findIndex(el => ${label}.test(el.innerText.trim()))`)
+        for (const label of [
+          /^SOUL(?:\.md)?$/i,
+          /^USER(?:\.md)?$/i,
+          /^MEMORY(?:\.md)?$/i,
+          /^Daily|今日记忆/i
+        ]) {
+          const index = await evaluate(
+            `${buttons(memoryTabs)}.findIndex(el => ${label}.test(el.innerText.trim()))`
+          )
           if (index < 0) throw new Error(`Missing memory tab ${label}`)
           await select(memoryTabs, index)
           await shot(`${name}-file-${label.source.match(/\w+/)[0].toLowerCase()}`)
@@ -367,10 +415,16 @@ async function captureSettings(ws) {
         await scan(`${page} ${internal}`, `${name}-work-modes`, 3)
       } else if (id === 'pet') {
         const edit = `${page} button[title]`
-        const index = await evaluate(`${buttons(edit)}.findIndex(el => /^(编辑|Edit)$/i.test(el.title))`)
+        const index = await evaluate(
+          `${buttons(edit)}.findIndex(el => /^(编辑|Edit)$/i.test(el.title))`
+        )
         if (index < 0) throw new Error('No pet editor')
         await click(edit, index)
-        await scan('.settings-dialog .flex.flex-wrap.gap-1 > button.h-7, .settings-dialog [data-pet-editor-tabs] > button', `${name}-editor`, 4)
+        await scan(
+          '.settings-dialog .flex.flex-wrap.gap-1 > button.h-7, .settings-dialog [data-pet-editor-tabs] > button',
+          `${name}-editor`,
+          4
+        )
         await click('.settings-dialog [data-slot=dialog-close]')
         await waitFor(ws, `!document.querySelector('.settings-dialog')`, 'pet editor to close')
       }
@@ -380,7 +434,8 @@ async function captureSettings(ws) {
   }
   const passed = issues.length === 0
   console.log(JSON.stringify({ passed, screenshots: metrics.length, issues, evidenceDir }, null, 2))
-  if (!passed && process.env.OLA_E2E_SETTINGS_VISUAL !== 'baseline') throw new Error('Settings layout violations')
+  if (!passed && process.env.OLA_E2E_SETTINGS_VISUAL !== 'baseline')
+    throw new Error('Settings layout violations')
 }
 
 async function pressEscape(ws) {
@@ -508,7 +563,8 @@ async function captureWorkbench(ws) {
   const metrics = []
   const capture = async (name, socket = ws) => {
     await sleep(350)
-    const state = await evaluate(`({
+    const state = await evaluate(
+      `({
       viewport: [innerWidth, innerHeight],
       scale: devicePixelRatio,
       theme: document.documentElement.className,
@@ -516,14 +572,20 @@ async function captureWorkbench(ws) {
       rows: [...document.querySelectorAll(${JSON.stringify(row)})].map((row) => ({
         width: Math.round(row.getBoundingClientRect().width), mode: row.dataset.usageMode
       }))
-    })`, socket)
+    })`,
+      socket
+    )
     const image = await cdp(socket, 'Page.captureScreenshot', { format: 'png' })
     writeFileSync(join(evidenceDir, `workbench-${name}.png`), Buffer.from(image.data, 'base64'))
     metrics.push({ name, ...state })
   }
-  const dimensions = async (width) => cdp(ws, 'Emulation.setDeviceMetricsOverride', {
-    width, height: 820, deviceScaleFactor: 1, mobile: false
-  })
+  const dimensions = async (width) =>
+    cdp(ws, 'Emulation.setDeviceMetricsOverride', {
+      width,
+      height: 820,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
   const theme = async (value) => {
     await cdp(ws, 'Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-color-scheme', value }]
@@ -535,14 +597,22 @@ async function captureWorkbench(ws) {
   await theme('light')
   await waitFor(ws, `${query(row)}?.dataset.usageMode === 'full'`, 'full session usage row')
   const speed = `${row} [tabindex="0"]:has(.lucide-gauge)`
-  await waitFor(ws, `/[0-9]/.test(${query(speed)}?.textContent ?? '')`, 'recorded output token speed')
+  await waitFor(
+    ws,
+    `/[0-9]/.test(${query(speed)}?.textContent ?? '')`,
+    'recorded output token speed'
+  )
   const speedPoint = await evaluate(`(() => {
     const rect = ${query(speed)}?.getBoundingClientRect()
     return rect && { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
   })()`)
   if (!speedPoint) throw new Error('The speed reading is not a hover target')
   await cdp(ws, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...speedPoint })
-  await waitFor(ws, `[...document.querySelectorAll('[role="tooltip"]')].some((node) => /tokens per second|每秒/.test(node.textContent))`, 'generation speed tooltip')
+  await waitFor(
+    ws,
+    `[...document.querySelectorAll('[role="tooltip"]')].some((node) => /tokens per second|每秒/.test(node.textContent))`,
+    'generation speed tooltip'
+  )
   await cdp(ws, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
   await capture('light-sidebar')
   const inspector = 'button:has(.lucide-panel-right-open)'
@@ -551,7 +621,9 @@ async function captureWorkbench(ws) {
   await waitFor(ws, `${query(rightPanel)}?.clientWidth > 120`, 'right panel to open')
   await capture('light-inspector')
   const browserTarget = `http://127.0.0.1:${modelAddress.port}/workbench-browser`
-  await evaluate(`${query(`${rightPanel} button:has(.lucide-plus)`)}?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`)
+  await evaluate(
+    `${query(`${rightPanel} button:has(.lucide-plus)`)}?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`
+  )
   const browserItem = `[...document.querySelectorAll('[role="menuitem"]')].find((item) => /^(浏览器|Browser)$/.test(item.textContent?.trim()))`
   await waitFor(ws, browserItem, 'browser inspector menu item')
   await evaluate(`(${browserItem}).click()`)
@@ -559,8 +631,18 @@ async function captureWorkbench(ws) {
   await waitFor(ws, query(address), 'browser address bar')
   await evaluate(`${query(address)}.focus()`)
   await cdp(ws, 'Input.insertText', { text: browserTarget })
-  await cdp(ws, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-  await cdp(ws, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await cdp(ws, 'Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13
+  })
+  await cdp(ws, 'Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'Enter',
+    code: 'Enter',
+    windowsVirtualKeyCode: 13
+  })
   await waitFor(ws, query('[data-testid="native-browser-host"]'), 'native browser host')
   for (let attempt = 0; attempt < 30; attempt += 1) {
     if ((await getTargets()).some((target) => target.url === browserTarget)) break
@@ -592,7 +674,11 @@ async function captureWorkbench(ws) {
     window.dispatchEvent(new MouseEvent('mousemove', { clientX: rect.x + 36 }))
     window.dispatchEvent(new MouseEvent('mouseup'))
   })()`)
-  await waitFor(ws, `${query(sidebar)}?.getBoundingClientRect().width > ${before}`, 'sidebar resize')
+  await waitFor(
+    ws,
+    `${query(sidebar)}?.getBoundingClientRect().width > ${before}`,
+    'sidebar resize'
+  )
   await theme('dark')
   await capture('dark-sidebar-resized')
   const toggle = '[data-testid="workbench-sidebar-toggle"]'
@@ -603,7 +689,9 @@ async function captureWorkbench(ws) {
   await capture('light-sidebar-closed')
   await click(toggle)
   await waitFor(ws, query(sidebar), 'sidebar to reopen')
-  await evaluate(`[...document.querySelectorAll('${sidebar} button')].find((button) => /^(新建对话|New chat)$/i.test(button.textContent?.trim()))?.click()`)
+  await evaluate(
+    `[...document.querySelectorAll('${sidebar} button')].find((button) => /^(新建对话|New chat)$/i.test(button.textContent?.trim()))?.click()`
+  )
   const editor = '[role="textbox"][contenteditable="true"]'
   await waitFor(ws, `!${query(row)} && ${query(editor)}`, 'new conversation composer')
   await evaluate(`${query(editor)}.focus()`)
@@ -611,11 +699,15 @@ async function captureWorkbench(ws) {
   await waitFor(ws, `${query('.composer-send')}?.disabled === false`, 'second conversation send')
   await click('.composer-send')
   await waitFor(ws, `document.querySelectorAll('${tab}').length === 2 && ${query(row)}`, 'two tabs')
-  await waitFor(ws, `(() => {
+  await waitFor(
+    ws,
+    `(() => {
     const owners = [...document.querySelectorAll('${tab} [data-session-tab-project]')]
       .map((owner) => owner.textContent.trim())
     return owners.length === 2 && owners.every(Boolean) && new Set(owners).size === 2
-  })()`, 'distinct labels for the project and unassigned conversations')
+  })()`,
+    'distinct labels for the project and unassigned conversations'
+  )
   await evaluate(`(() => {
     const source = document.querySelector('${tab} [role="tab"][aria-selected="false"]')
     const target = ${query(row)}
@@ -629,10 +721,16 @@ async function captureWorkbench(ws) {
     `document.querySelectorAll('${row}').length === 2 && document.body.innerText.includes(${JSON.stringify(startupPrompt)}) && document.body.innerText.includes('E2E workbench: second conversation.')`,
     'both split conversation histories'
   )
-  const paneWidths = await evaluate(`Array.from(document.querySelectorAll('${row}'), (row) => row.clientWidth)`)
+  const paneWidths = await evaluate(
+    `Array.from(document.querySelectorAll('${row}'), (row) => row.clientWidth)`
+  )
   const shellWidth = await evaluate('innerWidth')
   await dimensions(Math.round(shellWidth + 720 - paneWidths[0] - paneWidths[1]))
-  await waitFor(ws, `[...document.querySelectorAll('${row}')].every((row) => row.dataset.usageMode === 'compact' && row.clientWidth >= 320 && row.clientWidth <= 400)`, 'two compact 320–400px rows')
+  await waitFor(
+    ws,
+    `[...document.querySelectorAll('${row}')].every((row) => row.dataset.usageMode === 'compact' && row.clientWidth >= 320 && row.clientWidth <= 400)`,
+    'two compact 320–400px rows'
+  )
   await capture('light-split-compact')
   await theme('dark')
   await capture('dark-split-compact')
@@ -656,25 +754,49 @@ async function captureWorkbench(ws) {
     socket.once('error', reject)
   })
   try {
-    await waitFor(socket, `${query('[data-workbench-shell="detached"]')} && ${query(row)}`, 'detached conversation shell')
+    await waitFor(
+      socket,
+      `${query('[data-workbench-shell="detached"]')} && ${query(row)}`,
+      'detached conversation shell'
+    )
     await capture('detached', socket)
   } finally {
     socket.close()
   }
   if (useRealDeepSeek) {
-    const taskPrompt = '请调用 Task 或 Agent 委派一个纯文本子任务，description 写 Ola delegation check，prompt 写“只回复 OLA-CHILD-VERIFIED，不调用工具”。不要自己模拟子任务输出。拿到子任务报告后只回复 OLA-PARENT-VERIFIED。不访问文件或网络。'
+    const taskPrompt =
+      '请调用 Task 或 Agent 委派一个纯文本子任务，description 写 Ola delegation check，prompt 写“只回复 OLA-CHILD-VERIFIED，不调用工具”。不要自己模拟子任务输出。拿到子任务报告后只回复 OLA-PARENT-VERIFIED。不访问文件或网络。'
     await evaluate(`${query(editor)}.focus()`)
     await cdp(ws, 'Input.insertText', { text: taskPrompt })
-    await waitFor(ws, `document.querySelector('.composer-send:not(:disabled):has(.lucide-send)')`, 'delegation prompt ready')
+    await waitFor(
+      ws,
+      `document.querySelector('.composer-send:not(:disabled):has(.lucide-send)')`,
+      'delegation prompt ready'
+    )
     await click('.composer-send:not(:disabled):has(.lucide-send)')
     const record = `[...document.querySelectorAll('[data-message-content] button')].find((button) => /^(完整记录|Full record)$/.test(button.textContent.trim()))`
-    await waitFor(ws, `(${record}) && [...document.querySelectorAll('[data-testid="assistant-model-avatar"]')].some((avatar) => avatar.closest('[data-message-id]')?.textContent.includes('OLA-PARENT-VERIFIED'))`, 'DeepSeek parent reply and delegated task record', 60_000)
+    await waitFor(
+      ws,
+      `(${record}) && [...document.querySelectorAll('[data-testid="assistant-model-avatar"]')].some((avatar) => avatar.closest('[data-message-id]')?.textContent.includes('OLA-PARENT-VERIFIED'))`,
+      'DeepSeek parent reply and delegated task record',
+      60_000
+    )
     await evaluate(`(${record}).click()`)
-    await waitFor(ws, `${query(rightPanel)}?.innerText.includes('OLA-CHILD-VERIFIED')`, 'actual child report in the inspector', 20_000)
+    await waitFor(
+      ws,
+      `${query(rightPanel)}?.innerText.includes('OLA-CHILD-VERIFIED')`,
+      'actual child report in the inspector',
+      20_000
+    )
     await capture('deepseek-subagent')
-    const collapse = 'button[aria-label="关闭分屏对话"], button[aria-label="Close split conversation"]'
+    const collapse =
+      'button[aria-label="关闭分屏对话"], button[aria-label="Close split conversation"]'
     await click(collapse)
-    await waitFor(ws, `document.querySelectorAll('${row}').length === 1`, 'return to a single conversation')
+    await waitFor(
+      ws,
+      `document.querySelectorAll('${row}').length === 1`,
+      'return to a single conversation'
+    )
     await evaluate(`${query(`[data-tour="composer"] ${editor}`)}.focus()`)
     await cdp(ws, 'Input.insertText', { text: stopPrompt })
     const send = '.composer-send:not(:disabled):has(.lucide-send)'
@@ -686,7 +808,11 @@ async function captureWorkbench(ws) {
     while (!stopRequestReached && Date.now() < deadline) await sleep(100)
     if (!stopRequestReached) throw new Error('DeepSeek did not accept the cancellation probe')
     await click(stop)
-    await waitFor(ws, `!${query(stop)} && ${query(editor)}`, 'stopping the DeepSeek turn restores the composer')
+    await waitFor(
+      ws,
+      `!${query(stop)} && ${query(editor)}`,
+      'stopping the DeepSeek turn restores the composer'
+    )
     await capture('deepseek-stopped')
   }
   writeFileSync(join(evidenceDir, 'workbench-metrics.json'), JSON.stringify(metrics, null, 2))
@@ -838,56 +964,43 @@ async function main() {
   await cdp(ws, 'Runtime.evaluate', { expression: `window.location.hash = '#/'` })
   await sleep(350)
 
+  // Workbench v2 replaced the old sidebar/extension navigation with a single Tool Library
+  // popover (data-testid="tool-library-trigger"). A full-page tool exposes a switcher in the
+  // title bar instead of the library trigger, so each surface is opened from the workspace:
+  // return to the conversation first, then pick the entry from the library. `sync`/`data` is a
+  // retired surface and is intentionally no longer part of this smoke.
   const featureSurfaces = [
     {
       name: 'tasks',
-      expectedTitle: /^(任务|Tasks)$/i,
-      openExpression: `(() => { const button = Array.from(document.querySelectorAll('button')).find((item) => /^(任务与自动化|Tasks & automation)$/.test(item.textContent?.trim() ?? '')); if (!button) return false; button.click(); return true })()`
+      expectedTitle: /Tasks$/i,
+      menuItemLabel: /^(Tasks & Automation|Tasks automation|任务与自动化)$/i
     },
-    ...[
-      { name: 'resources', label: /^(资源|Resources)$/i },
-      { name: 'draw', label: /^(绘图|Draw)$/i },
-      { name: 'skills', label: /^(技能|Skills)$/i },
-      { name: 'souls', label: /^SOUL$/i },
-      { name: 'sync', label: /^(同步|Sync)$/i }
-    ].map(({ name, label }) => ({
-      name,
-      expectedTitle: label,
-      menuItemLabel: label,
-      openExpression: `(() => { const trigger = Array.from(document.querySelectorAll('button')).find((item) => /^(扩展功能|Extensions)$/.test(item.textContent?.trim() ?? '')); if (!trigger) return false; trigger.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); return true })()`
-    }))
+    { name: 'resources', expectedTitle: /Resources$/i, menuItemLabel: /^(资源|Resources)$/i },
+    { name: 'draw', expectedTitle: /Drawing|Draw$/i, menuItemLabel: /^(绘图|Draw)$/i },
+    { name: 'skills', expectedTitle: /(技能|Skills|Tools)$/i, menuItemLabel: /^(技能|Skills)$/i },
+    { name: 'souls', expectedTitle: /SOUL$/i, menuItemLabel: /^SOUL$/i }
   ]
 
   for (const surface of featureSurfaces) {
-    const opened = await cdp(ws, 'Runtime.evaluate', {
-      expression: surface.openExpression,
+    // Leaving any previously opened full-page tool restores the Tool Library trigger.
+    if (surface !== featureSurfaces[0]) {
+      await cdp(ws, 'Runtime.evaluate', {
+        expression: `document.querySelector('[data-testid="titlebar-back-to-conversation"]')?.click()`
+      })
+      await sleep(250)
+    }
+    const openedLibrary = await cdp(ws, 'Runtime.evaluate', {
+      expression: `document.querySelector('[data-testid="tool-library-trigger"]')?.click(); true`,
       returnByValue: true
     })
-    if (opened.result?.value !== true) {
-      const navigation = await cdp(ws, 'Runtime.evaluate', {
-        expression: `({ url: location.href, body: document.body?.innerText?.slice(0, 800), navs: Array.from(document.querySelectorAll('nav')).map((nav) => ({ label: nav.getAttribute('aria-label'), buttons: Array.from(nav.querySelectorAll('button')).map((button) => ({ label: button.getAttribute('aria-label'), text: button.textContent?.trim() })) })) })`,
-        returnByValue: true
-      })
-      throw new Error(
-        `Could not open ${surface.name} from the application navigation: ${JSON.stringify(navigation.result?.value)}`
-      )
+    if (openedLibrary.result?.value !== true) {
+      throw new Error(`Could not find the Tool Library trigger for ${surface.name}`)
     }
-    if (surface.menuItemLabel) {
-      await sleep(150)
-      const selected = await cdp(ws, 'Runtime.evaluate', {
-        expression: `(() => { const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((candidate) => ${surface.menuItemLabel}.test(candidate.textContent?.trim() ?? '')); if (!item) return false; item.click(); return true })()`,
-        returnByValue: true
-      })
-      if (selected.result?.value !== true) {
-        const menuState = await cdp(ws, 'Runtime.evaluate', {
-          expression: `({ menus: Array.from(document.querySelectorAll('[role="menu"], [role="menuitem"]')).map((item) => ({ role: item.getAttribute('role'), text: item.textContent?.trim() })), body: document.body?.innerText?.slice(0, 500) })`,
-          returnByValue: true
-        })
-        throw new Error(
-          `Could not select ${surface.name} from the extensions menu: ${JSON.stringify(menuState.result?.value)}`
-        )
-      }
-    }
+    await waitFor(
+      ws,
+      `(() => { const item = Array.from(document.querySelectorAll('button')).find((candidate) => ${surface.menuItemLabel}.test(candidate.textContent?.trim() ?? '')); if (!item) return false; item.click(); return true })()`,
+      `${surface.name} entry in the Tool Library`
+    )
     await sleep(700)
     const state = await cdp(ws, 'Runtime.evaluate', {
       expression: `({ title: document.querySelector('.workspace-titlebar-surface')?.textContent?.trim() ?? '', bodyTextLength: document.body?.innerText?.length ?? 0, bodyText: document.body?.innerText ?? '' })`,
@@ -996,25 +1109,50 @@ async function main() {
   )
   const activeComposer = `[data-tour="composer"]`
   try {
-    await waitFor(ws, `document.querySelector('${activeComposer} .composer-send .lucide-square')`, 'stop as the primary action')
-    await cdp(ws, 'Runtime.evaluate', { expression: `document.querySelector('${activeComposer} [role="textbox"][contenteditable="true"]')?.focus()` })
+    await waitFor(
+      ws,
+      `document.querySelector('${activeComposer} .composer-send .lucide-square')`,
+      'stop as the primary action'
+    )
+    await cdp(ws, 'Runtime.evaluate', {
+      expression: `document.querySelector('${activeComposer} [role="textbox"][contenteditable="true"]')?.focus()`
+    })
     await cdp(ws, 'Input.insertText', { text: followupPrompt })
     const queueButton = `document.querySelector('${activeComposer} button:has(.lucide-send)')`
-    await waitFor(ws, `
+    await waitFor(
+      ws,
+      `
       (${queueButton})?.disabled === false &&
       !(${queueButton}).classList.contains('composer-send') &&
       document.querySelector('${activeComposer} button:has(.lucide-wand-sparkles), ${activeComposer} button:has(.lucide-wand-2)')?.disabled === false
-    `, 'secondary send and prompt optimization enabled during execution')
+    `,
+      'secondary send and prompt optimization enabled during execution'
+    )
     if (useRealDeepSeek) {
       const optimizer = `document.querySelector('${activeComposer} button:has(.lucide-wand-sparkles), ${activeComposer} button:has(.lucide-wand-2)')`
       await cdp(ws, 'Runtime.evaluate', { expression: `${optimizer}.click()` })
-      await waitFor(ws, `[...document.querySelectorAll('[role="dialog"] button')].some((button) =>
-        /^(使用此版本|Use This)$/.test(button.textContent.trim()))`, 'DeepSeek optimization options during the active run', 45_000)
-      await cdp(ws, 'Runtime.evaluate', { expression: `[...document.querySelectorAll('[role="dialog"] button')].find((button) => /^(取消|Cancel)$/.test(button.textContent.trim()))?.click()` })
-      await waitFor(ws, `!document.querySelector('[role="dialog"]')`, 'optimization dialog to close')
+      await waitFor(
+        ws,
+        `[...document.querySelectorAll('[role="dialog"] button')].some((button) =>
+        /^(使用此版本|Use This)$/.test(button.textContent.trim()))`,
+        'DeepSeek optimization options during the active run',
+        45_000
+      )
+      await cdp(ws, 'Runtime.evaluate', {
+        expression: `[...document.querySelectorAll('[role="dialog"] button')].find((button) => /^(取消|Cancel)$/.test(button.textContent.trim()))?.click()`
+      })
+      await waitFor(
+        ws,
+        `!document.querySelector('[role="dialog"]')`,
+        'optimization dialog to close'
+      )
     }
     await cdp(ws, 'Runtime.evaluate', { expression: `(${queueButton}).click()` })
-    await waitFor(ws, `document.querySelector('${activeComposer} .composer-send .lucide-square') && document.body.innerText.includes(${JSON.stringify(followupPrompt)})`, 'queued follow-up without stopping the current run')
+    await waitFor(
+      ws,
+      `document.querySelector('${activeComposer} .composer-send .lucide-square') && document.body.innerText.includes(${JSON.stringify(followupPrompt)})`,
+      'queued follow-up without stopping the current run'
+    )
   } finally {
     releaseStartupReply?.()
   }
@@ -1034,14 +1172,18 @@ async function main() {
     throw new Error('The fixture provider never received a model request for the startup prompt')
   }
   if (useRealDeepSeek) {
-    await waitFor(ws, `
+    await waitFor(
+      ws,
+      `
       document.querySelectorAll('[data-testid="assistant-model-avatar"]').length >= 2 &&
       [...document.querySelectorAll('[data-message-content] [data-message-id]')].some((message) =>
         message.querySelector('[data-testid="assistant-model-avatar"]') &&
         message.textContent.includes(${JSON.stringify(startupReply)}) &&
         message.textContent.includes('第二轮通过。')) &&
       !document.querySelector('${activeComposer} .composer-send .lucide-square')`,
-    'DeepSeek to complete the second turn with the previous reply in context', 45_000)
+      'DeepSeek to complete the second turn with the previous reply in context',
+      45_000
+    )
   }
   await waitFor(
     ws,
@@ -1052,7 +1194,9 @@ async function main() {
       : `[...document.querySelectorAll('button[aria-label]')].some((button) =>
           /^(上下文占用：|Context usage: )30\\.0%/.test(button.getAttribute('aria-label')) &&
           button.textContent.trim() === '30%')`,
-    useRealDeepSeek ? 'a nonzero context reading from DeepSeek usage' : '24k out of an 80k compression budget'
+    useRealDeepSeek
+      ? 'a nonzero context reading from DeepSeek usage'
+      : '24k out of an 80k compression budget'
   )
   await sleep(600)
   // The runtime status panel opens by default and floats over the top-right of the

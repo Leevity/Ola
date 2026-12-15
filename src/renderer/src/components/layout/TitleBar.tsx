@@ -112,7 +112,10 @@ export function TitleBar({
   const { t } = useTranslation('layout')
   const { t: tCommon } = useTranslation('common')
   const isMac = /Mac/.test(navigator.userAgent)
-  const [renameProjectTarget, setRenameProjectTarget] = useState<{ id: string; name: string } | null>(null)
+  const [renameProjectTarget, setRenameProjectTarget] = useState<{
+    id: string
+    name: string
+  } | null>(null)
   const [renameProjectName, setRenameProjectName] = useState('')
 
   const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
@@ -699,7 +702,9 @@ export function TitleBar({
                     ) : null}
                   </button>
                 </TooltipTrigger>
-                <TooltipContent>{t('topbar.gitCommit', { defaultValue: 'Commit changes' })}</TooltipContent>
+                <TooltipContent>
+                  {t('topbar.gitCommit', { defaultValue: 'Commit changes' })}
+                </TooltipContent>
               </Tooltip>
             )}
 
@@ -885,11 +890,7 @@ export function TitleBar({
               onChange={(event) => setRenameProjectName(event.target.value)}
             />
             <DialogFooter className="mt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setRenameProjectTarget(null)}
-              >
+              <Button type="button" variant="outline" onClick={() => setRenameProjectTarget(null)}>
                 {tCommon('action.cancel')}
               </Button>
               <Button type="submit" disabled={!renameProjectName.trim()}>

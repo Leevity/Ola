@@ -56,7 +56,13 @@ describe('Built-in OlaRuntime & ExternalAcp providers (T05)', () => {
     const received: string[] = []
     attachment.subscribe((ev) => received.push(ev.eventType))
     observers.forEach((cb) =>
-      cb('ext-1', { type: 'acp:delta', sessionId: 'ext-1', messageId: 'm1', channel: 'text', text: 'hi' })
+      cb('ext-1', {
+        type: 'acp:delta',
+        sessionId: 'ext-1',
+        messageId: 'm1',
+        channel: 'text',
+        text: 'hi'
+      })
     )
     expect(received).toEqual(['message.delta'])
 
@@ -75,7 +81,13 @@ describe('Built-in OlaRuntime & ExternalAcp providers (T05)', () => {
       nodeId: 'node-d1',
       acpAdapter: {
         listSessions: async () => [
-          { sessionId: 'ola-1', title: 'Built-in Chat', status: 'idle', updatedAt: Date.now(), messageCount: 2 }
+          {
+            sessionId: 'ola-1',
+            title: 'Built-in Chat',
+            status: 'idle',
+            updatedAt: Date.now(),
+            messageCount: 2
+          }
         ],
         getSnapshot: async () => ({
           sessionId: 'ola-1',

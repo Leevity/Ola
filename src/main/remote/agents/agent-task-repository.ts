@@ -19,7 +19,11 @@ export interface AgentTaskListFilter {
 export interface AgentTaskRepository {
   insert(task: AgentTaskRecord): void
   getById(taskId: string): AgentTaskRecord | undefined
-  getByRequestId(accountId: string, sourceNodeId: string, requestId: string): AgentTaskRecord | undefined
+  getByRequestId(
+    accountId: string,
+    sourceNodeId: string,
+    requestId: string
+  ): AgentTaskRecord | undefined
   update(taskId: string, patch: Partial<AgentTaskRecord>): AgentTaskRecord | undefined
   list(filter?: AgentTaskListFilter): AgentTaskRecord[]
   /**
@@ -53,10 +57,7 @@ export class InMemoryAgentTaskRepository implements AgentTaskRepository {
 
   insert(task: AgentTaskRecord): void {
     this.tasks.set(task.taskId, { ...task })
-    this.requestIndex.set(
-      `${task.accountId}::${task.sourceNodeId}::${task.requestId}`,
-      task.taskId
-    )
+    this.requestIndex.set(`${task.accountId}::${task.sourceNodeId}::${task.requestId}`, task.taskId)
   }
 
   getById(taskId: string): AgentTaskRecord | undefined {
@@ -210,9 +211,7 @@ export class SqliteAgentTaskRepository implements AgentTaskRepository {
   }
 
   getById(taskId: string): AgentTaskRecord | undefined {
-    const row = this.db
-      .prepare('SELECT * FROM remote_agent_tasks WHERE task_id = ?')
-      .get(taskId)
+    const row = this.db.prepare('SELECT * FROM remote_agent_tasks WHERE task_id = ?').get(taskId)
     return row ? rowToTaskRecord(row) : undefined
   }
 

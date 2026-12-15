@@ -75,9 +75,7 @@ function groupByTimeBucket(
   }
 
   const order: TimeBucketKey[] = ['today', 'yesterday', 'recentWeek', 'older']
-  return order
-    .filter((key) => buckets[key].length > 0)
-    .map((key) => ({ key, items: buckets[key] }))
+  return order.filter((key) => buckets[key].length > 0).map((key) => ({ key, items: buckets[key] }))
 }
 
 export function ConversationHistory({
@@ -151,12 +149,7 @@ export function ConversationHistory({
   )
 
   return (
-    <div
-      className={cn(
-        'rounded-xl bg-black/[0.03] p-1.5 dark:bg-white/[0.04]',
-        className
-      )}
-    >
+    <div className={cn('rounded-xl bg-black/[0.03] p-1.5 dark:bg-white/[0.04]', className)}>
       <div className="flex h-8 items-center justify-between gap-1 px-1.5">
         <button
           type="button"
@@ -208,7 +201,9 @@ export function ConversationHistory({
                 />
                 <span>{t('sidebar.pinned', { defaultValue: 'Pinned' })}</span>
               </button>
-              {!collapsedGroups.pinned && <div className="space-y-0.5">{pinned.map(renderRow)}</div>}
+              {!collapsedGroups.pinned && (
+                <div className="space-y-0.5">{pinned.map(renderRow)}</div>
+              )}
             </section>
           )}
 
@@ -239,9 +234,7 @@ export function ConversationHistory({
                     />
                     <span>{getBucketLabel(group.key)}</span>
                   </button>
-                  {!isCollapsed && (
-                    <div className="space-y-0.5">{group.items.map(renderRow)}</div>
-                  )}
+                  {!isCollapsed && <div className="space-y-0.5">{group.items.map(renderRow)}</div>}
                 </section>
               )
             })

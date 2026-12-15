@@ -270,9 +270,7 @@ export function useInputAreaModeControls({
         ui.setSessionConversationMode(activeWorkspaceId, draftSessionId, nextMode)
         if (params.enablePlanMode) ui.enterPlanMode(draftSessionId)
         else if (planMode) ui.exitPlanMode(draftSessionId)
-        const session = useChatStore
-          .getState()
-          .sessions.find((item) => item.id === draftSessionId)
+        const session = useChatStore.getState().sessions.find((item) => item.id === draftSessionId)
         if (session) {
           if (session.mode !== params.appMode) {
             useChatStore.getState().updateSessionMode(draftSessionId, params.appMode)
@@ -299,12 +297,9 @@ export function useInputAreaModeControls({
     ]
   )
 
-  const handleSetDefaultConversationMode = React.useCallback(
-    (nextMode: ConversationMode): void => {
-      useSettingsStore.getState().updateSettings({ defaultConversationMode: nextMode })
-    },
-    []
-  )
+  const handleSetDefaultConversationMode = React.useCallback((nextMode: ConversationMode): void => {
+    useSettingsStore.getState().updateSettings({ defaultConversationMode: nextMode })
+  }, [])
 
   const handleGoalModeChange = React.useCallback(
     (enabled: boolean): void => {

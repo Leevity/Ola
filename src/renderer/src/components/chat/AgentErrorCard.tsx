@@ -188,8 +188,7 @@ export function AgentErrorCard({
   }, [errorType, message, t])
 
   const resolvedAction =
-    explanation.action ??
-    (category === 'auth' || category === 'quota' ? 'openProvider' : undefined)
+    explanation.action ?? (category === 'auth' || category === 'quota' ? 'openProvider' : undefined)
   const canRetry =
     Boolean(onRetry) &&
     (category === 'network' ||
@@ -218,10 +217,7 @@ export function AgentErrorCard({
   }
 
   return (
-    <div
-      role="alert"
-      className="group/row flex min-h-[26px] items-start gap-2 py-1 pl-[21px] pr-1"
-    >
+    <div role="alert" className="group/row flex min-h-[26px] items-start gap-2 py-1 pl-[21px] pr-1">
       <Icon
         className={cn(
           'mt-[3px] size-[13px] shrink-0',
@@ -234,7 +230,12 @@ export function AgentErrorCard({
           <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-5">
             <span className="text-muted-foreground">{t(view.titleKey)}</span>
             {reason ? (
-              <span className={cn('ml-1.5 break-words', cancelled ? 'text-muted-foreground' : 'text-foreground')}>
+              <span
+                className={cn(
+                  'ml-1.5 break-words',
+                  cancelled ? 'text-muted-foreground' : 'text-foreground'
+                )}
+              >
                 {reason}
               </span>
             ) : null}
@@ -289,7 +290,9 @@ export function AgentErrorCard({
                 </p>
               ) : null}
               {message ? (
-                <p className="break-words font-mono leading-relaxed text-foreground/80">{message}</p>
+                <p className="break-words font-mono leading-relaxed text-foreground/80">
+                  {message}
+                </p>
               ) : null}
               {details ? (
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono">

@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { RuntimeError, sanitizeUpstreamReason, type RunSnapshot } from '../../shared/runtime/contracts'
+import {
+  RuntimeError,
+  sanitizeUpstreamReason,
+  type RunSnapshot
+} from '../../shared/runtime/contracts'
 import type { ToolContext, ToolDefinition } from '../../runtime/tools/tool-executor'
 import { readAcpAgentsConfig } from '../acp/acp-config-store'
 import { runExternalAcpDelegation } from '../acp/acp-delegation-runner'
@@ -152,7 +156,11 @@ export function createSubAgentRuntimeTool(
       if (context.run.unattended) throw new RuntimeError('UNATTENDED_SUBAGENT_FORBIDDEN')
 
       let targetExternalAgentId = input.externalAgentId
-      if (!targetExternalAgentId && isAcpDelegationConversation(context.run) && input.subagentType === 'custom') {
+      if (
+        !targetExternalAgentId &&
+        isAcpDelegationConversation(context.run) &&
+        input.subagentType === 'custom'
+      ) {
         const acpConfig = await readAcpAgentsConfig().catch(() => null)
         if (acpConfig && acpConfig.defaultDelegationBackend !== 'subagent') {
           targetExternalAgentId = acpConfig.defaultDelegationBackend

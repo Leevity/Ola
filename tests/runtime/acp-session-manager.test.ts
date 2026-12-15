@@ -31,11 +31,8 @@ vi.mock('../../src/main/window-ipc', () => ({
   getRegisteredWindowWorkspace: () => 'workspace-1',
   safeSendMessagePackToWindow: (_window: unknown, _channel: string, event: unknown) =>
     state.events.push(event),
-  safeSendMessagePackToWorkspaceWindows: (
-    workspaceId: string,
-    channel: string,
-    payload: unknown
-  ) => state.usageNotifications.push({ workspaceId, channel, payload })
+  safeSendMessagePackToWorkspaceWindows: (workspaceId: string, channel: string, payload: unknown) =>
+    state.usageNotifications.push({ workspaceId, channel, payload })
 }))
 vi.mock('../../src/main/acp/agent-scanner', () => ({
   readAgentScanCache: async () => ({

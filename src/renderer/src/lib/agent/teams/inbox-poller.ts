@@ -60,8 +60,6 @@ function registerPendingApproval(requestId: string, toolCallId: string, replyTo:
   useAgentStore.getState().registerApprovalSource(toolCallId, { requestId, replyTo })
 }
 
-
-
 async function handleLeadMessage(message: TeamMessage): Promise<void> {
   if (seenMessageIds.has(message.id)) return
   seenMessageIds.add(message.id)

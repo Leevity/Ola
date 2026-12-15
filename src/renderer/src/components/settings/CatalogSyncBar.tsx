@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, CloudDownload, Megaphone, MessageSquarePlus, RefreshCw, Search, X } from 'lucide-react'
+import {
+  Check,
+  CloudDownload,
+  Megaphone,
+  MessageSquarePlus,
+  RefreshCw,
+  Search,
+  X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@renderer/components/ui/button'
@@ -205,8 +213,7 @@ export function CatalogSyncBar({
             t('provider.catalogManagedSynced', {
               added: addedManagedCount,
               updated: updatedManagedCount,
-              defaultValue:
-                '已同步最新目录：模型库新增 {{added}} 个模型、更新 {{updated}} 项规格'
+              defaultValue: '已同步最新目录：模型库新增 {{added}} 个模型、更新 {{updated}} 项规格'
             })
           )
         }
@@ -376,7 +383,9 @@ export function CatalogSyncBar({
     selectedProviderIds.size > 0
 
   return (
-    <div className={compact && announcements.length === 0 ? '' : 'flex flex-col border-b bg-muted/10'}>
+    <div
+      className={compact && announcements.length === 0 ? '' : 'flex flex-col border-b bg-muted/10'}
+    >
       {announcements.slice(0, 1).map((item) => (
         <div
           key={item.id}
@@ -419,7 +428,8 @@ export function CatalogSyncBar({
               {catalogVersion
                 ? t('provider.catalogVersionLabel', {
                     version: catalogVersion,
-                    defaultValue: 'Dynamic catalog v{{version}} (local keys never leave this device)'
+                    defaultValue:
+                      'Dynamic catalog v{{version}} (local keys never leave this device)'
                   })
                 : t('provider.catalogFallbackLabel', {
                     defaultValue: 'Using built-in catalog (sync with Ola-admin anytime)'

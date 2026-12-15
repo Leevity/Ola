@@ -1,8 +1,4 @@
-import {
-  RuntimeError,
-  sanitizeUpstreamReason,
-  type RunSpec
-} from '../../shared/runtime/contracts'
+import { RuntimeError, sanitizeUpstreamReason, type RunSpec } from '../../shared/runtime/contracts'
 import type { AccountGateway } from '../../shared/runtime/host'
 import type { ModelOptions, ModelProtocol } from '../../shared/runtime/model'
 import { openResponsesWebSocket, ResponsesWebSocketPool } from './responses-websocket'

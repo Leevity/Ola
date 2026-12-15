@@ -10,16 +10,8 @@
         "connectionEpoch": "conn-ep-1",
         "grantId": "grant-1",
         "expiresAt": "2026-12-14T12:02:00Z",
-        "features": [
-          "agent-session-v1",
-          "stream-replay-v1",
-          "approval-v1",
-          "request-status-v1"
-        ],
-        "permissions": [
-          "session.read",
-          "session.prompt"
-        ],
+        "features": ["agent-session-v1", "stream-replay-v1", "approval-v1", "request-status-v1"],
+        "permissions": ["session.read", "session.prompt"],
         "limits": {
           "maxSubscriptions": 8,
           "maxFrameBytes": 65536
@@ -122,10 +114,7 @@
           "risk": "medium",
           "scope": "workspace:ws-1",
           "expiresAt": "2026-12-14T12:05:00Z",
-          "allowedActions": [
-            "approve",
-            "deny"
-          ]
+          "allowedActions": ["approve", "deny"]
         }
       }
     },

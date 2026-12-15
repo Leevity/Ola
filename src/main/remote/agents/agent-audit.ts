@@ -96,7 +96,10 @@ export class RemoteAgentAuditLog {
     return { ...entry }
   }
 
-  query(filter?: QueryRemoteAgentAuditFilter): { items: RemoteAgentAuditEntry[]; hasMore: boolean } {
+  query(filter?: QueryRemoteAgentAuditFilter): {
+    items: RemoteAgentAuditEntry[]
+    hasMore: boolean
+  } {
     this.pruneExpired()
     const sinceMs = filter?.since ? Date.parse(filter.since) : NaN
     const limit = Math.min(200, Math.max(1, filter?.limit ?? 50))

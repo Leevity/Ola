@@ -387,10 +387,7 @@ export function ensureRequestContainsExpectedUserMessage<T extends TurnMessageLi
   return [...messages, expectedUserMessage]
 }
 
-export function formatGoalSummaryMarkdown(
-  goal: TurnGoalSummaryInput,
-  statusLabel: string
-): string {
+export function formatGoalSummaryMarkdown(goal: TurnGoalSummaryInput, statusLabel: string): string {
   const lines = [
     '**Goal**',
     `Status: ${statusLabel}`,

@@ -50,7 +50,8 @@ export function NetworkProxyPanel(): React.JSX.Element {
       <SettingsPageHeader
         title={t('network.title', { defaultValue: 'Network & Proxy' })}
         description={t('network.subtitle', {
-          defaultValue: 'Configure HTTP/SOCKS proxy and direct-connection bypass rules. Changes apply immediately.'
+          defaultValue:
+            'Configure HTTP/SOCKS proxy and direct-connection bypass rules. Changes apply immediately.'
         })}
       />
 

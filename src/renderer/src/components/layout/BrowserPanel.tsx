@@ -514,12 +514,17 @@ export function BrowserPanel({
         const modal = document.querySelector(
           '[data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [role="dialog"], .settings-page'
         )
-        const menuOverlaps = Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]'))
-          .some((menu) => {
-            const popup = menu.getBoundingClientRect()
-            return popup.right > rect.left && popup.left < rect.right &&
-              popup.bottom > rect.top && popup.top < rect.bottom
-          })
+        const menuOverlaps = Array.from(
+          document.querySelectorAll('[role="menu"], [role="listbox"]')
+        ).some((menu) => {
+          const popup = menu.getBoundingClientRect()
+          return (
+            popup.right > rect.left &&
+            popup.left < rect.right &&
+            popup.bottom > rect.top &&
+            popup.top < rect.bottom
+          )
+        })
         const visible = rect.width > 0 && rect.height > 0 && !modal && !menuOverlaps
         const bounds = nativeBounds(rect)
         const geometry = JSON.stringify({ visible, bounds })

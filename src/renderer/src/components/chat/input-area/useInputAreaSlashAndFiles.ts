@@ -389,7 +389,9 @@ export function useInputAreaSlashAndFiles({
         return
       }
 
-      if (documentRef.current.some((node) => node.type === 'plugin' && node.pluginId === pluginId)) {
+      if (
+        documentRef.current.some((node) => node.type === 'plugin' && node.pluginId === pluginId)
+      ) {
         requestAnimationFrame(() => {
           focusInputAtEnd()
         })

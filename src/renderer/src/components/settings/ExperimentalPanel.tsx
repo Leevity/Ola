@@ -36,10 +36,7 @@ export function ExperimentalPanel(): React.JSX.Element {
       <SettingGroup
         title={t('experimental.groups.capabilities', { defaultValue: 'Experimental Features' })}
       >
-        <SettingRow
-          title={t('general.teamTools')}
-          description={t('general.teamToolsDesc')}
-        >
+        <SettingRow title={t('general.teamTools')} description={t('general.teamToolsDesc')}>
           <Switch
             checked={settings.teamToolsEnabled}
             onCheckedChange={(teamToolsEnabled) => settings.updateSettings({ teamToolsEnabled })}
@@ -76,10 +73,7 @@ export function ExperimentalPanel(): React.JSX.Element {
           />
         </SettingRow>
 
-        <SettingRow
-          title={t('general.advancedDraw')}
-          description={t('general.advancedDrawDesc')}
-        >
+        <SettingRow title={t('general.advancedDraw')} description={t('general.advancedDrawDesc')}>
           <Switch
             checked={settings.advancedDrawEnabled}
             onCheckedChange={(advancedDrawEnabled) =>
@@ -103,7 +97,9 @@ export function ExperimentalPanel(): React.JSX.Element {
       </SettingGroup>
 
       <SettingGroup
-        title={t('experimental.groups.automation', { defaultValue: 'Automation & Risky Overrides' })}
+        title={t('experimental.groups.automation', {
+          defaultValue: 'Automation & Risky Overrides'
+        })}
       >
         <SettingRow
           title={t('general.clarifyAutoAcceptRecommended')}
@@ -125,7 +121,8 @@ export function ExperimentalPanel(): React.JSX.Element {
           <Switch
             checked={settings.autoApprove}
             onCheckedChange={async (autoApprove) => {
-              if (autoApprove && !(await confirm({ title: t('general.autoApproveWarning') }))) return
+              if (autoApprove && !(await confirm({ title: t('general.autoApproveWarning') })))
+                return
               settings.updateSettings({ autoApprove })
             }}
           />
@@ -135,11 +132,7 @@ export function ExperimentalPanel(): React.JSX.Element {
       <SettingGroup
         title={t('experimental.groups.diagnostics', { defaultValue: 'Developer Diagnostics' })}
       >
-        <SettingRow
-          title={t('general.devMode')}
-          description={t('general.devModeDesc')}
-          last
-        >
+        <SettingRow title={t('general.devMode')} description={t('general.devModeDesc')} last>
           <Switch
             checked={settings.devMode}
             onCheckedChange={(devMode) => settings.updateSettings({ devMode })}

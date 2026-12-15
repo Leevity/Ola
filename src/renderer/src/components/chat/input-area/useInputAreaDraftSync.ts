@@ -91,7 +91,10 @@ export function useInputAreaDraftSync({
       clearTimeout(draftSaveTimerRef.current)
       if (draftReadyKeyRef.current !== activeDraftKey) return
       const draft = draftSnapshotsRef.current[activeDraftKey]
-      if (!draft || (!hasInputDraftContent(draft) && pendingSendDraftsRef.current.has(activeDraftKey))) {
+      if (
+        !draft ||
+        (!hasInputDraftContent(draft) && pendingSendDraftsRef.current.has(activeDraftKey))
+      ) {
         return
       }
       const operation = hasInputDraftContent(draft)
@@ -196,7 +199,15 @@ export function useInputAreaDraftSync({
     return () => {
       window.cancelAnimationFrame(rafId)
     }
-  }, [activeDraftKey, disabled, draftReadyKeyRef, editorRef, inputDraftHydrated, isStreaming, rootRef])
+  }, [
+    activeDraftKey,
+    disabled,
+    draftReadyKeyRef,
+    editorRef,
+    inputDraftHydrated,
+    isStreaming,
+    rootRef
+  ])
 
   React.useEffect(() => {
     if (!activeDraftKey || !inputDraftHydrated) return

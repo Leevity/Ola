@@ -80,7 +80,10 @@ export function SkillsMarketPanel(): React.JSX.Element {
         description={t('skillsmarket.subtitle')}
       />
 
-      <div className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2" role="tablist">
+      <div
+        className="flex flex-wrap items-center gap-1 border-b border-border/50 pb-2"
+        role="tablist"
+      >
         <button
           type="button"
           role="tab"

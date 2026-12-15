@@ -74,7 +74,13 @@ export function useInputAreaAttachments({
         setPendingImageReads((prev) => Math.max(0, prev - files.length))
       }
     },
-    [composerMountedRef, composerScopeRef, inputDraftHydrated, setAttachedImages, setPendingImageReads]
+    [
+      composerMountedRef,
+      composerScopeRef,
+      inputDraftHydrated,
+      setAttachedImages,
+      setPendingImageReads
+    ]
   )
 
   const removeImage = React.useCallback(
@@ -135,7 +141,14 @@ export function useInputAreaAttachments({
 
       replaceSelectionWithText(replacement, nextSelection, 0, mergedFiles)
     },
-    [editorRef, editorSelection.end, editorSelection.start, replaceSelectionWithText, selectedFilesRef, workingFolder]
+    [
+      editorRef,
+      editorSelection.end,
+      editorSelection.start,
+      replaceSelectionWithText,
+      selectedFilesRef,
+      workingFolder
+    ]
   )
 
   const handleAttachMedia = React.useCallback(async (): Promise<void> => {

@@ -315,8 +315,7 @@ export function WorkspaceSidebar({
             projectName: project?.name ?? null,
             pinned: session.pinned,
             updatedAt: session.updatedAt,
-            isActive:
-              chatSurfaceActive && chatView === 'session' && activeSessionId === session.id,
+            isActive: chatSurfaceActive && chatView === 'session' && activeSessionId === session.id,
             statusLabel: attention
               ? t('sidebar.pending', { defaultValue: 'Pending' })
               : running

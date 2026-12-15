@@ -131,5 +131,3 @@ export function createAcpCoordinatorExecutor(
     return options.authorize ? await options.authorize(tool, input, context, call) : false
   })
 }
-
-

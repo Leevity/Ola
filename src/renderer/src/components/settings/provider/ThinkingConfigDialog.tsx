@@ -18,11 +18,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@renderer/components/ui/select'
-import type {
-  AIModelConfig,
-  ThinkingConfig,
-  ReasoningEffortLevel
-} from '@renderer/lib/api/types'
+import type { AIModelConfig, ThinkingConfig, ReasoningEffortLevel } from '@renderer/lib/api/types'
 import { REASONING_EFFORT_OPTIONS } from './provider-helpers'
 
 export function ThinkingConfigDialog({
@@ -288,4 +284,3 @@ export function ThinkingConfigDialog({
     </Dialog>
   )
 }
-

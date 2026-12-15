@@ -36,10 +36,7 @@ import {
 } from '../../../shared/messagepack/binary-ipc'
 import type { SessionUsageSummaryRow } from './session-usage-summary'
 
-type SessionUsageRecordedListener = (payload: {
-  workspaceId: string
-  sessionId: string
-}) => void
+type SessionUsageRecordedListener = (payload: { workspaceId: string; sessionId: string }) => void
 
 const sessionUsageRecordedListeners = new Set<SessionUsageRecordedListener>()
 
@@ -47,9 +44,7 @@ const sessionUsageRecordedListeners = new Set<SessionUsageRecordedListener>()
  * Notifies after a usage event has been persisted, so a status row can merge one
  * refresh instead of polling. The notification never carries usage numbers.
  */
-export function subscribeSessionUsageRecorded(
-  listener: SessionUsageRecordedListener
-): () => void {
+export function subscribeSessionUsageRecorded(listener: SessionUsageRecordedListener): () => void {
   installUsageRecordedBridge()
   sessionUsageRecordedListeners.add(listener)
   return () => {
@@ -78,10 +73,7 @@ function installUsageRecordedBridge(): void {
   })
 }
 
-function notifySessionUsageRecorded(payload: {
-  workspaceId: string
-  sessionId: string
-}): void {
+function notifySessionUsageRecorded(payload: { workspaceId: string; sessionId: string }): void {
   for (const listener of [...sessionUsageRecordedListeners]) {
     try {
       listener(payload)

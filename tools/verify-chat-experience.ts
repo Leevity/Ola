@@ -156,7 +156,9 @@ const sessionConversationPane = await readCollapsedSource(
   'src/renderer/src/components/layout/SessionConversationPane.tsx'
 )
 const layout = await readCollapsedSource('src/renderer/src/components/layout/Layout.tsx')
-const thinkingBlock = await readCollapsedSource('src/renderer/src/components/chat/ThinkingBlock.tsx')
+const thinkingBlock = await readCollapsedSource(
+  'src/renderer/src/components/chat/ThinkingBlock.tsx'
+)
 const compactToolHeader = await readCollapsedSource(
   'src/renderer/src/components/chat/CompactToolCallHeader.tsx'
 )
@@ -533,11 +535,7 @@ assertIncludes(
   'border-l border-(--workbench-stroke)',
   'the expanded thinking block must keep exactly one thin vertical rule'
 )
-assertIncludes(
-  thinkingBlock,
-  'pl-[21px]',
-  'the thinking row must share the execution indent'
-)
+assertIncludes(thinkingBlock, 'pl-[21px]', 'the thinking row must share the execution indent')
 assertIncludes(thinkingBlock, '<RowChevron', 'the thinking row must use the shared chevron')
 assertIncludes(
   compactToolHeader,

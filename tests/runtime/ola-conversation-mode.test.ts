@@ -32,19 +32,33 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
     const { useInputDraftStore } = await import('../../src/renderer/src/stores/input-draft-store')
     const { readInputDraft } = await import('@renderer/lib/input-drafts')
     for (const action of ['write', 'delete'] as const) {
-      let resolveRead!: (value: { text: string; images: never[]; skill: null; selectedFiles: never[] }) => void
-      vi.mocked(readInputDraft).mockImplementationOnce(() => new Promise((resolve) => { resolveRead = resolve }))
+      let resolveRead!: (value: {
+        text: string
+        images: never[]
+        skill: null
+        selectedFiles: never[]
+      }) => void
+      vi.mocked(readInputDraft).mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRead = resolve
+          })
+      )
       const key = `v1:home:race-${action}`
       const hydration = useInputDraftStore.getState().hydrateDraft(key)
       await vi.waitFor(() => expect(resolveRead).toBeDefined())
       if (action === 'write') {
-        await useInputDraftStore.getState().setDraft(key, { text: 'new', images: [], skill: null, selectedFiles: [] })
+        await useInputDraftStore
+          .getState()
+          .setDraft(key, { text: 'new', images: [], skill: null, selectedFiles: [] })
       } else {
         await useInputDraftStore.getState().removeDraft(key)
       }
       resolveRead({ text: 'old', images: [], skill: null, selectedFiles: [] })
       await hydration
-      expect(useInputDraftStore.getState().getDraft(key)?.text ?? null).toBe(action === 'write' ? 'new' : null)
+      expect(useInputDraftStore.getState().getDraft(key)?.text ?? null).toBe(
+        action === 'write' ? 'new' : null
+      )
     }
   })
   it('resolves a new composer choice within its draft and workspace scope', () => {
@@ -68,12 +82,17 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
     ])
     const helpers = parsed.statements.filter(
       (statement) =>
-        ts.isFunctionDeclaration(statement) && statement.name && helperNames.has(statement.name.text)
+        ts.isFunctionDeclaration(statement) &&
+        statement.name &&
+        helperNames.has(statement.name.text)
     )
     expect(helpers).toHaveLength(5)
-    const javascript = ts.transpileModule(helpers.map((helper) => helper.getText(parsed)).join('\n'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS }
-    }).outputText
+    const javascript = ts.transpileModule(
+      helpers.map((helper) => helper.getText(parsed)).join('\n'),
+      {
+        compilerOptions: { module: ts.ModuleKind.CommonJS }
+      }
+    ).outputText
     const exports: {
       canRestoreSubmittedDraft: (
         mounted: boolean,
@@ -105,18 +124,29 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
       `var exports = {}; ${javascript}; ({ canRestoreSubmittedDraft, getPendingComposerMode, getRestoredComposerMode, makePendingComposerModeScope, resolveComposerConversationMode })`,
       { hasInputDraftContent, isConversationMode, resolveEffectiveConversationMode }
     )
-    const { canRestoreSubmittedDraft, getPendingComposerMode, getRestoredComposerMode, makePendingComposerModeScope, resolveComposerConversationMode } =
-      exports
+    const {
+      canRestoreSubmittedDraft,
+      getPendingComposerMode,
+      getRestoredComposerMode,
+      makePendingComposerModeScope,
+      resolveComposerConversationMode
+    } = exports
     const scope = makePendingComposerModeScope('ws-1', 'draft-1', 'project-1', '/one', 'home')
     const submittedScope = { scope, generation: 0 }
     const emptyDraft = { text: '', images: [], skill: null, selectedFiles: [] }
     expect(canRestoreSubmittedDraft(true, submittedScope, submittedScope, emptyDraft)).toBe(true)
     expect(canRestoreSubmittedDraft(false, submittedScope, submittedScope, emptyDraft)).toBe(false)
-    expect(canRestoreSubmittedDraft(true, { scope, generation: 2 }, submittedScope, emptyDraft)).toBe(false)
-    expect(canRestoreSubmittedDraft(true, submittedScope, submittedScope, { ...emptyDraft, text: 'new' })).toBe(false)
+    expect(
+      canRestoreSubmittedDraft(true, { scope, generation: 2 }, submittedScope, emptyDraft)
+    ).toBe(false)
+    expect(
+      canRestoreSubmittedDraft(true, submittedScope, submittedScope, { ...emptyDraft, text: 'new' })
+    ).toBe(false)
     for (const choice of CONVERSATION_MODES) {
       const selected = getPendingComposerMode({ [scope]: choice }, scope)
-      expect(getRestoredComposerMode({ conversationMode: { scope, mode: choice } }, scope, true)).toBe(choice)
+      expect(
+        getRestoredComposerMode({ conversationMode: { scope, mode: choice } }, scope, true)
+      ).toBe(choice)
       const resolved = resolveComposerConversationMode(
         {
           workspaceId: 'ws-1',
@@ -140,13 +170,21 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
       makePendingComposerModeScope('ws-1', 'draft-1', 'project-1', '/one', 'project')
     ]) {
       expect(getPendingComposerMode(selection, other)).toBeUndefined()
-      expect(getRestoredComposerMode({ conversationMode: { scope, mode: 'code' } }, other, true)).toBe('chat')
+      expect(
+        getRestoredComposerMode({ conversationMode: { scope, mode: 'code' } }, other, true)
+      ).toBe('chat')
     }
     expect(getRestoredComposerMode(null, scope, true)).toBeUndefined()
     expect(getRestoredComposerMode({}, scope, true)).toBe('chat')
-    expect(getRestoredComposerMode({ conversationMode: { scope, mode: 'acp' } }, scope, true)).toBe('acp')
-    expect(getRestoredComposerMode({ conversationMode: { scope, mode: 'invalid' } }, scope, true)).toBe('chat')
-    expect(getRestoredComposerMode({ conversationMode: { scope, mode: 'plan' } }, scope, false)).toBe('chat')
+    expect(getRestoredComposerMode({ conversationMode: { scope, mode: 'acp' } }, scope, true)).toBe(
+      'acp'
+    )
+    expect(
+      getRestoredComposerMode({ conversationMode: { scope, mode: 'invalid' } }, scope, true)
+    ).toBe('chat')
+    expect(
+      getRestoredComposerMode({ conversationMode: { scope, mode: 'plan' } }, scope, false)
+    ).toBe('chat')
     expect(getPendingComposerMode({}, scope)).toBeUndefined()
     expect(makePendingComposerModeScope('ws-1', 'draft-1', 'project-1', '/two', 'home')).toBe(scope)
     expect(makePendingComposerModeScope('ws-1', 'draft-1', null, '/one', 'home')).not.toBe(
@@ -183,7 +221,9 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
 
   it('keeps the global auto-approval action independent of the permission policy', () => {
     const layout = readFileSync('src/renderer/src/components/layout/Layout.tsx', 'utf8')
-    const action = layout.split("id: 'workspace.toggle-auto-approve'")[1]?.split('registerWorkbenchAction({')[0]
+    const action = layout
+      .split("id: 'workspace.toggle-auto-approve'")[1]
+      ?.split('registerWorkbenchAction({')[0]
     expect(action).toContain('if (!confirmed) return')
     expect(action).toContain('updateSettings({ autoApprove: nextAutoApprove })')
     expect(action).not.toContain('permissionPolicy:')
@@ -211,12 +251,22 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
     expect(getPaletteModeBlockReason(idle)).toBeUndefined()
     expect(getPaletteModeBlockReason({ ...idle, hasActiveSession: false })).toBe('no-session')
     expect(getPaletteModeBlockReason({ ...idle, isRunning: true })).toBe('running')
-    expect(getPaletteModeBlockReason({ ...idle, hasPendingApproval: true })).toBe('pending-approval')
+    expect(getPaletteModeBlockReason({ ...idle, hasPendingApproval: true })).toBe(
+      'pending-approval'
+    )
     expect(getPaletteModeBlockReason({ ...idle, hasActivePlan: true })).toBe('active-plan')
-    expect(getPaletteModeBlockReason({ ...idle, mode: 'plan', hasActivePlan: true })).toBeUndefined()
-    expect(getPaletteModeBlockReason({ ...idle, mode: 'plan', projectScoped: false })).toBe('project-required')
-    expect(getPaletteModeBlockReason({ ...idle, mode: 'code', projectScoped: false })).toBeUndefined()
-    expect(getPaletteModeBlockReason({ ...idle, mode: 'acp', acpAvailable: false })).toBe('acp-unavailable')
+    expect(
+      getPaletteModeBlockReason({ ...idle, mode: 'plan', hasActivePlan: true })
+    ).toBeUndefined()
+    expect(getPaletteModeBlockReason({ ...idle, mode: 'plan', projectScoped: false })).toBe(
+      'project-required'
+    )
+    expect(
+      getPaletteModeBlockReason({ ...idle, mode: 'code', projectScoped: false })
+    ).toBeUndefined()
+    expect(getPaletteModeBlockReason({ ...idle, mode: 'acp', acpAvailable: false })).toBe(
+      'acp-unavailable'
+    )
     expect(getPaletteModeBlockReason({ ...idle, mode: 'acp', acpAvailable: true })).toBeUndefined()
   })
 

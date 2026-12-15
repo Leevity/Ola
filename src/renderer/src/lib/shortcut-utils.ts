@@ -9,7 +9,9 @@ function normalizeRecordedKey(key: string): string | null {
   return key
 }
 
-export function buildShortcutFromKeyEvent(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): string | null {
+export function buildShortcutFromKeyEvent(
+  event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
+): string | null {
   const key = normalizeRecordedKey(event.key)
   if (!key) return null
   const hasMod = event.metaKey || event.ctrlKey

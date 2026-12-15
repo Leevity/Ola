@@ -87,10 +87,7 @@ type ChatSessionSlice = Pick<
   | 'forkSessionFromMessage'
 >
 
-export function createChatSessionSlice(
-  set: ChatStoreSet,
-  get: ChatStoreGet
-): ChatSessionSlice {
+export function createChatSessionSlice(set: ChatStoreSet, get: ChatStoreGet): ChatSessionSlice {
   return {
     createSession: (mode, projectId, options) => {
       const id = nanoid()

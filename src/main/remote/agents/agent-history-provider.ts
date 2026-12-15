@@ -22,17 +22,32 @@ export interface AgentHistoryBackend {
     providerSessionId: string,
     beforeCursor: string | undefined,
     limit: number
-  ) => Promise<{ items: RemoteAgentHistoryItem[]; nextCursor?: string; hasMore: boolean; truncated?: boolean }>
+  ) => Promise<{
+    items: RemoteAgentHistoryItem[]
+    nextCursor?: string
+    hasMore: boolean
+    truncated?: boolean
+  }>
   loadAcpHistory?: (
     providerSessionId: string,
     beforeCursor: string | undefined,
     limit: number
-  ) => Promise<{ items: RemoteAgentHistoryItem[]; nextCursor?: string; hasMore: boolean; truncated?: boolean }>
+  ) => Promise<{
+    items: RemoteAgentHistoryItem[]
+    nextCursor?: string
+    hasMore: boolean
+    truncated?: boolean
+  }>
   loadPtyWindow?: (
     providerSessionId: string,
     beforeCursor: string | undefined,
     limit: number
-  ) => Promise<{ items: RemoteAgentHistoryItem[]; nextCursor?: string; hasMore: boolean; truncated?: boolean }>
+  ) => Promise<{
+    items: RemoteAgentHistoryItem[]
+    nextCursor?: string
+    hasMore: boolean
+    truncated?: boolean
+  }>
   resumeSession?: (
     provider: RemoteAgentProvider,
     providerSessionId: string,
@@ -124,16 +139,18 @@ export class AgentHistoryProvider {
     const attachment = await this.registry.attach(ctx, publicSessionId)
     try {
       const snapshot = await attachment.getSnapshot()
-      const entries = snapshot.entries.map((e): RemoteAgentHistoryItem => ({
-        id: e.id,
-        role: e.role,
-        text: e.text,
-        timestamp: e.timestamp,
-        seq: e.seq,
-        ...(e.toolCallId ? { toolCallId: e.toolCallId } : {}),
-        ...(e.toolName ? { toolName: e.toolName } : {}),
-        ...(e.toolStatus ? { toolStatus: e.toolStatus } : {})
-      }))
+      const entries = snapshot.entries.map(
+        (e): RemoteAgentHistoryItem => ({
+          id: e.id,
+          role: e.role,
+          text: e.text,
+          timestamp: e.timestamp,
+          seq: e.seq,
+          ...(e.toolCallId ? { toolCallId: e.toolCallId } : {}),
+          ...(e.toolName ? { toolName: e.toolName } : {}),
+          ...(e.toolStatus ? { toolStatus: e.toolStatus } : {})
+        })
+      )
       const endIndex = options?.beforeCursor
         ? entries.findIndex((item) => item.id === options.beforeCursor)
         : entries.length

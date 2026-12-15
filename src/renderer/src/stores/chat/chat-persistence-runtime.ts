@@ -691,7 +691,9 @@ export function dbTruncateMessagesFrom(sessionId: string, fromSortOrder: number)
   )
 }
 
-export function dbListMessages(session: Pick<Session, 'id' | 'workspaceId'>): Promise<MessageRow[]> {
+export function dbListMessages(
+  session: Pick<Session, 'id' | 'workspaceId'>
+): Promise<MessageRow[]> {
   return invokeMessagePackBinary<MessageRow[]>(DB_MESSAGES_LIST_MSGPACK_CHANNEL, {
     sessionId: session.id,
     workspaceId: session.workspaceId ?? 'local-personal'

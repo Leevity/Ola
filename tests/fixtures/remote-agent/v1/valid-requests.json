@@ -8,12 +8,7 @@
         "kind": "agent.hello",
         "requestId": "req-hello-1",
         "ticket": "eyJ0aWNrZXQiOiJ2MSJ9.sig-placeholder",
-        "features": [
-          "agent-session-v1",
-          "stream-replay-v1",
-          "approval-v1",
-          "request-status-v1"
-        ]
+        "features": ["agent-session-v1", "stream-replay-v1", "approval-v1", "request-status-v1"]
       }
     },
     {
@@ -244,10 +239,7 @@
         "requestId": "req-task-list-1",
         "grantId": "grant-1",
         "workspaceId": "ws-1",
-        "states": [
-          "queued",
-          "running"
-        ],
+        "states": ["queued", "running"],
         "limit": 20
       }
     },

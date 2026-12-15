@@ -81,10 +81,12 @@ try {
   }
   const maxScope = 'x'.repeat(4096)
   assert.equal(
-    (await writeDraft({
-      key: modeKey,
-      draft: { ...richDraft, conversationMode: { scope: maxScope, mode: 'chat' } }
-    })).success,
+    (
+      await writeDraft({
+        key: modeKey,
+        draft: { ...richDraft, conversationMode: { scope: maxScope, mode: 'chat' } }
+      })
+    ).success,
     true
   )
   assert.equal((await readDraft({ key: modeKey })).draft?.conversationMode?.scope, maxScope)
@@ -120,7 +122,9 @@ try {
 
   // Old on-disk drafts remain readable, and invalid persisted modes are dropped on read.
   assert.equal((await writeDraft({ key: modeKey, draft: richDraft })).success, true)
-  const modeIndex = JSON.parse(await readFile(path.join(tempDirectory, 'index-v1.json'), 'utf8')) as {
+  const modeIndex = JSON.parse(
+    await readFile(path.join(tempDirectory, 'index-v1.json'), 'utf8')
+  ) as {
     drafts: Record<string, { fileName: string }>
   }
   const modePath = path.join(tempDirectory, modeIndex.drafts[modeKey].fileName)
@@ -144,10 +148,12 @@ try {
     false
   )
   assert.equal(
-    (await writeDraft({
-      key: modeKey,
-      draft: { ...emptyDraft, conversationMode: { scope: 'project/example', mode: 'chat' } }
-    })).success,
+    (
+      await writeDraft({
+        key: modeKey,
+        draft: { ...emptyDraft, conversationMode: { scope: 'project/example', mode: 'chat' } }
+      })
+    ).success,
     true
   )
   assert.equal((await readDraft({ key: modeKey })).draft, null)

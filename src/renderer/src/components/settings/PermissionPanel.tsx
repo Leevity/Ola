@@ -96,10 +96,14 @@ export function PermissionPanel(): React.JSX.Element {
       <section className={SETTINGS_CARD_CLASS}>
         <div className="flex items-center gap-2">
           <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
-          <h3 className="text-[13px] font-semibold text-foreground">{t('permission.tools.title')}</h3>
+          <h3 className="text-[13px] font-semibold text-foreground">
+            {t('permission.tools.title')}
+          </h3>
           <Badge variant="secondary">{policy.whitelistedTools.length}</Badge>
         </div>
-        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('permission.tools.description')}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          {t('permission.tools.description')}
+        </p>
         {hasCommandToolWhitelisted && (
           <p className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-300">
             {t('permission.tools.commandToolWarning')}

@@ -1703,7 +1703,14 @@ export function parseRemoteAgentRpc(
       }
       return {
         ok: true,
-        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, workspaceId, sessionId }
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          workspaceId,
+          sessionId
+        }
       }
     }
 
@@ -1712,7 +1719,12 @@ export function parseRemoteAgentRpc(
       const sessionId = asNonEmptyString(raw.sessionId, 256)
       const summary =
         raw.summary === undefined ? undefined : parseRemoteAgentSessionSummary(raw.summary)
-      if (!reqId || !sessionId || typeof raw.restored !== 'boolean' || (raw.summary !== undefined && !summary)) {
+      if (
+        !reqId ||
+        !sessionId ||
+        typeof raw.restored !== 'boolean' ||
+        (raw.summary !== undefined && !summary)
+      ) {
         return fail('INVALID_REQUEST', 'Invalid agent.session.resume.ok payload', requestId)
       }
       return {
@@ -1797,16 +1809,17 @@ export function parseRemoteAgentRpc(
       const workspaceId = asNonEmptyString(raw.workspaceId, 256)
       const profileId = asNonEmptyString(raw.profileId, 256)
       const prompt = asNonEmptyString(raw.prompt, 48_000)
-      const priority =
-        raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
-      const sessionId = raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
+      const priority = raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
+      const sessionId =
+        raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
       if (
         !reqId ||
         !grantId ||
         !workspaceId ||
         !profileId ||
         !prompt ||
-        (raw.priority !== undefined && (priority === null || priority === undefined || priority > 100)) ||
+        (raw.priority !== undefined &&
+          (priority === null || priority === undefined || priority > 100)) ||
         (raw.sessionId !== undefined && !sessionId)
       ) {
         return fail('INVALID_REQUEST', 'Invalid agent.task.submit payload', requestId)
@@ -1965,7 +1978,15 @@ export function parseRemoteAgentRpc(
         lease && typeof lease.mode === 'string' && LEASE_MODE_SET.has(lease.mode)
           ? (lease.mode as 'read-only' | 'read-write')
           : null
-      if (!reqId || !lease || !leaseId || !sessionId || generation === null || !mode || !isIsoTimestamp(lease.expiresAt)) {
+      if (
+        !reqId ||
+        !lease ||
+        !leaseId ||
+        !sessionId ||
+        generation === null ||
+        !mode ||
+        !isIsoTimestamp(lease.expiresAt)
+      ) {
         return fail('INVALID_REQUEST', 'Invalid agent.lease.acquire.ok payload', requestId)
       }
       return {
@@ -1995,7 +2016,14 @@ export function parseRemoteAgentRpc(
       }
       return {
         ok: true,
-        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, sessionId, leaseId }
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          sessionId,
+          leaseId
+        }
       }
     }
 
@@ -2025,8 +2053,7 @@ export function parseRemoteAgentRpc(
           : typeof raw.routingPolicy === 'string' && ROUTING_POLICY_SET.has(raw.routingPolicy)
             ? (raw.routingPolicy as RemoteAgentRoutingPolicy)
             : null
-      const priority =
-        raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
+      const priority = raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
       if (
         !reqId ||
         !grantId ||
@@ -2035,7 +2062,8 @@ export function parseRemoteAgentRpc(
         !prompt ||
         (raw.targetNodeId !== undefined && !targetNodeId) ||
         routingPolicy === null ||
-        (raw.priority !== undefined && (priority === null || priority === undefined || priority > 100))
+        (raw.priority !== undefined &&
+          (priority === null || priority === undefined || priority > 100))
       ) {
         return fail('INVALID_REQUEST', 'Invalid agent.task.route payload', requestId)
       }
@@ -2158,7 +2186,8 @@ export function parseRemoteAgentRpc(
       const sessionId =
         raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
       const action = raw.action === undefined ? undefined : asNonEmptyString(raw.action, 128)
-      const since = raw.since === undefined ? undefined : isIsoTimestamp(raw.since) ? raw.since : null
+      const since =
+        raw.since === undefined ? undefined : isIsoTimestamp(raw.since) ? raw.since : null
       const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
       if (
         !reqId ||

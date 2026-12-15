@@ -399,8 +399,6 @@ export interface ChatStore {
   scheduleSessionMaintenance: () => void
 }
 
-export type ChatStoreSet = (
-  updater: ((state: ChatStore) => void) | Partial<ChatStore>
-) => void
+export type ChatStoreSet = (updater: ((state: ChatStore) => void) | Partial<ChatStore>) => void
 
 export type ChatStoreGet = () => ChatStore

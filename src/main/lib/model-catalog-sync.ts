@@ -95,8 +95,7 @@ function extractModelMetadata(
     inputModalities.includes('image') || rawModel.attachment === true ? true : undefined
   const supportsFunctionCall =
     typeof rawModel.tool_call === 'boolean' ? rawModel.tool_call : undefined
-  const supportsThinking =
-    typeof rawModel.reasoning === 'boolean' ? rawModel.reasoning : undefined
+  const supportsThinking = typeof rawModel.reasoning === 'boolean' ? rawModel.reasoning : undefined
   const inputPricePerMillion = finitePositive(cost?.input)
   const outputPricePerMillion = finitePositive(cost?.output)
 
@@ -111,10 +110,7 @@ function extractModelMetadata(
   }
 }
 
-function inferModelCategory(
-  rawId: string,
-  rawModel: Record<string, unknown>
-): SyncedModelCategory {
+function inferModelCategory(rawId: string, rawModel: Record<string, unknown>): SyncedModelCategory {
   const id = rawId.trim().toLowerCase()
   const modalities =
     rawModel.modalities && typeof rawModel.modalities === 'object'
@@ -217,9 +213,7 @@ export function parseModelsDevCatalogEntries(payload: unknown): SyncedCatalogMod
 
       const metadata = extractModelMetadata(model, adoptPrice)
       const name =
-        typeof model.name === 'string' && model.name.trim().length > 0
-          ? model.name.trim()
-          : cleanId
+        typeof model.name === 'string' && model.name.trim().length > 0 ? model.name.trim() : cleanId
       const category = inferModelCategory(cleanId, model)
 
       const candidate: SyncedCatalogModel = {
