@@ -16,13 +16,6 @@ import {
   selectSessionScopedAgentState
 } from '@renderer/lib/agent/session-scoped-agent-state'
 import { RightPanelHeader } from './RightPanelHeader'
-import { BrowserPanel } from './BrowserPanel'
-import { PreviewPanel } from './PreviewPanel'
-import { SubAgentsPanel } from './SubAgentsPanel'
-import { SubAgentExecutionDetail } from './SubAgentExecutionDetail'
-import { ExecutionRecordsPanel } from './ExecutionRecordsPanel'
-import { AgentFilesPanel } from './AgentFilesPanel'
-import { SessionChangeReviewPanel } from '@renderer/components/layout/SessionChangeReviewPanel'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { RIGHT_PANEL_DEFAULT_WIDTH, clampRightPanelWidth } from './right-panel-defs'
@@ -30,6 +23,29 @@ import type { Placement } from './workbench-layout'
 
 const LocalTerminal = React.lazy(() =>
   import('@renderer/components/terminal/LocalTerminal').then((m) => ({ default: m.LocalTerminal }))
+)
+const BrowserPanel = React.lazy(() =>
+  import('./BrowserPanel').then((m) => ({ default: m.BrowserPanel }))
+)
+const PreviewPanel = React.lazy(() =>
+  import('./PreviewPanel').then((m) => ({ default: m.PreviewPanel }))
+)
+const SubAgentsPanel = React.lazy(() =>
+  import('./SubAgentsPanel').then((m) => ({ default: m.SubAgentsPanel }))
+)
+const SubAgentExecutionDetail = React.lazy(() =>
+  import('./SubAgentExecutionDetail').then((m) => ({ default: m.SubAgentExecutionDetail }))
+)
+const ExecutionRecordsPanel = React.lazy(() =>
+  import('./ExecutionRecordsPanel').then((m) => ({ default: m.ExecutionRecordsPanel }))
+)
+const AgentFilesPanel = React.lazy(() =>
+  import('./AgentFilesPanel').then((m) => ({ default: m.AgentFilesPanel }))
+)
+const SessionChangeReviewPanel = React.lazy(() =>
+  import('@renderer/components/layout/SessionChangeReviewPanel').then((m) => ({
+    default: m.SessionChangeReviewPanel
+  }))
 )
 
 function TerminalTabContent({ processId }: { processId: string }): React.JSX.Element {
@@ -268,30 +284,57 @@ export function RightPanel({
     }
   }
 
+  const panelFallback = (
+    <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+      <Loader2 className="mr-2 size-4 animate-spin" />
+      {t('thinking.thinkingEllipsis', { ns: 'chat', defaultValue: 'Loading...' })}
+    </div>
+  )
+
   const renderActivePanel = (tab: RightPanelTabInstance | undefined): React.ReactNode => {
     if (!tab) return null
     if (tab.kind === 'files') {
-      return <AgentFilesPanel sessionId={panelSessionId} surface="sheet" />
+      return (
+        <React.Suspense fallback={panelFallback}>
+          <AgentFilesPanel sessionId={panelSessionId} surface="sheet" />
+        </React.Suspense>
+      )
     }
     if (tab.kind === 'review') {
-      return <SessionChangeReviewPanel />
+      return (
+        <React.Suspense fallback={panelFallback}>
+          <SessionChangeReviewPanel />
+        </React.Suspense>
+      )
     }
     if (tab.kind === 'execution') {
-      return <ExecutionRecordsPanel />
+      return (
+        <React.Suspense fallback={panelFallback}>
+          <ExecutionRecordsPanel />
+        </React.Suspense>
+      )
     }
     if (tab.kind === 'preview') {
-      return <PreviewPanel embedded showTabStrip={false} />
+      return (
+        <React.Suspense fallback={panelFallback}>
+          <PreviewPanel embedded showTabStrip={false} />
+        </React.Suspense>
+      )
     }
     if (tab.kind === 'subagent') {
-      return tab.toolUseId ? (
-        <SubAgentExecutionDetail
-          embedded
-          toolUseId={tab.toolUseId}
-          inlineText={tab.inlineText ?? undefined}
-          sessionId={tab.sessionId ?? panelSessionId}
-        />
-      ) : (
-        <SubAgentsPanel sessionId={tab.sessionId ?? panelSessionId} />
+      return (
+        <React.Suspense fallback={panelFallback}>
+          {tab.toolUseId ? (
+            <SubAgentExecutionDetail
+              embedded
+              toolUseId={tab.toolUseId}
+              inlineText={tab.inlineText ?? undefined}
+              sessionId={tab.sessionId ?? panelSessionId}
+            />
+          ) : (
+            <SubAgentsPanel sessionId={tab.sessionId ?? panelSessionId} />
+          )}
+        </React.Suspense>
       )
     }
     if (tab.kind === 'terminal' && tab.processId) {
@@ -392,11 +435,13 @@ export function RightPanel({
 
               {hasBrowserTab ? (
                 <div className="absolute inset-0" hidden={activeTab?.kind !== 'browser'}>
-                  <BrowserPanel
-                    key={browserPanelKey}
-                    sessionId={browserSessionId}
-                    projectId={activeProjectId}
-                  />
+                  <React.Suspense fallback={panelFallback}>
+                    <BrowserPanel
+                      key={browserPanelKey}
+                      sessionId={browserSessionId}
+                      projectId={activeProjectId}
+                    />
+                  </React.Suspense>
                 </div>
               ) : null}
             </div>

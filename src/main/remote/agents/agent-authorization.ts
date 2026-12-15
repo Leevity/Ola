@@ -48,7 +48,19 @@ const WRITE_ACTIONS = new Set<RemoteAgentAction>([
   'terminal.input',
   'terminal.resize',
   'task.submit',
-  'task.cancel'
+  'task.cancel',
+  'task.route',
+  'task.reassign',
+  'notification.ack'
+])
+
+const SESSION_SCOPED_WRITE_ACTIONS = new Set<RemoteAgentAction>([
+  'session.prompt',
+  'session.cancel',
+  'session.resume',
+  'approval.resolve',
+  'terminal.input',
+  'terminal.resize'
 ])
 
 /**
@@ -57,7 +69,7 @@ const WRITE_ACTIONS = new Set<RemoteAgentAction>([
  */
 export function createEd25519TicketVerifier(
   getControlPlanePublicKeyBase64Url: () => string | null,
-  expectedTargetNodeId?: string
+  expectedTargetNodeId?: string | (() => string | null | undefined)
 ): TicketVerifier {
   return (ticket: string): VerifiedMeshTicketClaims => {
     const pubText = getControlPlanePublicKeyBase64Url()?.trim()
@@ -111,7 +123,11 @@ export function createEd25519TicketVerifier(
     if (!accountId || !subjectNodeId || !targetNodeId || !sessionId || !ticketId) {
       throw new RemoteAgentError('AUTH_REQUIRED', 'Incomplete capability ticket claims')
     }
-    if (expectedTargetNodeId && targetNodeId !== expectedTargetNodeId) {
+    const resolvedExpectedTargetNodeId =
+      typeof expectedTargetNodeId === 'function'
+        ? expectedTargetNodeId()?.trim() || undefined
+        : expectedTargetNodeId?.trim() || undefined
+    if (resolvedExpectedTargetNodeId && targetNodeId !== resolvedExpectedTargetNodeId) {
       throw new RemoteAgentError('DEVICE_FORBIDDEN', 'Ticket target node does not match this host')
     }
 
@@ -230,18 +246,34 @@ export class AgentAuthorizationService {
     if (!grant.scope.actions.includes(action)) {
       throw new RemoteAgentError('CAPABILITY_DENIED', `Grant does not authorize action: ${action}`)
     }
-    if (
-      grant.scope.workspaceId &&
-      target?.workspaceId &&
-      grant.scope.workspaceId !== target.workspaceId
-    ) {
-      throw new RemoteAgentError(
-        'WORKSPACE_FORBIDDEN',
-        'Requested workspace is outside grant scope'
-      )
+    if (grant.scope.workspaceId) {
+      if (target?.workspaceId && grant.scope.workspaceId !== target.workspaceId) {
+        throw new RemoteAgentError(
+          'WORKSPACE_FORBIDDEN',
+          'Requested workspace is outside grant scope'
+        )
+      }
+      if (
+        !target?.workspaceId &&
+        WRITE_ACTIONS.has(action) &&
+        action !== 'notification.ack'
+      ) {
+        throw new RemoteAgentError(
+          'WORKSPACE_FORBIDDEN',
+          'Workspace-scoped grant requires matching workspaceId for write actions'
+        )
+      }
     }
-    if (grant.scope.sessionId && target?.sessionId && grant.scope.sessionId !== target.sessionId) {
-      throw new RemoteAgentError('CAPABILITY_DENIED', 'Requested session is outside grant scope')
+    if (grant.scope.sessionId) {
+      if (target?.sessionId && grant.scope.sessionId !== target.sessionId) {
+        throw new RemoteAgentError('CAPABILITY_DENIED', 'Requested session is outside grant scope')
+      }
+      if (!target?.sessionId && SESSION_SCOPED_WRITE_ACTIONS.has(action)) {
+        throw new RemoteAgentError(
+          'CAPABILITY_DENIED',
+          'Session-scoped grant requires matching sessionId for write actions'
+        )
+      }
     }
     if (target?.provider === 'external-acp' && !flags.externalAcpSharingEnabled) {
       throw new RemoteAgentError('CAPABILITY_DENIED', 'External ACP sharing is disabled')

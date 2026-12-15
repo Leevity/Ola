@@ -81,4 +81,32 @@ describe('remote-agent audit & privacy center (T24)', () => {
     expect(log.clear()).toBe(1)
     expect(log.size).toBe(0)
   })
+
+  it('isolates audit entries and clear() by accountId', () => {
+    const log = new RemoteAgentAuditLog()
+    log.record({
+      accountId: 'acc-A',
+      requestId: 'req-a',
+      actorDeviceId: 'mob-a',
+      targetDeviceId: 'desk-a',
+      action: 'agent.prompt',
+      decision: 'allowed',
+      summary: 'Account A prompt'
+    })
+    log.record({
+      accountId: 'acc-B',
+      requestId: 'req-b',
+      actorDeviceId: 'mob-b',
+      targetDeviceId: 'desk-b',
+      action: 'agent.prompt',
+      decision: 'allowed',
+      summary: 'Account B prompt'
+    })
+
+    expect(log.query({ accountId: 'acc-A' }).items).toHaveLength(1)
+    expect(log.query({ accountId: 'acc-A' }).items[0].requestId).toBe('req-a')
+    expect(log.clear('acc-A')).toBe(1)
+    expect(log.query({ accountId: 'acc-A' }).items).toHaveLength(0)
+    expect(log.query({ accountId: 'acc-B' }).items).toHaveLength(1)
+  })
 })

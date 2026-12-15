@@ -509,3 +509,152 @@ export function listDateKeysForJob(job: CronJobEntry, window: DayWindowEntry[]):
   }
   return keys
 }
+
+export type SimpleScheduleMode = 'once' | 'daily' | 'weekly' | 'every' | 'cron'
+
+export interface ParsedSimpleCronRule {
+  mode: 'daily' | 'weekly'
+  time: string
+  weekdays: number[]
+}
+
+export function parseSimpleCronToRule(expr?: string | null): ParsedSimpleCronRule | null {
+  if (!expr) return null
+  const normalized = CRON_NICKNAMES[expr.trim().toLowerCase()] ?? expr.trim()
+  const parts = normalized.split(/\s+/)
+  if (parts.length !== 5) return null
+  const [minuteRaw, hourRaw, domRaw, monthRaw, dowRaw] = parts
+  if (!/^\d{1,2}$/.test(minuteRaw) || !/^\d{1,2}$/.test(hourRaw)) return null
+  const minute = Number.parseInt(minuteRaw, 10)
+  const hour = Number.parseInt(hourRaw, 10)
+  if (minute < 0 || minute > 59 || hour < 0 || hour > 23) return null
+  if (normalizeCronToken(domRaw) !== '*' || normalizeCronToken(monthRaw) !== '*') return null
+
+  const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+  const normalizedDow = normalizeCronToken(dowRaw)
+  if (normalizedDow === '*') {
+    return { mode: 'daily', time, weekdays: [1, 2, 3, 4, 5] }
+  }
+
+  const dowNamed = normalizeNamedCronField(normalizedDow, WEEKDAY_NAMES, 0)
+  const weekdays: number[] = []
+  for (const segment of dowNamed.split(',')) {
+    const trimmed = segment.trim()
+    if (!trimmed) return null
+    const rangeMatch = trimmed.match(/^([0-7])-([0-7])$/)
+    if (rangeMatch) {
+      const start = Number.parseInt(rangeMatch[1], 10)
+      const end = Number.parseInt(rangeMatch[2], 10)
+      if (start <= end) {
+        for (let d = start; d <= end; d++) {
+          weekdays.push(d % 7)
+        }
+      } else {
+        return null
+      }
+      continue
+    }
+    if (/^[0-7]$/.test(trimmed)) {
+      weekdays.push(Number.parseInt(trimmed, 10) % 7)
+      continue
+    }
+    return null
+  }
+
+  const uniqueWeekdays = Array.from(new Set(weekdays)).sort((a, b) => a - b)
+  if (uniqueWeekdays.length === 0) return null
+  if (uniqueWeekdays.length === 7) {
+    return { mode: 'daily', time, weekdays: [1, 2, 3, 4, 5] }
+  }
+  return { mode: 'weekly', time, weekdays: uniqueWeekdays }
+}
+
+export function buildCronFromSimpleRule(
+  mode: 'daily' | 'weekly',
+  time: string,
+  weekdays: number[]
+): string {
+  const [hourStr, minuteStr] = (time || '09:00').split(':')
+  const hour = Math.max(0, Math.min(23, Number.parseInt(hourStr || '9', 10) || 0))
+  const minute = Math.max(0, Math.min(59, Number.parseInt(minuteStr || '0', 10) || 0))
+  if (mode === 'daily') {
+    return `${minute} ${hour} * * *`
+  }
+  const uniqueDays = Array.from(new Set(weekdays.map((d) => ((d % 7) + 7) % 7))).sort(
+    (a, b) => a - b
+  )
+  const daysField = uniqueDays.length > 0 ? uniqueDays.join(',') : '1'
+  return `${minute} ${hour} * * ${daysField}`
+}
+
+export function computeNextRunAt(job: CronJobEntry, fromTimestamp = Date.now()): number | null {
+  if (!job.enabled || job.deletedAt) return null
+  const { schedule } = job
+  if (schedule.kind === 'at') {
+    const at = schedule.at ?? null
+    return at && at > fromTimestamp ? at : null
+  }
+  if (schedule.kind === 'every') {
+    const every = schedule.every ?? null
+    if (!every || every < 1000) return null
+    const anchor = job.lastFiredAt ?? job.updatedAt ?? job.createdAt
+    const steps = Math.max(1, Math.floor((fromTimestamp - anchor) / every) + 1)
+    return anchor + steps * every
+  }
+  if (schedule.kind === 'cron' && schedule.expr) {
+    const todayStart = startOfLocalDay(fromTimestamp)
+    for (let offset = 0; offset <= 31; offset++) {
+      const day = new Date(todayStart)
+      day.setDate(todayStart.getDate() + offset)
+      const dayStart = startOfLocalDay(day).getTime()
+      const dayEnd = endOfLocalDay(day).getTime()
+      const times = listPlannedTimesForDay(job, dayStart, dayEnd, 32)
+      const next = times.find((ts) => ts > fromTimestamp)
+      if (next) return next
+    }
+  }
+  return null
+}
+
+export function formatHumanScheduleSummary(
+  job: CronJobEntry,
+  t: TFunction,
+  language?: string
+): string {
+  if (job.schedule.kind === 'at') {
+    return `${t('tasksPage.scheduleTypeOnce', { defaultValue: '单次' })} · ${formatDateTimeLabel(job.schedule.at, language)}`
+  }
+  if (job.schedule.kind === 'every') {
+    return `${t('tasksPage.scheduleTypeInterval', { defaultValue: '间隔' })} · ${formatIntervalLabel(job.schedule.every, t)}`
+  }
+  const simple = parseSimpleCronToRule(job.schedule.expr)
+  if (simple?.mode === 'daily') {
+    return `${t('tasksPage.scheduleTypeDaily', { defaultValue: '每天' })} ${simple.time}`
+  }
+  if (simple?.mode === 'weekly') {
+    const weekdayNames = [
+      t('tasksPage.weekdaySun'),
+      t('tasksPage.weekdayMon'),
+      t('tasksPage.weekdayTue'),
+      t('tasksPage.weekdayWed'),
+      t('tasksPage.weekdayThu'),
+      t('tasksPage.weekdayFri'),
+      t('tasksPage.weekdaySat')
+    ]
+    const labels = simple.weekdays.map((day) => weekdayNames[day] ?? String(day)).join('、')
+    return `${t('tasksPage.scheduleTypeWeekly', { defaultValue: '每周' })} ${labels} ${simple.time}`
+  }
+  return job.schedule.expr ?? '—'
+}
+
+export function formatDurationMs(startedAt: number, finishedAt?: number | null): string {
+  if (!finishedAt || finishedAt < startedAt) return '—'
+  const totalSeconds = Math.max(0, Math.round((finishedAt - startedAt) / 1000))
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes < 60) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const remMinutes = minutes % 60
+  return remMinutes > 0 ? `${hours}h ${remMinutes}m` : `${hours}h`
+}

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { FeatureModuleRegistry } from '../../src/main/extensions/feature-module-registry'
 
 describe('FeatureModuleRegistry (A15/A16)', () => {
-  it('activates enabled modules, skips disabled ones, and isolates startup errors', () => {
+  it('activates enabled modules, skips disabled ones, isolates startup errors, and prevents double-dispose', () => {
     const calls: string[] = []
     const onError = vi.fn()
     const registry = new FeatureModuleRegistry()
@@ -44,6 +44,11 @@ describe('FeatureModuleRegistry (A15/A16)', () => {
     expect(statuses.find((s) => s.id === 'broken-module')?.status).toBe('failed')
     expect(statuses.find((s) => s.id === 'opt-out')?.status).toBe('disabled')
 
+    registry.disposeAllSync()
+    expect(calls).toEqual(['wiki:register', 'wiki:dispose'])
+    expect(registry.listStatus().find((s) => s.id === 'wiki')?.status).toBe('disposed')
+
+    // Second disposeAllSync must be a no-op (no double-dispose).
     registry.disposeAllSync()
     expect(calls).toEqual(['wiki:register', 'wiki:dispose'])
   })

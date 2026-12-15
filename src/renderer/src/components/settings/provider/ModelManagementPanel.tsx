@@ -15,7 +15,8 @@ import {
   Video,
   Sparkles,
   MonitorSmartphone,
-  Layers
+  RefreshCw,
+  Check
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@renderer/components/ui/button'
@@ -35,20 +36,46 @@ import {
   normalizeModelKey,
   type ManagedModelConfig
 } from '@renderer/stores/provider-store'
-import type { AIModelConfig } from '@renderer/lib/api/types'
+import type { AIModelConfig, ModelCategory } from '@renderer/lib/api/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { ProviderIcon, ModelIcon } from '../provider-icons'
 import {
-  ALL_PROVIDER_FILTER,
   buildManagedModelProviderSourceIndex,
-  sortManagedModelProviderSources,
   toModelConfig,
   type ManagedModelProviderSource
 } from './provider-helpers'
+import {
+  inferModelVendor,
+  MODEL_VENDORS,
+  type ModelVendorId
+} from './provider-catalog'
 import { ModelFormDialog } from './ModelFormDialog'
 import { ThinkingConfigDialog } from './ThinkingConfigDialog'
 
-export function ModelManagementPanel(): React.JSX.Element {
+type ModalityFilter = 'all' | ModelCategory
+
+const MODALITY_FILTER_OPTIONS: ReadonlyArray<{
+  value: ModalityFilter
+  labelKey: string
+  defaultLabel: string
+}> = [
+  { value: 'all', labelKey: 'provider.allModalities', defaultLabel: '全部类型' },
+  { value: 'chat', labelKey: 'provider.tabs.text', defaultLabel: '文本对话' },
+  { value: 'image', labelKey: 'provider.tabs.image', defaultLabel: '图像生成' },
+  { value: 'video', labelKey: 'provider.tabs.video', defaultLabel: '视频生成' },
+  { value: 'speech', labelKey: 'provider.tabs.speech', defaultLabel: '语音识别' },
+  { value: 'embedding', labelKey: 'provider.modelCategoryEmbedding', defaultLabel: '向量嵌入' }
+]
+
+export function ModelManagementPanel({
+  onSyncRemoteCatalog,
+  syncingRemoteCatalog = false,
+  catalogVersion = ''
+}: {
+  onSyncRemoteCatalog?: () => void
+  syncingRemoteCatalog?: boolean
+  catalogVersion?: string
+} = {}): React.JSX.Element {
   const { t } = useTranslation('settings')
   const managedModels = useProviderStore((s) => s.managedModels)
   const providers = useProviderStore((s) => s.providers)
@@ -57,7 +84,9 @@ export function ModelManagementPanel(): React.JSX.Element {
   const removeManagedModel = useProviderStore((s) => s.removeManagedModel)
 
   const [modelSearch, setModelSearch] = useState('')
-  const [providerFilter, setProviderFilter] = useState(ALL_PROVIDER_FILTER)
+  const [selectedVendor, setSelectedVendor] = useState<ModelVendorId>('all')
+  const [modalityFilter, setModalityFilter] = useState<ModalityFilter>('all')
+  const [onlyConnected, setOnlyConnected] = useState(false)
   const [addModelOpen, setAddModelOpen] = useState(false)
   const [editingModel, setEditingModel] = useState<ManagedModelConfig | null>(null)
   const [editingThinkingModel, setEditingThinkingModel] = useState<ManagedModelConfig | null>(null)
@@ -66,41 +95,38 @@ export function ModelManagementPanel(): React.JSX.Element {
     () => buildManagedModelProviderSourceIndex(providers),
     [providers]
   )
-  const providerFilterOptions = useMemo(() => {
-    const optionsByKey = new Map<string, ManagedModelProviderSource>()
-    for (const model of managedModels) {
+
+  const enrichedModels = useMemo(() => {
+    return managedModels.map((model) => {
       const sources = providerSourceIndex.get(model.normalizedKey) ?? []
-      for (const source of sources) {
-        optionsByKey.set(source.key, source)
+      const vendor = inferModelVendor(
+        model.id,
+        model.name,
+        sources.map((s) => s.builtinId)
+      )
+      const hasConfiguredSource = sources.some((s) => s.configured && s.enabled !== false)
+      const category: ModelCategory = model.category ?? 'chat'
+      return {
+        model,
+        sources,
+        vendor,
+        hasConfiguredSource,
+        category
       }
-    }
-    return sortManagedModelProviderSources(Array.from(optionsByKey.values()))
+    })
   }, [managedModels, providerSourceIndex])
 
-  const resolvedProviderFilter =
-    providerFilter === ALL_PROVIDER_FILTER ||
-    providerFilterOptions.some((option) => option.key === providerFilter)
-      ? providerFilter
-      : ALL_PROVIDER_FILTER
-
-  const enabledModelCount = managedModels.filter((model) => model.enabled).length
-  const configuredProviderSourceCount = providerFilterOptions.filter(
-    (source) => source.configured
-  ).length
-  const presetProviderSourceCount = providerFilterOptions.length - configuredProviderSourceCount
-  const filteredModels = useMemo(() => {
-    const query = modelSearch.toLowerCase()
-    return managedModels.filter((model) => {
-      const sources = providerSourceIndex.get(model.normalizedKey) ?? []
-      const matchesProvider =
-        resolvedProviderFilter === ALL_PROVIDER_FILTER ||
-        sources.some((source) => source.key === resolvedProviderFilter)
-      if (!matchesProvider) return false
+  // Models matching search + modality + onlyConnected (before vendor filter) so sidebar counts stay accurate
+  const preVendorFiltered = useMemo(() => {
+    const query = modelSearch.trim().toLowerCase()
+    return enrichedModels.filter((entry) => {
+      if (onlyConnected && !entry.hasConfiguredSource) return false
+      if (modalityFilter !== 'all' && entry.category !== modalityFilter) return false
       if (!query) return true
       return (
-        model.name.toLowerCase().includes(query) ||
-        model.id.toLowerCase().includes(query) ||
-        sources.some(
+        entry.model.name.toLowerCase().includes(query) ||
+        entry.model.id.toLowerCase().includes(query) ||
+        entry.sources.some(
           (source) =>
             source.name.toLowerCase().includes(query) ||
             source.type.toLowerCase().includes(query) ||
@@ -108,7 +134,32 @@ export function ModelManagementPanel(): React.JSX.Element {
         )
       )
     })
-  }, [managedModels, modelSearch, resolvedProviderFilter, providerSourceIndex])
+  }, [enrichedModels, modelSearch, modalityFilter, onlyConnected])
+
+  const vendorCounts = useMemo(() => {
+    const counts = new Map<ModelVendorId, number>()
+    counts.set('all', preVendorFiltered.length)
+    for (const entry of preVendorFiltered) {
+      counts.set(entry.vendor, (counts.get(entry.vendor) ?? 0) + 1)
+    }
+    return counts
+  }, [preVendorFiltered])
+
+  const visibleVendors = useMemo(
+    () =>
+      MODEL_VENDORS.filter(
+        (v) => v.id === 'all' || (vendorCounts.get(v.id) ?? 0) > 0 || v.id === selectedVendor
+      ),
+    [vendorCounts, selectedVendor]
+  )
+
+  const filteredEntries = useMemo(() => {
+    if (selectedVendor === 'all') return preVendorFiltered
+    return preVendorFiltered.filter((entry) => entry.vendor === selectedVendor)
+  }, [preVendorFiltered, selectedVendor])
+
+  const activeVendorLabel =
+    MODEL_VENDORS.find((v) => v.id === selectedVendor)?.label ?? '全部模型'
 
   const handleSaveManagedModel = (model: AIModelConfig, currentKey?: string): boolean => {
     const nextKey = normalizeModelKey(model.id)
@@ -129,414 +180,197 @@ export function ModelManagementPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-2xl bg-background shadow-sm">
-      <div className="shrink-0 border-b bg-muted/10 px-5 py-4">
-        <div className="flex flex-col gap-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border bg-background text-primary shadow-xs">
-                <Layers className="size-4" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="truncate text-base font-semibold">
-                  {t('provider.modelManagement')}
-                </h3>
-                <p className="mt-0.5 max-w-2xl text-xs leading-5 text-muted-foreground">
-                  {t('provider.modelManagementDesc')}
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 rounded-lg px-3 text-xs"
-              onClick={() => setAddModelOpen(true)}
-            >
-              <Plus className="size-3.5" />
-              {t('provider.addModel')}
-            </Button>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      {/* Compact single-row toolbar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 px-5 py-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[180px] flex-1 max-w-xs">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
+            <Input
+              placeholder={t('provider.searchManagedModels', {
+                defaultValue: '搜索模型 ID、名称或服务商…'
+              })}
+              value={modelSearch}
+              onChange={(e) => setModelSearch(e.target.value)}
+              className="h-8 bg-muted/20 pl-8 text-xs"
+            />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-            {[
-              {
-                label: t('provider.modelManagementStatTotal'),
-                value: managedModels.length.toLocaleString()
-              },
-              {
-                label: t('provider.modelManagementStatEnabled'),
-                value: enabledModelCount.toLocaleString()
-              },
-              {
-                label: t('provider.modelManagementStatProviders'),
-                value: providerFilterOptions.length.toLocaleString()
-              },
-              {
-                label: t('provider.modelManagementStatMatches'),
-                value: filteredModels.length.toLocaleString()
-              }
-            ].map((item) => (
-              <div key={item.label} className="rounded-xl border bg-background px-3 py-2">
-                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground/70">
-                  {item.label}
-                </div>
-                <div className="mt-1 text-lg font-semibold leading-none">{item.value}</div>
-              </div>
-            ))}
-          </div>
+          <Select
+            value={modalityFilter}
+            onValueChange={(value) => setModalityFilter(value as ModalityFilter)}
+          >
+            <SelectTrigger className="h-8 w-[112px] bg-background text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MODALITY_FILTER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                  {t(opt.labelKey, { defaultValue: opt.defaultLabel })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0 text-xs text-muted-foreground">
-              {t('provider.modelManagementCount', {
-                total: managedModels.length,
-                enabled: enabledModelCount
-              })}
-              <span className="mx-2 text-muted-foreground/40">/</span>
-              {t('provider.modelManagementSourceSummary', {
-                configured: configuredProviderSourceCount,
-                preset: presetProviderSourceCount
-              })}
-            </div>
-            <div className="flex flex-col gap-2 sm:flex-row lg:justify-end">
-              <Select value={resolvedProviderFilter} onValueChange={setProviderFilter}>
-                <SelectTrigger className="h-8 w-full bg-background text-xs sm:w-52">
-                  <SelectValue placeholder={t('provider.allModelProviders')} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL_PROVIDER_FILTER} className="text-xs">
-                    <span className="flex items-center gap-2">
-                      <Layers className="size-3.5" />
-                      {t('provider.allModelProviders')}
-                    </span>
-                  </SelectItem>
-                  {providerFilterOptions.map((source) => (
-                    <SelectItem key={source.key} value={source.key} className="text-xs">
-                      <span className="flex min-w-0 items-center gap-2">
-                        <ProviderIcon builtinId={source.builtinId} size={14} />
-                        <span className="truncate">{source.name}</span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/60" />
-                <Input
-                  placeholder={t('provider.searchManagedModels')}
-                  value={modelSearch}
-                  onChange={(e) => setModelSearch(e.target.value)}
-                  className="h-8 w-full bg-background pl-8 text-xs sm:w-64"
-                />
-              </div>
-            </div>
-          </div>
+          <button
+            type="button"
+            aria-pressed={onlyConnected}
+            onClick={() => setOnlyConnected((prev) => !prev)}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs transition-colors ${
+              onlyConnected
+                ? 'border-primary/40 bg-primary/10 font-medium text-primary'
+                : 'border-border/70 bg-background text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            {onlyConnected && <Check className="size-3" />}
+            <span>{t('provider.onlyConnectedModels', { defaultValue: '仅看已接入' })}</span>
+          </button>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onSyncRemoteCatalog && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 rounded-lg px-2.5 text-xs"
+                  disabled={syncingRemoteCatalog}
+                  onClick={onSyncRemoteCatalog}
+                >
+                  <RefreshCw
+                    className={`size-3.5 ${syncingRemoteCatalog ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {t('provider.syncLatestCatalog', { defaultValue: '同步最新目录' })}
+                  </span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="text-xs">
+                {catalogVersion
+                  ? t('provider.catalogVersionTooltip', {
+                      version: catalogVersion,
+                      defaultValue: '从服务端拉取最新模型适配（当前目录 v{{version}}）'
+                    })
+                  : t('provider.syncCatalogTooltip', {
+                      defaultValue: '从服务端拉取最新模型协议、上下文与能力适配'
+                    })}
+              </TooltipContent>
+            </Tooltip>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 rounded-lg px-2.5 text-xs"
+            onClick={() => setAddModelOpen(true)}
+          >
+            <Plus className="size-3.5" />
+            {t('provider.addModel')}
+          </Button>
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-3 border-b bg-background/95 px-5 py-2">
-          <div className="truncate text-xs font-medium">{t('provider.modelManagementList')}</div>
-          <div className="shrink-0 text-xs text-muted-foreground">
-            {t('provider.modelManagementShowing', {
-              shown: filteredModels.length,
-              total: managedModels.length
-            })}
-          </div>
-        </div>
-
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {filteredModels.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
-              {managedModels.length === 0
-                ? t('provider.noManagedModels')
-                : t('provider.noMatchResults')}
-            </div>
-          ) : (
-            <div className="flex-1 overflow-y-auto">
-              {filteredModels.map((model) => {
-                const capabilityIndicators: Array<{
-                  key: string
-                  icon: React.ComponentType<{ className?: string }>
-                  label: string
-                }> = []
-                if (model.category === 'image') {
-                  capabilityIndicators.push({
-                    key: 'category-image',
-                    icon: ImageIcon,
-                    label: t('provider.modelCategoryImage')
-                  })
-                } else if (model.category === 'video') {
-                  capabilityIndicators.push({
-                    key: 'category-video',
-                    icon: Video,
-                    label: t('provider.modelCategoryVideo')
-                  })
-                } else if (model.category === 'speech') {
-                  capabilityIndicators.push({
-                    key: 'category-speech',
-                    icon: Mic,
-                    label: t('provider.modelCategorySpeech')
-                  })
-                } else if (model.category === 'embedding') {
-                  capabilityIndicators.push({
-                    key: 'category-embedding',
-                    icon: Shapes,
-                    label: t('provider.modelCategoryEmbedding')
-                  })
-                }
-                if (modelSupportsVision(model, model.type)) {
-                  capabilityIndicators.push({
-                    key: 'vision',
-                    icon: Eye,
-                    label: t('provider.supportsVision')
-                  })
-                }
-                if (model.supportsFunctionCall !== false) {
-                  capabilityIndicators.push({
-                    key: 'function',
-                    icon: Code2,
-                    label: t('provider.supportsFunctionCall')
-                  })
-                }
-                if (modelSupportsComputerUse(model, model.type)) {
-                  capabilityIndicators.push({
-                    key: 'computer-use',
-                    icon: MonitorSmartphone,
-                    label: model.enableComputerUse
-                      ? t('provider.computerUseEnabled')
-                      : t('provider.supportsComputerUse')
-                  })
-                }
-                if (model.supportsThinking) {
-                  capabilityIndicators.push({
-                    key: 'thinking',
-                    icon: Sparkles,
-                    label: t('provider.supportsThinking')
-                  })
-                }
-                const providerSources = providerSourceIndex.get(model.normalizedKey) ?? []
-                const primaryProviderSource = providerSources[0]
-                const visibleProviderSources = providerSources.slice(0, 4)
-                const hiddenProviderCount = Math.max(0, providerSources.length - 4)
-
-                return (
-                  <div
-                    key={model.normalizedKey}
-                    className={`group flex items-center gap-3 border-b border-border/60 px-5 py-3 transition-colors last:border-b-0 hover:bg-muted/25 ${
-                      model.enabled ? '' : 'bg-muted/10 opacity-75'
+      {/* Main two-column area: Vendor sidebar + Clean model list */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left vendor filter rail */}
+        <aside className="hidden w-[172px] shrink-0 overflow-y-auto border-r border-border/50 bg-muted/10 px-2.5 py-3 sm:block">
+          <p className="mb-1.5 px-2 text-[11px] font-medium text-muted-foreground/75">
+            {t('provider.vendorFilterHeading', { defaultValue: '按厂商筛选' })}
+          </p>
+          <ul className="space-y-0.5">
+            {visibleVendors.map((vendor) => {
+              const count = vendorCounts.get(vendor.id) ?? 0
+              const active = selectedVendor === vendor.id
+              return (
+                <li key={vendor.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVendor(vendor.id)}
+                    aria-current={active ? 'true' : undefined}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                      active
+                        ? 'bg-muted font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
                     }`}
                   >
-                    <div className="relative flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/45 ring-1 ring-border/60">
-                      <ModelIcon
-                        icon={model.icon}
-                        modelId={model.id}
-                        providerBuiltinId={primaryProviderSource?.builtinId}
-                        size={20}
-                        className="shrink-0 opacity-80"
-                      />
-                      {primaryProviderSource && (
-                        <span className="absolute -bottom-1 -right-1 flex size-5 items-center justify-center rounded-full border border-background bg-background shadow-sm">
-                          <ProviderIcon builtinId={primaryProviderSource.builtinId} size={13} />
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <p className="truncate text-sm font-medium">{model.name}</p>
-                        {!model.enabled && (
-                          <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                            {t('provider.disabled')}
-                          </span>
-                        )}
-                        <span className="truncate font-mono text-xs text-muted-foreground/50">
-                          {model.id}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground/60">
-                        {providerSources.length > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg border bg-muted/20 px-2 py-1 text-muted-foreground/80">
-                                <span className="flex -space-x-1.5">
-                                  {visibleProviderSources.map((source) => (
-                                    <span
-                                      key={source.key}
-                                      className={`flex size-5 items-center justify-center rounded-full border border-background bg-background shadow-xs ${
-                                        source.configured && source.enabled === false
-                                          ? 'opacity-45'
-                                          : ''
-                                      }`}
-                                    >
-                                      <ProviderIcon builtinId={source.builtinId} size={13} />
-                                    </span>
-                                  ))}
-                                </span>
-                                <span className="truncate">
-                                  {t('provider.modelManagementSourceCount', {
-                                    count: providerSources.length
-                                  })}
-                                </span>
-                                {hiddenProviderCount > 0 && (
-                                  <span className="shrink-0">+{hiddenProviderCount}</span>
-                                )}
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent side="top" className="text-xs">
-                              <div className="flex max-w-64 flex-col gap-1">
-                                {providerSources.map((source) => (
-                                  <div key={source.key} className="flex items-center gap-1.5">
-                                    <ProviderIcon builtinId={source.builtinId} size={12} />
-                                    <span className="min-w-0 flex-1 truncate">{source.name}</span>
-                                    <span className="text-muted-foreground/70">
-                                      {source.configured
-                                        ? source.enabled
-                                          ? t('provider.enabled')
-                                          : t('provider.disabled')
-                                        : t('provider.modelManagementPresetProvider')}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border bg-muted/20 px-2 py-1 text-muted-foreground/80">
-                            <ProviderIcon size={13} />
-                            {t('provider.modelManagementNoSource')}
-                          </span>
-                        )}
-                        {model.contextLength && (
-                          <span className="rounded-full bg-muted/45 px-2 py-0.5">
-                            {t('provider.modelMetaContext', {
-                              count: Math.round(model.contextLength / 1024)
-                            })}
-                          </span>
-                        )}
-                        {model.maxOutputTokens && (
-                          <span className="rounded-full bg-muted/45 px-2 py-0.5">
-                            {t('provider.modelMetaOutput', {
-                              count: Math.round(model.maxOutputTokens / 1024)
-                            })}
-                          </span>
-                        )}
-                        {(model.inputPrice != null || model.outputPrice != null) && (
-                          <span className="rounded-full bg-muted/45 px-2 py-0.5">
-                            {t('provider.modelMetaPricing', {
-                              input: model.inputPrice ?? '?',
-                              output: model.outputPrice ?? '?'
-                            })}
-                          </span>
-                        )}
-                        {(model.cacheCreationPrice != null || model.cacheHitPrice != null) && (
-                          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400">
-                            {model.cacheCreationPrice != null && model.cacheHitPrice != null
-                              ? t('provider.modelMetaCachePair', {
-                                  write: model.cacheCreationPrice,
-                                  read: model.cacheHitPrice
-                                })
-                              : model.cacheCreationPrice != null
-                                ? t('provider.modelMetaCacheWrite', {
-                                    write: model.cacheCreationPrice
-                                  })
-                                : t('provider.modelMetaCacheRead', {
-                                    read: model.cacheHitPrice
-                                  })}
-                          </span>
-                        )}
-                        {(model.premiumRequestMultiplier != null ||
-                          model.availablePlans?.length) && (
-                          <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-sky-600 dark:text-sky-400">
-                            {model.premiumRequestMultiplier != null
-                              ? t('provider.modelMetaPremium', {
-                                  multiplier: model.premiumRequestMultiplier
-                                })
-                              : t('provider.availablePlans')}
-                            {model.availablePlans?.length
-                              ? ` · ${model.availablePlans.join('/')}`
-                              : ''}
-                          </span>
-                        )}
-                        {capabilityIndicators.length > 0 && (
-                          <span className="flex items-center gap-1 text-muted-foreground/60">
-                            {capabilityIndicators.map(({ key, icon: Icon, label }) => (
-                              <Tooltip key={`${model.normalizedKey}-${key}`}>
-                                <TooltipTrigger asChild>
-                                  <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-                                    <Icon className="size-3" />
-                                  </span>
-                                </TooltipTrigger>
-                                <TooltipContent side="top" className="text-xs">
-                                  {label}
-                                </TooltipContent>
-                              </Tooltip>
-                            ))}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <button
-                          type="button"
-                          className="flex size-7 items-center justify-center rounded-lg text-muted-foreground/45 opacity-100 transition-colors hover:bg-muted hover:text-foreground lg:opacity-0 lg:group-hover:opacity-100"
-                          onClick={() => setEditingModel(model)}
-                        >
-                          <Pencil className="size-3.5" />
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="text-xs">
-                        {t('provider.editModel')}
-                      </TooltipContent>
-                    </Tooltip>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <button
-                          type="button"
-                          className={`flex size-7 items-center justify-center rounded-lg opacity-100 transition-colors hover:bg-muted lg:opacity-0 lg:group-hover:opacity-100 ${
-                            model.supportsThinking
-                              ? 'text-violet-500'
-                              : 'text-muted-foreground/45 hover:text-foreground'
-                          }`}
-                          onClick={() => setEditingThinkingModel(model)}
-                        >
-                          <Brain className="size-3.5" />
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="text-xs">
-                        {model.supportsThinking
-                          ? t('provider.editThinkConfig')
-                          : t('provider.configThinkSupport')}
-                      </TooltipContent>
-                    </Tooltip>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 w-7 p-0 text-muted-foreground/45 opacity-100 transition-all hover:text-destructive lg:opacity-0 lg:group-hover:opacity-100"
-                      onClick={async () => {
-                        const ok = await confirm({
-                          title: t('provider.modelManagementDeleteConfirm', { name: model.name }),
-                          variant: 'destructive'
-                        })
-                        if (!ok) return
-                        removeManagedModel(model.id)
-                      }}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                    <div className="rounded-full border bg-background px-1 py-0.5">
-                      <Switch
-                        checked={model.enabled}
-                        onCheckedChange={() => {
-                          updateManagedModel(model.id, {
-                            ...toModelConfig(model),
-                            enabled: !model.enabled
-                          })
-                        }}
-                      />
-                    </div>
-                  </div>
-                )
+                    <span className="truncate">{vendor.label}</span>
+                    <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground/75">
+                      {count}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </aside>
+
+        {/* Right model list */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 bg-background px-4 py-2 text-xs">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-medium text-foreground">{activeVendorLabel}</span>
+              {catalogVersion && (
+                <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground">
+                  v{catalogVersion}
+                </span>
+              )}
+            </div>
+            <span className="shrink-0 tabular-nums text-muted-foreground">
+              {t('provider.modelManagementShowing', {
+                shown: filteredEntries.length,
+                total: managedModels.length
               })}
+            </span>
+          </div>
+
+          {filteredEntries.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-xs text-muted-foreground">
+              <p>
+                {managedModels.length === 0
+                  ? t('provider.noManagedModels')
+                  : t('provider.noMatchResults')}
+              </p>
+              {(modelSearch || modalityFilter !== 'all' || onlyConnected || selectedVendor !== 'all') && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 text-xs"
+                  onClick={() => {
+                    setModelSearch('')
+                    setModalityFilter('all')
+                    setOnlyConnected(false)
+                    setSelectedVendor('all')
+                  }}
+                >
+                  {t('provider.clearFilters', { defaultValue: '清除筛选条件' })}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {filteredEntries.map(({ model, sources }) => (
+                <ManagedModelRow
+                  key={model.normalizedKey}
+                  model={model}
+                  sources={sources}
+                  onEdit={() => setEditingModel(model)}
+                  onEditThinking={() => setEditingThinkingModel(model)}
+                  onDelete={async () => {
+                    const ok = await confirm({
+                      title: t('provider.modelManagementDeleteConfirm', { name: model.name }),
+                      variant: 'destructive'
+                    })
+                    if (!ok) return
+                    removeManagedModel(model.id)
+                  }}
+                  onToggleEnabled={() => {
+                    updateManagedModel(model.id, {
+                      ...toModelConfig(model),
+                      enabled: !model.enabled
+                    })
+                  }}
+                />
+              ))}
             </div>
           )}
         </div>
@@ -589,3 +423,246 @@ export function ModelManagementPanel(): React.JSX.Element {
   )
 }
 
+function ManagedModelRow({
+  model,
+  sources,
+  onEdit,
+  onEditThinking,
+  onDelete,
+  onToggleEnabled
+}: {
+  model: ManagedModelConfig
+  sources: ManagedModelProviderSource[]
+  onEdit: () => void
+  onEditThinking: () => void
+  onDelete: () => Promise<void>
+  onToggleEnabled: () => void
+}): React.JSX.Element {
+  const { t } = useTranslation('settings')
+  const primaryProviderSource = sources[0]
+  const configuredCount = sources.filter((s) => s.configured && s.enabled !== false).length
+
+  const capabilityIndicators: Array<{
+    key: string
+    icon: React.ComponentType<{ className?: string }>
+    label: string
+  }> = []
+  if (model.category === 'image') {
+    capabilityIndicators.push({
+      key: 'category-image',
+      icon: ImageIcon,
+      label: t('provider.modelCategoryImage')
+    })
+  } else if (model.category === 'video') {
+    capabilityIndicators.push({
+      key: 'category-video',
+      icon: Video,
+      label: t('provider.modelCategoryVideo')
+    })
+  } else if (model.category === 'speech') {
+    capabilityIndicators.push({
+      key: 'category-speech',
+      icon: Mic,
+      label: t('provider.modelCategorySpeech')
+    })
+  } else if (model.category === 'embedding') {
+    capabilityIndicators.push({
+      key: 'category-embedding',
+      icon: Shapes,
+      label: t('provider.modelCategoryEmbedding')
+    })
+  }
+  if (modelSupportsVision(model, model.type)) {
+    capabilityIndicators.push({
+      key: 'vision',
+      icon: Eye,
+      label: t('provider.supportsVision')
+    })
+  }
+  if (model.supportsFunctionCall !== false) {
+    capabilityIndicators.push({
+      key: 'function',
+      icon: Code2,
+      label: t('provider.supportsFunctionCall')
+    })
+  }
+  if (modelSupportsComputerUse(model, model.type)) {
+    capabilityIndicators.push({
+      key: 'computer-use',
+      icon: MonitorSmartphone,
+      label: model.enableComputerUse
+        ? t('provider.computerUseEnabled')
+        : t('provider.supportsComputerUse')
+    })
+  }
+  if (model.supportsThinking) {
+    capabilityIndicators.push({
+      key: 'thinking',
+      icon: Sparkles,
+      label: t('provider.supportsThinking')
+    })
+  }
+
+  // Concise spec text without rainbow pill clutter
+  const specParts: string[] = []
+  if (model.contextLength) {
+    specParts.push(`${Math.round(model.contextLength / 1024)}K 上下文`)
+  }
+  if (model.maxOutputTokens) {
+    specParts.push(`${Math.round(model.maxOutputTokens / 1024)}K 输出`)
+  }
+  if (model.inputPrice != null || model.outputPrice != null) {
+    specParts.push(`$${model.inputPrice ?? '?'} / $${model.outputPrice ?? '?'}`)
+  }
+
+  return (
+    <div
+      className={`group flex items-center gap-3 border-b border-border/50 px-4 py-2.5 transition-colors last:border-b-0 hover:bg-muted/25 ${
+        model.enabled ? '' : 'opacity-60'
+      }`}
+    >
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/40 ring-1 ring-border/50">
+        <ModelIcon
+          icon={model.icon}
+          modelId={model.id}
+          providerBuiltinId={primaryProviderSource?.builtinId}
+          size={17}
+          className="shrink-0 opacity-85"
+        />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-[13px] font-medium text-foreground">{model.name}</span>
+          {model.name !== model.id && (
+            <span className="truncate font-mono text-[11px] text-muted-foreground/70">
+              {model.id}
+            </span>
+          )}
+          {model.type && (
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              {model.type === 'openai-responses'
+                ? 'Responses'
+                : model.type === 'anthropic'
+                  ? 'Anthropic'
+                  : model.type === 'gemini'
+                    ? 'Gemini'
+                    : model.type === 'openai-chat'
+                      ? 'Chat'
+                      : model.type}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+          {sources.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex items-center gap-1 text-muted-foreground/85">
+                  <ProviderIcon builtinId={primaryProviderSource?.builtinId} size={12} />
+                  <span>
+                    {configuredCount > 0
+                      ? t('provider.sourceConnectedCount', {
+                          count: configuredCount,
+                          defaultValue: '{{count}} 个已接入'
+                        })
+                      : t('provider.modelManagementSourceCount', {
+                          count: sources.length
+                        })}
+                  </span>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top" className="text-xs">
+                <div className="flex max-w-64 flex-col gap-1">
+                  {sources.map((source) => (
+                    <div key={source.key} className="flex items-center gap-1.5">
+                      <ProviderIcon builtinId={source.builtinId} size={12} />
+                      <span className="min-w-0 flex-1 truncate">{source.name}</span>
+                      <span className="text-muted-foreground/70">
+                        {source.configured
+                          ? source.enabled
+                            ? t('provider.enabled')
+                            : t('provider.disabled')
+                          : t('provider.modelManagementPresetProvider')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          {specParts.length > 0 && (
+            <span className="tabular-nums text-muted-foreground/75">{specParts.join(' · ')}</span>
+          )}
+
+          {capabilityIndicators.length > 0 && (
+            <span className="inline-flex items-center gap-1 text-muted-foreground/70">
+              {capabilityIndicators.map(({ key, icon: Icon, label }) => (
+                <Tooltip key={`${model.normalizedKey}-${key}`}>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex size-4 items-center justify-center rounded text-muted-foreground/80 hover:text-foreground">
+                      <Icon className="size-3" />
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" className="text-xs">
+                    {label}
+                  </TooltipContent>
+                </Tooltip>
+              ))}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground/50 opacity-100 transition-colors hover:bg-muted hover:text-foreground lg:opacity-0 lg:group-hover:opacity-100"
+              onClick={onEdit}
+            >
+              <Pencil className="size-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="text-xs">
+            {t('provider.editModel')}
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className={`flex size-7 items-center justify-center rounded-lg opacity-100 transition-colors hover:bg-muted lg:opacity-0 lg:group-hover:opacity-100 ${
+                model.supportsThinking
+                  ? 'text-violet-500'
+                  : 'text-muted-foreground/50 hover:text-foreground'
+              }`}
+              onClick={onEditThinking}
+            >
+              <Brain className="size-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top" className="text-xs">
+            {model.supportsThinking
+              ? t('provider.editThinkConfig')
+              : t('provider.configThinkSupport')}
+          </TooltipContent>
+        </Tooltip>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 w-7 p-0 text-muted-foreground/50 opacity-100 transition-all hover:text-destructive lg:opacity-0 lg:group-hover:opacity-100"
+          onClick={() => void onDelete()}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+
+        <Switch checked={model.enabled} onCheckedChange={onToggleEnabled} />
+      </div>
+    </div>
+  )
+}

@@ -1,42 +1,50 @@
-import { useProviderStore } from '@renderer/stores/provider-store'
+import { useWorkspaceProviders } from '@renderer/hooks/use-workspace-models'
+import { isProviderAvailableForModelSelection, useProviderStore } from '@renderer/stores/provider-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import * as React from 'react'
 import type { TFunction } from 'i18next'
 import {
-  CalendarDays,
+  Activity,
+  AlertCircle,
+  CalendarClock,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock3,
   FlaskConical,
+  FolderOpen,
+  History,
+  KanbanSquare,
+  ListTodo,
   Loader2,
   Pencil,
   Play,
   Plus,
-  Power,
-  PowerOff,
+  RefreshCw,
+  Search,
   StopCircle,
   Trash2,
   XCircle
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
-import { resolveIntlLocale } from '@renderer/lib/i18n-language'
+import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import { Input } from '@renderer/components/ui/input'
-import { Textarea } from '@renderer/components/ui/textarea'
 import { Separator } from '@renderer/components/ui/separator'
+import { Switch } from '@renderer/components/ui/switch'
+import { Textarea } from '@renderer/components/ui/textarea'
 import { cn } from '@renderer/lib/utils'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useChatStore } from '@renderer/stores/chat-store'
+import { useUIStore } from '@renderer/stores/ui-store'
 import {
   useCronStore,
   type CronJobEntry,
@@ -46,44 +54,21 @@ import {
 import type { UnifiedMessage } from '@renderer/lib/api/types'
 import type { ModelSource } from '../../../../shared/runtime/model-source'
 import {
-  dateKeyFromDate,
-  endOfLocalDay,
+  buildCronFromSimpleRule,
+  computeNextRunAt,
   formatDateTimeLabel,
-  formatDayLabel,
+  formatDurationMs,
+  formatHumanScheduleSummary,
   formatTimeLabel,
-  listPlannedTimesForDay,
-  scheduleKindLabel,
-  scheduleSummary,
-  startOfLocalDay
+  parseSimpleCronToRule,
+  startOfLocalDay,
+  type SimpleScheduleMode
 } from './task-schedule'
 import { RunTranscriptThread } from './RunTranscriptThread'
 import { TaskBoardPage } from './TaskBoardPage'
 import { ExecutionCenterPage } from './ExecutionCenterPage'
 import { ExecutionResultsPage } from './ExecutionResultsPage'
 import { useTaskBoardStore } from '@renderer/stores/task-board-store'
-
-type StatusFilter =
-  | 'all'
-  | 'enabled'
-  | 'disabled'
-  | 'running'
-  | 'success'
-  | 'error'
-  | 'aborted'
-  | 'skipped'
-
-interface TimelineItem {
-  jobId: string
-  job: CronJobEntry | null
-  runs: CronRunEntry[]
-  plannedTimes: number[]
-  name: string
-  sourceSessionId: string | null
-  sourceSessionTitle: string | null
-  workingFolder: string | null
-  model: string | null
-  sortTime: number
-}
 
 interface RunDetailResponse {
   run: CronRunEntry
@@ -102,8 +87,10 @@ interface JobEditorFormState {
   name: string
   sessionId: string
   prompt: string
-  scheduleKind: CronSchedule['kind']
+  scheduleMode: SimpleScheduleMode
   at: string
+  dailyTime: string
+  weeklyDays: number[]
   everyMinutes: string
   expr: string
   tz: string
@@ -193,21 +180,12 @@ function selectTaskPageSessionSummaries(state: {
   return next
 }
 
-function getWeekdayLabels(t: TFunction): string[] {
-  return [
-    t('tasksPage.weekdaySun'),
-    t('tasksPage.weekdayMon'),
-    t('tasksPage.weekdayTue'),
-    t('tasksPage.weekdayWed'),
-    t('tasksPage.weekdayThu'),
-    t('tasksPage.weekdayFri'),
-    t('tasksPage.weekdaySat')
-  ]
-}
-
-const INPUT_CLASS =
-  'h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring'
-const TASKS_RUN_WINDOW_LIMIT = 1000
+const SELECT_CLASS =
+  'h-8 w-full rounded-md border border-border bg-background px-2.5 text-xs outline-none focus-visible:ring-1 focus-visible:ring-ring'
+const RUNS_FETCH_LIMIT = 300
+const DEFAULT_LIST_WIDTH = 340
+const MIN_LIST_WIDTH = 260
+const MAX_LIST_WIDTH = 520
 
 function toDateTimeLocalValue(timestamp: number | null | undefined): string {
   if (!timestamp) return ''
@@ -222,17 +200,26 @@ function fromDateTimeLocalValue(value: string): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
+function defaultOnceDateTime(): string {
+  const future = new Date(Date.now() + 60 * 60_000)
+  future.setSeconds(0, 0)
+  return toDateTimeLocalValue(future.getTime())
+}
+
 function buildEditorState(job?: CronJobEntry | null): JobEditorFormState {
+  const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   if (!job) {
     return {
       name: '',
       sessionId: '',
       prompt: '',
-      scheduleKind: 'at',
-      at: '',
+      scheduleMode: 'daily',
+      at: defaultOnceDateTime(),
+      dailyTime: '09:00',
+      weeklyDays: [1, 2, 3, 4, 5],
       everyMinutes: '60',
       expr: '0 9 * * *',
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      tz: localTz,
       model: '',
       modelSource: null,
       workingFolder: '',
@@ -243,18 +230,39 @@ function buildEditorState(job?: CronJobEntry | null): JobEditorFormState {
     }
   }
 
+  let scheduleMode: SimpleScheduleMode = 'cron'
+  let dailyTime = '09:00'
+  let weeklyDays = [1, 2, 3, 4, 5]
+
+  if (job.schedule.kind === 'at') {
+    scheduleMode = 'once'
+  } else if (job.schedule.kind === 'every') {
+    scheduleMode = 'every'
+  } else if (job.schedule.kind === 'cron') {
+    const parsed = parseSimpleCronToRule(job.schedule.expr)
+    if (parsed) {
+      scheduleMode = parsed.mode
+      dailyTime = parsed.time
+      weeklyDays = parsed.weekdays
+    } else {
+      scheduleMode = 'cron'
+    }
+  }
+
   return {
     id: job.id,
     name: job.name,
     sessionId: job.sessionId ?? '',
     prompt: job.prompt,
-    scheduleKind: job.schedule.kind,
-    at: toDateTimeLocalValue(job.schedule.at),
+    scheduleMode,
+    at: toDateTimeLocalValue(job.schedule.at) || defaultOnceDateTime(),
+    dailyTime,
+    weeklyDays,
     everyMinutes: job.schedule.every
       ? String(Math.max(1, Math.round(job.schedule.every / 60_000)))
       : '60',
     expr: job.schedule.expr ?? '0 9 * * *',
-    tz: job.schedule.tz ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+    tz: job.schedule.tz ?? localTz,
     model: job.model ?? '',
     modelSource: job.modelSource,
     workingFolder: job.workingFolder ?? '',
@@ -266,49 +274,31 @@ function buildEditorState(job?: CronJobEntry | null): JobEditorFormState {
 }
 
 function buildSchedulePayload(form: JobEditorFormState): CronSchedule {
-  if (form.scheduleKind === 'at') {
+  const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  if (form.scheduleMode === 'once') {
     return { kind: 'at', at: fromDateTimeLocalValue(form.at) }
   }
-  if (form.scheduleKind === 'every') {
+  if (form.scheduleMode === 'every') {
     return {
       kind: 'every',
       every: Math.max(1, Number.parseInt(form.everyMinutes || '60', 10)) * 60_000
     }
   }
-  return { kind: 'cron', expr: form.expr.trim(), tz: form.tz.trim() || 'UTC' }
-}
-
-function getCalendarDays(year: number, month: number): Date[] {
-  const first = new Date(year, month, 1)
-  const start = new Date(year, month, 1 - first.getDay())
-  return Array.from({ length: 42 }, (_, index) => {
-    const date = new Date(start)
-    date.setDate(start.getDate() + index)
-    return date
-  })
-}
-
-function isSameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  )
-}
-
-function itemMatchesStatus(item: TimelineItem, statusFilter: StatusFilter): boolean {
-  if (statusFilter === 'all') return true
-  if (statusFilter === 'enabled') return !!item.job && item.job.enabled && !item.job.deletedAt
-  if (statusFilter === 'disabled') return !!item.job && !item.job.enabled && !item.job.deletedAt
-  if (statusFilter === 'running')
-    return !!item.job?.executing || item.runs.some((run) => run.status === 'running')
-  return item.runs.some((run) => run.status === statusFilter)
-}
-
-function getLatestRunStatus(item: TimelineItem): string | null {
-  if (item.job?.executing || item.runs.some((run) => run.status === 'running')) return 'running'
-  const latestRun = [...item.runs].sort((a, b) => b.startedAt - a.startedAt)[0]
-  return latestRun?.status ?? null
+  if (form.scheduleMode === 'daily') {
+    return {
+      kind: 'cron',
+      expr: buildCronFromSimpleRule('daily', form.dailyTime, []),
+      tz: form.tz.trim() || localTz
+    }
+  }
+  if (form.scheduleMode === 'weekly') {
+    return {
+      kind: 'cron',
+      expr: buildCronFromSimpleRule('weekly', form.dailyTime, form.weeklyDays),
+      tz: form.tz.trim() || localTz
+    }
+  }
+  return { kind: 'cron', expr: form.expr.trim(), tz: form.tz.trim() || localTz }
 }
 
 function getStatusLabel(status: string | null, t: TFunction, job?: CronJobEntry | null): string {
@@ -316,32 +306,25 @@ function getStatusLabel(status: string | null, t: TFunction, job?: CronJobEntry 
   if (status === 'success') return t('tasksPage.statusSuccess')
   if (status === 'error') return t('tasksPage.statusFailed')
   if (status === 'aborted') return t('tasksPage.statusAborted')
-  if (status === 'skipped') return t('tasksPage.statusSkipped', { defaultValue: 'Skipped' })
+  if (status === 'skipped') return t('tasksPage.statusSkipped', { defaultValue: '已跳过' })
   if (job) return job.enabled ? t('tasksPage.statusEnabled') : t('tasksPage.statusDisabled')
   return t('tasksPage.statusHistory')
 }
 
 function getStatusClass(status: string | null, job?: CronJobEntry | null): string {
-  if (status === 'running') return 'bg-blue-500/10 text-blue-500'
-  if (status === 'success') return 'bg-green-500/10 text-green-500'
+  if (status === 'running') return 'bg-blue-500/10 text-blue-600 dark:text-blue-400'
+  if (status === 'success') return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
   if (status === 'error') return 'bg-destructive/10 text-destructive'
-  if (status === 'aborted') return 'bg-amber-500/10 text-amber-500'
+  if (status === 'aborted') return 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
   if (status === 'skipped') return 'bg-muted text-muted-foreground'
-  if (job?.enabled) return 'bg-emerald-500/10 text-emerald-500'
+  if (job?.enabled) return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
   return 'bg-muted text-muted-foreground'
 }
 
-function getSourceSessionMeta(
-  item: TimelineItem,
-  sessionSummaryById: Map<string, TaskPageSessionSummary>,
-  t: TFunction
-): { title: string; model: string | null; workingFolder: string | null } {
-  const session = item.sourceSessionId ? sessionSummaryById.get(item.sourceSessionId) : null
-  return {
-    title: item.sourceSessionTitle ?? session?.title ?? t('tasksPage.unknownSession'),
-    model: item.model ?? session?.modelId ?? null,
-    workingFolder: item.workingFolder ?? session?.workingFolder ?? null
-  }
+function getDeliveryLabel(mode: string | null | undefined, t: TFunction): string {
+  if (mode === 'session') return t('tasksPage.deliveryModeSession', { defaultValue: '写入会话' })
+  if (mode === 'none') return t('tasksPage.deliveryModeNone', { defaultValue: '不投递' })
+  return t('tasksPage.deliveryModeDesktop', { defaultValue: '桌面通知' })
 }
 
 function getLogTypeLabel(type: RunDetailResponse['logs'][number]['type'], t: TFunction): string {
@@ -370,6 +353,10 @@ export function TasksPage(): React.JSX.Element {
   const allSummaries = useChatStore(selectTaskPageSessionSummaries)
   const workspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const allSessions = useChatStore((state) => state.sessions)
+  const projects = useChatStore((state) => state.projects)
+  const workspaceProviders = useWorkspaceProviders()
+  const language = i18n.resolvedLanguage ?? i18n.language
+
   const visibleSessionIds = React.useMemo(
     () =>
       new Set(
@@ -383,31 +370,72 @@ export function TasksPage(): React.JSX.Element {
     () => allSummaries.filter((session) => visibleSessionIds.has(session.id)),
     [allSummaries, visibleSessionIds]
   )
+  const sessionSummaryById = React.useMemo(() => {
+    const map = new Map<string, TaskPageSessionSummary>()
+    for (const session of sessionSummaries) {
+      map.set(session.id, session)
+    }
+    return map
+  }, [sessionSummaries])
+
   const jobs = React.useMemo(
-    () => allJobs.filter((job) => (job.workspaceId ?? 'local-personal') === workspaceId),
+    () =>
+      allJobs
+        .filter((job) => (job.workspaceId ?? 'local-personal') === workspaceId && !job.deletedAt)
+        .sort((a, b) => {
+          if (a.enabled !== b.enabled) return Number(b.enabled) - Number(a.enabled)
+          return a.name.localeCompare(b.name)
+        }),
     [allJobs, workspaceId]
   )
+  const jobsById = React.useMemo(() => {
+    const map = new Map<string, CronJobEntry>()
+    for (const job of jobs) {
+      map.set(job.id, job)
+    }
+    return map
+  }, [jobs])
+
   const runs = React.useMemo(
     () =>
-      allRuns.filter((run) =>
-        run.sourceSessionIdSnapshot
-          ? visibleSessionIds.has(run.sourceSessionIdSnapshot)
-          : jobs.some((job) => job.id === run.jobId)
-      ),
-    [allRuns, visibleSessionIds, jobs]
+      allRuns
+        .filter((run) =>
+          run.sourceSessionIdSnapshot
+            ? visibleSessionIds.has(run.sourceSessionIdSnapshot)
+            : allJobs.some(
+                (job) =>
+                  job.id === run.jobId && (job.workspaceId ?? 'local-personal') === workspaceId
+              )
+        )
+        .sort((a, b) => b.startedAt - a.startedAt),
+    [allRuns, visibleSessionIds, allJobs, workspaceId]
   )
-  const projects = useChatStore((state) => state.projects)
-  const language = i18n.resolvedLanguage ?? i18n.language
-  const locale = React.useMemo(() => resolveIntlLocale(language), [language])
 
-  const [selectedDateKey, setSelectedDateKey] = React.useState(() => dateKeyFromDate(new Date()))
-  const [calendarCursor, setCalendarCursor] = React.useState(() => {
-    const today = new Date()
-    return { year: today.getFullYear(), month: today.getMonth() }
-  })
-  const [statusFilter, setStatusFilter] = React.useState<StatusFilter>('all')
+  const chatModelOptions = React.useMemo(() => {
+    const options: Array<{ providerName: string; modelId: string; modelName: string }> = []
+    const seen = new Set<string>()
+    for (const provider of workspaceProviders) {
+      if (!isProviderAvailableForModelSelection(provider)) continue
+      for (const model of provider.models) {
+        if (!model.enabled || (model.category ?? 'chat') !== 'chat') continue
+        if (seen.has(model.id)) continue
+        seen.add(model.id)
+        options.push({
+          providerName: provider.name,
+          modelId: model.id,
+          modelName: model.name
+        })
+      }
+    }
+    return options
+  }, [workspaceProviders])
+
+  const surface = useUIStore((state) => state.tasksSurface)
+  const setSurface = useUIStore((state) => state.setTasksSurface)
+  const activeTab = useUIStore((state) => state.tasksActiveTab)
+  const setActiveTab = useUIStore((state) => state.setTasksActiveTab)
   const [sessionFilter, setSessionFilter] = React.useState('all')
-  const [workingFolderFilter, setWorkingFolderFilter] = React.useState('')
+  const [searchQuery, setSearchQuery] = React.useState('')
   const [selectedJobId, setSelectedJobId] = React.useState<string | null>(null)
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(null)
   const [detailLoading, setDetailLoading] = React.useState(false)
@@ -416,267 +444,106 @@ export function TasksPage(): React.JSX.Element {
   const [editorMode, setEditorMode] = React.useState<'create' | 'edit'>('create')
   const [editorForm, setEditorForm] = React.useState<JobEditorFormState>(() => buildEditorState())
   const [submitting, setSubmitting] = React.useState(false)
-  const [surface, setSurface] = React.useState<
-    'schedule' | 'board' | 'runs' | 'attention' | 'results'
-  >('schedule')
-
-  const selectedDate = React.useMemo(() => {
-    const [year, month, day] = selectedDateKey.split('-').map((value) => Number.parseInt(value, 10))
-    return new Date(year, month - 1, day)
-  }, [selectedDateKey])
-
-  const selectedDay = React.useMemo(
-    () => ({
-      key: selectedDateKey,
-      date: selectedDate,
-      start: startOfLocalDay(selectedDate).getTime(),
-      end: endOfLocalDay(selectedDate).getTime(),
-      isToday: isSameDay(selectedDate, new Date())
-    }),
-    [selectedDate, selectedDateKey]
-  )
-
-  const calendarDays = React.useMemo(
-    () => getCalendarDays(calendarCursor.year, calendarCursor.month),
-    [calendarCursor.month, calendarCursor.year]
-  )
-  const calendarRunWindow = React.useMemo(() => {
-    const firstDay = calendarDays[0]
-    const lastDay = calendarDays[calendarDays.length - 1]
-    if (!firstDay || !lastDay) return { start: 0, end: 0 }
-    return {
-      start: startOfLocalDay(firstDay).getTime(),
-      end: endOfLocalDay(lastDay).getTime()
-    }
-  }, [calendarDays])
-  const sessionSummaryById = React.useMemo(() => {
-    const map = new Map<string, TaskPageSessionSummary>()
-    for (const session of sessionSummaries) {
-      map.set(session.id, session)
-    }
-    return map
-  }, [sessionSummaries])
-  const jobsById = React.useMemo(() => {
-    const map = new Map<string, CronJobEntry>()
-    for (const job of jobs) {
-      map.set(job.id, job)
-    }
-    return map
-  }, [jobs])
-  const calendarRunsByDayKey = React.useMemo(() => {
-    const map = new Map<string, CronRunEntry[]>()
-    for (const run of runs) {
-      if (run.startedAt < calendarRunWindow.start || run.startedAt > calendarRunWindow.end) {
-        continue
-      }
-      const key = dateKeyFromDate(new Date(run.startedAt))
-      const bucket = map.get(key)
-      if (bucket) {
-        bucket.push(run)
-      } else {
-        map.set(key, [run])
-      }
-    }
-    return map
-  }, [calendarRunWindow.end, calendarRunWindow.start, runs])
+  const [refreshing, setRefreshing] = React.useState(false)
+  const [listWidth, setListWidth] = React.useState(DEFAULT_LIST_WIDTH)
+  const resizingRef = React.useRef(false)
 
   const refreshAll = React.useCallback(async (): Promise<void> => {
-    await Promise.all([
-      loadJobs(),
-      loadRuns({
-        start: calendarRunWindow.start,
-        end: calendarRunWindow.end,
-        limit: TASKS_RUN_WINDOW_LIMIT
-      })
-    ])
-  }, [calendarRunWindow.end, calendarRunWindow.start, loadJobs, loadRuns])
+    setRefreshing(true)
+    try {
+      await Promise.all([loadJobs(), loadRuns({ limit: RUNS_FETCH_LIMIT })])
+    } finally {
+      setRefreshing(false)
+    }
+  }, [loadJobs, loadRuns])
 
   React.useEffect(() => {
     void refreshAll()
   }, [refreshAll])
 
-  const timelineItems = React.useMemo(() => {
-    const runsByJobId = new Map<string, CronRunEntry[]>()
-    for (const run of runs) {
-      if (run.startedAt < selectedDay.start || run.startedAt > selectedDay.end) continue
-      const existing = runsByJobId.get(run.jobId) ?? []
-      existing.push(run)
-      runsByJobId.set(run.jobId, existing)
-    }
-
-    const items: TimelineItem[] = []
-    const seenJobIds = new Set<string>()
-
-    for (const job of jobs) {
-      const plannedTimes = listPlannedTimesForDay(job, selectedDay.start, selectedDay.end)
-      const dayRuns = [...(runsByJobId.get(job.id) ?? [])].sort((a, b) => b.startedAt - a.startedAt)
-      if (plannedTimes.length === 0 && dayRuns.length === 0) continue
-      seenJobIds.add(job.id)
-      items.push({
-        jobId: job.id,
-        job,
-        runs: dayRuns,
-        plannedTimes,
-        name: job.name,
-        sourceSessionId: job.sessionId,
-        sourceSessionTitle: job.sourceSessionTitle,
-        workingFolder: job.workingFolder,
-        model: job.model,
-        sortTime: Math.min(...[...plannedTimes, ...dayRuns.map((run) => run.startedAt)])
+  React.useEffect(() => {
+    const handleMouseMove = (event: MouseEvent): void => {
+      if (!resizingRef.current) return
+      setListWidth((prev) => {
+        const next = prev + event.movementX
+        return Math.max(MIN_LIST_WIDTH, Math.min(MAX_LIST_WIDTH, next))
       })
     }
-
-    for (const [jobId, dayRuns] of runsByJobId.entries()) {
-      if (seenJobIds.has(jobId)) continue
-      const latestRun = [...dayRuns].sort((a, b) => b.startedAt - a.startedAt)[0]
-      items.push({
-        jobId,
-        job: null,
-        runs: [...dayRuns].sort((a, b) => b.startedAt - a.startedAt),
-        plannedTimes: [],
-        name: latestRun?.jobNameSnapshot ?? jobId,
-        sourceSessionId: latestRun?.sourceSessionIdSnapshot ?? null,
-        sourceSessionTitle: latestRun?.sourceSessionTitleSnapshot ?? null,
-        workingFolder: latestRun?.workingFolderSnapshot ?? null,
-        model: latestRun?.modelSnapshot ?? null,
-        sortTime: Math.min(...dayRuns.map((run) => run.startedAt))
-      })
+    const handleMouseUp = (): void => {
+      resizingRef.current = false
     }
-
-    return items.sort((a, b) => a.sortTime - b.sortTime)
-  }, [jobs, runs, selectedDay.end, selectedDay.start])
-
-  const filteredTimelineItems = React.useMemo(() => {
-    const workingFolderQuery = workingFolderFilter.trim().toLowerCase()
-    return timelineItems.filter((item) => {
-      if (sessionFilter !== 'all' && item.sourceSessionId !== sessionFilter) return false
-      if (!itemMatchesStatus(item, statusFilter)) return false
-      if (workingFolderQuery) {
-        const target = item.workingFolder?.toLowerCase() ?? ''
-        if (!target.includes(workingFolderQuery)) return false
-      }
-      return true
-    })
-  }, [sessionFilter, statusFilter, timelineItems, workingFolderFilter])
-
-  const calendarCounts = React.useMemo(() => {
-    const map = new Map<string, number>()
-    for (const date of calendarDays) {
-      const dayStart = startOfLocalDay(date).getTime()
-      const dayEnd = endOfLocalDay(date).getTime()
-      const dayKey = dateKeyFromDate(date)
-      const dayRuns = calendarRunsByDayKey.get(dayKey) ?? []
-      const ids = new Set<string>()
-
-      for (const job of jobs) {
-        const pseudoItem: TimelineItem = {
-          jobId: job.id,
-          job,
-          runs: dayRuns.filter(
-            (run) => run.jobId === job.id && run.startedAt >= dayStart && run.startedAt <= dayEnd
-          ),
-          plannedTimes: listPlannedTimesForDay(job, dayStart, dayEnd),
-          name: job.name,
-          sourceSessionId: job.sessionId,
-          sourceSessionTitle: job.sourceSessionTitle,
-          workingFolder: job.workingFolder,
-          model: job.model,
-          sortTime: dayStart
-        }
-        if (pseudoItem.plannedTimes.length === 0 && pseudoItem.runs.length === 0) continue
-        if (sessionFilter !== 'all' && pseudoItem.sourceSessionId !== sessionFilter) continue
-        if (!itemMatchesStatus(pseudoItem, statusFilter)) continue
-        if (workingFolderFilter.trim()) {
-          const target = pseudoItem.workingFolder?.toLowerCase() ?? ''
-          if (!target.includes(workingFolderFilter.trim().toLowerCase())) continue
-        }
-        ids.add(job.id)
-      }
-
-      for (const run of dayRuns) {
-        const existingJob = jobsById.get(run.jobId)
-        if (existingJob) continue
-        if (sessionFilter !== 'all' && run.sourceSessionIdSnapshot !== sessionFilter) continue
-        if (statusFilter !== 'all' && run.status !== statusFilter) continue
-        if (workingFolderFilter.trim()) {
-          const target = run.workingFolderSnapshot?.toLowerCase() ?? ''
-          if (!target.includes(workingFolderFilter.trim().toLowerCase())) continue
-        }
-        ids.add(run.jobId)
-      }
-
-      map.set(dayKey, ids.size)
+    window.addEventListener('mousemove', handleMouseMove)
+    window.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove)
+      window.removeEventListener('mouseup', handleMouseUp)
     }
-    return map
-  }, [
-    calendarDays,
-    calendarRunsByDayKey,
-    jobs,
-    jobsById,
-    sessionFilter,
-    statusFilter,
-    workingFolderFilter
-  ])
-
-  const handleSelectCalendarDate = React.useCallback((date: Date) => {
-    setSelectedDateKey(dateKeyFromDate(date))
   }, [])
 
-  const goPrevMonth = React.useCallback(() => {
-    setCalendarCursor((state) => {
-      const month = state.month === 0 ? 11 : state.month - 1
-      const year = state.month === 0 ? state.year - 1 : state.year
-      return { year, month }
+  const filteredJobs = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return jobs.filter((job) => {
+      if (sessionFilter !== 'all' && job.sessionId !== sessionFilter) return false
+      if (!q) return true
+      return (
+        job.name.toLowerCase().includes(q) ||
+        job.prompt.toLowerCase().includes(q) ||
+        (job.workingFolder?.toLowerCase().includes(q) ?? false) ||
+        (job.sourceSessionTitle?.toLowerCase().includes(q) ?? false)
+      )
     })
-  }, [])
+  }, [jobs, searchQuery, sessionFilter])
 
-  const goNextMonth = React.useCallback(() => {
-    setCalendarCursor((state) => {
-      const month = state.month === 11 ? 0 : state.month + 1
-      const year = state.month === 11 ? state.year + 1 : state.year
-      return { year, month }
+  const filteredRuns = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return runs.filter((run) => {
+      if (sessionFilter !== 'all' && run.sourceSessionIdSnapshot !== sessionFilter) return false
+      if (!q) return true
+      const name = run.jobNameSnapshot ?? jobsById.get(run.jobId)?.name ?? ''
+      return (
+        name.toLowerCase().includes(q) ||
+        (run.outputSummary?.toLowerCase().includes(q) ?? false) ||
+        (run.error?.toLowerCase().includes(q) ?? false)
+      )
     })
-  }, [])
+  }, [runs, searchQuery, sessionFilter, jobsById])
 
-  const goToday = React.useCallback(() => {
-    const today = new Date()
-    setCalendarCursor({ year: today.getFullYear(), month: today.getMonth() })
-    setSelectedDateKey(dateKeyFromDate(today))
-  }, [])
+  const todayStart = React.useMemo(() => startOfLocalDay(Date.now()).getTime(), [])
+  const groupedRuns = React.useMemo(() => {
+    const today: CronRunEntry[] = []
+    const earlier: CronRunEntry[] = []
+    for (const run of filteredRuns) {
+      if (run.startedAt >= todayStart) {
+        today.push(run)
+      } else {
+        earlier.push(run)
+      }
+    }
+    return { today, earlier }
+  }, [filteredRuns, todayStart])
 
   React.useEffect(() => {
-    if (filteredTimelineItems.length === 0) {
+    if (filteredJobs.length === 0) {
       setSelectedJobId(null)
-      setSelectedRunId(null)
       return
     }
-    if (!selectedJobId || !filteredTimelineItems.some((item) => item.jobId === selectedJobId)) {
-      setSelectedJobId(filteredTimelineItems[0].jobId)
+    if (!selectedJobId || !filteredJobs.some((job) => job.id === selectedJobId)) {
+      setSelectedJobId(filteredJobs[0].id)
     }
-  }, [filteredTimelineItems, selectedJobId])
-
-  const selectedItem = React.useMemo(
-    () => filteredTimelineItems.find((item) => item.jobId === selectedJobId) ?? null,
-    [filteredTimelineItems, selectedJobId]
-  )
+  }, [filteredJobs, selectedJobId])
 
   React.useEffect(() => {
-    if (!selectedItem) {
+    if (filteredRuns.length === 0) {
       setSelectedRunId(null)
       return
     }
-    const latestRun = [...selectedItem.runs].sort((a, b) => b.startedAt - a.startedAt)[0]
-    if (!latestRun) {
-      setSelectedRunId(null)
-      return
+    if (!selectedRunId || !filteredRuns.some((run) => run.id === selectedRunId)) {
+      setSelectedRunId(filteredRuns[0].id)
     }
-    if (!selectedRunId || !selectedItem.runs.some((run) => run.id === selectedRunId)) {
-      setSelectedRunId(latestRun.id)
-    }
-  }, [selectedItem, selectedRunId])
+  }, [filteredRuns, selectedRunId])
 
   React.useEffect(() => {
-    if (!selectedRunId) {
+    if (activeTab !== 'runs' || !selectedRunId) {
       setRunDetail(null)
       return
     }
@@ -704,7 +571,24 @@ export function TasksPage(): React.JSX.Element {
     return () => {
       disposed = true
     }
-  }, [selectedRunId, workspaceId])
+  }, [activeTab, selectedRunId, workspaceId])
+
+  const selectedJob = React.useMemo(
+    () => filteredJobs.find((job) => job.id === selectedJobId) ?? null,
+    [filteredJobs, selectedJobId]
+  )
+  const selectedJobRuns = React.useMemo(
+    () => (selectedJob ? runs.filter((run) => run.jobId === selectedJob.id).slice(0, 12) : []),
+    [runs, selectedJob]
+  )
+  const selectedRun = React.useMemo(
+    () => filteredRuns.find((run) => run.id === selectedRunId) ?? null,
+    [filteredRuns, selectedRunId]
+  )
+  const anyRunning = React.useMemo(
+    () => jobs.some((job) => job.executing) || runs.some((run) => run.status === 'running'),
+    [jobs, runs]
+  )
 
   const openCreateDialog = React.useCallback(() => {
     setEditorMode('create')
@@ -732,11 +616,42 @@ export function TasksPage(): React.JSX.Element {
     [sessionSummaryById]
   )
 
+  const handleToggleWeekday = React.useCallback((day: number) => {
+    setEditorForm((state) => {
+      const exists = state.weeklyDays.includes(day)
+      const next = exists
+        ? state.weeklyDays.filter((d) => d !== day)
+        : [...state.weeklyDays, day].sort((a, b) => a - b)
+      return {
+        ...state,
+        weeklyDays: next.length > 0 ? next : state.weeklyDays
+      }
+    })
+  }, [])
+
   const handleSubmit = React.useCallback(async () => {
     if (!editorForm.name.trim() || !editorForm.prompt.trim()) {
       toast.error(
         t('tasksPage.validationRequiredNamePrompt', {
-          defaultValue: 'Task name and prompt cannot be empty'
+          defaultValue: '任务名称和提示词不能为空'
+        })
+      )
+      return
+    }
+
+    const schedule = buildSchedulePayload(editorForm)
+    if (schedule.kind === 'at' && (!schedule.at || schedule.at <= Date.now())) {
+      toast.error(
+        t('tasksPage.validationFutureTime', {
+          defaultValue: '单次执行时间必须晚于当前时间'
+        })
+      )
+      return
+    }
+    if (schedule.kind === 'cron' && !schedule.expr?.trim()) {
+      toast.error(
+        t('tasksPage.validationCronRequired', {
+          defaultValue: '请填写有效的 Cron 表达式'
         })
       )
       return
@@ -754,7 +669,7 @@ export function TasksPage(): React.JSX.Element {
       workspaceId,
       name: editorForm.name.trim(),
       sessionId: editorForm.sessionId || undefined,
-      schedule: buildSchedulePayload(editorForm),
+      schedule,
       prompt: editorForm.prompt.trim(),
       model:
         editorForm.model.trim() ||
@@ -796,18 +711,22 @@ export function TasksPage(): React.JSX.Element {
 
       setEditorOpen(false)
       await refreshAll()
+      if (editorMode === 'create' && result && typeof result === 'object' && 'id' in (result as Record<string, unknown>)) {
+        setActiveTab('tasks')
+        setSelectedJobId(String((result as { id: string }).id))
+      }
       toast.success(
         t(editorMode === 'create' ? 'tasksPage.toastTaskCreated' : 'tasksPage.toastTaskUpdated', {
-          defaultValue: editorMode === 'create' ? 'Task created' : 'Task updated'
+          defaultValue: editorMode === 'create' ? '任务已创建' : '任务已更新'
         })
       )
     } catch (error) {
       console.error('[TasksPage] Failed to save cron job:', error)
-      toast.error(t('tasksPage.toastSaveFailed', { defaultValue: 'Failed to save task' }))
+      toast.error(t('tasksPage.toastSaveFailed', { defaultValue: '保存任务失败' }))
     } finally {
       setSubmitting(false)
     }
-  }, [editorForm, editorMode, projects, refreshAll, sessionSummaryById, t, workspaceId])
+  }, [editorForm, editorMode, projects, refreshAll, sessionSummaryById, setActiveTab, t, workspaceId])
 
   const handleRunNow = React.useCallback(
     async (jobId: string) => {
@@ -816,11 +735,7 @@ export function TasksPage(): React.JSX.Element {
         toast.error(String((result as { error: string }).error))
         return
       }
-      toast.success(
-        t('tasksPage.toastRunNowTriggered', {
-          defaultValue: 'Immediate execution triggered'
-        })
-      )
+      toast.success(t('tasksPage.toastRunNowTriggered', { defaultValue: '已触发立即执行' }))
       await refreshAll()
     },
     [refreshAll, t, workspaceId]
@@ -839,8 +754,7 @@ export function TasksPage(): React.JSX.Element {
       }
       toast.success(
         t('tasksPage.toastTrialRunTriggered', {
-          defaultValue:
-            'Read-only trial run started; no delivery or workspace changes will be made.'
+          defaultValue: '已启动只读试运行，不会修改文件或发送通知。'
         })
       )
       await refreshAll()
@@ -855,7 +769,7 @@ export function TasksPage(): React.JSX.Element {
         toast.error(String((result as { error: string }).error))
         return
       }
-      toast.success(t('tasksPage.toastRunAborted', { defaultValue: 'Run aborted' }))
+      toast.success(t('tasksPage.toastRunAborted', { defaultValue: '已中止执行' }))
       await refreshAll()
     },
     [refreshAll, t, workspaceId]
@@ -885,29 +799,12 @@ export function TasksPage(): React.JSX.Element {
         return
       }
       toast.success(
-        t('tasksPage.toastPlanDeleted', {
-          defaultValue: 'Plan deleted, history preserved'
-        })
+        t('tasksPage.toastPlanDeleted', { defaultValue: '计划已删除，历史记录已保留' })
       )
       await refreshAll()
     },
     [refreshAll, t, workspaceId]
   )
-
-  const selectedJob = selectedItem?.job ?? null
-  const selectedMeta = selectedItem
-    ? getSourceSessionMeta(selectedItem, sessionSummaryById, t)
-    : null
-  const selectedStatus = selectedItem ? getLatestRunStatus(selectedItem) : null
-  const monthTitle = React.useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        year: 'numeric',
-        month: 'numeric'
-      }).format(new Date(calendarCursor.year, calendarCursor.month, 1)),
-    [calendarCursor.month, calendarCursor.year, locale]
-  )
-  const todayKey = dateKeyFromDate(new Date())
 
   if (surface === 'board') {
     return <TaskBoardPage onBack={() => setSurface('schedule')} />
@@ -929,648 +826,704 @@ export function TasksPage(): React.JSX.Element {
     return <ExecutionResultsPage onBack={() => setSurface('schedule')} />
   }
 
+  const weekdayOptions = [
+    { value: 1, label: t('tasksPage.weekdayMon') },
+    { value: 2, label: t('tasksPage.weekdayTue') },
+    { value: 3, label: t('tasksPage.weekdayWed') },
+    { value: 4, label: t('tasksPage.weekdayThu') },
+    { value: 5, label: t('tasksPage.weekdayFri') },
+    { value: 6, label: t('tasksPage.weekdaySat') },
+    { value: 0, label: t('tasksPage.weekdaySun') }
+  ]
+
+  const scheduleModeTabs: Array<{ id: SimpleScheduleMode; label: string }> = [
+    { id: 'once', label: t('tasksPage.scheduleTypeOnce', { defaultValue: '单次' }) },
+    { id: 'daily', label: t('tasksPage.scheduleTypeDaily', { defaultValue: '每天' }) },
+    { id: 'weekly', label: t('tasksPage.scheduleTypeWeekly', { defaultValue: '每周' }) },
+    { id: 'every', label: t('tasksPage.scheduleTypeInterval', { defaultValue: '间隔' }) },
+    { id: 'cron', label: t('tasksPage.scheduleTypeCron', { defaultValue: 'Cron' }) }
+  ]
+
+  const renderRunListItem = (run: CronRunEntry): React.JSX.Element => {
+    const isSelected = activeTab === 'runs' && selectedRunId === run.id
+    const jobName = run.jobNameSnapshot ?? jobsById.get(run.jobId)?.name ?? run.jobId
+    return (
+      <button
+        key={run.id}
+        type="button"
+        onClick={() => setSelectedRunId(run.id)}
+        className={cn(
+          'w-full rounded-xl border px-3 py-2.5 text-left transition-colors',
+          isSelected
+            ? 'border-primary/40 bg-primary/5 shadow-xs'
+            : 'border-transparent hover:border-border/60 hover:bg-muted/50'
+        )}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-xs font-medium text-foreground">{jobName}</span>
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium',
+              getStatusClass(run.status)
+            )}
+          >
+            {run.status === 'running' && <Loader2 className="size-2.5 animate-spin" />}
+            {getStatusLabel(run.status, t)}
+          </span>
+        </div>
+        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="truncate">
+            {formatDateTimeLabel(run.startedAt, language)}
+            {run.runKind === 'trial' ? ` · ${t('tasksPage.trialRun', { defaultValue: '试运行' })}` : ''}
+          </span>
+          <span className="shrink-0 tabular-nums">{formatDurationMs(run.startedAt, run.finishedAt)}</span>
+        </div>
+        {(run.error || run.outputSummary) && (
+          <p className="mt-1 truncate text-[11px] text-muted-foreground/80">
+            {run.error ?? run.outputSummary}
+          </p>
+        )}
+      </button>
+    )
+  }
+
   return (
-    <div className="grid h-full min-h-0 min-w-0 grid-cols-1 gap-4 overflow-y-auto bg-muted/10 p-4 xl:grid-cols-[minmax(340px,380px)_minmax(0,1fr)] xl:overflow-hidden">
-      <div className="grid min-h-[680px] min-w-0 grid-rows-[360px_minmax(0,1fr)] gap-4 xl:min-h-0">
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-2 px-4 py-3">
-            <div>
-              <div className="text-sm font-semibold text-foreground">
-                {t('tasksPage.calendarTitle', { defaultValue: 'Task Calendar' })}
-              </div>
-              <div className="text-[11px] text-muted-foreground">
-                {t('tasksPage.calendarSubtitle', {
-                  defaultValue: 'View plans and executions by day'
-                })}
-              </div>
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-background">
+      {/* Left Master Pane */}
+      <aside
+        style={{ width: listWidth }}
+        className="flex h-full min-h-0 shrink-0 flex-col border-r border-border/60 bg-muted/10"
+      >
+        <div className="flex flex-col gap-3 border-b border-border/60 px-3.5 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <CalendarClock className="size-4 shrink-0 text-primary" />
+              <h1 className="truncate text-sm font-semibold text-foreground">
+                {t('tasksPage.scheduledTitle', { defaultValue: '定时任务' })}
+              </h1>
             </div>
-            <div className="flex flex-wrap items-center gap-1">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 px-2 text-xs"
-                onClick={() => setSurface('runs')}
-              >
-                {t('executionCenter.allRuns')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 px-2 text-xs"
-                onClick={() => setSurface('attention')}
-              >
-                {t('executionCenter.needsAttention')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 px-2 text-xs"
-                onClick={() => setSurface('results')}
-              >
-                {t('executionResults.title')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 px-2 text-xs"
-                onClick={() => setSurface('board')}
-              >
-                {t('tasksPage.boardButton')}
-              </Button>
-              <Button size="sm" className="h-7 px-2 text-xs" onClick={openCreateDialog}>
-                <Plus className="mr-1 size-3.5" />
-                {t('tasksPage.newButton', { defaultValue: 'New' })}
-              </Button>
-            </div>
-          </div>
-          <div className="flex items-center justify-between px-4 pb-2">
             <div className="flex items-center gap-1">
               <Button
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
-                className="size-7"
-                onClick={goPrevMonth}
-                aria-label={t('tasksPage.previousMonth')}
+                onClick={() => void refreshAll()}
+                title={t('tasksPage.refresh', { defaultValue: '刷新' })}
               >
-                <ChevronLeft className="size-4" />
-              </Button>
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={goToday}>
-                {monthTitle}
+                <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
               </Button>
               <Button
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
-                className="size-7"
-                onClick={goNextMonth}
-                aria-label={t('tasksPage.nextMonth')}
+                onClick={() => setSurface('board')}
+                title={t('tasksPage.boardButton')}
               >
-                <ChevronRight className="size-4" />
+                <KanbanSquare className="size-3.5" />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => setSurface('runs')}
+                title={t('executionCenter.allRuns')}
+              >
+                <Activity className="size-3.5" />
+              </Button>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                onClick={() => setSurface('results')}
+                title={t('executionResults.title')}
+              >
+                <CheckCircle2 className="size-3.5" />
               </Button>
             </div>
-            <span className="text-[11px] text-muted-foreground">
-              {t('tasksPage.localTimeHint', { defaultValue: 'Shows local time by default' })}
-            </span>
           </div>
-          <div className="grid grid-cols-7 gap-1 px-4 pb-2 text-center text-[10px] text-muted-foreground">
-            {getWeekdayLabels(t).map((label) => (
-              <div key={label}>{label}</div>
-            ))}
-          </div>
-          <div className="grid flex-1 grid-cols-7 gap-1 px-4 pb-4">
-            {calendarDays.map((date) => {
-              const key = dateKeyFromDate(date)
-              const active = key === selectedDateKey
-              const inCurrentMonth = date.getMonth() === calendarCursor.month
-              const isToday = key === todayKey
-              const count = calendarCounts.get(key) ?? 0
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  aria-label={t('tasksPage.calendarDayLabel', {
-                    date: date.toLocaleDateString(locale, {
-                      year: 'numeric',
-                      month: 'long',
-                      day: 'numeric',
-                      weekday: 'long'
-                    }),
-                    count
-                  })}
-                  aria-pressed={active}
-                  className={cn(
-                    'relative flex min-h-[38px] flex-col items-start rounded-lg border px-2 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    active
-                      ? 'border-primary/40 bg-primary/10 text-primary'
-                      : 'border-transparent hover:bg-muted/60',
-                    !inCurrentMonth && 'text-muted-foreground/40',
-                    isToday && !active && 'ring-1 ring-blue-500/30'
-                  )}
-                  onClick={() => handleSelectCalendarDate(date)}
-                >
-                  <span className="text-xs font-medium">{date.getDate()}</span>
-                  <div className="mt-auto flex items-center gap-1">
-                    {count > 0 && <span className="size-1.5 rounded-full bg-primary" />}
-                    <span className="text-[10px] text-muted-foreground">{count}</span>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </section>
 
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background shadow-sm">
-          <div className="border-b border-border/60 px-4 py-3">
-            <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-              <CalendarDays className="size-4 text-primary" />
-              {formatDayLabel(selectedDay.date, t, language)}
-              <span className="text-xs text-muted-foreground">
-                {selectedDay.date.toLocaleDateString(locale)}
+          <Button size="sm" className="h-8 w-full gap-1.5 text-xs" onClick={openCreateDialog}>
+            <Plus className="size-3.5" />
+            {t('tasksPage.newScheduledTask', { defaultValue: '新建定时任务' })}
+          </Button>
+
+          {/* Segmented Tabs: Tasks | Runs */}
+          <div className="grid grid-cols-2 rounded-lg border border-border/60 bg-muted/40 p-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('tasks')}
+              className={cn(
+                'flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors',
+                activeTab === 'tasks'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <ListTodo className="size-3.5" />
+              {t('tasksPage.tabTasks', { defaultValue: '任务列表' })}
+              <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] tabular-nums">
+                {filteredJobs.length}
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('runs')}
+              className={cn(
+                'relative flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors',
+                activeTab === 'runs'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <History className="size-3.5" />
+              {t('tasksPage.tabRuns', { defaultValue: '执行记录' })}
+              <span className="rounded-full bg-muted px-1.5 py-0 text-[10px] tabular-nums">
+                {filteredRuns.length}
+              </span>
+              {anyRunning && (
+                <span className="size-1.5 rounded-full bg-blue-500 animate-pulse" />
+              )}
+            </button>
+          </div>
+
+          {/* Search & Session Filter */}
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={t('tasksPage.searchPlaceholder', { defaultValue: '搜索任务或记录...' })}
+                className="h-8 pl-8 text-xs"
+              />
             </div>
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <select
-                aria-label={t('tasksPage.statusFilterLabel')}
-                className={INPUT_CLASS}
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value as StatusFilter)}
-              >
-                <option value="all">
-                  {t('tasksPage.allStatuses', { defaultValue: 'All statuses' })}
-                </option>
-                <option value="enabled">{t('tasksPage.statusEnabled')}</option>
-                <option value="disabled">{t('tasksPage.statusDisabled')}</option>
-                <option value="running">{t('tasksPage.statusRunning')}</option>
-                <option value="success">{t('tasksPage.statusSuccess')}</option>
-                <option value="error">{t('tasksPage.statusFailed')}</option>
-                <option value="aborted">{t('tasksPage.statusAborted')}</option>
-                <option value="skipped">
-                  {t('tasksPage.statusSkipped', { defaultValue: 'Skipped' })}
-                </option>
-              </select>
+            {sessionSummaries.length > 0 && (
               <select
                 aria-label={t('tasksPage.sessionFilterLabel')}
-                className={INPUT_CLASS}
+                className={cn(SELECT_CLASS, 'w-[110px] shrink-0')}
                 value={sessionFilter}
                 onChange={(event) => setSessionFilter(event.target.value)}
               >
-                <option value="all">
-                  {t('tasksPage.allSessions', { defaultValue: 'All sessions' })}
-                </option>
+                <option value="all">{t('tasksPage.allSessions', { defaultValue: '全部会话' })}</option>
                 {sessionSummaries.map((session) => (
                   <option key={session.id} value={session.id}>
                     {session.title}
                   </option>
                 ))}
               </select>
-              <Input
-                aria-label={t('tasksPage.workingDirectoryFilterLabel')}
-                className="h-8 text-xs"
-                value={workingFolderFilter}
-                onChange={(event) => setWorkingFolderFilter(event.target.value)}
-                placeholder={t('tasksPage.filterWorkingDirectory', {
-                  defaultValue: 'Filter working directory'
-                })}
-              />
-            </div>
+            )}
           </div>
-          <div className="flex-1 overflow-y-auto p-3">
-            {filteredTimelineItems.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-                <CalendarDays className="size-10 opacity-30" />
-                <div className="text-sm">
-                  {t('tasksPage.emptyFilteredDay', {
-                    defaultValue: 'No tasks match the filters for this day'
+        </div>
+
+        {/* Left List Body */}
+        <div className="flex-1 overflow-y-auto p-2.5">
+          {activeTab === 'tasks' ? (
+            filteredJobs.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
+                <CalendarClock className="size-9 opacity-25" />
+                <p className="text-xs font-medium text-foreground/80">
+                  {t('tasksPage.emptyTasksTitle', { defaultValue: '暂无定时任务' })}
+                </p>
+                <p className="text-[11px] leading-relaxed">
+                  {t('tasksPage.emptyTasksDesc', {
+                    defaultValue: '点击上方按钮创建定时计划，自动按期运行 Agent 任务'
                   })}
-                </div>
+                </p>
               </div>
             ) : (
-              <div className="space-y-2">
-                {filteredTimelineItems.map((item) => {
-                  const meta = getSourceSessionMeta(item, sessionSummaryById, t)
-                  const status = getLatestRunStatus(item)
+              <div className="space-y-1.5">
+                {filteredJobs.map((job) => {
+                  const isSelected = selectedJobId === job.id
+                  const nextRunAt = computeNextRunAt(job)
                   return (
-                    <button
-                      key={item.jobId}
-                      type="button"
+                    <div
+                      key={job.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedJobId(job.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          setSelectedJobId(job.id)
+                        }
+                      }}
                       className={cn(
-                        'w-full rounded-xl border px-3 py-3 text-left transition-colors',
-                        selectedItem?.jobId === item.jobId
-                          ? 'border-primary/40 bg-primary/5'
-                          : 'border-border/60 hover:bg-muted/40'
+                        'group flex cursor-pointer items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-colors',
+                        isSelected
+                          ? 'border-primary/40 bg-primary/5 shadow-xs'
+                          : 'border-transparent hover:border-border/60 hover:bg-muted/50',
+                        !job.enabled && 'opacity-70'
                       )}
-                      onClick={() => setSelectedJobId(item.jobId)}
                     >
-                      <div className="flex items-start gap-3">
-                        <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted">
-                          <Clock3 className="size-4 text-muted-foreground" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-medium text-foreground">
-                              {item.name}
-                            </span>
-                            <span
-                              className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                                getStatusClass(status, item.job)
-                              )}
-                            >
-                              {getStatusLabel(status, t, item.job)}
-                            </span>
-                            {item.job && (
-                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                                {scheduleKindLabel(item.job.schedule.kind, t)}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-                            <span>
-                              {t('tasksPage.labelSource', { defaultValue: 'Source' })}: {meta.title}
-                            </span>
-                            {meta.model && (
-                              <span>
-                                {t('tasksPage.labelModel', { defaultValue: 'Model' })}: {meta.model}
-                              </span>
-                            )}
-                            {item.plannedTimes.length > 0 && (
-                              <span>
-                                {t('tasksPage.labelPlanned', { defaultValue: 'Planned' })}:{' '}
-                                {item.plannedTimes
-                                  .slice(0, 3)
-                                  .map((time) => formatTimeLabel(time, language))
-                                  .join(', ')}
-                                {item.plannedTimes.length > 3
-                                  ? t('tasksPage.moreCount', {
-                                      count: item.plannedTimes.length - 3,
-                                      defaultValue: '+{{count}}'
-                                    })
-                                  : ''}
-                              </span>
-                            )}
-                            {item.runs.length > 0 && (
-                              <span>
-                                {t('tasksPage.labelRuns', { defaultValue: 'Runs' })}:{' '}
-                                {item.runs.length}
-                              </span>
-                            )}
-                          </div>
-                          {meta.workingFolder && (
-                            <div className="mt-1 truncate text-[11px] text-muted-foreground">
-                              {meta.workingFolder}
-                            </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          {job.executing && (
+                            <Loader2 className="size-3 shrink-0 animate-spin text-blue-500" />
                           )}
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {job.name}
+                          </span>
                         </div>
+                        <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <Clock3 className="size-3 shrink-0 opacity-70" />
+                          <span className="truncate">
+                            {formatHumanScheduleSummary(job, t, language)}
+                          </span>
+                        </div>
+                        {job.enabled && nextRunAt && (
+                          <div className="mt-1 truncate text-[10px] text-muted-foreground/80">
+                            {t('tasksPage.nextRunPrefix', { defaultValue: '下次: ' })}
+                            {formatDateTimeLabel(nextRunAt, language)}
+                          </div>
+                        )}
                       </div>
-                    </button>
+                      <div
+                        className="pt-0.5 shrink-0"
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <Switch
+                          size="sm"
+                          checked={job.enabled}
+                          onCheckedChange={() => void handleToggle(job)}
+                          aria-label={job.enabled ? t('tasksPage.disable') : t('tasksPage.enable')}
+                        />
+                      </div>
+                    </div>
                   )
                 })}
               </div>
-            )}
-          </div>
-        </section>
-      </div>
-
-      <section className="flex min-h-[320px] min-w-0 flex-col overflow-hidden rounded-2xl border border-border/60 bg-background shadow-sm xl:min-h-0">
-        {selectedItem ? (
-          <>
-            <div className="border-b border-border/60 px-4 py-3">
-              <div className="flex items-start gap-3">
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="flex items-center gap-2">
-                    <h2 className="truncate text-base font-semibold text-foreground">
-                      {selectedItem.name}
-                    </h2>
-                    <span
-                      className={cn(
-                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                        getStatusClass(selectedStatus, selectedItem.job)
-                      )}
-                    >
-                      {getStatusLabel(selectedStatus, t, selectedItem.job)}
-                    </span>
-                    {runDetail?.run.runKind === 'trial' && (
-                      <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
-                        {t('tasksPage.trialRun', { defaultValue: 'Trial run' })}
-                      </span>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
-                    <div>
-                      {t('tasksPage.labelSourceSession', { defaultValue: 'Source session' })}:{' '}
-                      {selectedMeta?.title ?? '—'}
-                    </div>
-                    <div>
-                      {t('tasksPage.labelModel', { defaultValue: 'Model' })}:{' '}
-                      {selectedMeta?.model ?? '—'}
-                    </div>
-                    <div className="truncate">
-                      {t('tasksPage.labelWorkingDirectory', {
-                        defaultValue: 'Working directory'
-                      })}
-                      : {selectedMeta?.workingFolder ?? '—'}
-                    </div>
-                    <div>
-                      {t('tasksPage.labelScheduled', { defaultValue: 'Scheduled' })}:{' '}
-                      {selectedItem.plannedTimes.length > 0
-                        ? selectedItem.plannedTimes
-                            .map((time) => formatTimeLabel(time, language))
-                            .join(', ')
-                        : selectedJob
-                          ? scheduleSummary(selectedJob, t, language)
-                          : '—'}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
-                  {selectedJob && !selectedJob.deletedAt && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs"
-                        disabled={selectedJob.executing}
-                        title={t('tasksPage.trialRunDescription', {
-                          defaultValue:
-                            'Runs with read-only tools. It will not change files or send notifications/messages.'
-                        })}
-                        onClick={() => void handleTrialRun(selectedJob.id)}
-                      >
-                        <FlaskConical className="mr-1 size-3.5" />
-                        {t('tasksPage.trialRun', { defaultValue: 'Trial run' })}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs"
-                        disabled={selectedJob.executing}
-                        onClick={() => void handleRunNow(selectedJob.id)}
-                      >
-                        <Play className="mr-1 size-3.5" />
-                        {t('tasksPage.runNow', { defaultValue: 'Run now' })}
-                      </Button>
-                      {selectedJob.executing && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-8 text-xs text-amber-600"
-                          onClick={() => void handleAbortRun(selectedJob.id)}
-                        >
-                          <StopCircle className="mr-1 size-3.5" />
-                          {t('tasksPage.abortRun', { defaultValue: 'Abort run' })}
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs"
-                        onClick={() => void handleToggle(selectedJob)}
-                      >
-                        {selectedJob.enabled ? (
-                          <>
-                            <PowerOff className="mr-1 size-3.5" />
-                            {t('tasksPage.disable', { defaultValue: 'Disable' })}
-                          </>
-                        ) : (
-                          <>
-                            <Power className="mr-1 size-3.5" />
-                            {t('tasksPage.enable', { defaultValue: 'Enable' })}
-                          </>
-                        )}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs"
-                        onClick={() => openEditDialog(selectedJob)}
-                      >
-                        <Pencil className="mr-1 size-3.5" />
-                        {t('tasksPage.editButton', { defaultValue: 'Edit' })}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 text-xs text-destructive"
-                        onClick={() => void handleDelete(selectedJob)}
-                      >
-                        <Trash2 className="mr-1 size-3.5" />
-                        {t('tasksPage.deletePlan', { defaultValue: 'Delete plan' })}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
+            )
+          ) : filteredRuns.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-muted-foreground">
+              <History className="size-9 opacity-25" />
+              <p className="text-xs font-medium text-foreground/80">
+                {t('tasksPage.emptyRunsTitle', { defaultValue: '暂无执行记录' })}
+              </p>
+              <p className="text-[11px] leading-relaxed">
+                {t('tasksPage.emptyRunsDesc', {
+                  defaultValue: '任务触发或手动运行后，执行过程与结果会显示在这里'
+                })}
+              </p>
             </div>
-
-            <div className="flex min-h-0 flex-1">
-              <div className="flex w-72 shrink-0 flex-col border-r border-border/60">
-                <div className="px-4 py-3 text-sm font-medium text-foreground">
-                  {t('tasksPage.dayRunRecords', { defaultValue: 'Day run records' })}
+          ) : (
+            <div className="space-y-3">
+              {groupedRuns.today.length > 0 && (
+                <div>
+                  <div className="mb-1.5 px-1.5 text-[11px] font-medium text-muted-foreground">
+                    {t('tasksPage.dayToday', { defaultValue: '今天' })} ({groupedRuns.today.length})
+                  </div>
+                  <div className="space-y-1">{groupedRuns.today.map(renderRunListItem)}</div>
                 </div>
-                <Separator />
-                <div className="flex-1 overflow-y-auto p-3">
-                  {selectedItem.runs.length === 0 ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-                      <CheckCircle2 className="size-9 opacity-30" />
-                      <div className="text-sm">
-                        {t('tasksPage.emptyDayRuns', {
-                          defaultValue: 'No execution records for this day'
-                        })}
-                      </div>
+              )}
+              {groupedRuns.earlier.length > 0 && (
+                <div>
+                  <div className="mb-1.5 px-1.5 text-[11px] font-medium text-muted-foreground">
+                    {t('tasksPage.groupEarlier', { defaultValue: '更早' })} ({groupedRuns.earlier.length})
+                  </div>
+                  <div className="space-y-1">{groupedRuns.earlier.map(renderRunListItem)}</div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* Resizable Divider */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        onMouseDown={() => {
+          resizingRef.current = true
+        }}
+        className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-primary/20"
+      />
+
+      {/* Right Detail Pane */}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+        {activeTab === 'tasks' ? (
+          selectedJob ? (
+            <div className="flex-1 overflow-y-auto px-6 py-5">
+              <div className="mx-auto max-w-3xl space-y-5">
+                {/* Task Header */}
+                <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/60 pb-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate text-lg font-semibold text-foreground">
+                        {selectedJob.name}
+                      </h2>
+                      <span
+                        className={cn(
+                          'rounded-full px-2 py-0.5 text-[11px] font-medium',
+                          getStatusClass(selectedJob.executing ? 'running' : null, selectedJob)
+                        )}
+                      >
+                        {getStatusLabel(selectedJob.executing ? 'running' : null, t, selectedJob)}
+                      </span>
                     </div>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {selectedJob.sourceSessionTitle
+                        ? `${selectedJob.sourceSessionTitle} · `
+                        : ''}
+                      {selectedJob.model ??
+                        t('tasksPage.placeholderModelDefault', { defaultValue: '默认继承模型' })}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 gap-1.5 text-xs"
+                      disabled={selectedJob.executing}
+                      title={t('tasksPage.trialRunDescription')}
+                      onClick={() => void handleTrialRun(selectedJob.id)}
+                    >
+                      <FlaskConical className="size-3.5" />
+                      {t('tasksPage.trialRun', { defaultValue: '试运行' })}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="default"
+                      className="h-8 gap-1.5 text-xs"
+                      disabled={selectedJob.executing}
+                      onClick={() => void handleRunNow(selectedJob.id)}
+                    >
+                      <Play className="size-3.5" />
+                      {t('tasksPage.runNow', { defaultValue: '立即运行' })}
+                    </Button>
+                    {selectedJob.executing && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 gap-1.5 text-xs text-amber-600"
+                        onClick={() => void handleAbortRun(selectedJob.id)}
+                      >
+                        <StopCircle className="size-3.5" />
+                        {t('tasksPage.abortRun', { defaultValue: '中止' })}
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 gap-1.5 text-xs"
+                      onClick={() => openEditDialog(selectedJob)}
+                    >
+                      <Pencil className="size-3.5" />
+                      {t('tasksPage.editButton', { defaultValue: '编辑' })}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 gap-1.5 text-xs text-destructive hover:text-destructive"
+                      onClick={() => void handleDelete(selectedJob)}
+                    >
+                      <Trash2 className="size-3.5" />
+                      {t('tasksPage.deletePlan', { defaultValue: '删除' })}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Metadata Grid */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('tasksPage.metaNextRun', { defaultValue: '下次运行' })}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-foreground">
+                      {selectedJob.enabled
+                        ? formatDateTimeLabel(computeNextRunAt(selectedJob), language)
+                        : t('tasksPage.statusDisabled', { defaultValue: '已停用' })}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('tasksPage.metaFrequency', { defaultValue: '执行频率' })}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-foreground">
+                      {formatHumanScheduleSummary(selectedJob, t, language)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('tasksPage.labelWorkingDirectory', { defaultValue: '工作目录' })}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 truncate text-xs font-medium text-foreground">
+                      <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{selectedJob.workingFolder || '—'}</span>
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('tasksPage.metaLastRunAndCount', { defaultValue: '上次运行 / 累计次数' })}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-foreground">
+                      {formatDateTimeLabel(selectedJob.lastFiredAt, language)} ·{' '}
+                      {t('tasksPage.fireCountLabel', {
+                        count: selectedJob.fireCount,
+                        defaultValue: '{{count}} 次'
+                      })}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('tasksPage.fieldDeliveryMode', { defaultValue: '投递方式' })}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-foreground">
+                      {getDeliveryLabel(selectedJob.deliveryMode, t)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5">
+                    <div className="text-[11px] text-muted-foreground">
+                      {t('tasksPage.fieldMaxIterations', { defaultValue: '最大迭代' })}
+                    </div>
+                    <div className="mt-1 text-xs font-medium text-foreground">
+                      {selectedJob.maxIterations}
+                      {selectedJob.deleteAfterRun
+                        ? ` · ${t('tasksPage.deleteAfterShort', { defaultValue: '执行后删除' })}`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Prompt Preview */}
+                <div className="rounded-xl border border-border/60 bg-card/50 p-4">
+                  <div className="mb-2 text-xs font-medium text-muted-foreground">
+                    {t('tasksPage.fieldPrompt', { defaultValue: '执行提示词' })}
+                  </div>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                    {selectedJob.prompt}
+                  </p>
+                </div>
+
+                {/* Recent Runs for this Task */}
+                <div className="rounded-xl border border-border/60 bg-card/50 p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-xs font-medium text-foreground">
+                      {t('tasksPage.recentRunsTitle', { defaultValue: '最近执行记录' })}
+                    </span>
+                    <Badge variant="secondary" className="text-[10px]">
+                      {selectedJobRuns.length}
+                    </Badge>
+                  </div>
+                  {selectedJobRuns.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted-foreground">
+                      {t('tasksPage.emptyTaskRuns', { defaultValue: '该任务尚未执行过' })}
+                    </p>
                   ) : (
-                    <div className="space-y-2">
-                      {selectedItem.runs.map((run) => (
+                    <div className="space-y-1.5">
+                      {selectedJobRuns.map((run) => (
                         <button
                           key={run.id}
                           type="button"
-                          className={cn(
-                            'w-full rounded-lg border px-3 py-2 text-left transition-colors',
-                            selectedRunId === run.id
-                              ? 'border-primary/40 bg-primary/5'
-                              : 'border-border/60 hover:bg-muted/40'
-                          )}
-                          onClick={() => setSelectedRunId(run.id)}
+                          onClick={() => {
+                            setActiveTab('runs')
+                            setSelectedRunId(run.id)
+                          }}
+                          className="flex w-full items-center justify-between gap-3 rounded-lg border border-border/50 px-3 py-2 text-left transition-colors hover:bg-muted/40"
                         >
-                          <div className="flex items-center gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
                             <span
                               className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                                'rounded-full px-2 py-0.5 text-[10px] font-medium',
                                 getStatusClass(run.status)
                               )}
                             >
                               {getStatusLabel(run.status, t)}
                             </span>
                             <span className="text-xs text-foreground">
-                              {formatTimeLabel(run.startedAt, language)}
+                              {formatDateTimeLabel(run.startedAt, language)}
+                            </span>
+                            {run.runKind === 'trial' && (
+                              <Badge variant="outline" className="text-[10px]">
+                                {t('tasksPage.trialRun', { defaultValue: '试运行' })}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-3 text-[11px] text-muted-foreground">
+                            <span>
+                              {t('tasksPage.toolCalls', {
+                                count: run.toolCallCount,
+                                defaultValue: '工具 {{count}}'
+                              })}
+                            </span>
+                            <span className="tabular-nums">
+                              {formatDurationMs(run.startedAt, run.finishedAt)}
                             </span>
                           </div>
-                          <div className="mt-1 text-[11px] text-muted-foreground">
-                            {t('tasksPage.toolCalls', {
-                              count: run.toolCallCount,
-                              defaultValue: 'Tool calls: {{count}}'
-                            })}
-                          </div>
-                          {(run.error || run.outputSummary) && (
-                            <div className="mt-1 truncate text-[11px] text-muted-foreground">
-                              {run.error ?? run.outputSummary}
-                            </div>
-                          )}
                         </button>
                       ))}
                     </div>
                   )}
                 </div>
               </div>
+            </div>
+          ) : (
+            <div className="flex h-full items-center justify-center p-6">
+              <div className="flex max-w-sm flex-col items-center gap-3 text-center text-muted-foreground">
+                <CalendarClock className="size-10 opacity-25" />
+                <div className="text-sm font-medium text-foreground/80">
+                  {t('tasksPage.selectTaskPrompt', { defaultValue: '选择左侧定时任务查看详情' })}
+                </div>
+                <Button size="sm" variant="outline" className="gap-1.5" onClick={openCreateDialog}>
+                  <Plus className="size-3.5" />
+                  {t('tasksPage.newScheduledTask', { defaultValue: '新建定时任务' })}
+                </Button>
+              </div>
+            </div>
+          )
+        ) : selectedRun ? (
+          <div className="flex h-full min-h-0 flex-col">
+            {/* Run Detail Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 px-6 py-3.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-base font-semibold text-foreground">
+                    {selectedRun.jobNameSnapshot ??
+                      jobsById.get(selectedRun.jobId)?.name ??
+                      selectedRun.jobId}
+                  </h2>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
+                      getStatusClass(selectedRun.status)
+                    )}
+                  >
+                    {selectedRun.status === 'running' && <Loader2 className="size-3 animate-spin" />}
+                    {getStatusLabel(selectedRun.status, t)}
+                  </span>
+                  {selectedRun.runKind === 'trial' && (
+                    <Badge variant="outline" className="text-[10px]">
+                      {t('tasksPage.trialRun', { defaultValue: '试运行' })}
+                    </Badge>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <span>{formatDateTimeLabel(selectedRun.startedAt, language)}</span>
+                  <span>·</span>
+                  <span>{formatDurationMs(selectedRun.startedAt, selectedRun.finishedAt)}</span>
+                  <span>·</span>
+                  <span>
+                    {t('tasksPage.toolCalls', {
+                      count: selectedRun.toolCallCount,
+                      defaultValue: '工具调用: {{count}}'
+                    })}
+                  </span>
+                  {selectedRun.modelSnapshot && (
+                    <>
+                      <span>·</span>
+                      <span>{selectedRun.modelSnapshot}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+              {jobsById.get(selectedRun.jobId) && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5 text-xs"
+                    disabled={jobsById.get(selectedRun.jobId)?.executing}
+                    onClick={() => void handleRunNow(selectedRun.jobId)}
+                  >
+                    <Play className="size-3.5" />
+                    {t('tasksPage.runNow', { defaultValue: '立即运行' })}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={() => {
+                      const parentJob = jobsById.get(selectedRun.jobId)
+                      if (parentJob) openEditDialog(parentJob)
+                    }}
+                  >
+                    <Pencil className="size-3.5" />
+                    {t('tasksPage.editButton', { defaultValue: '编辑' })}
+                  </Button>
+                </div>
+              )}
+            </div>
 
-              <div className="min-w-0 flex-1 overflow-y-auto p-4">
-                {selectedRunId ? (
-                  detailLoading ? (
-                    <div className="flex h-full items-center justify-center text-muted-foreground">
-                      <Loader2 className="size-4 animate-spin" />
+            {/* Run Transcript / Logs */}
+            <div className="flex-1 overflow-y-auto px-6 py-4">
+              {detailLoading ? (
+                <div className="flex h-full items-center justify-center text-muted-foreground">
+                  <Loader2 className="size-5 animate-spin" />
+                </div>
+              ) : runDetail ? (
+                <div className="mx-auto max-w-3xl space-y-4">
+                  {runDetail.run.error && (
+                    <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-3.5">
+                      <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-destructive">
+                        <XCircle className="size-4" />
+                        {t('tasksPage.errorMessage', { defaultValue: '错误信息' })}
+                      </div>
+                      <div className="whitespace-pre-wrap text-xs text-destructive/85">
+                        {runDetail.run.error}
+                      </div>
                     </div>
-                  ) : runDetail ? (
-                    <div className="space-y-4">
-                      <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
-                        <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
-                          <div>
-                            <span className="text-muted-foreground">
-                              {t('tasksPage.labelSourceSession', {
-                                defaultValue: 'Source session'
-                              })}
-                              :{' '}
-                            </span>
-                            <span className="text-foreground">
-                              {runDetail.run.sourceSessionTitleSnapshot ??
-                                selectedMeta?.title ??
-                                '—'}
-                            </span>
+                  )}
+
+                  {runDetail.messages.length > 0 ? (
+                    <RunTranscriptThread messages={runDetail.messages} />
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-dashed border-border/60 bg-muted/10 p-3.5 text-xs text-muted-foreground">
+                        {t('tasksPage.legacyRecordNotice')}
+                      </div>
+                      {runDetail.run.outputSummary && (
+                        <div className="rounded-xl border border-border/60 p-3.5">
+                          <div className="mb-1.5 text-xs font-medium text-foreground">
+                            {t('tasksPage.outputSummary', { defaultValue: '输出摘要' })}
                           </div>
-                          <div>
-                            <span className="text-muted-foreground">
-                              {t('tasksPage.labelStatus', { defaultValue: 'Status' })}:{' '}
-                            </span>
-                            <span className="text-foreground">
-                              {getStatusLabel(runDetail.run.status, t)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">
-                              {t('tasksPage.labelWorkingDirectory', {
-                                defaultValue: 'Working directory'
-                              })}
-                              :{' '}
-                            </span>
-                            <span className="text-foreground">
-                              {runDetail.run.workingFolderSnapshot ?? '—'}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">
-                              {t('tasksPage.labelModel', { defaultValue: 'Model' })}:{' '}
-                            </span>
-                            <span className="text-foreground">
-                              {runDetail.run.modelSnapshot ?? '—'}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">
-                              {t('tasksPage.labelScheduled', { defaultValue: 'Scheduled' })}:{' '}
-                            </span>
-                            <span className="text-foreground">
-                              {formatDateTimeLabel(runDetail.run.scheduledFor, language)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-muted-foreground">
-                              {t('tasksPage.labelStarted', { defaultValue: 'Started' })}:{' '}
-                            </span>
-                            <span className="text-foreground">
-                              {formatDateTimeLabel(runDetail.run.startedAt, language)}
-                            </span>
+                          <div className="whitespace-pre-wrap text-xs text-muted-foreground">
+                            {runDetail.run.outputSummary}
                           </div>
                         </div>
-                      </div>
-
-                      {runDetail.messages.length > 0 ? (
-                        <RunTranscriptThread messages={runDetail.messages} />
-                      ) : (
-                        <div className="space-y-3">
-                          <div className="rounded-xl border border-dashed border-border/60 bg-muted/10 p-4 text-sm text-muted-foreground">
-                            {t('tasksPage.legacyRecordNotice', {
-                              defaultValue:
-                                'This is an old record with no full playback. Showing basic info, summary, and lightweight logs.'
-                            })}
+                      )}
+                      {runDetail.logs.length > 0 && (
+                        <div className="rounded-xl border border-border/60 p-3.5">
+                          <div className="mb-2 text-xs font-medium text-foreground">
+                            {t('tasksPage.agentExecutionLogs', { defaultValue: '执行日志' })}
                           </div>
-                          {runDetail.run.outputSummary && (
-                            <div className="rounded-xl border border-border/60 p-3">
-                              <div className="mb-2 text-sm font-medium text-foreground">
-                                {t('tasksPage.outputSummary', { defaultValue: 'Output summary' })}
+                          <div className="space-y-1.5">
+                            {runDetail.logs.map((log) => (
+                              <div
+                                key={log.id}
+                                className="flex items-start gap-2 text-[12px] text-muted-foreground"
+                              >
+                                <span className="w-14 shrink-0 tabular-nums">
+                                  {formatTimeLabel(log.timestamp, language)}
+                                </span>
+                                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">
+                                  {getLogTypeLabel(log.type, t)}
+                                </span>
+                                <span className="min-w-0 flex-1 break-words">{log.content}</span>
                               </div>
-                              <div className="whitespace-pre-wrap text-sm text-muted-foreground">
-                                {runDetail.run.outputSummary}
-                              </div>
-                            </div>
-                          )}
-                          {runDetail.run.error && (
-                            <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-3">
-                              <div className="mb-2 flex items-center gap-2 text-sm font-medium text-destructive">
-                                <XCircle className="size-4" />
-                                {t('tasksPage.errorMessage', { defaultValue: 'Error message' })}
-                              </div>
-                              <div className="whitespace-pre-wrap text-sm text-destructive/80">
-                                {runDetail.run.error}
-                              </div>
-                            </div>
-                          )}
-                          {runDetail.logs.length > 0 && (
-                            <div className="rounded-xl border border-border/60 p-3">
-                              <div className="mb-2 text-sm font-medium text-foreground">
-                                {t('tasksPage.agentExecutionLogs', {
-                                  defaultValue: 'Agent execution logs'
-                                })}
-                              </div>
-                              <div className="space-y-1">
-                                {runDetail.logs.map((log) => (
-                                  <div
-                                    key={log.id}
-                                    className="flex items-start gap-2 text-[12px] text-muted-foreground"
-                                  >
-                                    <span className="w-16 shrink-0 tabular-nums">
-                                      {formatTimeLabel(log.timestamp, language)}
-                                    </span>
-                                    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
-                                      {getLogTypeLabel(log.type, t)}
-                                    </span>
-                                    <span className="min-w-0 flex-1 break-words">
-                                      {log.content}
-                                    </span>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+                            ))}
+                          </div>
                         </div>
                       )}
                     </div>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-muted-foreground">
-                      {t('tasksPage.noDetailsAvailable', {
-                        defaultValue: 'No details available'
-                      })}
-                    </div>
-                  )
-                ) : (
-                  <div className="flex h-full items-center justify-center text-muted-foreground">
-                    {t('tasksPage.selectRunToViewDetails', {
-                      defaultValue: 'Select a run to view details'
-                    })}
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  {t('tasksPage.noDetailsAvailable', { defaultValue: '暂无详情' })}
+                </div>
+              )}
             </div>
-          </>
+          </div>
         ) : (
           <div className="flex h-full items-center justify-center p-6">
-            <div className="flex w-full max-w-md flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border/70 bg-muted/10 px-6 py-10 text-center text-muted-foreground">
-              <CalendarDays className="size-10 opacity-30" />
+            <div className="flex max-w-sm flex-col items-center gap-2 text-center text-muted-foreground">
+              <History className="size-10 opacity-25" />
               <div className="text-sm font-medium text-foreground/80">
-                {t('tasksPage.emptyStateTitle', {
-                  defaultValue: 'Select a day from the left to view tasks'
-                })}
-              </div>
-              <div className="text-xs">
-                {t('tasksPage.emptyStateDescription', {
-                  defaultValue:
-                    'After selecting a task, source session, run records, and full playback will be shown here'
-                })}
+                {t('tasksPage.selectRunToViewDetails', { defaultValue: '选择一条执行记录查看回放' })}
               </div>
             </div>
           </div>
         )}
-      </section>
+      </main>
 
+      {/* Create / Edit Modal */}
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
               {t(
@@ -1578,36 +1531,45 @@ export function TasksPage(): React.JSX.Element {
                   ? 'tasksPage.dialogCreateTitle'
                   : 'tasksPage.dialogEditTitle',
                 {
-                  defaultValue: editorMode === 'create' ? 'New task' : 'Edit task'
+                  defaultValue: editorMode === 'create' ? '新建定时任务' : '编辑定时任务'
                 }
               )}
             </DialogTitle>
+            <DialogDescription className="text-xs">
+              {t('tasksPage.dialogSubtitle', {
+                defaultValue: '配置执行频率与提示词，系统将在应用运行时按计划自动触发'
+              })}
+            </DialogDescription>
           </DialogHeader>
-          <div className="grid gap-3 py-1">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldTaskName', { defaultValue: 'Task name' })}
-                </div>
+
+          <div className="space-y-4 py-1">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  {t('tasksPage.fieldTaskName', { defaultValue: '任务名称' })}
+                </label>
                 <Input
                   className="h-8 text-xs"
+                  placeholder={t('tasksPage.placeholderTaskName', {
+                    defaultValue: '例如：每日代码变更汇总'
+                  })}
                   value={editorForm.name}
                   onChange={(event) =>
                     setEditorForm((state) => ({ ...state, name: event.target.value }))
                   }
                 />
               </div>
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldSourceSession', { defaultValue: 'Source session' })}
-                </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  {t('tasksPage.fieldSourceSession', { defaultValue: '关联会话' })}
+                </label>
                 <select
-                  className={INPUT_CLASS}
+                  className={SELECT_CLASS}
                   value={editorForm.sessionId}
                   onChange={(event) => handleSessionPreset(event.target.value)}
                 >
                   <option value="">
-                    {t('tasksPage.unboundSession', { defaultValue: 'No session bound' })}
+                    {t('tasksPage.unboundSession', { defaultValue: '不绑定会话' })}
                   </option>
                   {sessionSummaries.map((session) => (
                     <option key={session.id} value={session.id}>
@@ -1618,12 +1580,15 @@ export function TasksPage(): React.JSX.Element {
               </div>
             </div>
 
-            <div className="space-y-1">
-              <div className="text-xs text-muted-foreground">
-                {t('tasksPage.fieldPrompt', { defaultValue: 'Prompt' })}
-              </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground">
+                {t('tasksPage.fieldPrompt', { defaultValue: '执行提示词' })}
+              </label>
               <Textarea
-                className="min-h-28 text-xs"
+                className="min-h-28 text-xs leading-relaxed"
+                placeholder={t('tasksPage.placeholderPrompt', {
+                  defaultValue: '描述定时任务需要 Agent 自动完成的目标和输出要求...'
+                })}
                 value={editorForm.prompt}
                 onChange={(event) =>
                   setEditorForm((state) => ({ ...state, prompt: event.target.value }))
@@ -1631,178 +1596,218 @@ export function TasksPage(): React.JSX.Element {
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldScheduleType', { defaultValue: 'Schedule type' })}
-                </div>
-                <select
-                  className={INPUT_CLASS}
-                  value={editorForm.scheduleKind}
-                  onChange={(event) =>
-                    setEditorForm((state) => ({
-                      ...state,
-                      scheduleKind: event.target.value as CronSchedule['kind']
-                    }))
-                  }
-                >
-                  <option value="at">
-                    {t('tasksPage.scheduleTypeOnce', { defaultValue: 'Once' })}
-                  </option>
-                  <option value="every">
-                    {t('tasksPage.scheduleTypeInterval', { defaultValue: 'Interval' })}
-                  </option>
-                  <option value="cron">
-                    {t('tasksPage.scheduleTypeCron', { defaultValue: 'Cron' })}
-                  </option>
-                </select>
+            {/* Friendly 5-Mode Schedule Segmented Control */}
+            <div className="space-y-2.5 rounded-xl border border-border/60 bg-muted/15 p-3.5">
+              <div className="text-xs font-medium text-foreground">
+                {t('tasksPage.fieldScheduleType', { defaultValue: '执行频率' })}
               </div>
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldModel', { defaultValue: 'Model' })}
+              <div className="grid grid-cols-5 gap-1 rounded-lg border border-border/60 bg-background p-1">
+                {scheduleModeTabs.map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() =>
+                      setEditorForm((state) => ({ ...state, scheduleMode: tab.id }))
+                    }
+                    className={cn(
+                      'rounded-md py-1.5 text-xs font-medium transition-colors',
+                      editorForm.scheduleMode === tab.id
+                        ? 'bg-primary text-primary-foreground shadow-xs'
+                        : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {editorForm.scheduleMode === 'once' && (
+                <div className="space-y-1">
+                  <div className="text-xs text-muted-foreground">
+                    {t('tasksPage.fieldExecutionTime', { defaultValue: '执行时间' })}
+                  </div>
+                  <Input
+                    className="h-8 text-xs"
+                    type="datetime-local"
+                    value={editorForm.at}
+                    onChange={(event) =>
+                      setEditorForm((state) => ({ ...state, at: event.target.value }))
+                    }
+                  />
                 </div>
-                <Input
-                  className="h-8 text-xs"
+              )}
+
+              {editorForm.scheduleMode === 'daily' && (
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {t('tasksPage.fieldDailyTime', { defaultValue: '每天触发时间' })}
+                  </span>
+                  <Input
+                    type="time"
+                    className="h-8 w-36 text-xs"
+                    value={editorForm.dailyTime}
+                    onChange={(event) =>
+                      setEditorForm((state) => ({ ...state, dailyTime: event.target.value }))
+                    }
+                  />
+                </div>
+              )}
+
+              {editorForm.scheduleMode === 'weekly' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {weekdayOptions.map((day) => {
+                      const active = editorForm.weeklyDays.includes(day.value)
+                      return (
+                        <button
+                          key={day.value}
+                          type="button"
+                          onClick={() => handleToggleWeekday(day.value)}
+                          className={cn(
+                            'h-7 min-w-[36px] rounded-md border px-2 text-xs font-medium transition-colors',
+                            active
+                              ? 'border-primary bg-primary text-primary-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                          )}
+                        >
+                          {day.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs text-muted-foreground">
+                      {t('tasksPage.fieldTriggerTime', { defaultValue: '触发时间' })}
+                    </span>
+                    <Input
+                      type="time"
+                      className="h-8 w-36 text-xs"
+                      value={editorForm.dailyTime}
+                      onChange={(event) =>
+                        setEditorForm((state) => ({ ...state, dailyTime: event.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {editorForm.scheduleMode === 'every' && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      className="h-8 w-28 text-xs"
+                      type="number"
+                      min={1}
+                      value={editorForm.everyMinutes}
+                      onChange={(event) =>
+                        setEditorForm((state) => ({ ...state, everyMinutes: event.target.value }))
+                      }
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      {t('tasksPage.unitMinutes', { defaultValue: '分钟' })}
+                    </span>
+                    <div className="ml-auto flex items-center gap-1">
+                      {['15', '30', '60', '360'].map((preset) => (
+                        <Button
+                          key={preset}
+                          type="button"
+                          size="sm"
+                          variant={editorForm.everyMinutes === preset ? 'secondary' : 'outline'}
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() =>
+                            setEditorForm((state) => ({ ...state, everyMinutes: preset }))
+                          }
+                        >
+                          {preset === '360' ? '6h' : `${preset}m`}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {editorForm.scheduleMode === 'cron' && (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <div className="text-xs text-muted-foreground">
+                      {t('tasksPage.fieldCronExpression', { defaultValue: 'Cron 表达式' })}
+                    </div>
+                    <Input
+                      className="h-8 font-mono text-xs"
+                      value={editorForm.expr}
+                      onChange={(event) =>
+                        setEditorForm((state) => ({ ...state, expr: event.target.value }))
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-xs text-muted-foreground">
+                      {t('tasksPage.fieldTimezone', { defaultValue: '时区' })}
+                    </div>
+                    <Input
+                      className="h-8 text-xs"
+                      value={editorForm.tz}
+                      onChange={(event) =>
+                        setEditorForm((state) => ({ ...state, tz: event.target.value }))
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <Separator />
+
+            {/* Model, Working Folder, Delivery */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  {t('tasksPage.fieldModel', { defaultValue: '执行模型' })}
+                </label>
+                <select
+                  className={SELECT_CLASS}
                   value={editorForm.model}
                   onChange={(event) =>
                     setEditorForm((state) => ({
                       ...state,
                       model: event.target.value,
-                      // A manually edited legacy ID must not silently retain a different typed binding.
                       modelSource: null
                     }))
                   }
-                  placeholder={t('tasksPage.placeholderModelDefault', {
-                    defaultValue: 'Default from session/global'
-                  })}
-                />
+                >
+                  <option value="">
+                    {t('tasksPage.placeholderModelDefault', { defaultValue: '默认继承 (会话/全局)' })}
+                  </option>
+                  {editorForm.model &&
+                    !chatModelOptions.some((opt) => opt.modelId === editorForm.model) && (
+                      <option value={editorForm.model}>{editorForm.model}</option>
+                    )}
+                  {chatModelOptions.map((opt) => (
+                    <option key={opt.modelId} value={opt.modelId}>
+                      {opt.modelName} ({opt.providerName})
+                    </option>
+                  ))}
+                </select>
               </div>
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldMaxIterations', { defaultValue: 'Max iterations' })}
-                </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  {t('tasksPage.fieldWorkingDirectory', { defaultValue: '工作目录' })}
+                </label>
                 <Input
                   className="h-8 text-xs"
-                  value={editorForm.maxIterations}
-                  onChange={(event) =>
-                    setEditorForm((state) => ({ ...state, maxIterations: event.target.value }))
-                  }
-                />
-              </div>
-            </div>
-
-            {editorForm.scheduleKind === 'at' && (
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldExecutionTime', { defaultValue: 'Execution time' })}
-                </div>
-                <Input
-                  className="h-8 text-xs"
-                  type="datetime-local"
-                  value={editorForm.at}
-                  onChange={(event) =>
-                    setEditorForm((state) => ({ ...state, at: event.target.value }))
-                  }
-                />
-                <p className="text-xs leading-4 text-muted-foreground">
-                  {t('tasksPage.scheduleOnceTimezoneAndMissed', {
-                    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time',
-                    defaultValue:
-                      'Uses {{timezone}}. If the app is closed when this time passes, the task is skipped when Ola starts again.'
-                  })}
-                </p>
-              </div>
-            )}
-
-            {editorForm.scheduleKind === 'every' && (
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldIntervalMinutes', {
-                    defaultValue: 'Interval (minutes)'
-                  })}
-                </div>
-                <Input
-                  className="h-8 text-xs"
-                  value={editorForm.everyMinutes}
-                  onChange={(event) =>
-                    setEditorForm((state) => ({ ...state, everyMinutes: event.target.value }))
-                  }
-                />
-                <p className="text-xs leading-4 text-muted-foreground">
-                  {t('tasksPage.scheduleIntervalMissed', {
-                    defaultValue:
-                      'Intervals are elapsed time. Missed intervals are not replayed while Ola is closed or the device is asleep.'
-                  })}
-                </p>
-              </div>
-            )}
-
-            {editorForm.scheduleKind === 'cron' && (
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <div className="text-xs text-muted-foreground">
-                    {t('tasksPage.fieldCronExpression', {
-                      defaultValue: 'Cron expression'
-                    })}
-                  </div>
-                  <Input
-                    className="h-8 text-xs"
-                    value={editorForm.expr}
-                    onChange={(event) =>
-                      setEditorForm((state) => ({ ...state, expr: event.target.value }))
-                    }
-                  />
-                </div>
-                <div className="space-y-1">
-                  <div className="text-xs text-muted-foreground">
-                    {t('tasksPage.fieldTimezone', { defaultValue: 'Timezone' })}
-                  </div>
-                  <Input
-                    className="h-8 text-xs"
-                    value={editorForm.tz}
-                    onChange={(event) =>
-                      setEditorForm((state) => ({ ...state, tz: event.target.value }))
-                    }
-                  />
-                </div>
-              </div>
-            )}
-            {editorForm.scheduleKind === 'cron' && (
-              <p className="text-xs leading-4 text-muted-foreground">
-                {t('tasksPage.scheduleCronTimezoneAndMissed', {
-                  defaultValue:
-                    'Uses the selected IANA timezone. Missed occurrences are not replayed; Ola waits for the next matching time.'
-                })}
-              </p>
-            )}
-            <p className="text-xs leading-4 text-muted-foreground">
-              {t('tasksPage.scheduleDisabledAndRunNow', {
-                defaultValue:
-                  'Disabling stops future scheduled runs. Run now is a separate manual action and remains available.'
-              })}
-            </p>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldWorkingDirectory', {
-                    defaultValue: 'Working directory'
-                  })}
-                </div>
-                <Input
-                  className="h-8 text-xs"
+                  placeholder="/path/to/workspace"
                   value={editorForm.workingFolder}
                   onChange={(event) =>
                     setEditorForm((state) => ({ ...state, workingFolder: event.target.value }))
                   }
                 />
               </div>
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
-                  {t('tasksPage.fieldDeliveryMode', { defaultValue: 'Delivery mode' })}
-                </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  {t('tasksPage.fieldDeliveryMode', { defaultValue: '投递方式' })}
+                </label>
                 <select
-                  className={INPUT_CLASS}
+                  className={SELECT_CLASS}
                   value={editorForm.deliveryMode}
                   onChange={(event) =>
                     setEditorForm((state) => ({
@@ -1812,29 +1817,39 @@ export function TasksPage(): React.JSX.Element {
                   }
                 >
                   <option value="desktop">
-                    {t('tasksPage.deliveryModeDesktop', {
-                      defaultValue: 'Desktop notification'
-                    })}
+                    {t('tasksPage.deliveryModeDesktop', { defaultValue: '桌面通知' })}
                   </option>
                   <option value="session">
-                    {t('tasksPage.deliveryModeSession', {
-                      defaultValue: 'Write to session'
-                    })}
+                    {t('tasksPage.deliveryModeSession', { defaultValue: '写入会话' })}
                   </option>
                   <option value="none">
-                    {t('tasksPage.deliveryModeNone', { defaultValue: 'No delivery' })}
+                    {t('tasksPage.deliveryModeNone', { defaultValue: '不投递' })}
                   </option>
                 </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
+                  {t('tasksPage.fieldMaxIterations', { defaultValue: '最大迭代次数' })}
+                </label>
+                <Input
+                  className="h-8 text-xs"
+                  type="number"
+                  min={1}
+                  value={editorForm.maxIterations}
+                  onChange={(event) =>
+                    setEditorForm((state) => ({ ...state, maxIterations: event.target.value }))
+                  }
+                />
               </div>
             </div>
 
             {editorForm.deliveryMode === 'session' && (
-              <div className="space-y-1">
-                <div className="text-xs text-muted-foreground">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-foreground">
                   {t('tasksPage.fieldTargetSession', {
-                    defaultValue: 'Target session ID (leave empty to use source session)'
+                    defaultValue: '目标会话 ID（留空则写入关联会话）'
                   })}
-                </div>
+                </label>
                 <Input
                   className="h-8 text-xs"
                   value={editorForm.deliveryTarget}
@@ -1854,17 +1869,29 @@ export function TasksPage(): React.JSX.Element {
                 }
               />
               {t('tasksPage.deleteAfterExecution', {
-                defaultValue: 'Delete plan after execution (history will be preserved)'
+                defaultValue: '执行完成后自动删除计划（历史记录仍保留）'
               })}
             </label>
+
+            <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                {t('tasksPage.scheduleNoticeBanner', {
+                  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '本地时区',
+                  defaultValue:
+                    '使用 {{timezone}}。若应用关闭或休眠期间错过触发时间，不会补跑，系统将在下一个匹配时间执行。'
+                })}
+              </span>
+            </div>
           </div>
+
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditorOpen(false)}>
-              {t('tasksPage.cancel', { defaultValue: 'Cancel' })}
+              {t('tasksPage.cancel', { defaultValue: '取消' })}
             </Button>
             <Button onClick={() => void handleSubmit()} disabled={submitting}>
-              {submitting ? <Loader2 className="mr-1 size-4 animate-spin" /> : null}
-              {t('tasksPage.save', { defaultValue: 'Save' })}
+              {submitting ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : null}
+              {t('tasksPage.save', { defaultValue: '保存' })}
             </Button>
           </DialogFooter>
         </DialogContent>

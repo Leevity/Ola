@@ -92,6 +92,7 @@ import {
   type RuntimeCapability
 } from '../../shared/runtime/contracts'
 import type { ModelProtocol } from '../../shared/runtime/model'
+import { resolveOpenAiModelProtocol } from '../../shared/openai-model-protocol'
 import {
   resolveMainProviderModel,
   resolveMainProviderRuntimeAuth,
@@ -279,8 +280,16 @@ export class DesktopRuntime {
           resolved.provider.builtinId === 'copilot-oauth' && auth.copilotApiUrl
             ? auth.copilotApiUrl
             : resolved.provider.baseUrl
+        const resolvedProtocol = resolveOpenAiModelProtocol({
+          modelId: run.modelSource.modelId,
+          modelType: typeof resolved.model.type === 'string' ? resolved.model.type : undefined,
+          providerType: resolved.provider.type,
+          providerBuiltinId: resolved.provider.builtinId,
+          baseUrl,
+          category: typeof resolved.model.category === 'string' ? resolved.model.category : undefined
+        })
         return {
-          protocol: protocol(resolved.model.type ?? resolved.provider.type),
+          protocol: protocol(resolvedProtocol),
           model: run.modelSource.modelId,
           baseUrl,
           ...(auth.apiKey ? { apiKey: auth.apiKey } : {}),

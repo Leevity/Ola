@@ -8,7 +8,6 @@ import {
   Languages,
   Palette,
   Radio,
-  Sparkles,
   UserRound,
   Wand2
 } from 'lucide-react'
@@ -52,8 +51,6 @@ function renderEntryIcon(id: string): React.JSX.Element {
       return <Wand2 className={cls} />
     case 'personalization':
       return <UserRound className={cls} />
-    case 'petStudio':
-      return <Sparkles className={cls} />
     case 'remote':
       return <Radio className={cls} />
     default:
@@ -113,8 +110,6 @@ export function ToolLibrary({
         return t('navRail.skills', { defaultValue: 'Skills' })
       case 'personalization':
         return t('navRail.souls', { defaultValue: 'Personas' })
-      case 'petStudio':
-        return t('toolLibrary.items.petStudio', { defaultValue: 'Pet Studio' })
       case 'remote':
         return t('navRail.remote', { defaultValue: 'Remote' })
       default:
@@ -143,9 +138,6 @@ export function ToolLibrary({
         break
       case 'personalization':
         ui.openSoulsPage()
-        break
-      case 'petStudio':
-        ui.openPetStudioPage()
         break
       case 'remote':
         onOpenRemoteWindow?.()

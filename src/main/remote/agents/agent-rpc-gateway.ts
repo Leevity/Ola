@@ -5,6 +5,7 @@ import {
   REMOTE_AGENT_FEATURES,
   createRemoteAgentError,
   parseRemoteAgentRpc,
+  type RemoteAgentErrorCode,
   type RemoteAgentRpcMessage,
   type RemoteAgentWorkspaceSummary
 } from '../../../shared/remote-agent-protocol'
@@ -46,8 +47,30 @@ export interface AgentRpcGatewayOptions {
   leases?: TerminalInputLeaseManager
   workspaces: AgentWorkspaceResolver
   send: (connectionId: string, message: RemoteAgentRpcMessage) => void
+  ensureVerificationKey?: () => Promise<void>
+  onNotificationAck?: (
+    notificationId: string,
+    grant: ActiveAgentGrant,
+    acknowledgedAt: string
+  ) => void | Promise<void>
+  onRunTraceEvent?: (event: {
+    runId: string
+    sessionId?: string
+    action: string
+    status: 'started' | 'completed' | 'failed' | 'cancelled'
+    requestId?: string
+    errorCode?: string
+  }) => void
   onStateChanged?: () => void
 }
+
+const DENIED_ERROR_CODES = new Set<RemoteAgentErrorCode>([
+  'AUTH_REQUIRED',
+  'TOKEN_EXPIRED',
+  'DEVICE_FORBIDDEN',
+  'WORKSPACE_FORBIDDEN',
+  'CAPABILITY_DENIED'
+])
 
 export class AgentRpcGateway {
   readonly subscriptions: AgentSubscriptionRegistry
@@ -61,8 +84,12 @@ export class AgentRpcGateway {
   private readonly authorization: AgentAuthorizationService
   private readonly workspaces: AgentWorkspaceResolver
   private readonly send: (connectionId: string, message: RemoteAgentRpcMessage) => void
+  private readonly ensureVerificationKey?: () => Promise<void>
+  private readonly onNotificationAck?: AgentRpcGatewayOptions['onNotificationAck']
+  private readonly onRunTraceEvent?: AgentRpcGatewayOptions['onRunTraceEvent']
   private readonly onStateChanged?: () => void
   private readonly streamHandles = new Map<string, ManagedStreamHandle>()
+  private readonly activeRunIdsBySession = new Map<string, string>()
 
   constructor(options: AgentRpcGatewayOptions) {
     this.registry = options.registry
@@ -76,6 +103,9 @@ export class AgentRpcGateway {
     this.leases = options.leases ?? new TerminalInputLeaseManager()
     this.workspaces = options.workspaces
     this.send = options.send
+    this.ensureVerificationKey = options.ensureVerificationKey
+    this.onNotificationAck = options.onNotificationAck
+    this.onRunTraceEvent = options.onRunTraceEvent
     this.onStateChanged = options.onStateChanged
   }
 
@@ -85,6 +115,31 @@ export class AgentRpcGateway {
       return
     }
     this.subscriptions.assertTerminalLease(connectionId, sessionId, leaseId)
+  }
+
+  private recordAuditAllowed(
+    grant: ActiveAgentGrant,
+    input: {
+      requestId: string
+      action: string
+      summary: string
+      sessionId?: string
+      taskId?: string
+      runId?: string
+    }
+  ): void {
+    this.audit.record({
+      accountId: grant.accountId,
+      requestId: input.requestId,
+      actorDeviceId: grant.sourceNodeId,
+      targetDeviceId: grant.targetNodeId,
+      sessionId: input.sessionId,
+      taskId: input.taskId,
+      runId: input.runId,
+      action: input.action,
+      decision: 'allowed',
+      summary: input.summary
+    })
   }
 
   closeConnection(connectionId: string): void {
@@ -137,11 +192,14 @@ export class AgentRpcGateway {
 
     const msg = parsed.message
     const requestId = 'requestId' in msg ? msg.requestId : undefined
+    let activeGrant: ActiveAgentGrant | undefined
 
     try {
       switch (msg.kind) {
         case 'agent.hello': {
+          await this.ensureVerificationKey?.()
           const grant = this.authorization.bindTicket(connectionId, msg.ticket)
+          activeGrant = grant
           const negotiatedFeatures = msg.features.filter((f) =>
             (REMOTE_AGENT_FEATURES as readonly string[]).includes(f)
           )
@@ -164,7 +222,9 @@ export class AgentRpcGateway {
         }
 
         case 'agent.grant.bind': {
+          await this.ensureVerificationKey?.()
           const grant = this.authorization.bindTicket(connectionId, msg.ticket)
+          activeGrant = grant
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.grant.bind.ok',
@@ -181,9 +241,11 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
           const items = await this.workspaces.listAuthorizedWorkspaces(grant)
-          const filtered = msg.workspaceId
-            ? items.filter((w) => w.workspaceId === msg.workspaceId)
+          const effectiveWorkspaceId = msg.workspaceId ?? grant.scope.workspaceId
+          const filtered = effectiveWorkspaceId
+            ? items.filter((w) => w.workspaceId === effectiveWorkspaceId)
             : items
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
@@ -198,9 +260,11 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
+          const effectiveWorkspaceId = msg.workspaceId ?? grant.scope.workspaceId
           const { items } = await this.registry.listProfiles(
             this.buildProviderContext(grant),
-            msg.workspaceId
+            effectiveWorkspaceId
           )
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
@@ -215,16 +279,21 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
+          const effectiveWorkspaceId = msg.workspaceId ?? grant.scope.workspaceId
           const { items } = await this.registry.listSessions(
             this.buildProviderContext(grant),
-            msg.workspaceId ? { workspaceId: msg.workspaceId } : undefined
+            effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : undefined
           )
+          const scopedItems = grant.scope.sessionId
+            ? items.filter((item) => item.sessionId === grant.scope.sessionId)
+            : items
           const limit = msg.limit ?? 50
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.session.list.ok',
             requestId: msg.requestId,
-            items: items.slice(0, limit)
+            items: scopedItems.slice(0, limit)
           })
           return
         }
@@ -233,6 +302,7 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.create', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
           const rootPath = await this.workspaces.resolveWorkspaceRoot(grant, msg.workspaceId)
           if (!rootPath) {
             throw new RemoteAgentError(
@@ -268,6 +338,12 @@ export class AgentRpcGateway {
               'Session creation outcome unknown'
             )
           }
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: summary.sessionId,
+            action: 'agent.session.create',
+            summary: `Created ${summary.provider} session in workspace ${msg.workspaceId}`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.session.create.ok',
@@ -281,6 +357,7 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const ctx = this.buildProviderContext(grant)
           const summary = await this.registry.getSession(ctx, msg.sessionId)
           if (!summary) {
@@ -332,7 +409,44 @@ export class AgentRpcGateway {
             subscriptionId: subRecord.subscriptionId,
             attachment,
             requestedCursor: matchingCursor,
-            send: this.send
+            send: (connId, outMsg) => {
+              if (outMsg.kind === 'agent.event') {
+                const payloadRunId =
+                  typeof outMsg.payload?.runId === 'string' && outMsg.payload.runId.trim()
+                    ? outMsg.payload.runId.trim()
+                    : this.activeRunIdsBySession.get(outMsg.sessionId)
+                if (payloadRunId) {
+                  if (outMsg.eventType === 'run.completed') {
+                    this.activeRunIdsBySession.delete(outMsg.sessionId)
+                    this.onRunTraceEvent?.({
+                      runId: payloadRunId,
+                      sessionId: outMsg.sessionId,
+                      action: 'agent.run.completed',
+                      status: 'completed'
+                    })
+                  } else if (outMsg.eventType === 'run.failed') {
+                    this.activeRunIdsBySession.delete(outMsg.sessionId)
+                    this.onRunTraceEvent?.({
+                      runId: payloadRunId,
+                      sessionId: outMsg.sessionId,
+                      action: 'agent.run.failed',
+                      status: 'failed',
+                      errorCode:
+                        typeof outMsg.payload?.code === 'string' ? outMsg.payload.code : undefined
+                    })
+                  } else if (outMsg.eventType === 'run.cancelled') {
+                    this.activeRunIdsBySession.delete(outMsg.sessionId)
+                    this.onRunTraceEvent?.({
+                      runId: payloadRunId,
+                      sessionId: outMsg.sessionId,
+                      action: 'agent.run.cancelled',
+                      status: 'cancelled'
+                    })
+                  }
+                }
+              }
+              this.send(connId, outMsg)
+            }
           })
           this.streamHandles.set(subRecord.subscriptionId, handle)
           this.onStateChanged?.()
@@ -340,7 +454,7 @@ export class AgentRpcGateway {
         }
 
         case 'agent.session.detach': {
-          this.authorization.authorize(connectionId, msg.grantId, 'session.read')
+          activeGrant = this.authorization.authorize(connectionId, msg.grantId, 'session.read')
           this.streamHandles.get(msg.subscriptionId)?.stop()
           this.streamHandles.delete(msg.subscriptionId)
           this.subscriptions.remove(connectionId, msg.subscriptionId)
@@ -359,6 +473,7 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const ctx = this.buildProviderContext(grant)
           const summary = await this.registry.getSession(ctx, msg.sessionId)
           if (!summary) {
@@ -390,6 +505,23 @@ export class AgentRpcGateway {
             })
             return { result: res, runId: res.runId }
           })
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: msg.sessionId,
+            runId: entry.runId,
+            action: 'agent.prompt',
+            summary: `Submitted prompt to session ${msg.sessionId}`
+          })
+          if (entry.runId) {
+            this.activeRunIdsBySession.set(msg.sessionId, entry.runId)
+            this.onRunTraceEvent?.({
+              runId: entry.runId,
+              sessionId: msg.sessionId,
+              action: 'agent.prompt',
+              status: 'started',
+              requestId: msg.requestId
+            })
+          }
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.request.accepted',
@@ -406,6 +538,7 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const ctx = this.buildProviderContext(grant)
           const summary = await this.registry.getSession(ctx, msg.sessionId)
           if (!summary) {
@@ -428,6 +561,24 @@ export class AgentRpcGateway {
             await this.registry.cancel(ctx, msg.sessionId, msg.runId)
             return { result: { cancelled: true } }
           })
+          const cancelledRunId = msg.runId ?? this.activeRunIdsBySession.get(msg.sessionId)
+          if (cancelledRunId) {
+            this.activeRunIdsBySession.delete(msg.sessionId)
+            this.onRunTraceEvent?.({
+              runId: cancelledRunId,
+              sessionId: msg.sessionId,
+              action: 'agent.cancel',
+              status: 'cancelled',
+              requestId: msg.requestId
+            })
+          }
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: msg.sessionId,
+            runId: cancelledRunId,
+            action: 'agent.cancel',
+            summary: `Cancelled run on session ${msg.sessionId}`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.request.accepted',
@@ -443,9 +594,11 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
             sessionId: msg.sessionId
           })
+          activeGrant = grant
+          const effectiveSessionId = msg.sessionId ?? grant.scope.sessionId
           const items = await this.registry.listApprovals(
             this.buildProviderContext(grant),
-            msg.sessionId
+            effectiveSessionId
           )
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
@@ -466,6 +619,7 @@ export class AgentRpcGateway {
               sessionId: msg.sessionId
             }
           )
+          activeGrant = grant
           const ctx = this.buildProviderContext(grant)
           const summary = await this.registry.getSession(ctx, msg.sessionId)
           if (!summary) {
@@ -490,6 +644,13 @@ export class AgentRpcGateway {
                 revision: msg.revision
               })
           )
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: msg.sessionId,
+            runId: msg.runId,
+            action: 'agent.approval.resolve',
+            summary: `Resolved approval ${msg.approvalId} (${msg.decision})`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.approval.resolve.ok',
@@ -508,6 +669,7 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           this.assertTerminalWriteLease(connectionId, msg.sessionId, msg.leaseId)
           const ctx = this.buildProviderContext(grant)
           const summary = await this.registry.getSession(ctx, msg.sessionId)
@@ -531,11 +693,18 @@ export class AgentRpcGateway {
             const res = await this.registry.terminalInput(ctx, msg.sessionId, msg.data)
             return { result: res }
           })
+          const acceptedBytes = result?.acceptedBytes ?? Buffer.byteLength(msg.data, 'utf8')
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: msg.sessionId,
+            action: 'agent.terminal.input',
+            summary: `Terminal input (${acceptedBytes} bytes) on ${msg.sessionId}`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.terminal.input.ok',
             requestId: msg.requestId,
-            acceptedBytes: result?.acceptedBytes ?? Buffer.byteLength(msg.data, 'utf8')
+            acceptedBytes
           })
           return
         }
@@ -545,9 +714,16 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           this.assertTerminalWriteLease(connectionId, msg.sessionId, msg.leaseId)
           const ctx = this.buildProviderContext(grant)
           await this.registry.terminalResize(ctx, msg.sessionId, msg.cols, msg.rows)
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: msg.sessionId,
+            action: 'agent.terminal.resize',
+            summary: `Resized terminal ${msg.sessionId} to ${msg.cols}x${msg.rows}`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.terminal.resize.ok',
@@ -559,7 +735,7 @@ export class AgentRpcGateway {
         }
 
         case 'agent.stream.ack': {
-          this.authorization.authorize(connectionId, msg.grantId, 'session.read')
+          activeGrant = this.authorization.authorize(connectionId, msg.grantId, 'session.read')
           const sub = this.subscriptions.get(connectionId, msg.subscriptionId)
           if (sub) {
             sub.lastAckedSeq = Math.max(sub.lastAckedSeq, msg.cursor.seq)
@@ -570,6 +746,7 @@ export class AgentRpcGateway {
 
         case 'agent.request.status': {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read')
+          activeGrant = grant
           const key = buildIdempotencyKey({
             accountId: grant.accountId,
             sourceNodeId: grant.sourceNodeId,
@@ -595,11 +772,18 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const resumed = await this.history.resumeSession(
             this.buildProviderContext(grant),
             msg.workspaceId,
             msg.sessionId
           )
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: resumed.sessionId,
+            action: 'agent.session.resume',
+            summary: `Resumed session ${resumed.sessionId} (restored=${resumed.restored})`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.session.resume.ok',
@@ -615,6 +799,7 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'history.read', {
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const page = await this.history.getHistoryPage(
             this.buildProviderContext(grant),
             msg.sessionId,
@@ -638,6 +823,7 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.submit', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
           if (!this.taskScheduler) {
             throw new RemoteAgentError(
               'PROVIDER_UNAVAILABLE',
@@ -655,6 +841,13 @@ export class AgentRpcGateway {
             priority: msg.priority,
             sessionId: msg.sessionId
           })
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            sessionId: task.sessionId,
+            taskId: task.taskId,
+            action: 'agent.task.submit',
+            summary: `Submitted background task ${task.taskId} in workspace ${msg.workspaceId}`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.task.submit.ok',
@@ -665,12 +858,14 @@ export class AgentRpcGateway {
         }
 
         case 'agent.task.list': {
-          this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
+          const effectiveWorkspaceId = msg.workspaceId ?? grant.scope.workspaceId
           const items = this.taskScheduler
             ? this.taskScheduler.list({
-                workspaceId: msg.workspaceId,
+                workspaceId: effectiveWorkspaceId,
                 states: msg.states,
                 limit: msg.limit
               })
@@ -685,7 +880,11 @@ export class AgentRpcGateway {
         }
 
         case 'agent.task.cancel': {
-          this.authorization.authorize(connectionId, msg.grantId, 'task.cancel')
+          const existingTask = this.taskScheduler?.get(msg.taskId)
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.cancel', {
+            workspaceId: existingTask?.workspaceId
+          })
+          activeGrant = grant
           if (!this.taskScheduler) {
             throw new RemoteAgentError(
               'PROVIDER_UNAVAILABLE',
@@ -693,6 +892,12 @@ export class AgentRpcGateway {
             )
           }
           const cancelled = await this.taskScheduler.cancel(msg.taskId)
+          this.recordAuditAllowed(grant, {
+            requestId: msg.requestId,
+            taskId: cancelled.taskId,
+            action: 'agent.task.cancel',
+            summary: `Cancelled task ${cancelled.taskId}`
+          })
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.task.cancel.ok',
@@ -709,6 +914,7 @@ export class AgentRpcGateway {
             workspaceId: msg.workspaceId,
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const summary = await this.registry.getSession(
             this.buildProviderContext(grant),
             msg.sessionId
@@ -730,7 +936,7 @@ export class AgentRpcGateway {
         }
 
         case 'agent.lease.release': {
-          this.authorization.authorize(connectionId, msg.grantId, 'terminal.read', {
+          activeGrant = this.authorization.authorize(connectionId, msg.grantId, 'terminal.read', {
             sessionId: msg.sessionId
           })
           const ok = this.leases.release(connectionId, msg.sessionId, msg.leaseId)
@@ -748,30 +954,70 @@ export class AgentRpcGateway {
           const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.route', {
             workspaceId: msg.workspaceId
           })
+          activeGrant = grant
           if (!this.taskRouter) {
             throw new RemoteAgentError(
               'PROVIDER_UNAVAILABLE',
               'Cross-node task router is not enabled on this desktop'
             )
           }
-          const routed = this.taskRouter.routeTask({
-            taskId: `task-${msg.requestId}`,
+          const key = buildIdempotencyKey({
+            accountId: grant.accountId,
+            sourceNodeId: grant.sourceNodeId,
+            targetNodeId: grant.targetNodeId,
+            requestId: msg.requestId
+          })
+          const digest = computeActionDigest('agent.task.route', {
             workspaceId: msg.workspaceId,
             profileId: msg.profileId,
-            promptPreview: msg.prompt,
+            prompt: msg.prompt,
             targetNodeId: msg.targetNodeId ?? grant.targetNodeId,
             routingPolicy: msg.routingPolicy,
             priority: msg.priority
           })
-          this.audit.record({
-            requestId: msg.requestId,
-            actorDeviceId: grant.sourceNodeId,
-            targetDeviceId: routed.assignedNodeId,
-            taskId: routed.task.taskId,
-            action: 'agent.task.route',
-            decision: 'allowed',
-            summary: `Routed task to ${routed.assignedNodeId} (${routed.routingPolicy})`
-          })
+          const { result: routed, deduplicated } = await this.ledger.executeOnce(
+            key,
+            digest,
+            async () => {
+              const next = this.taskRouter!.routeTask({
+                taskId: `task-${msg.requestId}`,
+                workspaceId: msg.workspaceId,
+                profileId: msg.profileId,
+                promptPreview: msg.prompt,
+                targetNodeId: msg.targetNodeId ?? grant.targetNodeId,
+                routingPolicy: msg.routingPolicy,
+                priority: msg.priority
+              })
+              if (next.assignedNodeId === grant.targetNodeId && this.taskScheduler) {
+                this.taskScheduler.submit({
+                  requestId: msg.requestId,
+                  accountId: grant.accountId,
+                  sourceNodeId: grant.sourceNodeId,
+                  nodeId: next.assignedNodeId,
+                  workspaceId: msg.workspaceId,
+                  profileId: msg.profileId,
+                  prompt: msg.prompt,
+                  priority: msg.priority
+                })
+              }
+              return { result: next }
+            }
+          )
+          if (!routed) {
+            throw new RemoteAgentError('REQUEST_OUTCOME_UNKNOWN', 'Task route outcome unknown')
+          }
+          if (!deduplicated) {
+            this.audit.record({
+              accountId: grant.accountId,
+              requestId: msg.requestId,
+              actorDeviceId: grant.sourceNodeId,
+              targetDeviceId: routed.assignedNodeId,
+              taskId: routed.task.taskId,
+              action: 'agent.task.route',
+              decision: 'allowed',
+              summary: `Routed task to ${routed.assignedNodeId} (${routed.routingPolicy})`
+            })
+          }
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.task.route.ok',
@@ -784,29 +1030,60 @@ export class AgentRpcGateway {
         }
 
         case 'agent.task.reassign': {
-          const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.reassign')
           if (!this.taskRouter) {
+            this.authorization.authorize(connectionId, msg.grantId, 'task.reassign')
             throw new RemoteAgentError(
               'PROVIDER_UNAVAILABLE',
               'Cross-node task router is not enabled on this desktop'
             )
           }
-          const reassigned = this.taskRouter.reassignTask({
+          const existingRouted = this.taskRouter.getEntry(msg.taskId)
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'task.reassign', {
+            workspaceId: existingRouted?.task.workspaceId
+          })
+          activeGrant = grant
+          const key = buildIdempotencyKey({
+            accountId: grant.accountId,
+            sourceNodeId: grant.sourceNodeId,
+            targetNodeId: grant.targetNodeId,
+            requestId: msg.requestId
+          })
+          const digest = computeActionDigest('agent.task.reassign', {
             taskId: msg.taskId,
             fromNodeId: msg.fromNodeId,
             toNodeId: msg.toNodeId,
             expectedOwnershipVersion: msg.expectedOwnershipVersion,
             confirmed: msg.confirmed
           })
-          this.audit.record({
-            requestId: msg.requestId,
-            actorDeviceId: grant.sourceNodeId,
-            targetDeviceId: reassigned.assignedNodeId,
-            taskId: reassigned.task.taskId,
-            action: 'agent.task.reassign',
-            decision: 'allowed',
-            summary: `Reassigned task from ${msg.fromNodeId} to ${reassigned.assignedNodeId} (v${reassigned.ownershipVersion})`
-          })
+          const { result: reassigned, deduplicated } = await this.ledger.executeOnce(
+            key,
+            digest,
+            async () => {
+              const next = this.taskRouter!.reassignTask({
+                taskId: msg.taskId,
+                fromNodeId: msg.fromNodeId,
+                toNodeId: msg.toNodeId,
+                expectedOwnershipVersion: msg.expectedOwnershipVersion,
+                confirmed: msg.confirmed
+              })
+              return { result: next }
+            }
+          )
+          if (!reassigned) {
+            throw new RemoteAgentError('REQUEST_OUTCOME_UNKNOWN', 'Task reassign outcome unknown')
+          }
+          if (!deduplicated) {
+            this.audit.record({
+              accountId: grant.accountId,
+              requestId: msg.requestId,
+              actorDeviceId: grant.sourceNodeId,
+              targetDeviceId: reassigned.assignedNodeId,
+              taskId: reassigned.task.taskId,
+              action: 'agent.task.reassign',
+              decision: 'allowed',
+              summary: `Reassigned task from ${msg.fromNodeId} to ${reassigned.assignedNodeId} (v${reassigned.ownershipVersion})`
+            })
+          }
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.task.reassign.ok',
@@ -821,12 +1098,14 @@ export class AgentRpcGateway {
         }
 
         case 'agent.audit.query': {
-          this.authorization.authorize(connectionId, msg.grantId, 'audit.read', {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'audit.read', {
             sessionId: msg.sessionId
           })
+          activeGrant = grant
           const page = this.audit.query({
+            accountId: grant.accountId,
             nodeId: msg.nodeId,
-            sessionId: msg.sessionId,
+            sessionId: msg.sessionId ?? grant.scope.sessionId,
             action: msg.action,
             since: msg.since,
             limit: msg.limit
@@ -847,13 +1126,12 @@ export class AgentRpcGateway {
             msg.grantId,
             'notification.ack'
           )
+          activeGrant = grant
           const acknowledgedAt = new Date().toISOString()
-          this.audit.record({
+          await this.onNotificationAck?.(msg.notificationId, grant, acknowledgedAt)
+          this.recordAuditAllowed(grant, {
             requestId: msg.requestId,
-            actorDeviceId: grant.sourceNodeId,
-            targetDeviceId: grant.targetNodeId,
             action: 'agent.notification.ack',
-            decision: 'allowed',
             summary: `Acknowledged notification ${msg.notificationId}`
           })
           this.send(connectionId, {
@@ -880,6 +1158,48 @@ export class AgentRpcGateway {
         }
       }
     } catch (error) {
+      const errorCode: RemoteAgentErrorCode =
+        error instanceof AgentTaskRoutingError || error instanceof RemoteAgentError
+          ? error.code
+          : 'INTERNAL_ERROR'
+      const errorMessage = error instanceof Error ? error.message : String(error)
+      const decision = DENIED_ERROR_CODES.has(errorCode) ? 'denied' : 'error'
+
+      const failedSessionId =
+        'sessionId' in msg && typeof msg.sessionId === 'string' ? msg.sessionId : undefined
+      const failedRunId =
+        'runId' in msg && typeof msg.runId === 'string'
+          ? msg.runId
+          : failedSessionId && msg.kind === 'agent.prompt'
+            ? this.activeRunIdsBySession.get(failedSessionId)
+            : undefined
+      if (failedRunId) {
+        if (failedSessionId) this.activeRunIdsBySession.delete(failedSessionId)
+        this.onRunTraceEvent?.({
+          runId: failedRunId,
+          sessionId: failedSessionId,
+          action: msg.kind,
+          status: 'failed',
+          requestId,
+          errorCode
+        })
+      }
+
+      if (requestId) {
+        this.audit.record({
+          accountId: activeGrant?.accountId,
+          requestId,
+          actorDeviceId: activeGrant?.sourceNodeId ?? connectionId,
+          targetDeviceId: activeGrant?.targetNodeId ?? 'desktop-local',
+          sessionId: failedSessionId,
+          taskId: 'taskId' in msg && typeof msg.taskId === 'string' ? msg.taskId : undefined,
+          runId: failedRunId,
+          action: msg.kind,
+          decision,
+          summary: `${errorCode}: ${errorMessage}`
+        })
+      }
+
       if (error instanceof AgentTaskRoutingError) {
         this.send(
           connectionId,
@@ -902,11 +1222,7 @@ export class AgentRpcGateway {
       }
       this.send(
         connectionId,
-        createRemoteAgentError(
-          'INTERNAL_ERROR',
-          error instanceof Error ? error.message : String(error),
-          { requestId }
-        )
+        createRemoteAgentError('INTERNAL_ERROR', errorMessage, { requestId })
       )
     }
   }

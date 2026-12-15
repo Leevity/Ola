@@ -58,6 +58,13 @@ interface OlaBridge {
     updateManifest: OlaAPI['teamRuntimeUpdateManifest']
     consumeMessages: OlaAPI['teamRuntimeConsumeMessages']
   }
+  runTrace: {
+    list: (args?: { limit?: number }) => Promise<unknown[]>
+    get: (args: { runId: string }) => Promise<unknown | null>
+    findByRequest: (args: { requestId: string }) => Promise<unknown | null>
+    export: (args?: { runId?: string }) => Promise<{ json: string }>
+    clear: () => Promise<{ cleared: true }>
+  }
 }
 
 declare global {

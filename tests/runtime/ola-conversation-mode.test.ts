@@ -48,9 +48,12 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
     }
   })
   it('resolves a new composer choice within its draft and workspace scope', () => {
-    const source = readFileSync('src/renderer/src/components/chat/InputArea.tsx', 'utf8')
+    const source = readFileSync(
+      'src/renderer/src/components/chat/input-area/input-area-helpers.tsx',
+      'utf8'
+    )
     const parsed = ts.createSourceFile(
-      'InputArea.tsx',
+      'input-area-helpers.tsx',
       source,
       ts.ScriptTarget.Latest,
       true,
@@ -99,7 +102,7 @@ describe('Phase 1 four-mode contract (Tasks E & G)', () => {
         pending: (typeof CONVERSATION_MODES)[number] | undefined
       ) => ReturnType<typeof resolveEffectiveConversationMode>
     } = runInNewContext(
-      `${javascript}; ({ canRestoreSubmittedDraft, getPendingComposerMode, getRestoredComposerMode, makePendingComposerModeScope, resolveComposerConversationMode })`,
+      `var exports = {}; ${javascript}; ({ canRestoreSubmittedDraft, getPendingComposerMode, getRestoredComposerMode, makePendingComposerModeScope, resolveComposerConversationMode })`,
       { hasInputDraftContent, isConversationMode, resolveEffectiveConversationMode }
     )
     const { canRestoreSubmittedDraft, getPendingComposerMode, getRestoredComposerMode, makePendingComposerModeScope, resolveComposerConversationMode } =

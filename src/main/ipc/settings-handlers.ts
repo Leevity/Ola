@@ -238,17 +238,36 @@ export async function flushSettingsSync(): Promise<void> {
   }
 }
 
+const DEFAULT_PROXY_BYPASS_RULES = 'localhost,127.0.0.1,<local>'
+
 function normalizeProxyUrl(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-async function applySystemProxy(proxyUrl: string): Promise<void> {
+function normalizeProxyBypassRules(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : DEFAULT_PROXY_BYPASS_RULES
+}
+
+export function buildProxyConfig(proxyUrl: string, bypassRules?: string): Electron.ProxyConfig {
+  const normalizedUrl = normalizeProxyUrl(proxyUrl)
+  if (!normalizedUrl) {
+    return { mode: 'system' }
+  }
+  return {
+    mode: 'fixed_servers',
+    proxyRules: normalizedUrl,
+    proxyBypassRules: normalizeProxyBypassRules(bypassRules)
+  }
+}
+
+export async function applySystemProxy(proxyUrl: string, bypassRules?: string): Promise<void> {
   try {
-    await session.defaultSession.setProxy({ proxyRules: proxyUrl })
+    const config = buildProxyConfig(proxyUrl, bypassRules)
+    await session.defaultSession.setProxy(config)
     console.log(
-      proxyUrl
-        ? `[Settings] System proxy configured: ${proxyUrl}`
-        : '[Settings] System proxy cleared'
+      config.mode === 'fixed_servers'
+        ? `[Settings] System proxy configured: ${config.proxyRules} (bypass: ${config.proxyBypassRules})`
+        : '[Settings] System proxy reset to system default'
     )
   } catch (err) {
     console.error('[Settings] Failed to configure system proxy:', err)
@@ -305,6 +324,10 @@ export function registerSettingsHandlers(): void {
     value?: unknown
     patch?: PersistedStatePatch
   }>('settings:set', async (args) => {
+    const prevState = readPersistedSettingsState()
+    const prevProxyUrl = normalizeProxyUrl(prevState.systemProxyUrl)
+    const prevBypass = normalizeProxyBypassRules(prevState.systemProxyBypassRules)
+
     if (args.patch !== undefined) {
       if (args.key !== 'ola-settings') throw new Error('INVALID_SETTINGS_STATE_PATCH_TARGET')
       await mergePersistedSettingsState(args.patch)
@@ -314,8 +337,27 @@ export function registerSettingsHandlers(): void {
     broadcastSettingsChanged(args.key)
 
     if (args.key === 'systemProxyUrl') {
-      await applySystemProxy(normalizeProxyUrl(args.value))
+      const persisted = readPersistedSettingsState()
+      await applySystemProxy(
+        normalizeProxyUrl(args.value),
+        normalizeProxyBypassRules(persisted.systemProxyBypassRules)
+      )
       return { success: true }
+    }
+
+    if (args.key === 'ola-settings') {
+      const nextState = readPersistedSettingsState()
+      const nextProxyUrl = normalizeProxyUrl(nextState.systemProxyUrl)
+      const nextBypass = normalizeProxyBypassRules(nextState.systemProxyBypassRules)
+      const patchTouchedProxy =
+        args.patch !== undefined &&
+        (Object.prototype.hasOwnProperty.call(args.patch.set, 'systemProxyUrl') ||
+          Object.prototype.hasOwnProperty.call(args.patch.set, 'systemProxyBypassRules') ||
+          args.patch.remove.includes('systemProxyUrl') ||
+          args.patch.remove.includes('systemProxyBypassRules'))
+      if (patchTouchedProxy || nextProxyUrl !== prevProxyUrl || nextBypass !== prevBypass) {
+        await applySystemProxy(nextProxyUrl, nextBypass)
+      }
     }
 
     return { success: true }

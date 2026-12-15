@@ -52,6 +52,7 @@ async function requestTsImages(args: {
   return (await ipcClient.invoke('image:generate', {
     provider: args.config,
     prompt: args.prompt,
+    images: args.images,
     count: 1
   })) as GeneratedImage[]
 }

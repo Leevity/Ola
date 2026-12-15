@@ -2,14 +2,19 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Brain,
+  Code2,
   Command,
+  Compass,
   Eye,
   FileText,
   Loader2,
+  MessageSquare,
+  Network,
   Pencil,
   Plus,
   Save,
-  Search
+  Search,
+  Zap
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,23 +36,41 @@ import {
   DialogTitle
 } from '@renderer/components/ui/dialog'
 import { Input } from '@renderer/components/ui/input'
-import { useSettingsStore } from '@renderer/stores/settings-store'
-import { profileMatches } from '@renderer/lib/agent/sub-agents/profile'
-import type { TaskProfile } from '@renderer/lib/task-profile'
+import {
+  RESOURCE_CONVERSATION_MODES,
+  resourceMatchesMode,
+  type ResourceConversationMode
+} from '@renderer/lib/agent/sub-agents/profile'
 
 type ResourceKindOption = {
   value: ResourceKind
   icon: React.ReactNode
 }
 
-type ProfileFilter = 'recommended' | 'work' | 'code' | 'all'
+type ModeFilter = 'all' | ResourceConversationMode
 type ResourceTranslator = (key: string, options?: Record<string, unknown>) => string
 
 const workspaceTemplates = [
-  { id: 'AGENTS.md', scope: 'project' },
-  { id: 'SOUL.md', scope: 'global-project' },
-  { id: 'USER.md', scope: 'global-project' },
-  { id: 'MEMORY.md', scope: 'global-project' }
+  {
+    id: 'AGENTS.md',
+    scope: 'project',
+    modes: ['execute', 'code', 'plan', 'acp'] as ResourceConversationMode[]
+  },
+  {
+    id: 'SOUL.md',
+    scope: 'global-project',
+    modes: ['chat', 'execute', 'code', 'plan', 'acp'] as ResourceConversationMode[]
+  },
+  {
+    id: 'USER.md',
+    scope: 'global-project',
+    modes: ['chat', 'execute', 'code', 'plan', 'acp'] as ResourceConversationMode[]
+  },
+  {
+    id: 'MEMORY.md',
+    scope: 'global-project',
+    modes: ['chat', 'execute', 'code', 'plan', 'acp'] as ResourceConversationMode[]
+  }
 ] as const
 
 const resourceKindOptions: ResourceKindOption[] = [
@@ -55,15 +78,64 @@ const resourceKindOptions: ResourceKindOption[] = [
   { value: 'commands', icon: <Command className="size-4" /> }
 ]
 
+const MODE_META: Record<
+  ResourceConversationMode,
+  {
+    icon: React.ReactNode
+    pillClass: string
+    defaultLabel: string
+    defaultDesc: string
+  }
+> = {
+  chat: {
+    icon: <MessageSquare className="size-3.5" />,
+    pillClass: 'border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+    defaultLabel: 'Chat',
+    defaultDesc: 'Answers and explains without modifying files.'
+  },
+  execute: {
+    icon: <Zap className="size-3.5" />,
+    pillClass: 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+    defaultLabel: 'Execute',
+    defaultDesc: 'General tasks, research, documents, and workflows with approvals.'
+  },
+  code: {
+    icon: <Code2 className="size-3.5" />,
+    pillClass: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+    defaultLabel: 'Code',
+    defaultDesc: 'Code edits, diffs, verification, and Git workflows.'
+  },
+  plan: {
+    icon: <Compass className="size-3.5" />,
+    pillClass: 'border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+    defaultLabel: 'Plan',
+    defaultDesc: 'Research, clarify, and produce a reviewable plan before editing.'
+  },
+  acp: {
+    icon: <Network className="size-3.5" />,
+    pillClass: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    defaultLabel: 'ACP (Delegate)',
+    defaultDesc: 'Main agent stays read-only and delegates implementation to subagents.'
+  }
+}
+
+function getModeLabel(t: ResourceTranslator, mode: ResourceConversationMode): string {
+  return t(`resourcesPage.modes.${mode}.label`, { defaultValue: MODE_META[mode].defaultLabel })
+}
+
+function getModeDesc(t: ResourceTranslator, mode: ResourceConversationMode): string {
+  return t(`resourcesPage.modes.${mode}.desc`, { defaultValue: MODE_META[mode].defaultDesc })
+}
+
 function SourceBadge({
   source,
   t
 }: {
   source: ManagedResourceItem['source']
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: ResourceTranslator
 }): React.JSX.Element {
   return (
-    <Badge variant={source === 'bundled' ? 'outline' : 'secondary'}>
+    <Badge variant={source === 'bundled' ? 'outline' : 'secondary'} className="text-[10px]">
       {source === 'bundled'
         ? t('resourcesPage.source.bundled', { defaultValue: 'Built-in' })
         : source === 'overridden'
@@ -73,66 +145,128 @@ function SourceBadge({
   )
 }
 
-function ProfileBadge({
-  item,
-  t
+function ModeBadges({
+  modes,
+  t,
+  max = 3
 }: {
-  item: ManagedResourceItem
-  t: (key: string, options?: Record<string, unknown>) => string
+  modes: ResourceConversationMode[]
+  t: ResourceTranslator
+  max?: number
 }): React.JSX.Element {
-  const label = item.profileMeta.profiles.includes('both')
-    ? t('resourcesPage.profile.both', { defaultValue: 'Work + Code' })
-    : item.profileMeta.profiles.includes('code')
-      ? t('resourcesPage.profile.code', { defaultValue: 'Code' })
-      : t('resourcesPage.profile.work', { defaultValue: 'Work' })
-  return <Badge variant="outline">{label}</Badge>
+  const visible = modes.slice(0, max)
+  const overflow = modes.length - visible.length
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {visible.map((mode) => (
+        <span
+          key={mode}
+          className={cn(
+            'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium leading-none',
+            MODE_META[mode].pillClass
+          )}
+        >
+          {getModeLabel(t, mode)}
+        </span>
+      ))}
+      {overflow > 0 ? (
+        <span className="inline-flex items-center rounded-md border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground leading-none">
+          +{overflow}
+        </span>
+      ) : null}
+    </div>
+  )
 }
 
-function TemplatePanel({ t }: { t: ResourceTranslator }): React.JSX.Element {
+function TemplatePanel({
+  t,
+  modeFilter
+}: {
+  t: ResourceTranslator
+  modeFilter: ModeFilter
+}): React.JSX.Element {
+  const visibleTemplates =
+    modeFilter === 'all'
+      ? workspaceTemplates
+      : workspaceTemplates.filter((tpl) => tpl.modes.includes(modeFilter))
+
   return (
     <div className="min-w-0 flex-1 overflow-y-auto p-6">
-      <div className="mx-auto max-w-4xl">
-        <h2 className="text-base font-semibold">
-          {t('resourcesPage.templates.title', { defaultValue: 'Workspace templates' })}
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t('resourcesPage.templates.subtitle', {
-            defaultValue:
-              'These files define the Agent working boundaries, personality, user preferences, and long-term context.'
-          })}
-        </p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-          {workspaceTemplates.map((template) => (
-            <div key={template.id} className="rounded-xl border bg-background p-4">
-              <div className="flex items-start gap-3">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <FileText className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-semibold">{template.id}</h3>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {t(`resourcesPage.templates.items.${template.id}.description`, {
-                      defaultValue: 'A long-lived workspace configuration file.'
-                    })}
-                  </p>
-                  <Badge className="mt-3" variant="outline">
-                    {t(`resourcesPage.templates.scope.${template.scope}`, {
-                      defaultValue: template.scope === 'project' ? 'Project' : 'Global / project'
-                    })}
-                  </Badge>
+      <div className="mx-auto max-w-4xl space-y-6">
+        <div>
+          <h2 className="text-base font-semibold">
+            {t('resourcesPage.templates.title', { defaultValue: 'Workspace templates' })}
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t('resourcesPage.templates.subtitle', {
+              defaultValue:
+                'These files define Agent working boundaries, personality, user preferences, and long-term context across conversation modes.'
+            })}
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {visibleTemplates.map((template) => (
+              <div key={template.id} className="rounded-xl border bg-background p-4">
+                <div className="flex items-start gap-3">
+                  <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <FileText className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold">{template.id}</h3>
+                      <Badge variant="outline" className="text-[10px]">
+                        {t(`resourcesPage.templates.scope.${template.scope}`, {
+                          defaultValue:
+                            template.scope === 'project' ? 'Project' : 'Global / project'
+                        })}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      {t(`resourcesPage.templates.items.${template.id}.description`, {
+                        defaultValue: 'A long-lived workspace configuration file.'
+                      })}
+                    </p>
+                    <div className="mt-3">
+                      <ModeBadges modes={template.modes} t={t} max={5} />
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-        <div className="mt-5 rounded-xl border border-dashed p-4 text-xs text-muted-foreground">
-          <strong className="font-medium text-foreground">
-            {t('resourcesPage.templates.mappingTitle', { defaultValue: 'Capability boundaries' })}
-          </strong>
-          <p className="mt-1">
+
+        <div className="rounded-xl border bg-muted/15 p-4">
+          <h3 className="text-xs font-semibold text-foreground">
+            {t('resourcesPage.templates.modesGuideTitle', {
+              defaultValue: 'Current conversation modes & resource roles'
+            })}
+          </h3>
+          <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {RESOURCE_CONVERSATION_MODES.map((mode) => (
+              <div
+                key={mode}
+                className="flex items-start gap-2.5 rounded-lg border bg-background/80 p-3"
+              >
+                <div className="mt-0.5 text-muted-foreground">{MODE_META[mode].icon}</div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">
+                    {getModeLabel(t, mode)}
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                    {getModeDesc(t, mode)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            <strong className="font-medium text-foreground">
+              {t('resourcesPage.templates.mappingTitle', { defaultValue: 'Capability boundaries' })}
+              :{' '}
+            </strong>
             {t('resourcesPage.templates.mapping', {
               defaultValue:
-                'An Agent is an execution role, a Command is a shortcut workflow, a Skill is a specialized capability, and a template is long-lived workspace configuration.'
+                'SubAgents are delegated execution roles, Commands are shortcut workflows, Skills are specialized capabilities, and Templates are long-lived workspace rules.'
             })}
           </p>
         </div>
@@ -177,8 +311,7 @@ export function ResourcesPage(): React.JSX.Element {
   const saveSelected = useResourcesStore((s) => s.saveSelected)
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
   const [newCommandName, setNewCommandName] = useState('')
-  const defaultTaskProfile = useSettingsStore((state) => state.defaultTaskProfile)
-  const [profileFilter, setProfileFilter] = useState<ProfileFilter>('recommended')
+  const [modeFilter, setModeFilter] = useState<ModeFilter>('all')
   const [showTemplates, setShowTemplates] = useState(false)
 
   const currentItems = activeKind === 'agents' ? agents : commands
@@ -186,24 +319,19 @@ export function ResourcesPage(): React.JSX.Element {
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
-    const profileItems = currentItems.filter((item) => {
-      if (profileFilter === 'all') return true
-      if (profileFilter === 'recommended') {
-        return (
-          item.profileMeta.recommended &&
-          profileMatches(item.profileMeta, defaultTaskProfile as TaskProfile)
-        )
-      }
-      return profileMatches(item.profileMeta, profileFilter)
-    })
-    if (!query) return profileItems
+    const modeItems =
+      modeFilter === 'all'
+        ? currentItems
+        : currentItems.filter((item) => resourceMatchesMode(item.profileMeta, modeFilter))
 
-    return profileItems.filter((item) => {
+    if (!query) return modeItems
+
+    return modeItems.filter((item) => {
       const haystack =
         `${getResourceName(t, item)}\n${getResourceDescription(t, item)}\n${item.name}\n${item.description}\n${item.path}`.toLowerCase()
       return haystack.includes(query)
     })
-  }, [currentItems, defaultTaskProfile, profileFilter, searchQuery, t])
+  }, [currentItems, modeFilter, searchQuery, t])
 
   useEffect(() => {
     void loadAll()
@@ -211,13 +339,16 @@ export function ResourcesPage(): React.JSX.Element {
 
   useEffect(() => {
     if (showTemplates) return
-    if (currentItems.length === 0) {
-      void selectResource(null, activeKind)
+    if (filteredItems.length === 0) {
+      if (currentSelectedId !== null) {
+        void selectResource(null, activeKind)
+      }
       return
     }
 
-    if (!currentSelectedId) {
-      void selectResource(currentItems[0].id, activeKind)
+    const selectionStillVisible = filteredItems.some((item) => item.id === currentSelectedId)
+    if (!currentSelectedId || !selectionStillVisible) {
+      void selectResource(filteredItems[0].id, activeKind)
       return
     }
 
@@ -232,7 +363,7 @@ export function ResourcesPage(): React.JSX.Element {
     }
   }, [
     activeKind,
-    currentItems,
+    filteredItems,
     currentSelectedId,
     detailLoading,
     error,
@@ -274,6 +405,8 @@ export function ResourcesPage(): React.JSX.Element {
     setNewCommandName('')
   }
 
+  const filterTabs: ModeFilter[] = ['all', ...RESOURCE_CONVERSATION_MODES]
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-3 border-b px-4 py-2.5 shrink-0">
@@ -286,17 +419,17 @@ export function ResourcesPage(): React.JSX.Element {
         </button>
         <div>
           <h1 className="text-sm font-semibold">
-            {t('resourcesPage.title', { defaultValue: 'Agents and Commands' })}
+            {t('resourcesPage.title', { defaultValue: 'Resources' })}
           </h1>
           <p className="text-xs text-muted-foreground">
             {t('resourcesPage.subtitle', {
               defaultValue:
-                'Manage Agents, Commands, and workspace templates by Work / Code profile'
+                'Manage SubAgents, Commands, and workspace templates aligned with conversation modes'
             })}
           </p>
         </div>
         <div className="flex-1" />
-        {activeKind === 'commands' ? (
+        {!showTemplates && activeKind === 'commands' ? (
           <Button
             variant="outline"
             size="sm"
@@ -323,39 +456,44 @@ export function ResourcesPage(): React.JSX.Element {
         </div>
       </div>
 
-      <div className="flex items-center gap-1 border-b px-4 py-2 shrink-0" role="tablist">
-        {(['recommended', 'work', 'code', 'all'] as ProfileFilter[]).map((filter) => (
-          <button
-            key={filter}
-            type="button"
-            role="tab"
-            aria-selected={profileFilter === filter}
-            onClick={() => setProfileFilter(filter)}
-            className={cn(
-              'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-              profileFilter === filter
-                ? 'bg-primary/10 text-primary'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            )}
-          >
-            {filter === 'recommended'
-              ? t('resourcesPage.recommended', { defaultValue: 'Recommended' })
-              : filter === 'work'
-                ? t('resourcesPage.work', { defaultValue: 'Work' })
-                : filter === 'code'
-                  ? t('resourcesPage.code', { defaultValue: 'Code' })
-                  : t('resourcesPage.all', { defaultValue: 'All' })}
-          </button>
-        ))}
-        <span className="ml-auto text-[11px] text-muted-foreground">
-          {t('resourcesPage.currentProfile', {
-            profile:
-              defaultTaskProfile === 'code'
-                ? t('resourcesPage.profile.code', { defaultValue: 'Code' })
-                : t('resourcesPage.profile.work', { defaultValue: 'Work' }),
-            defaultValue: `Current profile: ${defaultTaskProfile === 'code' ? 'Code' : 'Work'}`
-          })}
-        </span>
+      <div
+        className="flex flex-wrap items-center gap-1 border-b px-4 py-2 shrink-0"
+        role="tablist"
+      >
+        {filterTabs.map((filter) => {
+          const count =
+            showTemplates
+              ? filter === 'all'
+                ? workspaceTemplates.length
+                : workspaceTemplates.filter((tpl) => tpl.modes.includes(filter)).length
+              : filter === 'all'
+                ? currentItems.length
+                : currentItems.filter((item) => resourceMatchesMode(item.profileMeta, filter))
+                    .length
+          return (
+            <button
+              key={filter}
+              type="button"
+              role="tab"
+              aria-selected={modeFilter === filter}
+              onClick={() => setModeFilter(filter)}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                modeFilter === filter
+                  ? 'bg-primary/10 text-primary'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              )}
+            >
+              {filter !== 'all' ? MODE_META[filter].icon : null}
+              <span>
+                {filter === 'all'
+                  ? t('resourcesPage.all', { defaultValue: 'All' })
+                  : getModeLabel(t, filter)}
+              </span>
+              <span className="text-[10px] opacity-65">{count}</span>
+            </button>
+          )
+        })}
       </div>
 
       <Dialog
@@ -422,6 +560,7 @@ export function ResourcesPage(): React.JSX.Element {
         <div className="flex w-36 shrink-0 flex-col border-r bg-muted/10 p-2 gap-1">
           {resourceKindOptions.map((option) => {
             const count = option.value === 'agents' ? agents.length : commands.length
+            const isSelected = !showTemplates && activeKind === option.value
             return (
               <button
                 key={option.value}
@@ -431,7 +570,7 @@ export function ResourcesPage(): React.JSX.Element {
                 }}
                 className={cn(
                   'flex flex-col items-start gap-1 rounded-lg px-3 py-2.5 text-left transition-colors',
-                  activeKind === option.value
+                  isSelected
                     ? 'bg-primary/10 text-primary'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                 )}
@@ -462,12 +601,17 @@ export function ResourcesPage(): React.JSX.Element {
               <FileText className="size-4" />
               {t('resourcesPage.kind.templates', { defaultValue: 'Templates' })}
             </span>
-            <span className="text-[11px] opacity-70">{workspaceTemplates.length}</span>
+            <span className="text-[11px] opacity-70">
+              {t('resourcesPage.count', {
+                count: workspaceTemplates.length,
+                defaultValue: `${workspaceTemplates.length} items`
+              })}
+            </span>
           </button>
         </div>
 
         {showTemplates ? (
-          <TemplatePanel t={t} />
+          <TemplatePanel t={t} modeFilter={modeFilter} />
         ) : (
           <>
             <div className="flex w-80 shrink-0 flex-col border-r bg-muted/20 overflow-hidden">
@@ -496,7 +640,7 @@ export function ResourcesPage(): React.JSX.Element {
                     </p>
                     <p className="text-xs text-muted-foreground/70">
                       {t('resourcesPage.emptyDesc', {
-                        defaultValue: 'Try switching type or modifying search term'
+                        defaultValue: 'Try switching mode filter or modifying search term'
                       })}
                     </p>
                   </div>
@@ -509,30 +653,28 @@ export function ResourcesPage(): React.JSX.Element {
                           key={item.id}
                           onClick={() => void selectResource(item.id, activeKind)}
                           className={cn(
-                            'rounded-lg border px-3 py-2 text-left transition-colors',
+                            'rounded-lg border px-3 py-2.5 text-left transition-colors',
                             selected
                               ? 'border-primary/30 bg-primary/10'
                               : 'border-transparent bg-background/70 hover:bg-muted'
                           )}
                         >
-                          <div className="flex items-start gap-2">
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-sm font-medium">
-                                {getResourceName(t, item)}
-                              </div>
-                              <div className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-                                {getResourceDescription(t, item)}
-                              </div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="truncate text-sm font-medium">
+                              {getResourceName(t, item)}
                             </div>
-                            <div className="flex shrink-0 flex-col items-end gap-1">
-                              <ProfileBadge item={item} t={t} />
-                              <SourceBadge source={item.source} t={t} />
-                              {item.kind === 'commands' && item.effective ? (
-                                <Badge variant="outline">
-                                  {t('resourcesPage.effective', { defaultValue: 'Active' })}
-                                </Badge>
-                              ) : null}
-                            </div>
+                            <SourceBadge source={item.source} t={t} />
+                          </div>
+                          <div className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+                            {getResourceDescription(t, item)}
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-1">
+                            <ModeBadges modes={item.profileMeta.modes} t={t} max={3} />
+                            {item.kind === 'commands' && item.effective ? (
+                              <Badge variant="outline" className="text-[10px]">
+                                {t('resourcesPage.effective', { defaultValue: 'Active' })}
+                              </Badge>
+                            ) : null}
                           </div>
                         </button>
                       )
@@ -547,19 +689,21 @@ export function ResourcesPage(): React.JSX.Element {
                 <>
                   <div className="flex items-start gap-3 border-b px-4 py-3 shrink-0">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-sm font-semibold">
                           {getResourceName(t, selectedResource)}
                         </h2>
-                        <ProfileBadge item={selectedResource} t={t} />
                         <SourceBadge source={selectedResource.source} t={t} />
                         {selectedResource.kind === 'commands' && selectedResource.effective ? (
-                          <Badge variant="outline">
+                          <Badge variant="outline" className="text-[10px]">
                             {t('resourcesPage.effective', { defaultValue: 'Active' })}
                           </Badge>
                         ) : null}
                       </div>
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <div className="mt-1.5">
+                        <ModeBadges modes={selectedResource.profileMeta.modes} t={t} max={5} />
+                      </div>
+                      <p className="mt-1.5 text-xs text-muted-foreground">
                         {getResourceDescription(t, selectedResource)}
                       </p>
                       <p className="mt-2 break-all font-mono text-[11px] text-muted-foreground/80">

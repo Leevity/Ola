@@ -229,6 +229,14 @@ const DRAW_IMAGE_QUALITY_OPTIONS: ResponsesImageGenerationQuality[] = [
   'medium',
   'high'
 ]
+type DrawImageSizeOption = 'auto' | '1024x1024' | '1536x1024' | '1024x1536'
+const DRAW_IMAGE_SIZE_OPTIONS: DrawImageSizeOption[] = [
+  'auto',
+  '1024x1024',
+  '1536x1024',
+  '1024x1536'
+]
+const MAX_REFERENCE_IMAGES = 4
 const DRAW_PROMPT_STYLE_OPTIONS = [
   {
     id: 'photoreal',
@@ -383,6 +391,36 @@ function withImageQualityConfig(
       body: {
         ...(requestOverrides?.body ?? {}),
         quality
+      }
+    }
+  }
+}
+
+function withImageSizeConfig(
+  config: ProviderConfig,
+  size: DrawImageSizeOption
+): ProviderConfig {
+  if (size === 'auto') return config
+
+  if (config.type === 'openai-responses') {
+    return {
+      ...config,
+      responsesImageGeneration: {
+        ...(config.responsesImageGeneration ?? {}),
+        size
+      }
+    }
+  }
+
+  const requestOverrides = config.requestOverrides
+  return {
+    ...config,
+    requestOverrides: {
+      headers: requestOverrides?.headers,
+      omitBodyKeys: requestOverrides?.omitBodyKeys,
+      body: {
+        ...(requestOverrides?.body ?? {}),
+        size
       }
     }
   }
@@ -586,6 +624,7 @@ export function DrawPage(): React.JSX.Element {
   const [promptCoreSuggestion, setPromptCoreSuggestion] = useState('')
   const [selectedPromptStyleIds, setSelectedPromptStyleIds] = useState<DrawPromptStyleId[]>([])
   const [drawImageQuality, setDrawImageQuality] = useState<ResponsesImageGenerationQuality>('auto')
+  const [drawImageSize, setDrawImageSize] = useState<DrawImageSizeOption>('auto')
   const [drawResultTab, setDrawResultTab] = useState<'current' | 'history'>('current')
   const [gifInputMode, setGifInputMode] = useState<DrawGifInputMode>('text')
   const [gifCharacterPrompt, setGifCharacterPrompt] = useState('')
@@ -607,16 +646,29 @@ export function DrawPage(): React.JSX.Element {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const isGenerating = runs.some((run) => run.isGenerating)
 
-  const providerModelGroups = useMemo<ProviderModelGroup[]>(
-    () =>
-      providers
-        .map((provider) => ({
-          provider,
-          models: provider.models.filter((model) => (model.category ?? 'chat') === 'image')
-        }))
-        .filter((group) => group.models.length > 0),
-    [providers]
-  )
+  const providerModelGroups = useMemo<ProviderModelGroup[]>(() => {
+    return providers
+      .map((provider) => ({
+        provider,
+        models: [...provider.models]
+          .filter((model) => (model.category ?? 'chat') === 'image')
+          .sort((a, b) => Number(b.enabled) - Number(a.enabled))
+      }))
+      .filter((group) => group.models.length > 0)
+      .sort((a, b) => {
+        const aReady =
+          isProviderAvailableForModelSelection(a.provider) &&
+          a.models.some((model) => model.enabled)
+        const bReady =
+          isProviderAvailableForModelSelection(b.provider) &&
+          b.models.some((model) => model.enabled)
+        if (aReady !== bReady) return Number(bReady) - Number(aReady)
+        if (a.provider.enabled !== b.provider.enabled) {
+          return Number(b.provider.enabled) - Number(a.provider.enabled)
+        }
+        return 0
+      })
+  }, [providers])
 
   useEffect(() => {
     if (!isOptimizingPrompt || optimizationStartedAt === null) return
@@ -775,13 +827,19 @@ export function DrawPage(): React.JSX.Element {
     }
   }, [attachedImages, gifActionPrompt, gifCharacterPrompt, gifInputMode, gifStylePrompt])
 
-  const addImages = useCallback(async (files: File[]): Promise<void> => {
-    const results = await Promise.all(files.map(fileToImageAttachment))
-    const valid = results.filter(Boolean) as ImageAttachment[]
-    if (valid.length > 0) {
-      setAttachedImages([valid[0]])
-    }
-  }, [])
+  const addImages = useCallback(
+    async (files: File[]): Promise<void> => {
+      const results = await Promise.all(files.map(fileToImageAttachment))
+      const valid = results.filter(Boolean) as ImageAttachment[]
+      if (valid.length === 0) return
+      if (drawMode === 'gif') {
+        setAttachedImages([valid[0]])
+        return
+      }
+      setAttachedImages((current) => [...current, ...valid].slice(0, MAX_REFERENCE_IMAGES))
+    },
+    [drawMode]
+  )
 
   const persistRun = useCallback((run: DrawRun): void => {
     void savePersistedDrawRun(run)
@@ -803,7 +861,7 @@ export function DrawPage(): React.JSX.Element {
       updateRun(runId, (run) => {
         const images = appendPreviewImageFallback(run)
         const noImageOutputDetails =
-          !run.error && run.images.length === 0 ? buildNoImageOutputDetails(run, t) : undefined
+          !run.error && images.length === 0 ? buildNoImageOutputDetails(run, t) : undefined
 
         return {
           ...run,
@@ -812,7 +870,7 @@ export function DrawPage(): React.JSX.Element {
           previewImage: undefined,
           previewImageIndex: undefined,
           error:
-            run.error || run.images.length > 0
+            run.error || images.length > 0
               ? run.error
               : {
                   code: 'unknown',
@@ -1108,7 +1166,10 @@ export function DrawPage(): React.JSX.Element {
     commitRuns((current) => [newRun, ...current])
     persistRun(newRun)
 
-    const baseProviderConfig = withImageQualityConfig(target.config, drawImageQuality)
+    const baseProviderConfig = withImageSizeConfig(
+      withImageQualityConfig(target.config, drawImageQuality),
+      drawImageSize
+    )
     const streamPreviewEnabledForRun =
       streamPreviewEnabled && supportsImageStreamPreview(baseProviderConfig)
     const providerConfig = withImageStreamPreviewConfig(
@@ -1271,6 +1332,7 @@ export function DrawPage(): React.JSX.Element {
     prompt,
     resolveGenerationTarget,
     drawImageQuality,
+    drawImageSize,
     streamPreviewEnabled,
     t,
     updateRun,
@@ -1455,7 +1517,7 @@ export function DrawPage(): React.JSX.Element {
                       }
                     : run.meta
                 }))
-                return
+                break
               } catch (error) {
                 const message = error instanceof Error ? error.message : String(error)
                 updateRun(runId, (run) => ({
@@ -1615,6 +1677,7 @@ export function DrawPage(): React.JSX.Element {
   )
 
   const handleGenerate = useCallback(async (): Promise<void> => {
+    setDrawResultTab('current')
     if (drawMode === 'gif') {
       await generateGifRun(buildCurrentGifSnapshot())
       return
@@ -2115,6 +2178,62 @@ export function DrawPage(): React.JSX.Element {
               </Select>
             </div>
 
+            {drawMode === 'image' && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-foreground">
+                    {t('drawPage.imageSize', { defaultValue: '尺寸比例' })}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {t('drawPage.imageSizeHint', { defaultValue: '控制输出图片的宽高比' })}
+                  </p>
+                </div>
+                <Select
+                  value={drawImageSize}
+                  onValueChange={(value) => setDrawImageSize(value as DrawImageSizeOption)}
+                  disabled={isGenerating}
+                >
+                  <SelectTrigger className="h-8 w-[130px] text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {DRAW_IMAGE_SIZE_OPTIONS.map((size) => (
+                      <SelectItem key={size} value={size}>
+                        {t(`drawPage.imageSizeOption.${size}`, {
+                          defaultValue:
+                            size === 'auto'
+                              ? '自动'
+                              : size === '1024x1024'
+                                ? '1:1 方图'
+                                : size === '1536x1024'
+                                  ? '3:2 横图'
+                                  : '2:3 竖图'
+                        })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {selectedProvider && selectedModel && (!selectedProvider.enabled || !selectedModel.enabled) && (
+              <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                <span className="min-w-0 flex-1">
+                  {!selectedProvider.enabled
+                    ? t('drawPage.providerDisabled')
+                    : t('drawPage.modelDisabled')}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 shrink-0 px-2 text-[11px]"
+                  onClick={() => openSettingsPage('provider')}
+                >
+                  {t('drawPage.openProviderSettings')}
+                </Button>
+              </div>
+            )}
+
             {drawMode === 'gif' && (
               <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 p-2">
                 <Button
@@ -2232,6 +2351,12 @@ export function DrawPage(): React.JSX.Element {
                 <Textarea
                   value={prompt}
                   onChange={(event) => setPrompt(event.target.value)}
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canGenerate) {
+                      event.preventDefault()
+                      void handleGenerate()
+                    }
+                  }}
                   onPaste={handlePaste}
                   onDrop={handleDrop}
                   onDragOver={(event) => {
@@ -2255,6 +2380,7 @@ export function DrawPage(): React.JSX.Element {
             <input
               ref={fileInputRef}
               type="file"
+              multiple={drawMode === 'image'}
               accept={ACCEPTED_IMAGE_TYPES.join(',')}
               className="hidden"
               onChange={handleFileInputChange}
@@ -2291,6 +2417,7 @@ export function DrawPage(): React.JSX.Element {
                           setPrompt('')
                           setPromptCoreSuggestion('')
                           setSelectedPromptStyleIds([])
+                          setAttachedImages([])
                         }
                       }
                 }
@@ -2594,241 +2721,7 @@ export function DrawPage(): React.JSX.Element {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4">
-                  {currentRuns.map((run) => {
-                    const gifAssets =
-                      run.mode === 'gif'
-                        ? getGifAssets(run)
-                        : { grid: null, gif: null, frames: [] as DrawRunImage[] }
-                    const gifFallbackImages =
-                      run.mode === 'gif'
-                        ? run.images.filter((image) => !image.kind || image.kind === 'generated')
-                        : []
-                    const errorDetails =
-                      run.error?.details ??
-                      (run.error && isNoImageOutputErrorMessage(run.error.message)
-                        ? buildNoImageOutputDetails(run, t)
-                        : undefined)
-
-                    return (
-                      <div
-                        key={run.id}
-                        className="rounded-2xl border bg-background/70 p-4 shadow-sm"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium leading-relaxed">{run.prompt}</p>
-                            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                              <Badge variant="secondary" className="text-[10px] font-normal">
-                                {run.providerName}
-                              </Badge>
-                              <Badge variant="outline" className="text-[10px] font-normal">
-                                {run.modelName}
-                              </Badge>
-                              <Badge variant="outline" className="text-[10px] font-normal">
-                                {run.mode === 'gif'
-                                  ? t('drawPage.modeGif')
-                                  : t('drawPage.modeImage')}
-                              </Badge>
-                              <span>{formatTime(run.createdAt)}</span>
-                            </div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <div
-                              className={cn(
-                                'flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-medium',
-                                run.isGenerating
-                                  ? 'bg-primary/10 text-primary'
-                                  : run.error
-                                    ? 'bg-destructive/10 text-destructive'
-                                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              )}
-                            >
-                              {run.isGenerating ? (
-                                <Loader2 className="size-3.5 animate-spin" />
-                              ) : run.error ? (
-                                <Square className="size-3.5" />
-                              ) : (
-                                <Sparkles className="size-3.5" />
-                              )}
-                              {getRunStatusLabel(run, t)}
-                            </div>
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              onClick={() => handleDeleteRun(run.id)}
-                              disabled={run.isGenerating}
-                              aria-label={t('drawPage.deleteRecord')}
-                              title={t('drawPage.deleteRecord')}
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        </div>
-
-                        {run.mode === 'gif' && (
-                          <div className="mt-4 flex flex-wrap items-center gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 gap-1.5 text-xs"
-                              onClick={() => void handleRetryGifRun(run)}
-                              disabled={run.isGenerating || !run.meta?.gif}
-                            >
-                              <RefreshCcw className="size-3.5" />
-                              {t('drawPage.retryGif')}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 gap-1.5 text-xs"
-                              onClick={() =>
-                                void handleDownloadAsset(gifAssets.gif, 'animation.gif')
-                              }
-                              disabled={!gifAssets.gif}
-                            >
-                              <Download className="size-3.5" />
-                              {t('drawPage.downloadGif')}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 gap-1.5 text-xs"
-                              onClick={() => void handleDownloadAsset(gifAssets.grid, 'grid.png')}
-                              disabled={!gifAssets.grid}
-                            >
-                              <Download className="size-3.5" />
-                              {t('drawPage.downloadGrid')}
-                            </Button>
-                          </div>
-                        )}
-
-                        {run.isGenerating && run.previewImage && (
-                          <div className="mt-4">
-                            <div className="mb-2 flex items-center gap-2">
-                              <span className="text-xs font-medium text-muted-foreground">
-                                {t('drawPage.realtimePreview')}
-                              </span>
-                              {typeof run.previewImageIndex === 'number' && (
-                                <Badge variant="outline" className="text-[10px] font-normal">
-                                  {t('drawPage.previewIndex', {
-                                    index: run.previewImageIndex + 1
-                                  })}
-                                </Badge>
-                              )}
-                            </div>
-                            <ImagePreview
-                              src={run.previewImage.src}
-                              alt={run.prompt}
-                              filePath={run.previewImage.filePath}
-                            />
-                          </div>
-                        )}
-
-                        {run.error && (
-                          <div className="mt-4">
-                            <ImageGenerationErrorCard
-                              code={run.error.code}
-                              message={run.error.message}
-                              details={errorDetails}
-                            />
-                          </div>
-                        )}
-
-                        {run.mode === 'gif' ? (
-                          <>
-                            {(gifAssets.gif || gifAssets.grid) && (
-                              <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                                {gifAssets.gif && (
-                                  <div>
-                                    <p className="mb-2 text-xs font-medium text-muted-foreground">
-                                      {t('drawPage.gifOutputLabel')}
-                                    </p>
-                                    <ImagePreview
-                                      src={gifAssets.gif.src}
-                                      alt={run.prompt}
-                                      filePath={gifAssets.gif.filePath}
-                                    />
-                                  </div>
-                                )}
-                                {gifAssets.grid && (
-                                  <div>
-                                    <p className="mb-2 text-xs font-medium text-muted-foreground">
-                                      {t('drawPage.gifGridLabel')}
-                                    </p>
-                                    <ImagePreview
-                                      src={gifAssets.grid.src}
-                                      alt={run.prompt}
-                                      filePath={gifAssets.grid.filePath}
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            {gifAssets.frames.length > 0 && (
-                              <Collapsible className="mt-4 rounded-xl border bg-muted/10 px-3 py-2">
-                                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground">
-                                  <span>
-                                    {t('drawPage.framesSectionTitle', {
-                                      count: gifAssets.frames.length
-                                    })}
-                                  </span>
-                                  <ChevronDown className="size-4 text-muted-foreground" />
-                                </CollapsibleTrigger>
-                                <CollapsibleContent className="pt-3">
-                                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                                    {gifAssets.frames.map((image, index) => (
-                                      <div key={image.id}>
-                                        <p className="mb-2 text-xs font-medium text-muted-foreground">
-                                          {t('drawPage.gifFrameLabel', { index: index + 1 })}
-                                        </p>
-                                        <ImagePreview
-                                          src={image.src}
-                                          alt={run.prompt}
-                                          filePath={image.filePath}
-                                        />
-                                      </div>
-                                    ))}
-                                  </div>
-                                </CollapsibleContent>
-                              </Collapsible>
-                            )}
-
-                            {gifFallbackImages.length > 0 &&
-                              !gifAssets.gif &&
-                              !gifAssets.grid &&
-                              gifAssets.frames.length === 0 && (
-                                <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                                  {gifFallbackImages.map((image) => (
-                                    <ImagePreview
-                                      key={image.id}
-                                      src={image.src}
-                                      alt={run.prompt}
-                                      filePath={image.filePath}
-                                    />
-                                  ))}
-                                </div>
-                              )}
-                          </>
-                        ) : (
-                          run.images.length > 0 && (
-                            <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                              {run.images.map((image) => (
-                                <ImagePreview
-                                  key={image.id}
-                                  src={image.src}
-                                  alt={run.prompt}
-                                  filePath={image.filePath}
-                                />
-                              ))}
-                            </div>
-                          )
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
+                <div className="space-y-4">{currentRuns.map(renderRunCard)}</div>
               )}
             </div>
           </div>

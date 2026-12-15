@@ -74,7 +74,6 @@ export type ActiveSurface =
   | 'tasks'
   | 'capabilities'
   | 'personalization'
-  | 'data'
   | 'resources'
   | 'draw'
   | 'translate'
@@ -87,7 +86,6 @@ export type NavItem =
   | 'resources'
   | 'skills'
   | 'souls'
-  | 'sync'
   | 'remote'
   | 'draw'
   | 'translate'
@@ -495,9 +493,6 @@ interface UIStore {
   soulsPageOpen: boolean
   openSoulsPage: () => void
   closeSoulsPage: () => void
-  syncPageOpen: boolean
-  openSyncPage: () => void
-  closeSyncPage: () => void
   remoteWorkspaceSection: RemoteWorkspaceSection
   setRemoteWorkspaceSection: (section: RemoteWorkspaceSection) => void
   resourcesPageOpen: boolean
@@ -510,7 +505,11 @@ interface UIStore {
   openDrawPage: () => void
   closeDrawPage: () => void
   tasksPageOpen: boolean
-  openTasksPage: () => void
+  tasksSurface: 'schedule' | 'board' | 'runs' | 'attention' | 'results'
+  tasksActiveTab: 'tasks' | 'runs'
+  setTasksSurface: (surface: 'schedule' | 'board' | 'runs' | 'attention' | 'results') => void
+  setTasksActiveTab: (tab: 'tasks' | 'runs') => void
+  openTasksPage: (surface?: 'schedule' | 'board' | 'runs' | 'attention' | 'results') => void
   closeTasksPage: () => void
   shortcutsOpen: boolean
   setShortcutsOpen: (open: boolean) => void
@@ -522,8 +521,6 @@ interface UIStore {
   captureNavigationReturnTarget: (workspaceId?: string) => void
   clearNavigationReturnTarget: () => void
   returnFromToolSurface: (workspaceId?: string) => void
-  syncRetiredNoticePending: boolean
-  consumeSyncRetiredNotice: () => void
   extensionWorkbenchView: {
     extensionId: string
     extensionName: string
@@ -818,7 +815,6 @@ const CHAT_SURFACE_NAV_RESET = {
   settingsPageOpen: false,
   skillsPageOpen: false,
   soulsPageOpen: false,
-  syncPageOpen: false,
   resourcesPageOpen: false,
   translatePageOpen: false,
   drawPageOpen: false,
@@ -834,7 +830,6 @@ function activeSurfacePatch(activeSurface: ActiveSurface): Partial<UIStore> {
     tasksPageOpen: activeSurface === 'tasks',
     skillsPageOpen: activeSurface === 'capabilities',
     soulsPageOpen: activeSurface === 'personalization',
-    syncPageOpen: activeSurface === 'data',
     resourcesPageOpen: activeSurface === 'resources',
     drawPageOpen: activeSurface === 'draw',
     translatePageOpen: activeSurface === 'translate'
@@ -1615,8 +1610,6 @@ export const useUIStore = create<UIStore>()(
       setSettingsOpen: (open) => set({ settingsOpen: open }),
       activeSurface: 'workspace',
       navigationReturnTarget: null,
-      syncRetiredNoticePending: false,
-      consumeSyncRetiredNotice: () => set({ syncRetiredNoticePending: false }),
       captureNavigationReturnTarget: (workspaceId) => {
         const state = get()
         if (state.activeSurface !== 'workspace') return
@@ -1671,11 +1664,8 @@ export const useUIStore = create<UIStore>()(
         })
       },
       setActiveSurface: (activeSurface) => {
-        if (activeSurface === 'data') {
-          set({
-            ...activeSurfacePatch('workspace'),
-            syncRetiredNoticePending: true
-          })
+        if ((activeSurface as string) === 'data') {
+          set(activeSurfacePatch('workspace'))
           return
         }
         if (isFullPageToolSurface(activeSurface) || activeSurface === 'settings') {
@@ -1687,10 +1677,6 @@ export const useUIStore = create<UIStore>()(
       settingsTab: DEFAULT_SETTINGS_TAB,
       openSettingsPage: (tab) => {
         const target = resolveSettingsNavigationTarget(tab)
-        if (target === 'usage') {
-          get().openUsagePage()
-          return
-        }
         if (target === 'petStudio') {
           get().openPetStudioPage()
           return
@@ -1762,16 +1748,6 @@ export const useUIStore = create<UIStore>()(
       closeSoulsPage: () => {
         if (get().activeSurface === 'personalization') get().returnFromToolSurface()
       },
-      syncPageOpen: false,
-      openSyncPage: () =>
-        set({
-          activeNavItem: 'chat',
-          ...activeSurfacePatch('workspace'),
-          syncRetiredNoticePending: true
-        }),
-      closeSyncPage: () => {
-        if (get().activeSurface === 'data') set(activeSurfacePatch('workspace'))
-      },
       remoteWorkspaceSection: 'ssh',
       setRemoteWorkspaceSection: (remoteWorkspaceSection) => set({ remoteWorkspaceSection }),
       resourcesPageOpen: false,
@@ -1811,10 +1787,15 @@ export const useUIStore = create<UIStore>()(
         if (get().activeSurface === 'draw') get().returnFromToolSurface()
       },
       tasksPageOpen: false,
-      openTasksPage: () => {
+      tasksSurface: 'schedule',
+      tasksActiveTab: 'tasks',
+      setTasksSurface: (tasksSurface) => set({ tasksSurface }),
+      setTasksActiveTab: (tasksActiveTab) => set({ tasksActiveTab }),
+      openTasksPage: (surface) => {
         get().captureNavigationReturnTarget()
         set({
           activeNavItem: 'tasks',
+          ...(surface ? { tasksSurface: surface } : {}),
           ...activeSurfacePatch('tasks'),
           ...closeRightSidePanels()
         })
@@ -2410,10 +2391,6 @@ export const useUIStore = create<UIStore>()(
           return
         }
         const settingsDestination = parseSettingsDestination(window.location.hash)
-        if (settingsDestination === 'usage') {
-          get().openUsagePage()
-          return
-        }
         if (settingsDestination === 'petStudio') {
           get().openPetStudioPage()
           return

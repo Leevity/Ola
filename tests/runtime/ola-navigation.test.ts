@@ -40,10 +40,10 @@ describe('Phase 1 navigation model and B0 decisions', () => {
         'translate',
         'capabilities',
         'personalization',
-        'petStudio',
         'remote'
       ])
     )
+    expect(visibleIds).not.toContain('petStudio')
     expect(visibleIds).not.toContain('externalAgent')
     expect(visibleIds).not.toContain('data')
   })

@@ -1,6 +1,6 @@
 export type FeatureModuleCategory = 'peripheral' | 'diagnostic' | 'integration'
 
-export type FeatureModuleStatus = 'pending' | 'active' | 'disabled' | 'failed'
+export type FeatureModuleStatus = 'pending' | 'active' | 'disabled' | 'failed' | 'disposed'
 
 export interface MainFeatureModule {
   id: string
@@ -89,7 +89,9 @@ export class FeatureModuleRegistry {
     for (const id of ids) {
       const state = this.states.get(id)
       const mod = this.modules.get(id)
-      if (!mod?.dispose || state?.status !== 'active') continue
+      if (state?.status !== 'active') continue
+      this.states.set(id, { id, category: mod?.category ?? state.category, status: 'disposed' })
+      if (!mod?.dispose) continue
       try {
         const maybePromise = mod.dispose()
         if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {

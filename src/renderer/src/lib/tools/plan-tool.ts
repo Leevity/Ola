@@ -3,6 +3,7 @@ import { encodeStructuredToolResult, encodeToolError } from './tool-result-forma
 import type { ToolHandler } from './tool-types'
 import { usePlanStore } from '@renderer/stores/plan-store'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { playNotificationSound } from '../notification-sounds'
 
 function sessionIdFor(ctx: Parameters<ToolHandler['execute']>[1]): string | null {
   const sessionId = ctx.sessionId?.trim()
@@ -71,6 +72,7 @@ const exitPlanModeHandler: ToolHandler = {
     if (!plan.filePath && !plan.content)
       return encodeToolError('Write the plan file before exiting Plan Mode')
     usePlanStore.getState().updatePlan(plan.id, { status: 'awaiting_review' })
+    playNotificationSound('planApproval')
     usePlanStore.getState().setActivePlan(plan.id)
     useUIStore.getState().exitPlanMode(sessionId)
     return encodeStructuredToolResult({ plan: { ...plan, status: 'awaiting_review' } })

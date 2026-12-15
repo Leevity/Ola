@@ -6037,6 +6037,257 @@ function dispatch(method, args = {}) {
       throw error
     }
   }
+  if (method === 'data-storage-counts') {
+    const workspaceId = args.workspaceId ? text(args.workspaceId, 'WORKSPACE') : null
+    const sessionCount = Number(
+      (workspaceId
+        ? db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE workspace_id=?').get(workspaceId)
+        : db.prepare('SELECT COUNT(*) AS count FROM sessions').get()
+      )?.count ?? 0
+    )
+    const messageCount = Number(
+      (workspaceId
+        ? db
+            .prepare(
+              `SELECT COUNT(*) AS count FROM messages
+               WHERE session_id IN (SELECT id FROM sessions WHERE workspace_id=?)`
+            )
+            .get(workspaceId)
+        : db.prepare('SELECT COUNT(*) AS count FROM messages').get()
+      )?.count ?? 0
+    )
+    const activeRuns = Number(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM runtime_jobs
+           WHERE state IN ('queued','running','cancelling')`
+        )
+        .get()?.count ?? 0
+    )
+    const sessionIds = db
+      .prepare('SELECT id FROM sessions')
+      .all()
+      .map((row) => String(row.id))
+    return { sessionCount, messageCount, activeRuns, sessionIds }
+  }
+  if (method === 'data-vacuum') {
+    const activeRuns = Number(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM runtime_jobs
+           WHERE state IN ('queued','running','cancelling')`
+        )
+        .get()?.count ?? 0
+    )
+    if (activeRuns > 0) {
+      return { ok: false, error: 'ACTIVE_RUNS_IN_PROGRESS' }
+    }
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    db.exec('VACUUM')
+    return { ok: true }
+  }
+  if (method === 'data-cleanup-preview') {
+    const kind = text(args.kind, 'CLEANUP_KIND')
+    const workspaceId = args.workspaceId ? text(args.workspaceId, 'WORKSPACE') : null
+    if (kind === 'age') {
+      const olderThanDays = Number(args.olderThanDays)
+      if (!Number.isFinite(olderThanDays) || olderThanDays < 1) {
+        throw new Error('INVALID_BUSINESS_CLEANUP_DAYS')
+      }
+      const cutoff = Date.now() - Math.floor(olderThanDays) * 24 * 60 * 60 * 1000
+      const sessionsToDelete = workspaceId
+        ? db
+            .prepare(
+              'SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND workspace_id=? AND updated_at<?'
+            )
+            .all(workspaceId, cutoff)
+        : db
+            .prepare(
+              'SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND updated_at<?'
+            )
+            .all(cutoff)
+      const sessionIds = sessionsToDelete.map((row) => String(row.id))
+      const messageCount =
+        sessionIds.length === 0
+          ? 0
+          : Number(
+              (workspaceId
+                ? db
+                    .prepare(
+                      `SELECT COUNT(*) AS count FROM messages WHERE session_id IN (
+                        SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND workspace_id=? AND updated_at<?
+                      )`
+                    )
+                    .get(workspaceId, cutoff)
+                : db
+                    .prepare(
+                      `SELECT COUNT(*) AS count FROM messages WHERE session_id IN (
+                        SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND updated_at<?
+                      )`
+                    )
+                    .get(cutoff)
+              )?.count ?? 0
+            )
+      return { sessionCount: sessionIds.length, messageCount }
+    }
+    if (kind === 'history') {
+      const sessionCount = Number(
+        (workspaceId
+          ? db
+              .prepare('SELECT COUNT(*) AS count FROM sessions WHERE plugin_id IS NULL AND workspace_id=?')
+              .get(workspaceId)
+          : db.prepare('SELECT COUNT(*) AS count FROM sessions WHERE plugin_id IS NULL').get()
+        )?.count ?? 0
+      )
+      const messageCount = Number(
+        (workspaceId
+          ? db
+              .prepare(
+                `SELECT COUNT(*) AS count FROM messages WHERE session_id IN (
+                  SELECT id FROM sessions WHERE plugin_id IS NULL AND workspace_id=?
+                )`
+              )
+              .get(workspaceId)
+          : db
+              .prepare(
+                `SELECT COUNT(*) AS count FROM messages WHERE session_id IN (
+                  SELECT id FROM sessions WHERE plugin_id IS NULL
+                )`
+              )
+              .get()
+        )?.count ?? 0
+      )
+      return { sessionCount, messageCount }
+    }
+    throw new Error('INVALID_BUSINESS_CLEANUP_KIND')
+  }
+  if (method === 'data-cleanup-execute') {
+    const kind = text(args.kind, 'CLEANUP_KIND')
+    const workspaceId = args.workspaceId ? text(args.workspaceId, 'WORKSPACE') : null
+    const activeRuns = Number(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM runtime_jobs
+           WHERE state IN ('queued','running','cancelling')`
+        )
+        .get()?.count ?? 0
+    )
+    if (activeRuns > 0) {
+      return { ok: false, deletedSessions: 0, deletedMessages: 0, error: 'ACTIVE_RUNS_IN_PROGRESS' }
+    }
+    if (kind === 'age') {
+      const olderThanDays = Number(args.olderThanDays)
+      if (!Number.isFinite(olderThanDays) || olderThanDays < 1) {
+        throw new Error('INVALID_BUSINESS_CLEANUP_DAYS')
+      }
+      const cutoff = Date.now() - Math.floor(olderThanDays) * 24 * 60 * 60 * 1000
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        if (workspaceId) {
+          db.prepare(
+            `DELETE FROM tasks WHERE session_id IN (
+              SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND workspace_id=? AND updated_at<?
+            )`
+          ).run(workspaceId, cutoff)
+          const deletedMessages = Number(
+            db
+              .prepare(
+                `DELETE FROM messages WHERE session_id IN (
+                  SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND workspace_id=? AND updated_at<?
+                )`
+              )
+              .run(workspaceId, cutoff).changes
+          )
+          const deletedSessions = Number(
+            db
+              .prepare(
+                'DELETE FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND workspace_id=? AND updated_at<?'
+              )
+              .run(workspaceId, cutoff).changes
+          )
+          db.exec('COMMIT')
+          return { ok: true, deletedSessions, deletedMessages }
+        }
+        db.prepare(
+          `DELETE FROM tasks WHERE session_id IN (
+            SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND updated_at<?
+          )`
+        ).run(cutoff)
+        const deletedMessages = Number(
+          db
+            .prepare(
+              `DELETE FROM messages WHERE session_id IN (
+                SELECT id FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND updated_at<?
+              )`
+            )
+            .run(cutoff).changes
+        )
+        const deletedSessions = Number(
+          db
+            .prepare(
+              'DELETE FROM sessions WHERE plugin_id IS NULL AND COALESCE(pinned, 0) = 0 AND updated_at<?'
+            )
+            .run(cutoff).changes
+        )
+        db.exec('COMMIT')
+        return { ok: true, deletedSessions, deletedMessages }
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    }
+    if (kind === 'history') {
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        if (workspaceId) {
+          db.prepare(
+            `DELETE FROM tasks WHERE session_id IN (
+              SELECT id FROM sessions WHERE plugin_id IS NULL AND workspace_id=?
+            )`
+          ).run(workspaceId)
+          const deletedMessages = Number(
+            db
+              .prepare(
+                `DELETE FROM messages WHERE session_id IN (
+                  SELECT id FROM sessions WHERE plugin_id IS NULL AND workspace_id=?
+                )`
+              )
+              .run(workspaceId).changes
+          )
+          const deletedSessions = Number(
+            db
+              .prepare('DELETE FROM sessions WHERE plugin_id IS NULL AND workspace_id=?')
+              .run(workspaceId).changes
+          )
+          db.exec('COMMIT')
+          return { ok: true, deletedSessions, deletedMessages }
+        }
+        db.prepare(
+          `DELETE FROM tasks WHERE session_id IN (
+            SELECT id FROM sessions WHERE plugin_id IS NULL
+          )`
+        ).run()
+        const deletedMessages = Number(
+          db
+            .prepare(
+              `DELETE FROM messages WHERE session_id IN (
+                SELECT id FROM sessions WHERE plugin_id IS NULL
+              )`
+            )
+            .run().changes
+        )
+        const deletedSessions = Number(
+          db.prepare('DELETE FROM sessions WHERE plugin_id IS NULL').run().changes
+        )
+        db.exec('COMMIT')
+        return { ok: true, deletedSessions, deletedMessages }
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+    }
+    throw new Error('INVALID_BUSINESS_CLEANUP_KIND')
+  }
   if (method === 'session-reset-conversation') {
     const workspaceId = text(args.workspaceId, 'WORKSPACE')
     const sessionId = text(args.sessionId, 'SESSION')

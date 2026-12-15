@@ -1,9 +1,237 @@
-import type { ReactNode } from 'react'
-import { AlertTriangle, Info } from 'lucide-react'
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { AlertTriangle, Info, RotateCcw } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
+import { Input } from '@renderer/components/ui/input'
+import { Button } from '@renderer/components/ui/button'
 
 export const SETTINGS_PANEL_CLASS = 'w-full space-y-6'
 export const SETTINGS_CARD_CLASS = 'rounded-[14px] border border-border/60 bg-card/50 p-4'
+
+export interface SettingsSegmentedTabItem {
+  id: string
+  label: string
+}
+
+export function SettingsSegmentedTabs({
+  tabs,
+  active,
+  onChange,
+  className
+}: {
+  tabs: readonly SettingsSegmentedTabItem[]
+  active: string
+  onChange: (id: string) => void
+  className?: string
+}): React.JSX.Element {
+  return (
+    <div
+      data-settings-hub-tabs
+      className={cn(
+        'flex shrink-0 items-center border-b border-border/50 bg-background px-5 py-2.5',
+        className
+      )}
+    >
+      <div
+        role="tablist"
+        className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-full border border-border/70 bg-muted/30 p-0.5"
+      >
+        {tabs.map((tab) => {
+          const isActive = active === tab.id
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              aria-pressed={isActive}
+              onClick={() => onChange(tab.id)}
+              className={cn(
+                'rounded-full px-3 py-1 text-[12px] font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                isActive
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {tab.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+interface SettingsErrorBoundaryProps {
+  label: string
+  resetKey: string
+  children: ReactNode
+}
+
+interface SettingsErrorBoundaryState {
+  hasError: boolean
+  errorMessage: string | null
+}
+
+export class SettingsErrorBoundary extends Component<
+  SettingsErrorBoundaryProps,
+  SettingsErrorBoundaryState
+> {
+  state: SettingsErrorBoundaryState = {
+    hasError: false,
+    errorMessage: null
+  }
+
+  static getDerivedStateFromError(error: unknown): SettingsErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error instanceof Error ? error.message : String(error)
+    }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error(`[settings:${this.props.label}] panel render error`, error, info)
+  }
+
+  componentDidUpdate(prevProps: SettingsErrorBoundaryProps): void {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: null })
+    }
+  }
+
+  handleRetry = (): void => {
+    this.setState({ hasError: false, errorMessage: null })
+  }
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full min-h-[240px] flex-col items-center justify-center p-6 text-center">
+          <div className="max-w-md space-y-3 rounded-xl border border-destructive/30 bg-destructive/5 p-5">
+            <div className="mx-auto flex size-9 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+              <AlertTriangle className="size-4" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-foreground">
+                Failed to render settings section
+              </p>
+              {this.state.errorMessage ? (
+                <p className="break-words text-xs text-muted-foreground">
+                  {this.state.errorMessage}
+                </p>
+              ) : null}
+            </div>
+            <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={this.handleRetry}>
+              <RotateCcw className="size-3.5" />
+              Retry
+            </Button>
+          </div>
+        </div>
+      )
+    }
+
+    return this.props.children
+  }
+}
+
+export function DraftInput({
+  value,
+  onCommit,
+  transform,
+  placeholder,
+  ariaLabel,
+  ariaDescribedBy,
+  id,
+  type = 'text',
+  disabled = false,
+  className,
+  min,
+  max,
+  step
+}: {
+  value: string
+  onCommit: (next: string) => void
+  transform?: (draft: string) => string | null
+  placeholder?: string
+  ariaLabel?: string
+  ariaDescribedBy?: string
+  id?: string
+  type?: string
+  disabled?: boolean
+  className?: string
+  min?: number
+  max?: number
+  step?: number
+}): React.JSX.Element {
+  const [draft, setDraft] = useState(value)
+  const [invalid, setInvalid] = useState(false)
+  const focusedRef = useRef(false)
+
+  useEffect(() => {
+    if (!focusedRef.current) {
+      setDraft(value)
+      setInvalid(false)
+    }
+  }, [value])
+
+  const commit = (raw: string): void => {
+    const next = transform ? transform(raw) : raw
+    if (next === null) {
+      setDraft(value)
+      setInvalid(true)
+      window.setTimeout(() => setInvalid(false), 1200)
+      return
+    }
+    setInvalid(false)
+    setDraft(next)
+    if (next !== value) {
+      onCommit(next)
+    }
+  }
+
+  return (
+    <Input
+      id={id}
+      type={type}
+      value={draft}
+      disabled={disabled}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
+      aria-invalid={invalid || undefined}
+      min={min}
+      max={max}
+      step={step}
+      className={cn(
+        invalid && 'border-destructive focus-visible:ring-destructive',
+        className
+      )}
+      onFocus={() => {
+        focusedRef.current = true
+      }}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        if (invalid) setInvalid(false)
+      }}
+      onBlur={() => {
+        focusedRef.current = false
+        commit(draft)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          commit(draft)
+          ;(e.currentTarget as HTMLInputElement).blur()
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          setDraft(value)
+          setInvalid(false)
+          ;(e.currentTarget as HTMLInputElement).blur()
+        }
+      }}
+    />
+  )
+}
 
 export function SettingGroup({
   title,

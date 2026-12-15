@@ -225,7 +225,8 @@ function inferModelIcon(modelId: string): string | undefined {
 function inferModelType(modelId: string, providerType: ProviderType): ProviderType | undefined {
   const normalized = modelId.toLowerCase()
   if (providerType === 'anthropic' || providerType === 'gemini') return providerType
-  if (normalized.startsWith('gpt-5') || /^o[134]/.test(normalized)) return 'openai-responses'
+  if (normalized.startsWith('gpt-5') || normalized.startsWith('gpt-6') || /^o[134]/.test(normalized))
+    return 'openai-responses'
   return undefined
 }
 

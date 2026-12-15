@@ -27,9 +27,10 @@ export interface ReturnTarget {
 }
 
 /**
- * B0 decisions for the 9 standalone capabilities (Phase 1):
- * - 1..7, 9: keep in Tool Library
- * - 8 (externalAgent / ACP sessions): temporarily hidden offline
+ * B0 decisions for the standalone capabilities:
+ * - tasks, resources, draw, translate, capabilities, personalization, remote: keep in Tool Library
+ * - externalAgent: hidden offline
+ * - petStudio: removed from Tool Library (accessible from Settings)
  */
 export const B0_DECISIONS: Readonly<Record<string, B0Decision>> = {
   tasks: 'keep',
@@ -40,7 +41,7 @@ export const B0_DECISIONS: Readonly<Record<string, B0Decision>> = {
   personalization: 'keep',
   remote: 'keep',
   externalAgent: 'hide',
-  petStudio: 'keep'
+  petStudio: 'delete'
 }
 
 export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
@@ -161,7 +162,6 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     owner: 'app',
     commandId: 'workspace.open-pet-studio',
     surface: 'petStudio',
-    toolLibraryGroup: 'capabilities',
     b0Decision: B0_DECISIONS.petStudio,
     aliases: ['petStudio', 'pet-studio', 'pet']
   },
@@ -212,7 +212,6 @@ export const NAVIGATION_ENTRIES: readonly NavigationEntry[] = [
     id: 'data',
     kind: 'surface',
     owner: 'space',
-    surface: 'data',
     retired: true,
     aliases: ['data', 'sync']
   }

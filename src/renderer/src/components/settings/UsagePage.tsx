@@ -2,7 +2,7 @@ import { ArrowLeft } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { useUIStore } from '@renderer/stores/ui-store'
-import { AnalyticsPanel } from './SettingsPage'
+import { AnalyticsPanel } from './AnalyticsPanel'
 import { BillingExportBar } from './BillingExportBar'
 import { SETTINGS_PANEL_CLASS } from './settings-primitives'
 

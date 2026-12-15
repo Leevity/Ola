@@ -166,7 +166,14 @@
     "hideAdvancedNav": "Hide advanced & extensions",
     "showAdvancedNav": "More & advanced settings",
     "matchingSettings": "Matching settings",
-    "close": "Close"
+    "close": "Close",
+    "clearSearch": "Clear search",
+    "matchingPages": "Matching Pages",
+    "noSearchResults": "No matching settings found",
+    "noSearchResultsHint": "Try searching for proxy, theme, storage, shortcuts, or models",
+    "searchResultsCount": "{{count}} results",
+    "searchResultsHeader": "Matching Settings",
+    "searchResultsTitle": "Results for \"{{query}}\""
   },
   "profile": {
     "title": "Profile",
@@ -431,7 +438,25 @@
       "cleared": "Deleted {{count}} sessions",
       "noSessions": "No sessions available"
     },
-    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)"
+    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)",
+    "tabs": {
+      "app": "App & Notifications",
+      "agent": "Agent Runtime",
+      "shell": "Shell & Environment"
+    },
+    "groups": {
+      "basic": "Basics",
+      "workspace": "Workspace Behavior",
+      "concurrency": "Execution & Concurrency",
+      "contextCompression": "Context Compression"
+    },
+    "sounds": {
+      "title": "Notification Sounds",
+      "taskComplete": "Task completed chime",
+      "permissionApproval": "Permission approval chime",
+      "planApproval": "Plan review chime",
+      "preview": "Preview"
+    }
   },
   "sync": {
     "title": "Sync",
@@ -2118,7 +2143,14 @@
     "exportConversation": "Export conversation",
     "copyConversation": "Copy conversation",
     "allowTool": "Allow tool execution",
-    "denyTool": "Deny tool execution"
+    "denyTool": "Deny tool execution",
+    "customizable": "Customizable Shortcuts",
+    "openSettingsDesc": "Click to record a key combination (Cmd/Ctrl or Alt + key). Press Esc to cancel.",
+    "recording": "Press keys...",
+    "requireModifier": "Please include a modifier key (Cmd/Ctrl or Alt)",
+    "recorded": "Shortcut updated to {{shortcut}}",
+    "resetAction": "Reset to default",
+    "resetDone": "Restored default shortcut"
   },
   "workModes": {
     "title": "Work modes",
@@ -2181,7 +2213,9 @@
       "execution": "Execution & security",
       "integrations": "Extensions & integrations",
       "personalization": "Data & personalization",
-      "advanced": "Advanced"
+      "advanced": "Advanced",
+      "data": "Data & Analytics",
+      "system": "System"
     },
     "pages": {
       "modelManagement": {
@@ -2312,6 +2346,123 @@
       "duplicateId": "An agent with this ID already exists",
       "added": "Custom ACP agent added",
       "removed": "Custom ACP agent removed"
+    }
+  },
+  "preferences": {
+    "title": "Preferences & Appearance",
+    "subtitle": "Customize appearance, persona & memory, default modes, and keyboard shortcuts",
+    "tabs": {
+      "theme": "Appearance",
+      "memory": "Persona & Memory",
+      "profileModes": "Profile",
+      "shortcuts": "Shortcuts"
+    }
+  },
+  "network": {
+    "tabLabel": "Network Proxy",
+    "title": "Network & Proxy",
+    "subtitle": "Configure global HTTP/HTTPS/SOCKS5 proxy and bypass rules with instant reload",
+    "proxyGroup": "System Proxy",
+    "proxyTitle": "Proxy Server URL",
+    "proxyDesc": "Leave empty to use system defaults (supports http://, https://, socks5://)",
+    "proxyApplied": "Proxy configuration applied",
+    "proxyCleared": "Restored system default proxy",
+    "proxyInvalid": "Invalid proxy URL. Start with http://, https://, or socks5://",
+    "bypassTitle": "Proxy Bypass Rules",
+    "bypassDesc": "Comma-separated hosts or domains to bypass the proxy (e.g. localhost,127.0.0.1,<local>)",
+    "bypassApplied": "Proxy bypass rules applied"
+  },
+  "dataStorage": {
+    "title": "Data & Storage",
+    "subtitle": "Inspect local database and attachments, clean up old data, back up or migrate settings",
+    "tabs": {
+      "import": "Import & Migration"
+    },
+    "statsTitle": "Local Storage Overview",
+    "vacuumTitle": "Compact Database",
+    "cleanupTitle": "Storage Cleanup"
+  },
+  "data": {
+    "tabs": {
+      "storage": "Storage & Maintenance",
+      "import": "Import from Other Tools"
+    },
+    "overview": {
+      "title": "Storage Overview"
+    },
+    "refresh": "Refresh",
+    "openDirectory": "Open Data Folder",
+    "openDirFailed": "Failed to open data folder",
+    "loadError": "Failed to load storage stats",
+    "restartRequired": "Storage maintenance service is not active in the current main process. Restart the app to enable storage stats and cleanup.",
+    "stats": {
+      "database": "Local Database",
+      "sessions": "Sessions",
+      "messages": "Messages",
+      "attachments": "Attachments & Cache",
+      "fileCount": "{{count}} files"
+    },
+    "maintenance": {
+      "title": "Storage Maintenance",
+      "vacuumTitle": "Compact Database",
+      "vacuumDesc": "Run SQLite VACUUM to reclaim disk space from deleted records",
+      "vacuumAction": "Compact Now",
+      "vacuuming": "Compacting...",
+      "cleanByAgeTitle": "Clean Old Sessions by Age",
+      "cleanByAgeDesc": "Delete unpinned historical sessions and messages older than the selected window",
+      "daysOption": "Older than {{days}} days",
+      "cleanAction": "Preview & Clean",
+      "cleanOrphansTitle": "Clean Orphaned Attachments",
+      "cleanOrphansDesc": "Scan and remove local attachment directories no longer referenced by any session",
+      "scanAction": "Scan & Clean"
+    },
+    "vacuumSuccess": "Database compacted, reclaimed {{reclaimed}} (now {{after}})",
+    "vacuumFailed": "Database compaction failed",
+    "nothingToClean": "Nothing to clean right now",
+    "activeRunsBlocked": "Tasks are currently running. Wait for them to finish before cleaning up.",
+    "sessionsCleaned": "Cleaned {{sessions}} sessions ({{messages}} messages)",
+    "orphansCleaned": "Cleaned {{files}} orphan files, freed {{bytes}}",
+    "cleanupFailed": "Cleanup failed",
+    "backup": {
+      "title": "Backup & Restore",
+      "exportTitle": "Export / Import Local Settings",
+      "exportDesc": "Export current app preferences to JSON or restore from a backup file",
+      "exportAction": "Export JSON",
+      "importAction": "Import JSON"
+    },
+    "exportSuccess": "Settings backup exported",
+    "importSuccess": "Settings backup imported",
+    "importInvalid": "Invalid settings backup file",
+    "danger": {
+      "title": "Danger Zone",
+      "clearHistoryTitle": "Clear All Session History",
+      "clearHistoryDesc": "Permanently delete all local sessions and messages. This cannot be undone.",
+      "clearHistoryAction": "Clear History",
+      "resetTitle": "Reset to Defaults",
+      "resetDesc": "Reset appearance, notifications, shortcuts, and proxy preferences to factory defaults",
+      "resetAction": "Reset Defaults"
+    },
+    "resetSuccess": "Settings reset to defaults",
+    "confirm": {
+      "cleanupTitle": "Confirm Local Data Cleanup?",
+      "ageDesc": "This will permanently delete {{sessions}} old sessions ({{messages}} messages).",
+      "orphansDesc": "This will permanently delete {{files}} orphaned attachment files ({{bytes}}).",
+      "historyDesc": "This will permanently delete all {{sessions}} sessions and {{messages}} messages.",
+      "cancel": "Cancel",
+      "confirm": "Confirm",
+      "cleaning": "Cleaning...",
+      "resetTitle": "Reset Settings to Defaults?",
+      "resetDesc": "This resets appearance, notification, shortcut, and proxy preferences without deleting saved sessions or provider keys."
+    }
+  },
+  "experimental": {
+    "title": "Experimental",
+    "subtitle": "Preview work-in-progress capabilities and diagnostic tools. Behavior may change in future releases.",
+    "notice": "Experimental features are under active iteration and can be toggled off at any time.",
+    "groups": {
+      "capabilities": "Smart Capabilities",
+      "automation": "Automation & Collaboration",
+      "diagnostics": "Developer & Diagnostics"
     }
   }
 }

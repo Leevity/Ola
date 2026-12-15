@@ -1,4 +1,6 @@
-import { useMemo } from 'react'
+import { lazy, Suspense, useMemo } from 'react'
+
+const LazyRunTraceDiagnosticsSection = lazy(() => import('./RunTraceDiagnosticsSection'))
 import { useTranslation } from 'react-i18next'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { Input } from '@renderer/components/ui/input'
@@ -243,6 +245,12 @@ export function AdvancedSettingsPanel({
           onChange={(devMode) => settings.updateSettings({ devMode })}
         />
       </section>
+
+      {settings.devMode && (
+        <Suspense fallback={null}>
+          <LazyRunTraceDiagnosticsSection />
+        </Suspense>
+      )}
     </div>
   )
 }

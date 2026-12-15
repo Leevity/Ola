@@ -25,6 +25,7 @@ import type {
   TurnOrchestratorHost,
   TurnTokenUsage
 } from './turn-orchestrator-ports'
+import { getGlobalRunTraceStore } from '../core/run-trace'
 
 export function calculateTokenCacheReadRatio(usage: TurnTokenUsage): number | undefined {
   const cacheRead = usage.cacheReadTokens ?? 0
@@ -151,6 +152,16 @@ export class TurnOrchestrator {
     this.host.registerAbortController(sessionId, controller)
     this.host.setSessionRunStatus(sessionId, 'running')
 
+    const traceStore = getGlobalRunTraceStore()
+    const traceRunId = `turn-${sessionId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    traceStore.startRun({ runId: traceRunId, sessionId })
+    const turnSpan = traceStore.startSpan({
+      runId: traceRunId,
+      kind: 'turn',
+      name: `turn:${source}`,
+      metadata: { conversationMode: request.conversationMode ?? 'default' }
+    })
+
     let assistantMessageId: string | null = null
     let passesExecuted = 0
     let lastLoopEndReason: TurnLoopEndReason = null
@@ -169,6 +180,8 @@ export class TurnOrchestrator {
 
       if (!provider) {
         this.host.setSessionRunStatus(sessionId, 'failed')
+        traceStore.endSpan(traceRunId, turnSpan.spanId, 'error', { reason: 'missing_provider' })
+        traceStore.endRun(traceRunId, 'error')
         return {
           status: 'missing_provider',
           sessionId,
@@ -182,6 +195,8 @@ export class TurnOrchestrator {
 
       if (requiresVision && provider.explicitlyRejectsVision) {
         this.host.setSessionRunStatus(sessionId, 'failed')
+        traceStore.endSpan(traceRunId, turnSpan.spanId, 'error', { reason: 'rejected_vision' })
+        traceStore.endRun(traceRunId, 'error')
         return {
           status: 'rejected_vision',
           sessionId,
@@ -214,6 +229,12 @@ export class TurnOrchestrator {
 
       while (true) {
         const windowMessages = sliceContextWindowMessages(currentMessages, maxContextMessages)
+        const llmSpan = traceStore.startSpan({
+          runId: traceRunId,
+          parentSpanId: turnSpan.spanId,
+          kind: 'llm',
+          name: `dispatch:pass-${verificationPassIndex}`
+        })
         const dispatchResult = await this.host.dispatchRun({
           sessionId,
           assistantMessageId,
@@ -232,9 +253,25 @@ export class TurnOrchestrator {
         if (dispatchResult.usage) {
           mergeTokenUsage(totalUsage, dispatchResult.usage)
         }
+        traceStore.endSpan(
+          traceRunId,
+          llmSpan.spanId,
+          dispatchResult.loopEndReason === 'aborted'
+            ? 'cancelled'
+            : dispatchResult.loopEndReason === 'error' || dispatchResult.errorMessage
+              ? 'error'
+              : 'ok',
+          {
+            runUsedTools: Boolean(dispatchResult.runUsedTools),
+            inputTokens: dispatchResult.usage?.inputTokens ?? 0,
+            outputTokens: dispatchResult.usage?.outputTokens ?? 0
+          }
+        )
 
         if (controller.signal.aborted || dispatchResult.loopEndReason === 'aborted') {
           this.host.setSessionRunStatus(sessionId, 'canceled')
+          traceStore.endSpan(traceRunId, turnSpan.spanId, 'cancelled', { passesExecuted })
+          traceStore.endRun(traceRunId, 'cancelled')
           const result: HeadlessTurnResult = {
             status: 'canceled',
             sessionId,
@@ -261,6 +298,9 @@ export class TurnOrchestrator {
           })
           const finalStatus = suppressed ? 'canceled' : 'failed'
           this.host.setSessionRunStatus(sessionId, finalStatus)
+          const traceFinal = suppressed ? 'cancelled' : 'error'
+          traceStore.endSpan(traceRunId, turnSpan.spanId, traceFinal, { passesExecuted })
+          traceStore.endRun(traceRunId, traceFinal)
           const result: HeadlessTurnResult = {
             status: finalStatus,
             sessionId,
@@ -305,6 +345,8 @@ export class TurnOrchestrator {
       }
 
       this.host.setSessionRunStatus(sessionId, 'completed')
+      traceStore.endSpan(traceRunId, turnSpan.spanId, 'ok', { passesExecuted })
+      traceStore.endRun(traceRunId, 'ok')
       const result: HeadlessTurnResult = {
         status: 'completed',
         sessionId,
@@ -329,6 +371,9 @@ export class TurnOrchestrator {
       })
       const finalStatus = controller.signal.aborted || suppressed ? 'canceled' : 'failed'
       this.host.setSessionRunStatus(sessionId, finalStatus)
+      const traceFinal = finalStatus === 'canceled' ? 'cancelled' : 'error'
+      traceStore.endSpan(traceRunId, turnSpan.spanId, traceFinal, { passesExecuted })
+      traceStore.endRun(traceRunId, traceFinal)
       const result: HeadlessTurnResult = {
         status: finalStatus,
         sessionId,

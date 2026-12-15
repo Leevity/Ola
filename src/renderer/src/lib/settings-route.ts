@@ -59,7 +59,7 @@ export function parseSettingsRoute(hash: string): SettingsRouteState | null {
   const rawSection = decodeURIComponent(sectionSegment ?? '')
   const rawPage = decodeURIComponent(pageSegment ?? '')
   const directTarget = resolveSettingsNavigationTarget(rawPage || rawSection || null)
-  if (directTarget === 'usage' || directTarget === 'petStudio') return null
+  if (directTarget === 'petStudio') return null
 
   const candidate = getSettingsPage(directTarget) ?? getSettingsPage(DEFAULT_SETTINGS_PAGE_ID)!
   const section =

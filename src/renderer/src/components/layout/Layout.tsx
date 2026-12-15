@@ -33,6 +33,11 @@ import { useUIStore, type AppMode } from '@renderer/stores/ui-store'
 import { useChatStore, type SessionMode } from '@renderer/stores/chat-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
+import {
+  DEFAULT_OPEN_SETTINGS_SHORTCUT,
+  matchesShortcutEvent,
+  toWorkbenchShortcutLabel
+} from '@renderer/lib/shortcut-utils'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import {
   abortSession,
@@ -223,6 +228,9 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   )
   const resolveApproval = useAgentStore((s) => s.resolveApproval)
   const initBackgroundProcessTracking = useAgentStore((s) => s.initBackgroundProcessTracking)
+  const openSettingsShortcut = useSettingsStore(
+    (s) => s.customShortcuts?.openSettings || DEFAULT_OPEN_SETTINGS_SHORTCUT
+  )
 
   const { resolvedTheme, setTheme: ntSetTheme } = useTheme()
   const { stopStreaming } = useChatActions()
@@ -318,9 +326,23 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
       registerWorkbenchAction({
         id: 'workspace.open-tasks',
         title: t('commandPalette.openTasks', { defaultValue: 'Open tasks' }),
-        keywords: ['tasks', 'kanban', 'gantt'],
+        keywords: ['tasks', 'kanban', 'gantt', '任务', '定时任务'],
         group: t('commandPalette.actions'),
         run: () => useUIStore.getState().openTasksPage()
+      }),
+      registerWorkbenchAction({
+        id: 'workspace.open-resources',
+        title: t('navRail.resources', { defaultValue: 'Resources' }),
+        keywords: ['resources', 'agents', 'templates', 'commands', '资源'],
+        group: t('commandPalette.actions'),
+        run: () => useUIStore.getState().openResourcesPage()
+      }),
+      registerWorkbenchAction({
+        id: 'workspace.open-draw',
+        title: t('navRail.draw', { defaultValue: 'Draw' }),
+        keywords: ['draw', 'image', 'generate', '绘图', '画图'],
+        group: t('commandPalette.actions'),
+        run: () => useUIStore.getState().openDrawPage()
       }),
       registerWorkbenchAction({
         id: 'workspace.open-translate',
@@ -328,6 +350,20 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         keywords: ['translate', 'translation', '翻译', 'i18n'],
         group: t('commandPalette.actions'),
         run: () => useUIStore.getState().openTranslatePage()
+      }),
+      registerWorkbenchAction({
+        id: 'workspace.open-skills',
+        title: t('navRail.skills', { defaultValue: 'Skills' }),
+        keywords: ['skills', 'capabilities', 'plugins', '技能', '扩展'],
+        group: t('commandPalette.actions'),
+        run: () => useUIStore.getState().openSkillsPage()
+      }),
+      registerWorkbenchAction({
+        id: 'workspace.open-souls',
+        title: t('navRail.souls', { defaultValue: 'Personas' }),
+        keywords: ['souls', 'persona', 'memory', '人格', '记忆'],
+        group: t('commandPalette.actions'),
+        run: () => useUIStore.getState().openSoulsPage()
       }),
       registerWorkbenchAction({
         id: 'workspace.import-sessions',
@@ -423,7 +459,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         title: t('commandPalette.openSettings'),
         keywords: ['settings', 'preferences'],
         group: t('commandPalette.actions'),
-        shortcut: 'Ctrl+,',
+        shortcut: toWorkbenchShortcutLabel(openSettingsShortcut),
         run: () => useUIStore.getState().openSettingsPage()
       }),
       registerWorkbenchAction({
@@ -485,6 +521,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     handleImportSessions,
     handleModeChange,
     ntSetTheme,
+    openSettingsShortcut,
     resolvedTheme,
     t
   ])
@@ -597,19 +634,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const extensionWorkbenchViewOpen = useUIStore((s) => Boolean(s.extensionWorkbenchView))
   const skillsPageOpen = activeSurface === 'capabilities'
   const soulsPageOpen = activeSurface === 'personalization'
-  const syncRetiredNoticePending = useUIStore((s) => s.syncRetiredNoticePending)
-  const consumeSyncRetiredNotice = useUIStore((s) => s.consumeSyncRetiredNotice)
   const resourcesPageOpen = activeSurface === 'resources'
-
-  useEffect(() => {
-    if (!syncRetiredNoticePending) return
-    consumeSyncRetiredNotice()
-    toast.info(
-      t('layout.syncRetiredNotice', {
-        defaultValue: 'WebDAV and workspace sync have been retired. Your local history and account remain intact.'
-      })
-    )
-  }, [consumeSyncRetiredNotice, syncRetiredNoticePending, t])
   const drawPageOpen = activeSurface === 'draw'
   const translatePageOpen = activeSurface === 'translate'
   const activeWorkspaceSessionIds = useChatStore(
@@ -992,8 +1017,14 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
         e.preventDefault()
         runWorkbenchAction('workspace.new-chat')
       }
-      // Ctrl+,: Open settings
-      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+      // Custom or default Mod+,: Open settings
+      if (
+        matchesShortcutEvent(
+          e,
+          useSettingsStore.getState().customShortcuts?.openSettings ||
+            DEFAULT_OPEN_SETTINGS_SHORTCUT
+        )
+      ) {
         e.preventDefault()
         runWorkbenchAction('workspace.open-settings')
       }

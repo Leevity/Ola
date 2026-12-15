@@ -166,7 +166,14 @@
     "hideAdvancedNav": "收起高级与扩展",
     "showAdvancedNav": "更多与高级设置",
     "matchingSettings": "匹配的设置",
-    "close": "关闭"
+    "close": "关闭",
+    "clearSearch": "清空搜索",
+    "matchingPages": "匹配的页面",
+    "noSearchResults": "未找到匹配的设置项",
+    "noSearchResultsHint": "试试搜索代理、主题、数据、快捷键或模型等关键词",
+    "searchResultsCount": "共 {{count}} 项结果",
+    "searchResultsHeader": "匹配的设置项",
+    "searchResultsTitle": "“{{query}}”的搜索结果"
   },
   "profile": {
     "title": "个人资料",
@@ -431,7 +438,25 @@
       "cleared": "已删除 {{count}} 个会话",
       "noSessions": "没有可用的会话"
     },
-    "advancedToggle": "高级设置（上下文压缩、并发上限、实验开关）"
+    "advancedToggle": "高级设置（上下文压缩、并发上限、实验开关）",
+    "tabs": {
+      "app": "应用与通知",
+      "agent": "Agent 运行",
+      "shell": "Shell 与环境"
+    },
+    "groups": {
+      "basic": "基础设置",
+      "workspace": "工作区行为",
+      "concurrency": "执行与并发",
+      "contextCompression": "上下文压缩"
+    },
+    "sounds": {
+      "title": "通知提示音",
+      "taskComplete": "任务完成提示音",
+      "permissionApproval": "权限审批提示音",
+      "planApproval": "计划审阅提示音",
+      "preview": "试听"
+    }
   },
   "sync": {
     "title": "同步",
@@ -2152,7 +2177,14 @@
     "exportConversation": "导出对话",
     "copyConversation": "复制对话",
     "allowTool": "允许工具执行",
-    "denyTool": "拒绝工具执行"
+    "denyTool": "拒绝工具执行",
+    "customizable": "可自定义快捷键",
+    "openSettingsDesc": "点击录制新组合键（需包含 Cmd/Ctrl 或 Alt），按 Esc 取消",
+    "recording": "请按下组合键...",
+    "requireModifier": "请包含修饰键（Cmd/Ctrl 或 Alt）",
+    "recorded": "快捷键已更新为 {{shortcut}}",
+    "resetAction": "恢复默认",
+    "resetDone": "已恢复默认快捷键"
   },
   "workModes": {
     "title": "工作方式",
@@ -2215,7 +2247,9 @@
       "execution": "执行与安全",
       "integrations": "扩展与集成",
       "personalization": "数据与个性化",
-      "advanced": "高级"
+      "advanced": "高级",
+      "data": "数据与分析",
+      "system": "系统"
     },
     "pages": {
       "modelManagement": {
@@ -2346,6 +2380,123 @@
       "duplicateId": "该代理 ID 已存在",
       "added": "已添加自定义 ACP 代理",
       "removed": "已移除自定义 ACP 代理"
+    }
+  },
+  "preferences": {
+    "title": "偏好与外观",
+    "subtitle": "自定义主题外观、全局人格与记忆、默认模式与快捷键",
+    "tabs": {
+      "theme": "主题与外观",
+      "memory": "人格与记忆",
+      "profileModes": "个人资料",
+      "shortcuts": "快捷键"
+    }
+  },
+  "network": {
+    "tabLabel": "网络代理",
+    "title": "网络与代理",
+    "subtitle": "配置全局 HTTP/HTTPS/SOCKS5 代理地址与绕过规则，保存后即时生效",
+    "proxyGroup": "系统代理",
+    "proxyTitle": "代理服务器地址",
+    "proxyDesc": "留空将使用系统默认网络设置（支持 http://、https://、socks5://）",
+    "proxyApplied": "代理配置已更新并生效",
+    "proxyCleared": "已恢复使用系统默认代理",
+    "proxyInvalid": "代理地址格式无效，请以 http://、https:// 或 socks5:// 开头",
+    "bypassTitle": "代理绕过规则",
+    "bypassDesc": "以逗号分隔不走代理的主机或域名（如 localhost,127.0.0.1,<local>）",
+    "bypassApplied": "代理绕过规则已保存并生效"
+  },
+  "dataStorage": {
+    "title": "数据与存储",
+    "subtitle": "查看本地数据库与附件占用、清理历史记录、备份与迁移数据",
+    "tabs": {
+      "import": "导入与迁移"
+    },
+    "statsTitle": "本地存储概览",
+    "vacuumTitle": "数据库压缩",
+    "cleanupTitle": "空间清理"
+  },
+  "data": {
+    "tabs": {
+      "storage": "存储与维护",
+      "import": "从其他工具导入"
+    },
+    "overview": {
+      "title": "存储概览"
+    },
+    "refresh": "刷新",
+    "openDirectory": "打开数据目录",
+    "openDirFailed": "无法打开数据目录",
+    "loadError": "读取存储统计失败",
+    "restartRequired": "数据维护服务尚未在当前主进程中加载，重启应用后即可查看存储统计与执行清理。",
+    "stats": {
+      "database": "本地数据库",
+      "sessions": "会话总数",
+      "messages": "消息总数",
+      "attachments": "附件与缓存",
+      "fileCount": "{{count}} 个文件"
+    },
+    "maintenance": {
+      "title": "空间维护",
+      "vacuumTitle": "压缩优化数据库",
+      "vacuumDesc": "执行 SQLite VACUUM 回收已删除数据占用的磁盘空间",
+      "vacuumAction": "立即压缩",
+      "vacuuming": "正在压缩...",
+      "cleanByAgeTitle": "按时间清理旧会话",
+      "cleanByAgeDesc": "删除早于指定天数的未置顶历史会话与关联消息",
+      "daysOption": "{{days}} 天前",
+      "cleanAction": "预览并清理",
+      "cleanOrphansTitle": "清理孤立附件",
+      "cleanOrphansDesc": "扫描并移除不再关联任何会话的本地附件目录",
+      "scanAction": "扫描并清理"
+    },
+    "vacuumSuccess": "数据库压缩完成，释放 {{reclaimed}}（当前 {{after}}）",
+    "vacuumFailed": "数据库压缩失败",
+    "nothingToClean": "当前没有可清理的数据",
+    "activeRunsBlocked": "有任务正在运行，请等待完成后再执行清理",
+    "sessionsCleaned": "已清理 {{sessions}} 个会话（共 {{messages}} 条消息）",
+    "orphansCleaned": "已清理 {{files}} 个孤立文件，释放 {{bytes}}",
+    "cleanupFailed": "清理失败",
+    "backup": {
+      "title": "备份与恢复",
+      "exportTitle": "导出 / 导入本地设置",
+      "exportDesc": "将当前应用偏好设置导出为 JSON 备份，或从备份文件恢复",
+      "exportAction": "导出 JSON",
+      "importAction": "导入 JSON"
+    },
+    "exportSuccess": "设置备份已导出",
+    "importSuccess": "已导入备份设置",
+    "importInvalid": "无效的设置备份文件",
+    "danger": {
+      "title": "危险操作",
+      "clearHistoryTitle": "清空所有会话历史",
+      "clearHistoryDesc": "永久删除本地全部历史会话与消息记录，此操作不可撤销",
+      "clearHistoryAction": "清空历史",
+      "resetTitle": "恢复默认设置",
+      "resetDesc": "将所有偏好、快捷键与网络代理配置重置为出厂默认值",
+      "resetAction": "恢复默认"
+    },
+    "resetSuccess": "已恢复默认设置",
+    "confirm": {
+      "cleanupTitle": "确认清理本地数据？",
+      "ageDesc": "将删除 {{sessions}} 个旧会话（共 {{messages}} 条消息），操作不可撤销。",
+      "orphansDesc": "将删除 {{files}} 个孤立附件文件（约 {{bytes}}），操作不可撤销。",
+      "historyDesc": "将永久删除全部 {{sessions}} 个会话与 {{messages}} 条消息，操作不可撤销。",
+      "cancel": "取消",
+      "confirm": "确认执行",
+      "cleaning": "正在清理...",
+      "resetTitle": "确认恢复默认设置？",
+      "resetDesc": "这会重置外观、通知、快捷键、代理等本地偏好设置，不会删除已保存的会话与服务商密钥。"
+    }
+  },
+  "experimental": {
+    "title": "实验性功能",
+    "subtitle": "提前体验开发中的能力与诊断工具，相关行为可能在后续版本中调整",
+    "notice": "实验性功能仍处于持续迭代阶段，开启后如遇异常可随时关闭。",
+    "groups": {
+      "capabilities": "智能能力",
+      "automation": "自动化与协作",
+      "diagnostics": "开发者与诊断"
     }
   }
 }

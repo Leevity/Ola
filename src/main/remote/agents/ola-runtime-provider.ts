@@ -18,7 +18,8 @@ import {
 } from './agent-session-types'
 
 export interface OlaRuntimeProviderOptions {
-  nodeId: string
+  nodeId?: string
+  getNodeId?: () => string
   acpAdapter: AcpAdapter
   resolveWorkspaceLabel?: (workspaceId: string) => string
   isSessionShared?: (sessionId: string) => boolean
@@ -39,14 +40,14 @@ function mapAcpStatusToExecution(status: string): RemoteAgentExecutionState {
 
 export class OlaRuntimeAgentProvider implements AgentProvider {
   readonly kind = 'ola-runtime' as const
-  private readonly nodeId: string
+  private readonly resolveNodeId: () => string
   private readonly acpAdapter: AcpAdapter
   private readonly resolveWorkspaceLabel: (workspaceId: string) => string
   private readonly isSessionShared?: (sessionId: string) => boolean
   private readonly epochs = new Map<string, string>()
 
   constructor(options: OlaRuntimeProviderOptions) {
-    this.nodeId = options.nodeId
+    this.resolveNodeId = options.getNodeId ?? (() => options.nodeId ?? 'node-desktop-local')
     this.acpAdapter = options.acpAdapter
     this.resolveWorkspaceLabel = options.resolveWorkspaceLabel ?? ((ws) => ws)
     this.isSessionShared = options.isSessionShared
@@ -89,7 +90,7 @@ export class OlaRuntimeAgentProvider implements AgentProvider {
       ]
       out.push({
         sessionId: item.sessionId,
-        nodeId: this.nodeId,
+        nodeId: this.resolveNodeId(),
         workspaceId,
         workspaceLabel: this.resolveWorkspaceLabel(workspaceId),
         provider: 'ola-runtime',

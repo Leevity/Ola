@@ -1,4 +1,4 @@
-﻿import { create } from 'zustand'
+import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import type { ProviderType, ReasoningEffortLevel, ThinkingConfig } from '../lib/api/types'
 import { isConversationMode, type ConversationMode } from '../lib/conversation-mode'
@@ -94,6 +94,48 @@ export const MAX_MAX_CONCURRENT_SUB_AGENTS = 8
 export const DEFAULT_PROVIDER_RETRY_MAX_ATTEMPTS = 4
 export const MIN_PROVIDER_RETRY_MAX_ATTEMPTS = 1
 export const MAX_PROVIDER_RETRY_MAX_ATTEMPTS = 6
+
+export const DEFAULT_SYSTEM_PROXY_BYPASS_RULES = 'localhost,127.0.0.1,<local>'
+
+export interface NotificationSoundSettings {
+  taskComplete: boolean
+  permissionApproval: boolean
+  planApproval: boolean
+}
+
+export const DEFAULT_NOTIFICATION_SOUNDS: NotificationSoundSettings = {
+  taskComplete: false,
+  permissionApproval: false,
+  planApproval: false
+}
+
+export interface CustomShortcutSettings {
+  openSettings?: string
+}
+
+export function normalizeNotificationSounds(value: unknown): NotificationSoundSettings {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ...DEFAULT_NOTIFICATION_SOUNDS }
+  }
+  const raw = value as Record<string, unknown>
+  return {
+    taskComplete: raw.taskComplete === true,
+    permissionApproval: raw.permissionApproval === true,
+    planApproval: raw.planApproval === true
+  }
+}
+
+export function normalizeCustomShortcuts(value: unknown): CustomShortcutSettings {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return {}
+  }
+  const raw = value as Record<string, unknown>
+  const openSettings =
+    typeof raw.openSettings === 'string' && raw.openSettings.trim()
+      ? raw.openSettings.trim()
+      : undefined
+  return openSettings ? { openSettings } : {}
+}
 
 export function clampProviderRetryMaxAttempts(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_PROVIDER_RETRY_MAX_ATTEMPTS
@@ -353,6 +395,11 @@ interface SettingsStore {
 
   // Network Settings
   systemProxyUrl: string
+  systemProxyBypassRules: string
+
+  // Notification Sounds & Custom Shortcuts
+  notificationSounds: NotificationSoundSettings
+  customShortcuts: CustomShortcutSettings
 
   // Skills Market Settings
   skillsMarketProvider: 'skillsmp'
@@ -473,6 +520,11 @@ export const useSettingsStore = create<SettingsStore>()(
 
       // Network Settings
       systemProxyUrl: '',
+      systemProxyBypassRules: DEFAULT_SYSTEM_PROXY_BYPASS_RULES,
+
+      // Notification Sounds & Custom Shortcuts
+      notificationSounds: { ...DEFAULT_NOTIFICATION_SOUNDS },
+      customShortcuts: {},
 
       // Skills Market Settings
       skillsMarketProvider: 'skillsmp',
@@ -533,7 +585,7 @@ export const useSettingsStore = create<SettingsStore>()(
     }),
     {
       name: 'ola-settings',
-      version: 30,
+      version: 31,
       storage: createJSONStorage(() => ipcStorage),
       merge: (persistedState: unknown, currentState: SettingsStore): SettingsStore => {
         const persisted =
@@ -543,7 +595,9 @@ export const useSettingsStore = create<SettingsStore>()(
         return {
           ...currentState,
           ...persisted,
-          assistConsent: normalizeAssistConsent(persisted.assistConsent)
+          assistConsent: normalizeAssistConsent(persisted.assistConsent),
+          notificationSounds: normalizeNotificationSounds(persisted.notificationSounds),
+          customShortcuts: normalizeCustomShortcuts(persisted.customShortcuts)
         }
       },
       migrate: (persisted: unknown) => {
@@ -585,6 +639,11 @@ export const useSettingsStore = create<SettingsStore>()(
         if (state.systemProxyUrl === undefined) {
           state.systemProxyUrl = ''
         }
+        if (typeof state.systemProxyBypassRules !== 'string') {
+          state.systemProxyBypassRules = DEFAULT_SYSTEM_PROXY_BYPASS_RULES
+        }
+        state.notificationSounds = normalizeNotificationSounds(state.notificationSounds)
+        state.customShortcuts = normalizeCustomShortcuts(state.customShortcuts)
         // Add skills market settings if missing
         if (state.skillsMarketProvider === undefined || state.skillsMarketProvider !== 'skillsmp') {
           state.skillsMarketProvider = 'skillsmp'
@@ -900,6 +959,10 @@ export const useSettingsStore = create<SettingsStore>()(
         webSearchTimeout: state.webSearchTimeout,
         // Network Settings
         systemProxyUrl: state.systemProxyUrl,
+        systemProxyBypassRules: state.systemProxyBypassRules,
+        // Notification Sounds & Custom Shortcuts
+        notificationSounds: normalizeNotificationSounds(state.notificationSounds),
+        customShortcuts: normalizeCustomShortcuts(state.customShortcuts),
         // Skills Market Settings
         skillsMarketProvider: state.skillsMarketProvider,
         skillsMarketApiKey: state.skillsMarketApiKey,

@@ -12,6 +12,7 @@ import {
   type AcpAdapter,
   type AcpUpdateEvent
 } from '../../main/remote/rpc-dispatcher'
+import { createDesktopAgentGateway } from '../../main/remote/agents/create-desktop-agent-gateway'
 import { TerminalSessionManager } from '../../main/terminal/terminal-session-manager'
 import { signalingUrlForApi } from '../../shared/remote-control'
 import {
@@ -709,6 +710,75 @@ export async function runCliDaemon(options: {
     exited: record.exitCode !== undefined
   })
 
+  let cachedControlPlanePublicKey: string | null = null
+  let controlPlanePublicKeyInFlight: Promise<string | null> | null = null
+  const ensureControlPlanePublicKey = async (): Promise<string | null> => {
+    if (cachedControlPlanePublicKey) return cachedControlPlanePublicKey
+    if (controlPlanePublicKeyInFlight) return controlPlanePublicKeyInFlight
+    const pending = fetch(`${baseUrl}/api/mesh/v1/control-plane-key`, {
+      method: 'GET',
+      headers: { 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(5_000)
+    })
+      .then(async (res) => {
+        if (!res.ok) return cachedControlPlanePublicKey
+        const body = (await res.json()) as { publicKey?: unknown }
+        if (typeof body.publicKey === 'string' && body.publicKey.trim()) {
+          cachedControlPlanePublicKey = body.publicKey.trim()
+        }
+        return cachedControlPlanePublicKey
+      })
+      .catch(() => cachedControlPlanePublicKey)
+      .finally(() => {
+        if (controlPlanePublicKeyInFlight === pending) {
+          controlPlanePublicKeyInFlight = null
+        }
+      })
+    controlPlanePublicKeyInFlight = pending
+    return pending
+  }
+  void ensureControlPlanePublicKey()
+
+  const sendRpcFrame = (remoteSessionId: string, frame: unknown): void => {
+    const peerId = activePeers.get(remoteSessionId)
+    if (!peerId || !currentSocket || currentSocket.readyState !== WebSocket.OPEN) return
+    currentSocket.send(
+      JSON.stringify({
+        type: 'rpc',
+        to: peerId,
+        sessionId: remoteSessionId,
+        payload: frame
+      })
+    )
+  }
+
+  const cliAcpAdapter = createCliAcpAdapter(options.dataDirectory, cwd)
+  const getCliProjects = async () => [
+    { id: 'default', name: basename(cwd) || 'Workspace', rootPath: cwd }
+  ]
+  const agentGatewayBundle = createDesktopAgentGateway({
+    getNodeId: () => nodeId,
+    acpAdapter: cliAcpAdapter,
+    getProjects: getCliProjects,
+    send: sendRpcFrame,
+    getControlPlanePublicKey: () => cachedControlPlanePublicKey,
+    ensureVerificationKey: async () => {
+      await ensureControlPlanePublicKey()
+    },
+    isRemoteAllowed: () => !stopping,
+    onNotificationAck: async (notificationId) => {
+      await fetch(
+        `${baseUrl}/api/mesh/v1/agent-notifications/${encodeURIComponent(notificationId)}/ack`,
+        {
+          method: 'POST',
+          headers: headers(),
+          body: '{}',
+          signal: AbortSignal.timeout(5_000)
+        }
+      ).catch(() => undefined)
+    }
+  })
+
   const dispatcher = new RemoteRpcDispatcher({
     terminal: {
       list: () => {
@@ -756,23 +826,11 @@ export async function runCliDaemon(options: {
       onExit: (listener) =>
         terminalSessions.onExit((event) => listener({ id: event.id, exitCode: event.exitCode }))
     },
-    acp: createCliAcpAdapter(options.dataDirectory, cwd),
-    workspace: createLocalWorkspaceAdapter(async () => [
-      { id: 'default', name: basename(cwd) || 'Workspace', rootPath: cwd }
-    ]),
+    acp: cliAcpAdapter,
+    workspace: createLocalWorkspaceAdapter(getCliProjects),
     devices: createSmartDeviceBridge(options.dataDirectory),
-    send: (remoteSessionId, frame) => {
-      const peerId = activePeers.get(remoteSessionId)
-      if (!peerId || !currentSocket || currentSocket.readyState !== WebSocket.OPEN) return
-      currentSocket.send(
-        JSON.stringify({
-          type: 'rpc',
-          to: peerId,
-          sessionId: remoteSessionId,
-          payload: frame
-        })
-      )
-    }
+    agentGateway: agentGatewayBundle.gateway,
+    send: (remoteSessionId, frame) => sendRpcFrame(remoteSessionId, frame)
   })
 
   const signalUrl = process.env.OLA_SIGNAL_URL?.trim() || signalingUrlForApi(baseUrl)
@@ -857,6 +915,7 @@ export async function runCliDaemon(options: {
       clearInterval(timer)
       if (reconnectTimer) clearTimeout(reconnectTimer)
       currentSocket?.close()
+      agentGatewayBundle.dispose()
       dispatcher.dispose()
       terminalSessions.killAll()
       void Promise.race([

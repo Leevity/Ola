@@ -1,25 +1,42 @@
 import {
   ArrowLeft,
+  CalendarClock,
   Check,
+  ChevronDown,
   Download,
   ExternalLink,
+  FolderKanban,
   FolderOpen,
   GitBranch,
   HelpCircle,
+  Languages,
   ListChecks,
   Loader2,
   MoreHorizontal,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   SquareTerminal,
+  UserRound,
+  Wand2,
   X
 } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@renderer/components/ui/button'
+import { confirm } from '@renderer/components/ui/confirm-dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@renderer/components/ui/dialog'
+import { Input } from '@renderer/components/ui/input'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,9 +45,15 @@ import {
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
+import { IPC } from '@renderer/lib/ipc/channels'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { openSessionOrFocusDetached, openDetachedSessionWindow } from '@renderer/lib/session-window'
 import { workspaceLayoutStorageKey } from '@renderer/lib/workbench/workspace-layout'
-import { isFullPageToolSurface } from '@renderer/lib/workbench/navigation-model'
+import {
+  getVisibleToolLibraryEntries,
+  isFullPageToolSurface,
+  type NavigationEntry
+} from '@renderer/lib/workbench/navigation-model'
 import {
   deriveOpenProjectsFromSessionTabs,
   projectIdFromKey,
@@ -89,6 +112,8 @@ export function TitleBar({
   const { t } = useTranslation('layout')
   const { t: tCommon } = useTranslation('common')
   const isMac = /Mac/.test(navigator.userAgent)
+  const [renameProjectTarget, setRenameProjectTarget] = useState<{ id: string; name: string } | null>(null)
+  const [renameProjectName, setRenameProjectName] = useState('')
 
   const leftSidebarOpen = useUIStore((s) => s.leftSidebarOpen)
   const toggleLeftSidebar = useUIStore((s) => s.toggleLeftSidebar)
@@ -287,6 +312,7 @@ export function TitleBar({
     if (!projectId) return
     const chat = useChatStore.getState()
     const ui = useUIStore.getState()
+    const targetProject = projects.find((item) => item.id === projectId)
     switch (actionId) {
       case 'open':
         handleSelectProject(key)
@@ -297,15 +323,60 @@ export function TitleBar({
         ui.navigateToProject(projectId)
         break
       case 'rename': {
-        const project = projects.find((item) => item.id === projectId)
-        if (!project) return
-        const nextName = window.prompt(
-          t('projectActions.rename', { defaultValue: 'Rename project' }),
-          project.name
-        )
-        if (nextName?.trim()) void chat.renameProject(projectId, nextName.trim())
+        if (!targetProject) return
+        setRenameProjectTarget({ id: projectId, name: targetProject.name })
+        setRenameProjectName(targetProject.name)
         break
       }
+      case 'bind-folder': {
+        void (async () => {
+          const result = (await ipcClient.invoke(IPC.FS_SELECT_FOLDER, {
+            defaultPath: targetProject?.workingFolder || undefined
+          })) as { canceled?: boolean; path?: string } | null
+          if (!result || result.canceled || !result.path) return
+          const saved = await chat.updateProjectDirectory(projectId, {
+            workingFolder: result.path,
+            sshConnectionId: null
+          })
+          if (saved) {
+            toast.success(t('sidebar_toast.projectWorkingFolderUpdated'))
+          }
+        })()
+        break
+      }
+      case 'reveal-folder': {
+        if (!targetProject?.workingFolder) return
+        void ipcClient.invoke(IPC.SHELL_SHOW_ITEM_IN_FOLDER, targetProject.workingFolder)
+        break
+      }
+      case 'clear-sessions': {
+        const projectSessions = chat.sessions.filter((session) => session.projectId === projectId)
+        if (projectSessions.length === 0) return
+        void (async () => {
+          const confirmed = await confirm({
+            title: t('sidebar.clearProjectSessionsConfirmTitle', {
+              projectName: targetProject?.name ?? ''
+            }),
+            description: t('sidebar.clearProjectSessionsConfirmDescription', {
+              count: projectSessions.length
+            }),
+            confirmLabel: t('sidebar.clearProjectSessionsConfirmAction'),
+            variant: 'destructive'
+          })
+          if (!confirmed) return
+          let deletedCount = 0
+          for (const session of projectSessions) {
+            if (await chat.deleteSession(session.id)) {
+              deletedCount += 1
+            }
+          }
+          if (deletedCount > 0) {
+            toast.success(t('sidebar_toast.projectSessionsCleared', { count: deletedCount }))
+          }
+        })()
+        break
+      }
+      case 'export':
       case 'archive':
         ui.navigateToArchive(projectId)
         break
@@ -318,7 +389,7 @@ export function TitleBar({
         ui.navigateToGit(projectId)
         break
       case 'results':
-        ui.openTasksPage()
+        ui.openTasksPage('results')
         break
       case 'wiki':
       case 'codegraph':
@@ -327,16 +398,27 @@ export function TitleBar({
       case 'toggle-pin':
         void chat.togglePinProject(projectId)
         break
-      case 'delete':
-        if (window.confirm(t('projectActions.deleteConfirm', { defaultValue: 'Delete this project?' }))) {
-          void chat.deleteProject(projectId)
-        }
+      case 'delete': {
+        const sessionCount = chat.sessions.filter((s) => s.projectId === projectId).length
+        void (async () => {
+          const confirmed = await confirm({
+            title: tCommon('action.delete'),
+            description: t('sidebar.deleteProjectConfirm', {
+              projectName: targetProject?.name ?? '',
+              count: sessionCount
+            }),
+            confirmLabel: tCommon('action.delete'),
+            variant: 'destructive'
+          })
+          if (!confirmed) return
+          await chat.deleteProject(projectId)
+          if (useChatStore.getState().activeProjectId === projectId) {
+            ui.navigateToHome()
+          }
+          toast.success(t('sidebar_toast.projectDeleted'))
+        })()
         break
-      default:
-        // Folder binding, reveal, export and clear remain available from the project's
-        // own settings/manage surfaces rather than a second menu definition here.
-        ui.openSettingsPage('general')
-        break
+      }
     }
   }
 
@@ -418,7 +500,76 @@ export function TitleBar({
     : null
   const moreActionsLabel = t('topbar.moreActions', { defaultValue: 'More actions' })
 
+  const renderToolEntryIcon = (entryId: string): React.JSX.Element => {
+    const cls = 'size-4 shrink-0 text-muted-foreground'
+    switch (entryId) {
+      case 'tasks':
+        return <CalendarClock className={cls} />
+      case 'resources':
+        return <FolderKanban className={cls} />
+      case 'draw':
+        return <Palette className={cls} />
+      case 'translate':
+        return <Languages className={cls} />
+      case 'capabilities':
+        return <Wand2 className={cls} />
+      case 'personalization':
+        return <UserRound className={cls} />
+      default:
+        return <ExternalLink className={cls} />
+    }
+  }
+
+  const getToolEntryLabel = (entryId: string): string => {
+    switch (entryId) {
+      case 'tasks':
+        return t('toolLibrary.items.tasks', { defaultValue: 'Tasks & Automation' })
+      case 'resources':
+        return t('navRail.resources', { defaultValue: 'Resources' })
+      case 'draw':
+        return t('navRail.draw', { defaultValue: 'Draw' })
+      case 'translate':
+        return t('navRail.translate', { defaultValue: 'Translate' })
+      case 'capabilities':
+        return t('navRail.skills', { defaultValue: 'Skills' })
+      case 'personalization':
+        return t('navRail.souls', { defaultValue: 'Personas' })
+      case 'remote':
+        return t('navRail.remote', { defaultValue: 'Remote' })
+      default:
+        return entryId
+    }
+  }
+
+  const handleSwitchFullPageTool = (entry: NavigationEntry): void => {
+    const ui = useUIStore.getState()
+    switch (entry.id) {
+      case 'tasks':
+        ui.openTasksPage()
+        break
+      case 'resources':
+        ui.openResourcesPage()
+        break
+      case 'draw':
+        ui.openDrawPage()
+        break
+      case 'translate':
+        ui.openTranslatePage()
+        break
+      case 'capabilities':
+        ui.openSkillsPage()
+        break
+      case 'personalization':
+        ui.openSoulsPage()
+        break
+      case 'remote':
+        void ipcClient.invoke(IPC.SSH_WINDOW_OPEN)
+        break
+    }
+  }
+
   if (isFullPageTool) {
+    const toolEntries = getVisibleToolLibraryEntries()
     return (
       <header
         className={cn(
@@ -436,9 +587,34 @@ export function TitleBar({
           <ArrowLeft className="size-3.5" aria-hidden="true" />
           {t('topbar.backToConversation', { defaultValue: 'Back to conversation' })}
         </button>
-        <div className="min-w-0 shrink-0 truncate text-sm font-semibold text-foreground/92">
-          {title}
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              data-testid="titlebar-tool-switcher"
+              className="titlebar-no-drag inline-flex h-7 max-w-60 shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-sm font-semibold text-foreground/92 transition-colors hover:bg-accent/60"
+            >
+              <span className="truncate">{title}</span>
+              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-52">
+            {toolEntries.map((entry) => {
+              const isCurrent = Boolean(entry.surface && entry.surface === activeSurface)
+              return (
+                <DropdownMenuItem
+                  key={entry.id}
+                  onClick={() => handleSwitchFullPageTool(entry)}
+                  className="flex items-center gap-2"
+                >
+                  {renderToolEntryIcon(entry.id)}
+                  <span className="min-w-0 flex-1 truncate">{getToolEntryLabel(entry.id)}</span>
+                  {isCurrent ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
+                </DropdownMenuItem>
+              )
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
         <div aria-hidden="true" className="titlebar-drag h-full min-w-12 flex-1" />
         {!isMac ? (
           <div className="absolute right-0 top-0 z-10">
@@ -677,6 +853,52 @@ export function TitleBar({
           <WindowControls />
         </div>
       )}
+      <Dialog
+        open={Boolean(renameProjectTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRenameProjectTarget(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t('projectActions.rename', { defaultValue: 'Rename project' })}
+            </DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              const trimmed = renameProjectName.trim()
+              if (!renameProjectTarget || !trimmed) return
+              void useChatStore
+                .getState()
+                .renameProject(renameProjectTarget.id, trimmed)
+                .then(() => {
+                  toast.success(tCommon('action.rename'))
+                })
+              setRenameProjectTarget(null)
+            }}
+          >
+            <Input
+              autoFocus
+              value={renameProjectName}
+              onChange={(event) => setRenameProjectName(event.target.value)}
+            />
+            <DialogFooter className="mt-4">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setRenameProjectTarget(null)}
+              >
+                {tCommon('action.cancel')}
+              </Button>
+              <Button type="submit" disabled={!renameProjectName.trim()}>
+                {tCommon('action.save')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </header>
   )
 }

@@ -41,15 +41,61 @@ export function CapabilityCenterPanel(): React.JSX.Element {
 
   return (
     <div className="capability-center flex min-w-0 flex-col gap-3">
-      <section aria-labelledby="capability-center-title" className="shrink-0">
-        <SettingsPageHeader
-          titleId="capability-center-title"
-          title={t(activeTab === 'custom' ? 'plugin.customPlugins' : 'plugin.title')}
-          description={t(
-            activeTab === 'custom' ? 'extension.subtitle' : 'capabilityCenter.description'
-          )}
-        />
-      </section>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <section aria-labelledby="capability-center-title" className="min-w-0 flex-1">
+          <SettingsPageHeader
+            titleId="capability-center-title"
+            title={t(activeTab === 'custom' ? 'plugin.customPlugins' : 'plugin.title')}
+            description={t(
+              activeTab === 'custom' ? 'extension.subtitle' : 'capabilityCenter.description'
+            )}
+          />
+        </section>
+
+        <div
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border/60 bg-muted/40 p-0.5"
+          role="tablist"
+          aria-label={t('plugin.title')}
+        >
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              id={`capability-tab-${tab.id}`}
+              aria-controls={`capability-panel-${tab.id}`}
+              aria-selected={activeTab === tab.id}
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              ref={(element) => {
+                tabRefs.current[tabs.indexOf(tab)] = element
+              }}
+              onKeyDown={(event) => {
+                const currentIndex = tabs.findIndex((item) => item.id === activeTab)
+                let nextIndex = currentIndex
+                if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length
+                else if (event.key === 'ArrowLeft')
+                  nextIndex = (currentIndex + tabs.length - 1) % tabs.length
+                else if (event.key === 'Home') nextIndex = 0
+                else if (event.key === 'End') nextIndex = tabs.length - 1
+                else return
+                event.preventDefault()
+                const nextTab = tabs[nextIndex]
+                if (nextTab.id === activeTab) return
+                keyboardFocusTarget = nextTab.id
+                setSettingsTab(nextTab.id === 'custom' ? 'extension' : 'plugin')
+              }}
+              onClick={() => setSettingsTab(tab.id === 'custom' ? 'extension' : 'plugin')}
+              className={`shrink-0 rounded-md px-2.5 py-1 text-xs transition-colors ${
+                activeTab === tab.id
+                  ? 'bg-background font-medium text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {activeTab === 'builtin' ? (
         <>
@@ -114,50 +160,6 @@ export function CapabilityCenterPanel(): React.JSX.Element {
           </div>
         </>
       ) : null}
-
-      <div
-        className="flex min-h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60"
-        role="tablist"
-        aria-label={t('plugin.title')}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            id={`capability-tab-${tab.id}`}
-            aria-controls={`capability-panel-${tab.id}`}
-            aria-selected={activeTab === tab.id}
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            ref={(element) => {
-              tabRefs.current[tabs.indexOf(tab)] = element
-            }}
-            onKeyDown={(event) => {
-              const currentIndex = tabs.findIndex((item) => item.id === activeTab)
-              let nextIndex = currentIndex
-              if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % tabs.length
-              else if (event.key === 'ArrowLeft')
-                nextIndex = (currentIndex + tabs.length - 1) % tabs.length
-              else if (event.key === 'Home') nextIndex = 0
-              else if (event.key === 'End') nextIndex = tabs.length - 1
-              else return
-              event.preventDefault()
-              const nextTab = tabs[nextIndex]
-              if (nextTab.id === activeTab) return
-              keyboardFocusTarget = nextTab.id
-              setSettingsTab(nextTab.id === 'custom' ? 'extension' : 'plugin')
-            }}
-            onClick={() => setSettingsTab(tab.id === 'custom' ? 'extension' : 'plugin')}
-            className={`shrink-0 border-b-2 px-3 py-2.5 text-sm transition-colors ${
-              activeTab === tab.id
-                ? 'border-primary font-medium text-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
 
       <div
         id={`capability-panel-${activeTab}`}

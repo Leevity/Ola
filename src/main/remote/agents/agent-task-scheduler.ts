@@ -124,6 +124,11 @@ export class AgentTaskScheduler {
     return this.queue.listSummaries(filter)
   }
 
+  get(taskId: string): RemoteAgentTaskSummary | undefined {
+    const rec = this.queue.get(taskId)
+    return rec ? toTaskSummary(rec) : undefined
+  }
+
   async cancel(taskId: string): Promise<RemoteAgentTaskSummary> {
     const { task, wasRunning } = this.queue.requestCancel(taskId)
     this.onTaskUpdated?.(toTaskSummary(task))

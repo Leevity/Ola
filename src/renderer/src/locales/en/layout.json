@@ -1008,15 +1008,34 @@
     },
     "templates": {
       "title": "Workspace templates",
-      "subtitle": "These files define the Agent working boundaries, personality, user preferences, and long-term context.",
+      "subtitle": "These files define Agent working boundaries, personality, user preferences, and long-term context across conversation modes.",
+      "modesGuideTitle": "Current conversation modes & resource roles",
       "mappingTitle": "Capability boundaries",
-      "mapping": "An Agent is an execution role, a Command is a shortcut workflow, a Skill is a specialized capability, and a template is long-lived workspace configuration."
+      "mapping": "SubAgents are delegated execution roles, Commands are shortcut workflows, Skills are specialized capabilities, and Templates are long-lived workspace rules."
     },
-    "recommended": "Recommended",
-    "work": "Work",
-    "code": "Code",
     "all": "All",
-    "currentProfile": "Current profile: {{profile}}"
+    "modes": {
+      "chat": {
+        "label": "Chat",
+        "desc": "Answers and explains without modifying files"
+      },
+      "execute": {
+        "label": "Execute",
+        "desc": "General tasks, research, documents, and workflows with approvals"
+      },
+      "code": {
+        "label": "Code",
+        "desc": "Code edits, diffs, verification, and Git workflows"
+      },
+      "plan": {
+        "label": "Plan",
+        "desc": "Research, clarify, and produce a reviewable plan before editing"
+      },
+      "acp": {
+        "label": "ACP (Delegate)",
+        "desc": "Main agent stays read-only and delegates implementation to subagents"
+      }
+    }
   },
   "drawPage": {
     "graph": {

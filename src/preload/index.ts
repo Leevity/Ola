@@ -108,6 +108,14 @@ const ola = {
     updateMember: api.teamRuntimeUpdateMember,
     updateManifest: api.teamRuntimeUpdateManifest,
     consumeMessages: api.teamRuntimeConsumeMessages
+  },
+  runTrace: {
+    list: (args?: { limit?: number }) => invokeMessagePackBinary('run-trace:list', args ?? {}),
+    get: (args: { runId: string }) => invokeMessagePackBinary('run-trace:get', args),
+    findByRequest: (args: { requestId: string }) =>
+      invokeMessagePackBinary('run-trace:find-by-request', args),
+    export: (args?: { runId?: string }) => invokeMessagePackBinary('run-trace:export', args ?? {}),
+    clear: () => invokeMessagePackBinary('run-trace:clear', {})
   }
 }
 

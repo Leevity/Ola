@@ -995,11 +995,29 @@
     "commandCreateFailed": "创建命令失败",
     "selectTitle": "选择一个资源",
     "selectDesc": "左侧可切换资源类型，并在列表中选择具体条目。",
-    "recommended": "当前模式推荐",
-    "work": "工作",
-    "code": "编程",
     "all": "全部",
-    "currentProfile": "当前模式：{{profile}}",
+    "modes": {
+      "chat": {
+        "label": "问答",
+        "desc": "仅回答与解释，不自动写入或修改文件"
+      },
+      "execute": {
+        "label": "通用执行",
+        "desc": "通用任务、检索、文档与工作流，保留审批"
+      },
+      "code": {
+        "label": "编程",
+        "desc": "代码修改、差异、验证与 Git 工作流"
+      },
+      "plan": {
+        "label": "计划",
+        "desc": "先调研澄清并产出可审阅计划，不直接改代码"
+      },
+      "acp": {
+        "label": "ACP（委派）",
+        "desc": "主代理仅只读调研并委派子代理实施与验证"
+      }
+    },
     "kind": {
       "agents": "子智能体",
       "commands": "命令",
@@ -1180,6 +1198,7 @@
     "templates": {
       "title": "工作区模板",
       "subtitle": "这些文件定义 Agent 的工作边界、个性、用户偏好和长期上下文。",
+      "modesGuideTitle": "当前对话模式与资源角色说明",
       "mappingTitle": "能力边界",
       "mapping": "Agent 是执行角色，Command 是快捷工作流，Skill 是专业能力，模板是工作区的长期配置。",
       "scope": {

@@ -61,6 +61,7 @@ import { registerExtensionHandlers } from './ipc/extension-handlers'
 import { getExtensionManager } from './extensions/extension-runtime'
 import { FeatureModuleRegistry } from './extensions/feature-module-registry'
 import { registerRunTraceHandlers } from './ipc/run-trace-handlers'
+import { registerDataMaintenanceHandlers } from './ipc/data-maintenance-handlers'
 import { registerChannelHandlers, autoStartChannels } from './ipc/channel-handlers'
 import { ChannelManager } from './channels/channel-manager'
 import { autoConnectMcpServers, registerMcpHandlers, stopMcpOAuthFlows } from './ipc/mcp-handlers'
@@ -268,17 +269,24 @@ function getEnvProxyUrl(): string | null {
 
 async function configureSystemProxy(): Promise<void> {
   try {
-    const { readSettings } = await import('./ipc/settings-handlers')
-    const saved = readSettings().systemProxyUrl
-    const proxyUrl = typeof saved === 'string' && saved.trim() ? saved.trim() : getEnvProxyUrl()
+    const { readSettings, readPersistedSettingsState, applySystemProxy } = await import(
+      './ipc/settings-handlers'
+    )
+    const persisted = readPersistedSettingsState()
+    const persistedUrl =
+      typeof persisted.systemProxyUrl === 'string' && persisted.systemProxyUrl.trim()
+        ? persisted.systemProxyUrl.trim()
+        : null
+    const legacyUrl = readSettings().systemProxyUrl
+    const fallbackLegacy =
+      typeof legacyUrl === 'string' && legacyUrl.trim() ? legacyUrl.trim() : null
+    const proxyUrl = persistedUrl ?? fallbackLegacy ?? getEnvProxyUrl() ?? ''
+    const bypassRules =
+      typeof persisted.systemProxyBypassRules === 'string'
+        ? persisted.systemProxyBypassRules
+        : undefined
 
-    if (proxyUrl) {
-      await session.defaultSession.setProxy({ mode: 'fixed_servers', proxyRules: proxyUrl })
-      console.log(`[Main] System proxy configured: ${proxyUrl}`)
-    } else {
-      await session.defaultSession.setProxy({ mode: 'system' })
-      console.log('[Main] Using system proxy settings')
-    }
+    await applySystemProxy(proxyUrl, bypassRules)
   } catch (err) {
     console.error('[Main] Failed to configure system proxy:', err)
   }
@@ -1513,10 +1521,13 @@ app.on('child-process-gone', (_event, details) => {
 
 let quitStateFlushed = false
 let quitStateFlushStarted = false
+let backgroundServicesStopped = false
 
 const mainFeatureModules = new FeatureModuleRegistry()
 
 function stopBackgroundServicesForQuit(): void {
+  if (backgroundServicesStopped) return
+  backgroundServicesStopped = true
   mainFeatureModules.disposeAllSync((moduleId, error) => {
     console.warn(`[FeatureModules] Failed to dispose module ${moduleId}:`, error)
   })
@@ -1528,8 +1539,6 @@ function stopBackgroundServicesForQuit(): void {
   killAllTerminalSessions()
   closeAllSshSessions()
   closeAllRemoteSessions()
-  cancelAllJobs()
-  stopCodeGraphSync()
   closeDb()
   closeChannelTaskInbox()
 }
@@ -1718,6 +1727,7 @@ if (gotSingleInstanceLock) {
       .register({ id: 'wiki', category: 'peripheral', register: registerWikiHandlers })
       .register({ id: 'image-generation', category: 'peripheral', register: registerImageGenerationHandlers })
       .register({ id: 'run-trace', category: 'diagnostic', register: registerRunTraceHandlers })
+      .register({ id: 'data-maintenance', category: 'peripheral', register: registerDataMaintenanceHandlers })
     mainFeatureModules.activateAllSync({
       onError: (moduleId, error) => {
         console.error(`[FeatureModules] Failed to activate module ${moduleId}:`, error)

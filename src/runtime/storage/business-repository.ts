@@ -1264,6 +1264,40 @@ export class BusinessRepository {
     return this.call('sessions-clear-all', { workspaceId })
   }
 
+  dataStorageCounts(workspaceId?: string): Promise<{
+    sessionCount: number
+    messageCount: number
+    activeRuns: number
+    sessionIds: string[]
+  }> {
+    return this.call('data-storage-counts', workspaceId ? { workspaceId } : {})
+  }
+
+  dataVacuum(): Promise<{ ok: boolean; error?: string }> {
+    return this.call('data-vacuum')
+  }
+
+  dataCleanupPreview(input: {
+    kind: 'age' | 'history'
+    olderThanDays?: number
+    workspaceId?: string
+  }): Promise<{ sessionCount: number; messageCount: number }> {
+    return this.call('data-cleanup-preview', input)
+  }
+
+  dataCleanupExecute(input: {
+    kind: 'age' | 'history'
+    olderThanDays?: number
+    workspaceId?: string
+  }): Promise<{
+    ok: boolean
+    deletedSessions: number
+    deletedMessages: number
+    error?: string
+  }> {
+    return this.call('data-cleanup-execute', input)
+  }
+
   resetConversation(input: { sessionId: string; workspaceId: string }): Promise<{
     success: boolean
     deletedMessages: number

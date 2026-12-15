@@ -21,9 +21,19 @@ export type AgentCategory =
 
 export type AgentRiskLevel = 'read-only' | 'write' | 'external-action'
 export type ProfileScope = TaskProfile | 'both'
+export type ResourceConversationMode = 'chat' | 'execute' | 'code' | 'plan' | 'acp'
+
+export const RESOURCE_CONVERSATION_MODES: readonly ResourceConversationMode[] = [
+  'chat',
+  'execute',
+  'code',
+  'plan',
+  'acp'
+]
 
 export interface AgentProfileMeta {
   profiles: ProfileScope[]
+  modes: ResourceConversationMode[]
   category: AgentCategory
   tags: string[]
   recommended: boolean
@@ -85,28 +95,29 @@ const CATEGORY_BY_NAME: Record<string, AgentCategory> = {
   'project-intelligence-analyst': 'project-intelligence'
 }
 
-export function inferAgentProfileMeta(name: string, tools: string[] = []): AgentProfileMeta {
-  const normalized = name.trim().toLowerCase()
-  const profiles: ProfileScope[] = CODE_NAMES.has(normalized)
-    ? ['code']
-    : WORK_NAMES.has(normalized)
-      ? ['work']
-      : ['both']
-  const category = CATEGORY_BY_NAME[normalized] ?? 'coordination'
-  const runtimeOnly = normalized === 'cron-agent'
-  const supportsBackground = runtimeOnly || tools.includes('Notify')
-  const hasWriteTool = tools.some((tool) => ['Write', 'Edit', 'Bash', 'Shell'].includes(tool))
-
-  return {
-    profiles,
-    category,
-    tags: [category],
-    recommended: !runtimeOnly,
-    requiresProject: profiles.includes('code'),
-    riskLevel: hasWriteTool ? 'write' : 'read-only',
-    supportsBackground,
-    runtimeOnly
-  }
+const AGENT_MODES_BY_NAME: Record<string, ResourceConversationMode[]> = {
+  'api-designer': ['code', 'plan', 'acp'],
+  'architect-reviewer': ['code', 'plan', 'acp'],
+  'code-reviewer': ['code', 'plan', 'acp'],
+  'security-auditor': ['code', 'plan', 'acp'],
+  'performance-engineer': ['code', 'plan', 'acp'],
+  'project-intelligence-analyst': ['code', 'plan', 'acp'],
+  'frontend-developer': ['code', 'acp'],
+  'fullstack-developer': ['code', 'acp'],
+  debugger: ['code', 'acp'],
+  'refactor-expert': ['code', 'acp'],
+  'test-automator': ['code', 'acp'],
+  'devops-engineer': ['code', 'acp'],
+  'release-engineer': ['code', 'acp'],
+  researcher: ['execute', 'plan', 'acp'],
+  'document-producer': ['execute', 'plan', 'acp'],
+  'data-analyst': ['execute', 'plan', 'acp'],
+  'project-coordinator': ['execute', 'plan', 'acp'],
+  'browser-operator': ['execute', 'acp'],
+  copywriter: ['chat', 'execute'],
+  translator: ['chat', 'execute'],
+  'meeting-summarizer': ['chat', 'execute'],
+  'cron-agent': ['execute']
 }
 
 const CODE_COMMANDS = new Set([
@@ -134,14 +145,80 @@ const WORK_COMMANDS = new Set([
   'organize'
 ])
 
+const COMMAND_MODES_BY_NAME: Record<string, ResourceConversationMode[]> = {
+  plan: ['plan', 'code', 'execute'],
+  'analyze-project': ['code', 'plan', 'acp'],
+  wiki: ['code', 'plan', 'execute'],
+  codegraph: ['code', 'plan', 'acp'],
+  review: ['code', 'plan', 'acp'],
+  'security-review': ['code', 'plan', 'acp'],
+  commit: ['code'],
+  init: ['code', 'execute'],
+  build: ['code', 'acp'],
+  test: ['code', 'acp'],
+  debug: ['code', 'acp'],
+  devops: ['code', 'acp'],
+  'release-check': ['code', 'plan', 'acp'],
+  research: ['chat', 'execute', 'plan'],
+  summarize: ['chat', 'execute', 'plan'],
+  report: ['execute', 'plan'],
+  'meeting-followup': ['chat', 'execute'],
+  translate: ['chat', 'execute'],
+  organize: ['execute'],
+  agents: ['execute', 'code', 'acp']
+}
+
+export function inferAgentModes(name: string): ResourceConversationMode[] {
+  const normalized = name.trim().toLowerCase()
+  if (AGENT_MODES_BY_NAME[normalized]) return [...AGENT_MODES_BY_NAME[normalized]]
+  if (CODE_NAMES.has(normalized)) return ['code', 'acp']
+  if (WORK_NAMES.has(normalized)) return ['execute', 'acp']
+  return ['execute', 'code', 'acp']
+}
+
+export function inferCommandModes(name: string): ResourceConversationMode[] {
+  const normalized = name.trim().toLowerCase().replace(/^\//, '')
+  if (COMMAND_MODES_BY_NAME[normalized]) return [...COMMAND_MODES_BY_NAME[normalized]]
+  if (CODE_COMMANDS.has(normalized)) return ['code', 'acp']
+  if (WORK_COMMANDS.has(normalized)) return ['chat', 'execute']
+  return ['execute', 'code']
+}
+
+export function inferAgentProfileMeta(name: string, tools: string[] = []): AgentProfileMeta {
+  const normalized = name.trim().toLowerCase()
+  const profiles: ProfileScope[] = CODE_NAMES.has(normalized)
+    ? ['code']
+    : WORK_NAMES.has(normalized)
+      ? ['work']
+      : ['both']
+  const category = CATEGORY_BY_NAME[normalized] ?? 'coordination'
+  const runtimeOnly = normalized === 'cron-agent'
+  const supportsBackground = runtimeOnly || tools.includes('Notify')
+  const hasWriteTool = tools.some((tool) => ['Write', 'Edit', 'Bash', 'Shell'].includes(tool))
+
+  return {
+    profiles,
+    modes: inferAgentModes(normalized),
+    category,
+    tags: [category],
+    recommended: !runtimeOnly,
+    requiresProject: profiles.includes('code'),
+    riskLevel: hasWriteTool ? 'write' : 'read-only',
+    supportsBackground,
+    runtimeOnly
+  }
+}
+
 export function inferCommandProfileMeta(name: string): AgentProfileMeta {
   const normalizedName = name.trim().toLowerCase().replace(/^\//, '')
   const inferred = inferAgentProfileMeta(normalizedName)
+  const modes = inferCommandModes(normalizedName)
 
   if (CODE_COMMANDS.has(normalizedName)) {
     return {
       ...inferred,
       profiles: ['code'],
+      modes,
       category: normalizedName === 'security-review' ? 'security' : inferred.category,
       recommended: true,
       requiresProject: !['commit', 'plan', 'review', 'security-review'].includes(normalizedName),
@@ -155,6 +232,7 @@ export function inferCommandProfileMeta(name: string): AgentProfileMeta {
     return {
       ...inferred,
       profiles: ['work'],
+      modes,
       category: normalizedName === 'translate' ? 'communication' : inferred.category,
       recommended: true,
       requiresProject: false,
@@ -166,6 +244,7 @@ export function inferCommandProfileMeta(name: string): AgentProfileMeta {
     return {
       ...inferred,
       profiles: ['both'],
+      modes,
       category: 'coordination',
       recommended: false,
       requiresProject: false,
@@ -173,7 +252,7 @@ export function inferCommandProfileMeta(name: string): AgentProfileMeta {
     }
   }
 
-  return inferred
+  return { ...inferred, modes }
 }
 
 export function normalizeAgentProfileMeta(
@@ -185,6 +264,7 @@ export function normalizeAgentProfileMeta(
   return {
     profiles:
       Array.isArray(meta?.profiles) && meta.profiles.length > 0 ? meta.profiles : fallback.profiles,
+    modes: Array.isArray(meta?.modes) && meta.modes.length > 0 ? meta.modes : fallback.modes,
     category: meta?.category ?? fallback.category,
     tags: Array.isArray(meta?.tags) ? meta.tags : fallback.tags,
     recommended: typeof meta?.recommended === 'boolean' ? meta.recommended : fallback.recommended,
@@ -201,6 +281,13 @@ export function normalizeAgentProfileMeta(
 
 export function profileMatches(meta: AgentProfileMeta, profile: TaskProfile): boolean {
   return meta.profiles.includes('both') || meta.profiles.includes(profile)
+}
+
+export function resourceMatchesMode(
+  meta: AgentProfileMeta,
+  mode: ResourceConversationMode
+): boolean {
+  return meta.modes.includes(mode)
 }
 
 export function rankAgents<

@@ -37,10 +37,8 @@ import {
 import {
   useProviderStore,
   builtinProviderPresets,
-  buildProviderModelSnapshot,
   modelSupportsComputerUse,
   modelSupportsVision,
-  normalizeModelKey,
   normalizeProviderBaseUrl
 } from '@renderer/stores/provider-store'
 import {
@@ -72,7 +70,8 @@ import { resolveProviderUserAgent } from '@renderer/lib/api/api-user-agent'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { ProviderIcon, ModelIcon } from '../provider-icons'
-import { fetchModelsFromProvider } from './provider-helpers'
+import { previewProviderRequestUrl } from '../../../../../shared/openai-model-protocol'
+import { ImportModelsDialog } from './ImportModelsDialog'
 import { ModelFormDialog } from './ModelFormDialog'
 import { ThinkingConfigDialog } from './ThinkingConfigDialog'
 
@@ -123,11 +122,11 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
   const [channelCode, setChannelCode] = useState('')
   const [addModelOpen, setAddModelOpen] = useState(false)
   const [editingModel, setEditingModel] = useState<AIModelConfig | null>(null)
-  const [fetchingModels, setFetchingModels] = useState(false)
+  const [importModelsOpen, setImportModelsOpen] = useState(false)
   const [testing, setTesting] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
   const [showDisabledModels, setShowDisabledModels] = useState(false)
-  const [showAdvanced, setShowAdvanced] = useState(!provider.builtinId)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [editingThinkingModel, setEditingThinkingModel] = useState<AIModelConfig | null>(null)
   const [testModelId, setTestModelId] = useState(
     provider.models.find((m) => m.enabled)?.id ?? provider.models[0]?.id ?? ''
@@ -368,7 +367,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
   }
 
   const enabledModelCount = provider.models.filter((model) => model.enabled).length
-  const hasEnabledModels = enabledModelCount > 0
   const hasDisabledModels = enabledModelCount < provider.models.length
 
   const filteredModels = useMemo(() => {
@@ -383,13 +381,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     }
     return provider.models
   }, [provider.models, modelSearch, showDisabledModels, enabledModelCount])
-
-  const handleSetAllModelsEnabled = (enabled: boolean): void => {
-    setProviderModels(
-      provider.id,
-      provider.models.map((model) => (model.enabled === enabled ? model : { ...model, enabled }))
-    )
-  }
 
   const getLatestProvider = (): AIProvider =>
     useProviderStore.getState().providers.find((p) => p.id === provider.id) ?? provider
@@ -804,43 +795,11 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     }
   }
 
-  const handleFetchModels = async (): Promise<void> => {
-    setFetchingModels(true)
-    try {
-      const activeProvider = await ensureAuthForRequest()
-      if (!activeProvider) return
-      const models = await fetchModelsFromProvider(
-        activeProvider.type,
-        activeProvider.baseUrl,
-        activeProvider.apiKey,
-        activeProvider.builtinId,
-        activeProvider.useSystemProxy,
-        activeProvider.userAgent,
-        activeProvider.oauth
-      )
-      if (models.length === 0) {
-        toast.info(t('provider.noModelsFound'))
-        return
-      }
-      const existingMap = new Map(
-        provider.models.map((model) => [normalizeModelKey(model.id), model] as const)
-      )
-      const merged = models.map((model) =>
-        buildProviderModelSnapshot(model, {
-          managedModel: getManagedModelById(model.id),
-          existingModel: existingMap.get(normalizeModelKey(model.id)) ?? null
-        })
-      )
-      setProviderModels(provider.id, merged)
-      toast.success(t('provider.fetchedModels', { count: models.length }))
-    } catch (err) {
-      toast.error(t('provider.fetchModelsFailed'), {
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setFetchingModels(false)
-    }
-  }
+  const isOpenAiFamily = provider.type === 'openai-chat' || provider.type === 'openai-responses'
+  const actualRequestUrl = useMemo(
+    () => previewProviderRequestUrl(provider.baseUrl || builtinPreset?.defaultBaseUrl, provider.type),
+    [provider.baseUrl, builtinPreset?.defaultBaseUrl, provider.type]
+  )
 
   return (
     <div className="w-full min-w-0">
@@ -1604,6 +1563,143 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
           </section>
         )}
 
+        {/* Base URL, Request Preview & Responses API switch (aligned with NextCoWork) */}
+        <section className="space-y-2.5 mt-5">
+          <div className="flex items-center justify-between">
+            <label className="text-sm font-medium">{t('provider.proxyUrl')}</label>
+            {builtinPreset && provider.baseUrl !== builtinPreset.defaultBaseUrl && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs text-muted-foreground"
+                onClick={() => {
+                  updateProvider(provider.id, { baseUrl: builtinPreset.defaultBaseUrl })
+                  toast.success(
+                    t('provider.resetToDefaultSuccess', { field: t('provider.proxyUrl') })
+                  )
+                }}
+              >
+                {t('provider.resetToDefault', { defaultValue: '恢复默认' })}
+              </Button>
+            )}
+          </div>
+          <Input
+            placeholder={builtinPreset?.defaultBaseUrl || 'https://api.example.com/v1'}
+            value={provider.baseUrl}
+            onChange={(e) => updateProvider(provider.id, { baseUrl: e.target.value })}
+            className="text-xs font-mono"
+          />
+          <p className="text-xs text-muted-foreground break-all">
+            {t('provider.actualRequestUrl', { defaultValue: '实际会请求' })}{' '}
+            <code className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              {actualRequestUrl}
+            </code>
+          </p>
+
+          {/* API format segmented pill (custom providers) */}
+          {!provider.builtinId && !isOAuthAuth && (
+            <div className="space-y-1.5 pt-1">
+              <label className="text-xs font-medium text-foreground">
+                {t('provider.apiFormatLabel', { defaultValue: 'API 格式' })}
+              </label>
+              <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full border border-border/70 bg-muted/30 p-0.5">
+                {(
+                  [
+                    { id: 'openai', label: 'OpenAI 格式', active: isOpenAiFamily },
+                    { id: 'anthropic', label: 'Anthropic 格式', active: provider.type === 'anthropic' },
+                    { id: 'gemini', label: 'Gemini', active: provider.type === 'gemini' }
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={item.active}
+                    onClick={() => {
+                      if (item.id === 'openai') {
+                        if (!isOpenAiFamily) {
+                          updateProvider(provider.id, { type: 'openai-chat' })
+                        }
+                      } else {
+                        updateProvider(provider.id, { type: item.id })
+                      }
+                    }}
+                    className={`rounded-full px-3 py-1 text-xs transition-colors ${
+                      item.active
+                        ? 'bg-background font-medium text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {!isOAuthAuth && isOpenAiFamily && (
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-border/60 bg-muted/15 px-3 py-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-foreground">
+                  {t('provider.useResponsesApi', { defaultValue: '使用 Responses API' })}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                  {t('provider.useResponsesApiHint', {
+                    defaultValue:
+                      '强制走 /v1/responses。仅当供应商支持 Responses 端点时开启，否则会 404。'
+                  })}
+                </p>
+              </div>
+              <div className="shrink-0 pt-0.5">
+                <Switch
+                  checked={provider.type === 'openai-responses'}
+                  onCheckedChange={(checked) =>
+                    updateProvider(provider.id, {
+                      type: checked ? 'openai-responses' : 'openai-chat'
+                    })
+                  }
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Anthropic prompt cache TTL pill (inline in main form) */}
+          {provider.type === 'anthropic' && (
+            <div className="space-y-1.5 pt-1">
+              <label className="text-xs font-medium text-foreground">
+                {t('provider.promptCacheLabel', { defaultValue: '提示缓存' })}
+              </label>
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-muted/30 p-0.5">
+                {(
+                  [
+                    { value: '5m', label: t('provider.cacheTtl5m', { defaultValue: '5 分钟' }) },
+                    { value: '1h', label: t('provider.cacheTtl1h', { defaultValue: '1 小时' }) }
+                  ] as const
+                ).map((opt) => {
+                  const active = (provider.cacheTtl ?? '5m') === opt.value
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => updateProvider(provider.id, { cacheTtl: opt.value })}
+                      className={`rounded-full px-3 py-1 text-xs transition-colors ${
+                        active
+                          ? 'bg-background font-medium text-foreground shadow-xs'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                {t('provider.cacheTtlHint')}
+              </p>
+            </div>
+          )}
+        </section>
+
         {/* Connection check */}
         <section className="space-y-2 mt-5">
           <label className="text-sm font-medium">{t('provider.connectionCheck')}</label>
@@ -1638,17 +1734,19 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
           </div>
         </section>
 
-        {/* Advanced provider config */}
+        {/* Advanced provider config (collapsed by default) */}
         <div className="mt-5">
           <button
             type="button"
             aria-expanded={showAdvanced}
             onClick={() => setShowAdvanced((prev) => !prev)}
-            className="flex w-full items-center justify-between rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+            className="flex w-full items-center justify-between rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
           >
             <span>
-              {t('provider.advancedConnectionSettings', {
-                defaultValue: 'Advanced settings (Base URL, User-Agent, Protocol)'
+              {t('provider.advancedConnectionSettingsSlim', {
+                defaultValue: !provider.builtinId
+                  ? '高级设置（User-Agent / 特殊协议）'
+                  : '高级设置（User-Agent）'
               })}
             </span>
             <ChevronDown
@@ -1659,39 +1757,10 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
 
         {showAdvanced && (
           <>
-            {/* Base URL */}
+            {/* User-Agent */}
             <section className="space-y-2 mt-4">
               <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">{t('provider.proxyUrl')}</label>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 px-2 text-xs"
-                  disabled={!builtinPreset || provider.baseUrl === builtinPreset.defaultBaseUrl}
-                  onClick={() => {
-                    if (!builtinPreset) return
-                    updateProvider(provider.id, { baseUrl: builtinPreset.defaultBaseUrl })
-                    toast.success(
-                      t('provider.resetToDefaultSuccess', { field: t('provider.proxyUrl') })
-                    )
-                  }}
-                >
-                  {t('provider.resetToDefault', { defaultValue: 'Reset to default' })}
-                </Button>
-              </div>
-              <Input
-                placeholder={builtinPreset?.defaultBaseUrl || 'https://api.example.com'}
-                value={provider.baseUrl}
-                onChange={(e) => updateProvider(provider.id, { baseUrl: e.target.value })}
-                className="text-xs"
-              />
-              <p className="text-xs text-muted-foreground">{t('provider.proxyUrlHint')}</p>
-            </section>
-
-            {/* User-Agent */}
-            <section className="space-y-2 mt-5">
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">
+                <label className="text-xs font-medium">
                   {t('provider.userAgent', { defaultValue: 'User-Agent' })}
                 </label>
                 <Button
@@ -1708,7 +1777,7 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
                     )
                   }}
                 >
-                  {t('provider.resetToDefault', { defaultValue: 'Reset to default' })}
+                  {t('provider.resetToDefault', { defaultValue: '恢复默认' })}
                 </Button>
               </div>
               <Input
@@ -1717,7 +1786,7 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
                 onChange={(e) => updateProvider(provider.id, { userAgent: e.target.value })}
                 className="text-xs font-mono"
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 {t('provider.userAgentHint', {
                   defaultValue:
                     'Leave empty to use {{defaultUserAgent}}. Set a custom value to simulate another client.',
@@ -1726,10 +1795,10 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
               </p>
             </section>
 
-            {/* Protocol type (for custom providers) */}
+            {/* Rare protocol override (e.g. seedance-video) for custom providers */}
             {!provider.builtinId && (
-              <section className="space-y-2 mt-5">
-                <label className="text-sm font-medium">{t('provider.protocolType')}</label>
+              <section className="space-y-2 mt-4">
+                <label className="text-xs font-medium">{t('provider.protocolType')}</label>
                 <Select
                   value={provider.type}
                   onValueChange={(v) => updateProvider(provider.id, { type: v as ProviderType })}
@@ -1757,129 +1826,70 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
                 </Select>
               </section>
             )}
-
-            {/* Anthropic cache TTL (provider-level default; model-level overrides) */}
-            {provider.type === 'anthropic' && (
-              <section className="space-y-2 mt-5">
-                <label className="text-sm font-medium">{t('provider.cacheTtl')}</label>
-                <Select
-                  value={provider.cacheTtl ?? '5m'}
-                  onValueChange={(v) => updateProvider(provider.id, { cacheTtl: v as '5m' | '1h' })}
-                >
-                  <SelectTrigger className="w-24 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="5m">5m</SelectItem>
-                    <SelectItem value="1h">1h</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">{t('provider.cacheTtlHint')}</p>
-              </section>
-            )}
           </>
         )}
 
         <Separator className="my-5" />
 
         {/* Models */}
-        <section className="flex flex-col space-y-3">
-          <div className="rounded-xl border bg-muted/20 p-3">
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
-                <div className="min-w-0 flex-1">
-                  <label className="text-sm font-medium">{t('provider.modelList')}</label>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    {t('provider.modelCount', {
-                      total: provider.models.length,
-                      enabled: enabledModelCount
-                    })}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 self-start rounded-full border bg-background px-2 py-1 text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">{filteredModels.length}</span>
-                  <span>/</span>
-                  <span>{provider.models.length}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-                <div className="relative flex-1 lg:max-w-xs">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder={t('provider.searchModels')}
-                    value={modelSearch}
-                    onChange={(e) => setModelSearch(e.target.value)}
-                    className="h-9 border-0 bg-background pl-8 text-xs shadow-none"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
-                  {provider.models.length > 0 && (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 rounded-full px-3 text-xs"
-                        disabled={!hasDisabledModels}
-                        onClick={() => handleSetAllModelsEnabled(true)}
-                      >
-                        {t('provider.enableAllModels')}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 rounded-full px-3 text-xs"
-                        disabled={!hasEnabledModels}
-                        onClick={() => handleSetAllModelsEnabled(false)}
-                      >
-                        {t('provider.disableAllModels')}
-                      </Button>
-                      {hasDisabledModels && enabledModelCount > 0 && !modelSearch.trim() && (
-                        <Button
-                          variant={showDisabledModels ? 'secondary' : 'outline'}
-                          size="sm"
-                          className="h-8 rounded-full px-3 text-xs"
-                          onClick={() => setShowDisabledModels((prev) => !prev)}
-                        >
-                          {showDisabledModels
-                            ? t('provider.hideDisabledModels', {
-                                defaultValue: 'Hide disabled'
-                              })
-                            : t('provider.showDisabledModels', {
-                                count: provider.models.length - enabledModelCount,
-                                defaultValue: 'Show disabled ({{count}})'
-                              })}
-                        </Button>
-                      )}
-                    </>
-                  )}
+        <section className="flex flex-col space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2">
+              <label className="text-sm font-medium">{t('provider.modelList')}</label>
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {enabledModelCount} / {provider.models.length}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {provider.models.length > 0 &&
+                hasDisabledModels &&
+                enabledModelCount > 0 &&
+                !modelSearch.trim() && (
                   <Button
-                    variant="outline"
+                    variant={showDisabledModels ? 'secondary' : 'outline'}
                     size="sm"
-                    className="h-8 gap-1 rounded-full px-3 text-xs"
-                    disabled={fetchingModels}
-                    onClick={handleFetchModels}
+                    className="h-7 rounded-full px-2.5 text-xs"
+                    onClick={() => setShowDisabledModels((prev) => !prev)}
                   >
-                    {fetchingModels ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="size-3" />
-                    )}
-                    {t('provider.fetchModels')}
+                    {showDisabledModels
+                      ? t('provider.hideDisabledModels', { defaultValue: '隐藏已禁用' })
+                      : t('provider.showDisabledModels', {
+                          count: provider.models.length - enabledModelCount,
+                          defaultValue: '显示已禁用 ({{count}})'
+                        })}
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 w-8 rounded-full p-0"
-                    onClick={() => setAddModelOpen(true)}
-                  >
-                    <Plus className="size-3.5" />
-                  </Button>
-                </div>
-              </div>
+                )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 gap-1 rounded-full px-2.5 text-xs"
+                onClick={() => setImportModelsOpen(true)}
+              >
+                <RefreshCw className="size-3" />
+                {t('provider.fetchModels')}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 w-7 rounded-full p-0"
+                onClick={() => setAddModelOpen(true)}
+              >
+                <Plus className="size-3.5" />
+              </Button>
             </div>
           </div>
+
+          {provider.models.length > 3 && (
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder={t('provider.searchModels')}
+                value={modelSearch}
+                onChange={(e) => setModelSearch(e.target.value)}
+                className="h-8 bg-muted/20 pl-8 text-xs"
+              />
+            </div>
+          )}
 
           <div className="rounded-xl border bg-background">
             {filteredModels.length === 0 ? (
@@ -1975,6 +1985,17 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
                           </p>
                         )}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground/70">
+                          {model.type && model.type !== provider.type && (
+                            <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-sky-600 dark:text-sky-400">
+                              {model.type === 'openai-responses'
+                                ? 'Responses API'
+                                : model.type === 'openai-chat'
+                                  ? 'Chat Completions'
+                                  : model.type === 'anthropic'
+                                    ? 'Anthropic'
+                                    : model.type}
+                            </span>
+                          )}
                           {model.contextLength && (
                             <span className="rounded-full bg-muted/45 px-2 py-0.5">
                               {t('provider.modelMetaContext', {
@@ -2199,6 +2220,33 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
           }}
         />
       )}
+
+      {/* Selective fetch/import models dialog */}
+      <ImportModelsDialog
+        open={importModelsOpen}
+        onOpenChange={setImportModelsOpen}
+        provider={provider}
+        ensureAuth={ensureAuthForRequest}
+        resolveManagedModel={getManagedModelById}
+        onSwitchBaseUrl={(nextBaseUrl) => {
+          updateProvider(provider.id, { baseUrl: nextBaseUrl })
+          toast.success(
+            t('provider.switchedBaseUrlToast', {
+              url: nextBaseUrl,
+              defaultValue: '已切换接口地址为 {{url}}，正在重试拉取…'
+            })
+          )
+        }}
+        onApply={(models) => {
+          setProviderModels(provider.id, models)
+          toast.success(
+            t('provider.importModelsApplied', {
+              count: models.length,
+              defaultValue: '已更新模型列表（共 {{count}} 个模型）'
+            })
+          )
+        }}
+      />
     </div>
   )
 }

@@ -11,7 +11,7 @@ import { ProfilePanel } from './ProfilePanel'
 import { ProjectIntelligenceDashboard } from './ProjectIntelligenceDashboard'
 import { SkillsMarketPanel } from './SkillsMarketPanel'
 import { WebSearchPanel } from './WebSearchPanel'
-import { WorkModesPanel } from './WorkModesPanel'
+import { SettingsSegmentedTabs } from './settings-primitives'
 import type { SettingsPageId } from './settings-registry'
 
 type HubSubTabRequest = { page: SettingsPageId; subTab: string }
@@ -26,7 +26,7 @@ export function requestSettingsHubSubTab(page: SettingsPageId, subTab: string): 
   }
 }
 
-function useHubTabState<T extends string>(
+export function useHubTabState<T extends string>(
   page: SettingsPageId,
   initial: T,
   validTabs: readonly T[]
@@ -77,32 +77,8 @@ export function SettingsHubTabBar({
   active: string
   onChange: (id: string) => void
 }): React.JSX.Element {
-  return (
-    <div
-      data-settings-hub-tabs
-      className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/50 bg-background px-5 py-2"
-    >
-      {tabs.map((tab) => {
-        const isActive = active === tab.id
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => onChange(tab.id)}
-            aria-pressed={isActive}
-            className={`min-h-8 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
-              isActive ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-            }`}
-          >
-            {tab.label}
-          </button>
-        )
-      })}
-    </div>
-  )
+  return <SettingsSegmentedTabs tabs={tabs} active={active} onChange={onChange} />
 }
-
-const HubTabBar = SettingsHubTabBar
 
 const SECURITY_TABS = ['permission', 'credentials', 'desktopAutomation'] as const
 
@@ -111,7 +87,7 @@ export function SecurityAndPermissionsHub(): React.JSX.Element {
   const [tab, setTab] = useHubTabState('permission', 'permission', SECURITY_TABS)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <HubTabBar
+      <SettingsSegmentedTabs
         active={tab}
         onChange={(id) => setTab(id as typeof tab)}
         tabs={[
@@ -138,11 +114,11 @@ export function SecurityAndPermissionsHub(): React.JSX.Element {
 
 const INTEGRATIONS_TABS = [
   'plugin',
-  'externalAgents',
-  'skillsmarket',
   'mcp',
+  'skillsmarket',
   'websearch',
   'channel',
+  'externalAgents',
   'projectIntelligence'
 ] as const
 
@@ -151,19 +127,19 @@ export function IntegrationsHub(): React.JSX.Element {
   const [tab, setTab] = useHubTabState('plugin', 'plugin', INTEGRATIONS_TABS)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <HubTabBar
+      <SettingsSegmentedTabs
         active={tab}
         onChange={(id) => setTab(id as typeof tab)}
         tabs={[
           { id: 'plugin', label: t('plugin.title', { defaultValue: 'Plugins & Extensions' }) },
-          {
-            id: 'externalAgents',
-            label: t('externalAgents.title', { defaultValue: 'External Agents (ACP)' })
-          },
-          { id: 'skillsmarket', label: t('skillsmarket.title', { defaultValue: 'Skills' }) },
           { id: 'mcp', label: t('mcp.title', { defaultValue: 'MCP' }) },
+          { id: 'skillsmarket', label: t('skillsmarket.title', { defaultValue: 'Skills' }) },
           { id: 'websearch', label: t('websearch.title', { defaultValue: 'Web Search' }) },
           { id: 'channel', label: t('channel.title', { defaultValue: 'Channels' }) },
+          {
+            id: 'externalAgents',
+            label: t('externalAgents.title', { defaultValue: 'External Agents' })
+          },
           {
             id: 'projectIntelligence',
             label: t('architecture.pages.projectIntelligence.title', {
@@ -206,7 +182,7 @@ export function GeneralAndAboutHub({
   const [tab, setTab] = useHubTabState('general', 'general', GENERAL_TABS)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <HubTabBar
+      <SettingsSegmentedTabs
         active={tab}
         onChange={(id) => setTab(id as typeof tab)}
         tabs={[
@@ -221,7 +197,7 @@ export function GeneralAndAboutHub({
   )
 }
 
-const MEMORY_TABS = ['memory', 'profile', 'workModes'] as const
+const MEMORY_TABS = ['memory', 'profile'] as const
 
 export function PreferencesAndMemoryHub({
   memoryPanel
@@ -232,17 +208,16 @@ export function PreferencesAndMemoryHub({
   const [tab, setTab] = useHubTabState('memory', 'memory', MEMORY_TABS)
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <HubTabBar
+      <SettingsSegmentedTabs
         active={tab}
         onChange={(id) => setTab(id as typeof tab)}
         tabs={[
           { id: 'memory', label: t('memory.title', { defaultValue: 'Memory' }) },
-          { id: 'profile', label: t('profile.title', { defaultValue: 'Profile' }) },
-          { id: 'workModes', label: t('workModes.title', { defaultValue: 'Work Modes' }) }
+          { id: 'profile', label: t('profile.title', { defaultValue: 'Profile' }) }
         ]}
       />
       <div key={tab} className="min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-5">
-        {tab === 'memory' ? memoryPanel : tab === 'profile' ? <ProfilePanel /> : <WorkModesPanel />}
+        {tab === 'memory' ? memoryPanel : <ProfilePanel />}
       </div>
     </div>
   )

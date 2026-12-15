@@ -3,6 +3,7 @@ import type {
   RemoteAgentRoutingPolicy,
   RemoteAgentTaskSummary
 } from '../../../shared/remote-agent-protocol'
+import { redactAuditSummary } from './agent-audit'
 
 export interface RoutableNodeDescriptor {
   nodeId: string
@@ -129,7 +130,7 @@ export class AgentTaskRouter {
         nodeId: chosen.nodeId,
         workspaceId: input.workspaceId,
         profileId: input.profileId,
-        promptPreview: input.promptPreview.slice(0, 160),
+        promptPreview: redactAuditSummary(input.promptPreview),
         state: 'queued',
         priority: input.priority ?? 0,
         createdAt: now,

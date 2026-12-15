@@ -44,6 +44,8 @@ const baseCtx: AgentProviderContext = {
   accountId: 'acc-1',
   sourceNodeId: 'node-mobile',
   targetNodeId: 'node-desktop',
+  connectionId: 'conn-1',
+  grantId: 'grant-1',
   allowedActions: new Set(['terminal.read', 'terminal.input', 'terminal.resize'])
 }
 

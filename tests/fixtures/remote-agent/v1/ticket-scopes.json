@@ -9,12 +9,20 @@
       }
     },
     {
-      "name": "acp_session_prompt_and_approval",
+      "name": "acp_session_lifecycle_and_approval",
       "capability": "acp.attach",
       "scope": {
         "workspaceId": "ws-1",
         "sessionId": "as-1",
-        "actions": ["session.read", "session.prompt", "approval.resolve"]
+        "actions": [
+          "session.read",
+          "session.create",
+          "session.prompt",
+          "session.cancel",
+          "session.resume",
+          "approval.resolve",
+          "history.read"
+        ]
       }
     },
     {
@@ -24,6 +32,21 @@
         "workspaceId": "ws-1",
         "sessionId": "pty-1",
         "actions": ["terminal.read", "terminal.input", "terminal.resize"]
+      }
+    },
+    {
+      "name": "task_queue_routing_audit_and_notifications",
+      "capability": "acp.attach",
+      "scope": {
+        "workspaceId": "ws-1",
+        "actions": [
+          "task.submit",
+          "task.cancel",
+          "task.route",
+          "task.reassign",
+          "audit.read",
+          "notification.ack"
+        ]
       }
     }
   ],

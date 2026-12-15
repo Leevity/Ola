@@ -11,33 +11,9 @@ import { Separator } from '@renderer/components/ui/separator'
 import { getWorkbenchActionsSnapshot, subscribeWorkbenchRegistry } from '@renderer/lib/workbench'
 import { formatShortcutForPlatform } from '@renderer/lib/workbench/navigation-model'
 import { useMemo, useSyncExternalStore } from 'react'
+import { SHORTCUT_GROUPS } from './ShortcutsSettingsPane'
 
-const shortcutGroups = [
-  {
-    labelKey: 'general',
-    items: [
-      { keys: 'Mod+W', descKey: 'closeSessionTab' },
-      { keys: 'Ctrl+Tab', descKey: 'nextProjectTab' },
-      { keys: 'Ctrl+Shift+Tab', descKey: 'previousProjectTab' }
-    ]
-  },
-  {
-    labelKey: 'chatGroup',
-    items: [
-      { keys: 'Enter', descKey: 'sendMessage' },
-      { keys: 'Ctrl+Enter', descKey: 'sendMessageAlt' },
-      { keys: 'Shift+Enter', descKey: 'newLine' },
-      { keys: '↑/↓', descKey: 'inputHistory' }
-    ]
-  },
-  {
-    labelKey: 'toolPermissions',
-    items: [
-      { keys: 'Y', descKey: 'allowTool' },
-      { keys: 'N / Esc', descKey: 'denyTool' }
-    ]
-  }
-]
+const shortcutGroups = SHORTCUT_GROUPS
 
 export function KeyboardShortcutsDialog(): React.JSX.Element {
   const { t } = useTranslation('settings')

@@ -71,6 +71,8 @@ export type RemoteAccountRequest = {
 }
 
 let memoryState: RemoteAuthState | null = null
+let cachedControlPlanePublicKey: string | null = null
+let controlPlanePublicKeyInFlight: Promise<string | null> | null = null
 let authStateLoaded = false
 let authStateRevision = 0
 let authStateWrite: Promise<void> = Promise.resolve()
@@ -252,7 +254,11 @@ async function saveState(
     })
   authStateWrite = write
   await write
-  if (accessChanged) await notifyRemoteAccountCleared()
+  if (accessChanged) {
+    cachedControlPlanePublicKey = null
+    controlPlanePublicKeyInFlight = null
+    await notifyRemoteAccountCleared()
+  }
 }
 
 async function fetchWorkspaceDirectory(
@@ -506,6 +512,7 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
       account: result.account,
       device: null
     })
+    void ensureControlPlanePublicKey()
     return { account: result.account, device: null }
   }
   if (request.operation === 'register' || request.operation === 'login') {
@@ -520,6 +527,7 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
         : { email, password }
     )
     await saveState({ apiBaseUrl, token: result.token, account: result.account, device: null })
+    void ensureControlPlanePublicKey()
     return { account: result.account, device: null }
   }
 
@@ -583,6 +591,7 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
       if (state.device && 'remoteAccessMode' in state.device) {
         applyAccessMode(normalizeRemoteAccessMode(state.device.remoteAccessMode))
       }
+      void ensureControlPlanePublicKey()
       return { account: state.account, device: state.device }
     } catch (error) {
       await revokeCachedWorkspaceDirectoryOnDenial(state, error)
@@ -636,13 +645,15 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
         type: 'pkcs8'
       })
     ).toString('base64url')
-    return apiRequest(
+    const registered = await apiRequest(
       apiBaseUrl,
       '/api/mesh/v1/nodes/register',
       { ...registration, proof },
       state.token,
       deviceToken.token
     )
+    void ensureControlPlanePublicKey()
+    return registered
   }
   if (request.operation === 'mesh-node-list') {
     return apiRequest(apiBaseUrl, '/api/mesh/v1/nodes', undefined, state.token)
@@ -777,6 +788,9 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
       ),
       apiRequest<{ publicKey: string }>(apiBaseUrl, '/api/mesh/v1/control-plane-key', undefined)
     ])
+    if (keyResponse?.publicKey) {
+      cachedControlPlanePublicKey = keyResponse.publicKey
+    }
     const verifiedEvents: MeshTaskReceiptDelivery[] = []
     for (const event of events) {
       try {
@@ -1196,6 +1210,75 @@ export async function publishNodeAgentSessions(
       deviceToken.token,
       8_000,
       'PUT'
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function getCachedControlPlanePublicKey(): string | null {
+  return cachedControlPlanePublicKey
+}
+
+export async function ensureControlPlanePublicKey(forceRefresh = false): Promise<string | null> {
+  if (!forceRefresh && cachedControlPlanePublicKey) {
+    return cachedControlPlanePublicKey
+  }
+  if (!forceRefresh && controlPlanePublicKeyInFlight) {
+    return controlPlanePublicKeyInFlight
+  }
+  const state = memoryState ?? (await loadState().catch(() => null))
+  if (!state?.apiBaseUrl) return cachedControlPlanePublicKey
+  let baseUrl: string
+  try {
+    baseUrl = validateBaseUrl(state.apiBaseUrl)
+  } catch {
+    return cachedControlPlanePublicKey
+  }
+  const pending = apiRequest<{ publicKey?: string }>(
+    baseUrl,
+    '/api/mesh/v1/control-plane-key',
+    undefined,
+    undefined,
+    undefined,
+    5_000
+  )
+    .then((keyResponse) => {
+      const nextKey = typeof keyResponse?.publicKey === 'string' ? keyResponse.publicKey.trim() : ''
+      if (nextKey && memoryState === state) {
+        cachedControlPlanePublicKey = nextKey
+      }
+      return cachedControlPlanePublicKey
+    })
+    .catch(() => cachedControlPlanePublicKey)
+    .finally(() => {
+      if (controlPlanePublicKeyInFlight === pending) {
+        controlPlanePublicKeyInFlight = null
+      }
+    })
+  controlPlanePublicKeyInFlight = pending
+  return pending
+}
+
+export function getActiveRemoteNodeId(): string {
+  const deviceId = memoryState?.device?.id
+  return typeof deviceId === 'string' && deviceId.trim() ? `node-${deviceId.trim()}` : 'node-desktop-local'
+}
+
+export async function acknowledgeRemoteAgentNotification(notificationId: string): Promise<boolean> {
+  const state = memoryState
+  if (!state?.token) return false
+  try {
+    const baseUrl = validateBaseUrl(state.apiBaseUrl)
+    await apiRequest(
+      baseUrl,
+      `/api/mesh/v1/agent-notifications/${encodeURIComponent(notificationId)}/ack`,
+      {},
+      state.token,
+      undefined,
+      5_000,
+      'POST'
     )
     return true
   } catch {

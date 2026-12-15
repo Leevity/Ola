@@ -25,6 +25,7 @@ export function registerProviderHandlers(): void {
         updatedAt: 0,
         modelCount: 0,
         models: {},
+        catalogEntries: [],
         error: 'Unauthorized provider IPC sender'
       }
     }

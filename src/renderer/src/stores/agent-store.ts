@@ -23,6 +23,7 @@ import { ipcClient } from '../lib/ipc/ipc-client'
 import { invokeMessagePackBinary } from '../lib/ipc/messagepack-ipc-client'
 import { IPC } from '../lib/ipc/channels'
 import { emitAgentRuntimeSync, isAgentRuntimeSyncSuppressed } from '../lib/agent-runtime-sync'
+import { playNotificationSound } from '../lib/notification-sounds'
 import { useTeamStore } from './team-store'
 import { useWorkspaceStore } from './workspace-store'
 import {
@@ -1423,6 +1424,9 @@ export const useAgentStore = create<AgentStore>()(
         })
         if (!isAgentRuntimeSyncSuppressed()) {
           emitAgentRuntimeSync({ kind: 'set_session_status', sessionId, status })
+          if (status === 'completed') {
+            playNotificationSound('taskComplete')
+          }
         }
         // Terminal state remains visible briefly for sidebar feedback.
         if (
@@ -2319,6 +2323,7 @@ export const useAgentStore = create<AgentStore>()(
       },
 
       requestApproval: (toolCallId) => {
+        playNotificationSound('permissionApproval')
         return new Promise<boolean>((resolve) => {
           approvalResolvers.set(toolCallId, resolve)
         })

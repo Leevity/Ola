@@ -3,19 +3,35 @@ import { ChannelPanel } from './PluginPanel'
 import { CapabilityCenterPanel } from './CapabilityCenterPanel'
 import { ExternalAgentsPanel } from './ExternalAgentsPanel'
 import { IntegrationsHub, SecurityAndPermissionsHub } from './SettingsHubTabs'
+import { GeneralSettingsHub } from './GeneralSettingsHub'
+import { AppearanceAndPreferencesHub } from './AppearanceAndPreferencesHub'
+import { AnalyticsPanel } from './AnalyticsPanel'
+import { BillingExportBar } from './BillingExportBar'
+import { DataStoragePanel } from './DataStoragePanel'
+import { ExperimentalPanel } from './ExperimentalPanel'
+import { AboutAndUpdatesPanel } from './AboutAndUpdatesPanel'
 import { McpPanel } from './McpPanel'
 import { WebSearchPanel } from './WebSearchPanel'
 import { SkillsMarketPanel } from './SkillsMarketPanel'
 import { CredentialsPanel } from '@renderer/components/credentials/CredentialsPanel'
 import { ProjectIntelligenceDashboard } from './ProjectIntelligenceDashboard'
 import { DesktopAutomationPanel } from './DesktopAutomationPanel'
-import { WorkModesPanel } from './WorkModesPanel'
 import { ProfilePanel } from './ProfilePanel'
 import { OlaAccountPanel } from './OlaAccountPanel'
 import { PetPanel } from './PetPanel'
+import { SETTINGS_PANEL_CLASS } from './settings-primitives'
 import type { SettingsPageId } from './settings-registry'
 
 export type SettingsPanelComponent = ComponentType
+
+function UsageSettingsPanel(): React.JSX.Element {
+  return (
+    <div className={SETTINGS_PANEL_CLASS}>
+      <BillingExportBar />
+      <AnalyticsPanel />
+    </div>
+  )
+}
 
 /**
  * Component bindings are deliberately separate from the data-only route registry.
@@ -23,7 +39,11 @@ export type SettingsPanelComponent = ComponentType
  * supplied by SettingsPage until they are split into their own modules.
  */
 const EXTERNAL_PANEL_BINDINGS: Partial<Record<SettingsPageId, SettingsPanelComponent>> = {
-  workModes: WorkModesPanel,
+  general: GeneralSettingsHub,
+  system: GeneralSettingsHub,
+  preferences: AppearanceAndPreferencesHub,
+  memory: AppearanceAndPreferencesHub,
+  workModes: AppearanceAndPreferencesHub,
   permission: SecurityAndPermissionsHub,
   desktopAutomation: DesktopAutomationPanel,
   credentials: CredentialsPanel,
@@ -36,7 +56,11 @@ const EXTERNAL_PANEL_BINDINGS: Partial<Record<SettingsPageId, SettingsPanelCompo
   websearch: WebSearchPanel,
   projectIntelligence: ProjectIntelligenceDashboard,
   profile: ProfilePanel,
+  usage: UsageSettingsPanel,
+  data: DataStoragePanel,
   pet: PetPanel,
+  experimental: ExperimentalPanel,
+  about: AboutAndUpdatesPanel,
   olaAccount: OlaAccountPanel
 }
 

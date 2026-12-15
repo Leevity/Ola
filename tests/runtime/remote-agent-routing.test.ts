@@ -156,4 +156,18 @@ describe('remote-agent cross-node task routing (T22)', () => {
       expect((err as AgentTaskRoutingError).code).toBe('TASK_OWNERSHIP_CONFLICT')
     }
   })
+
+  it('redacts sensitive secrets from promptPreview when routing tasks', () => {
+    const router = new AgentTaskRouter({ resolveNodes: baseNodes })
+    const routed = router.routeTask({
+      taskId: 'task-redact',
+      workspaceId: 'ws-1',
+      profileId: 'ola-runtime-default',
+      promptPreview: 'Deploy with api_key=sk-1234567890abcdef and Bearer secretToken12345',
+      targetNodeId: 'node-mac-1'
+    })
+    expect(routed.task.promptPreview).not.toContain('sk-1234567890abcdef')
+    expect(routed.task.promptPreview).not.toContain('secretToken12345')
+    expect(routed.task.promptPreview).toContain('[REDACTED]')
+  })
 })

@@ -20,6 +20,7 @@ import { resolveProviderUserAgent } from '../lib/api/api-user-agent'
 import { configStorage } from '../lib/ipc/config-storage'
 import { useSettingsStore, resolveReasoningEffortForModel } from './settings-store'
 import { resolveProviderServiceTier } from '../../../shared/provider-service-tier'
+import { isGpt5Or6Model, resolveOpenAiModelProtocol } from '../../../shared/openai-model-protocol'
 
 export { builtinProviderPresets }
 export type { BuiltinProviderPreset }
@@ -442,17 +443,11 @@ function mergeRequestOverrides(
   return hasHeaders || hasBody || hasOmitKeys ? merged : undefined
 }
 
-function usesGpt5Model(modelId?: string): boolean {
-  if (!modelId) return false
-  const normalized = modelId.split('/').pop() ?? modelId
-  return /^gpt-5/i.test(normalized)
-}
-
 function ensureTemperatureOmit(
   overrides: RequestOverrides | undefined,
   modelId?: string
 ): RequestOverrides | undefined {
-  if (!usesGpt5Model(modelId)) {
+  if (!isGpt5Or6Model(modelId)) {
     return overrides
   }
 
@@ -657,6 +652,7 @@ interface ProviderStore {
   updateManagedModel: (modelId: string, model: AIModelConfig) => void
   removeManagedModel: (modelId: string) => void
   getManagedModelById: (modelId: string) => ManagedModelConfig | null
+  syncManagedModelsFromCatalog: (models: AIModelConfig[]) => void
   addModel: (providerId: string, model: AIModelConfig) => void
   updateModel: (providerId: string, modelId: string, patch: Partial<AIModelConfig>) => void
   removeModel: (providerId: string, modelId: string) => void
@@ -980,6 +976,56 @@ export const useProviderStore = create<ProviderStore>()(
         return get().managedModels.find((model) => model.normalizedKey === modelKey) ?? null
       },
 
+      syncManagedModelsFromCatalog: (models) =>
+        set((state) => {
+          if (models.length === 0) return state
+          const tombstones = new Set(state.managedModelTombstones)
+          const managedModels = state.managedModels.map((item) => cloneManagedModelConfig(item))
+          const indexByKey = new Map(
+            managedModels.map((item, idx) => [item.normalizedKey, idx] as const)
+          )
+          let changed = false
+
+          for (const incoming of models) {
+            const candidate = toManagedModelConfig(incoming)
+            if (tombstones.has(candidate.normalizedKey)) continue
+            const existingIndex = indexByKey.get(candidate.normalizedKey)
+            if (existingIndex === undefined) {
+              indexByKey.set(candidate.normalizedKey, managedModels.length)
+              managedModels.push(candidate)
+              changed = true
+              continue
+            }
+            const existing = managedModels[existingIndex]
+            const next: ManagedModelConfig = {
+              ...existing,
+              ...(!existing.icon && candidate.icon ? { icon: candidate.icon } : {}),
+              ...(!existing.category && candidate.category ? { category: candidate.category } : {}),
+              ...(candidate.type ? { type: candidate.type } : {}),
+              ...(candidate.contextLength ? { contextLength: candidate.contextLength } : {}),
+              ...(candidate.maxOutputTokens ? { maxOutputTokens: candidate.maxOutputTokens } : {}),
+              ...(candidate.supportsVision !== undefined
+                ? { supportsVision: candidate.supportsVision }
+                : {}),
+              ...(candidate.supportsFunctionCall !== undefined
+                ? { supportsFunctionCall: candidate.supportsFunctionCall }
+                : {}),
+              ...(candidate.supportsThinking !== undefined
+                ? { supportsThinking: candidate.supportsThinking }
+                : {}),
+              ...(candidate.inputPrice !== undefined ? { inputPrice: candidate.inputPrice } : {}),
+              ...(candidate.outputPrice !== undefined ? { outputPrice: candidate.outputPrice } : {})
+            }
+            if (JSON.stringify(next) !== JSON.stringify(existing)) {
+              managedModels[existingIndex] = next
+              changed = true
+            }
+          }
+
+          if (!changed) return state
+          return { managedModels: sortManagedModels(managedModels) }
+        }),
+
       addModel: (providerId, model) =>
         set((state) => {
           const providers = state.providers.map((provider) =>
@@ -1210,7 +1256,14 @@ export const useProviderStore = create<ProviderStore>()(
 
         // Image models should respect explicit protocol overrides (e.g. Gemini).
         // Fall back to OpenAI Images only when an image model has no explicit type.
-        let requestType = activeModel?.type ?? provider.type
+        let requestType = resolveOpenAiModelProtocol({
+          modelId: activeModel?.id ?? activeModelId,
+          modelType: activeModel?.type,
+          providerType: provider.type,
+          providerBuiltinId: provider.builtinId,
+          baseUrl: provider.baseUrl,
+          category: activeModel?.category
+        })
         if (activeModel?.category === 'image' && !activeModel?.type) {
           requestType = 'openai-images'
           console.log(
@@ -1355,7 +1408,14 @@ export const useProviderStore = create<ProviderStore>()(
 
         // Image models should respect explicit protocol overrides (e.g. Gemini).
         // Fall back to OpenAI Images only when an image model has no explicit type.
-        let requestType = model?.type ?? provider.type
+        let requestType = resolveOpenAiModelProtocol({
+          modelId: model?.id ?? resolvedModelId,
+          modelType: model?.type,
+          providerType: provider.type,
+          providerBuiltinId: provider.builtinId,
+          baseUrl: provider.baseUrl,
+          category: model?.category
+        })
         if (model?.category === 'image' && !model?.type) {
           requestType = 'openai-images'
           console.log(
@@ -1462,7 +1522,14 @@ export const useProviderStore = create<ProviderStore>()(
 
         // Image models should respect explicit protocol overrides (e.g. Gemini).
         // Fall back to OpenAI Images only when an image model has no explicit type.
-        let requestType = fastModel?.type ?? provider.type
+        let requestType = resolveOpenAiModelProtocol({
+          modelId: fastModel?.id ?? model,
+          modelType: fastModel?.type,
+          providerType: provider.type,
+          providerBuiltinId: provider.builtinId,
+          baseUrl: provider.baseUrl,
+          category: fastModel?.category
+        })
         if (fastModel?.category === 'image' && !fastModel?.type) {
           requestType = 'openai-images'
           console.log(
@@ -1984,7 +2051,11 @@ function ensureBuiltinPresets(): void {
       if (existing.defaultModel !== resolvedDefaultModel) {
         patch.defaultModel = resolvedDefaultModel
       }
-      if (existing.type !== preset.type) {
+      const bothOpenAiFamily =
+        (existing.type === 'openai-chat' || existing.type === 'openai-responses') &&
+        (preset.type === 'openai-chat' || preset.type === 'openai-responses')
+      const preserveUserOpenAiProtocol = bothOpenAiFamily && (preset.authMode ?? 'apiKey') !== 'oauth'
+      if (existing.type !== preset.type && !preserveUserOpenAiProtocol) {
         patch.type = preset.type
       }
       if (Object.keys(patch).length > 0) {

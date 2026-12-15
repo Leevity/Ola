@@ -617,7 +617,19 @@ export const IPC = {
   BILLING_EXPORT_HTML: 'billing:export-html',
   E2E_IDENTITY_GET: 'e2e:identity:get',
   E2E_PEERS_LIST: 'e2e:peers:list',
-  E2E_PEERS_REVOKE: 'e2e:peers:revoke'
+  E2E_PEERS_REVOKE: 'e2e:peers:revoke',
+  RUN_TRACE_LIST: 'run-trace:list',
+  RUN_TRACE_GET: 'run-trace:get',
+  RUN_TRACE_FIND_BY_REQUEST: 'run-trace:find-by-request',
+  RUN_TRACE_EXPORT: 'run-trace:export',
+  RUN_TRACE_CLEAR: 'run-trace:clear',
+
+  // Data & Storage Maintenance
+  DATA_STORAGE_STATS: 'data:storage-stats',
+  DATA_OPEN_DIRECTORY: 'data:open-directory',
+  DATA_VACUUM: 'data:vacuum',
+  DATA_CLEANUP_PREVIEW: 'data:cleanup-preview',
+  DATA_CLEANUP_EXECUTE: 'data:cleanup-execute'
 } as const
 
 export type IPCChannel = (typeof IPC)[keyof typeof IPC]

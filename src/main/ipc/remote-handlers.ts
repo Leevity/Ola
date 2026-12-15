@@ -79,6 +79,16 @@ import {
 } from './terminal-handlers'
 import { createLocalWorkspaceAdapter, RemoteRpcDispatcher } from '../remote/rpc-dispatcher'
 import { createDesktopAcpAdapter } from '../remote/desktop-acp-adapter'
+import {
+  createDesktopAgentGateway,
+  type DesktopAgentGatewayBundle
+} from '../remote/agents/create-desktop-agent-gateway'
+import {
+  acknowledgeRemoteAgentNotification,
+  ensureControlPlanePublicKey,
+  getActiveRemoteNodeId,
+  getCachedControlPlanePublicKey
+} from '../remote/account-client'
 import { listProjects } from '../db/projects-dao'
 import type {
   RemoteRpcMessage,
@@ -194,9 +204,12 @@ async function createConnectionWithCredential(
   }
 }
 
+let activeAgentGatewayBundle: DesktopAgentGatewayBundle | null = null
+
 export function closeAllRemoteSessions(): void {
   setRemoteControlAllowed(false)
   setRemoteInputSession(null)
+  activeAgentGatewayBundle?.gateway.revokeAll()
   remoteControlEngine.sessions.disconnectAll()
 }
 
@@ -749,6 +762,42 @@ export function registerRemoteHandlers(): void {
     return projects
   }
 
+  const sendRpcFrame = (remoteSessionId: string, frame: unknown): void => {
+    const ownerWebContentsId = rpcSessionOwners.get(remoteSessionId)
+    if (ownerWebContentsId === undefined) return
+    const senderContents = webContents.fromId(ownerWebContentsId)
+    const ownerWindow =
+      senderContents && !senderContents.isDestroyed()
+        ? BrowserWindow.fromWebContents(senderContents)
+        : null
+    if (!ownerWindow || ownerWindow.isDestroyed()) return
+    safeSendMessagePackToWindow(ownerWindow, IPC.REMOTE_RPC_EVENT, {
+      sessionId: remoteSessionId,
+      frame
+    })
+  }
+
+  const desktopAcpAdapter = createDesktopAcpAdapter(async () => {
+    const projects = await getDesktopProjects()
+    return projects[0]?.rootPath ?? process.cwd()
+  })
+
+  activeAgentGatewayBundle?.dispose()
+  const agentGatewayBundle = createDesktopAgentGateway({
+    getNodeId: getActiveRemoteNodeId,
+    acpAdapter: desktopAcpAdapter,
+    getProjects: getDesktopProjects,
+    send: sendRpcFrame,
+    getControlPlanePublicKey: getCachedControlPlanePublicKey,
+    ensureVerificationKey: async () => {
+      await ensureControlPlanePublicKey()
+    },
+    onNotificationAck: async (notificationId) => {
+      await acknowledgeRemoteAgentNotification(notificationId)
+    }
+  })
+  activeAgentGatewayBundle = agentGatewayBundle
+
   const rpcDispatcher = new RemoteRpcDispatcher({
     terminal: {
       list: (): RemoteTerminalSummary[] =>
@@ -807,25 +856,10 @@ export function registerRemoteHandlers(): void {
       onExit: (listener) =>
         onTerminalSessionExit((ev) => listener({ id: ev.id, exitCode: ev.exitCode }))
     },
-    acp: createDesktopAcpAdapter(async () => {
-      const projects = await getDesktopProjects()
-      return projects[0]?.rootPath ?? process.cwd()
-    }),
+    acp: desktopAcpAdapter,
     workspace: createLocalWorkspaceAdapter(getDesktopProjects),
-    send: (remoteSessionId, frame: RemoteRpcMessage) => {
-      const ownerWebContentsId = rpcSessionOwners.get(remoteSessionId)
-      if (ownerWebContentsId === undefined) return
-      const senderContents = webContents.fromId(ownerWebContentsId)
-      const ownerWindow =
-        senderContents && !senderContents.isDestroyed()
-          ? BrowserWindow.fromWebContents(senderContents)
-          : null
-      if (!ownerWindow || ownerWindow.isDestroyed()) return
-      safeSendMessagePackToWindow(ownerWindow, IPC.REMOTE_RPC_EVENT, {
-        sessionId: remoteSessionId,
-        frame
-      })
-    }
+    agentGateway: agentGatewayBundle.gateway,
+    send: (remoteSessionId, frame: RemoteRpcMessage) => sendRpcFrame(remoteSessionId, frame)
   })
 
   registerTrustedRemoteMessagePackHandler<
