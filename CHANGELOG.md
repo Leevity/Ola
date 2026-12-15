@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.1] - 2026-12-15
+
+### Workbench v2 UI
+
+- Reworks navigation around a compact sidebar (new chat / search) plus a Tool Library popover for
+  tasks, resources, capabilities and remote control; conversation history is scoped to the active
+  project with pinned partitions and running/attention states.
+- Adds project and session tab strips with split-session support, detached session windows and a
+  shared workbench semantic token system (`--workbench-*`) across light, dark and custom themes.
+- Introduces shared execution surfaces for thinking, tool calls, sub-agents, tool groups and run
+  summaries; splits the composer into `input-area/` components; enables the five conversation modes
+  (`chat`, `clarify`, `cowork`, `code`, `acp`) with a unified mode picker.
+
+### Remote Agent workbench (P0-P2)
+
+- Adds the desktop agent gateway with per-operation authorization, request idempotency ledger,
+  session registry, stream broker, subscriptions, provider adapters (Ola Runtime, external ACP,
+  local PTY) and snapshot/replay reconnection under `ola-remote-agent/v1`.
+- Adds remote task queue/repository/scheduler/routing, SSH PTY provider, history provider, summary
+  publisher and terminal input leases.
+- Adds agent audit, end-to-end run trace with a Run Trace panel, and a feature module registry for
+  pluginized module lifecycle management.
+
+### External ACP and delegation
+
+- Adds the External Agents settings panel, ACP config store and delegation runner; fuses external
+  ACP into sub-agent delegation under a strict delegation policy and runtime evidence gate.
+
+### Runtime, packaging and quality
+
+- Hardens TypeScript runtime transport, storage and main IPC contracts; splits `chat-store` into
+  slices, adds cycle gates and first-paint lazy loading; restores the five data-maintenance
+  MessagePack channels (`data:storage-stats`, `data:open-directory`, `data:vacuum`,
+  `data:cleanup-preview`, `data:cleanup-execute`).
+- Completes locale coverage for all 16 languages and aligns verification scripts with workbench v2;
+  quality gates and Electron desktop smoke checks pass.
+
 ## [1.1.0] - 2026-12-09
 
 ### Ola CLI and ACP self-hosting
