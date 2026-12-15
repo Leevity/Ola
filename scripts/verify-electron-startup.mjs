@@ -777,7 +777,7 @@ async function captureWorkbench(ws) {
     const record = `[...document.querySelectorAll('[data-message-content] button')].find((button) => /^(完整记录|Full record)$/.test(button.textContent.trim()))`
     await waitFor(
       ws,
-      `(${record}) && [...document.querySelectorAll('[data-testid="assistant-model-avatar"]')].some((avatar) => avatar.closest('[data-message-id]')?.textContent.includes('OLA-PARENT-VERIFIED'))`,
+      `(${record}) && [...document.querySelectorAll('[data-testid="assistant-model-header"]')].some((header) => header.closest('[data-message-id]')?.textContent.includes('OLA-PARENT-VERIFIED'))`,
       'DeepSeek parent reply and delegated task record',
       60_000
     )
@@ -972,11 +972,15 @@ async function main() {
   const featureSurfaces = [
     {
       name: 'tasks',
-      expectedTitle: /Tasks$/i,
+      expectedTitle: /(Tasks|任务)$/i,
       menuItemLabel: /^(Tasks & Automation|Tasks automation|任务与自动化)$/i
     },
-    { name: 'resources', expectedTitle: /Resources$/i, menuItemLabel: /^(资源|Resources)$/i },
-    { name: 'draw', expectedTitle: /Drawing|Draw$/i, menuItemLabel: /^(绘图|Draw)$/i },
+    {
+      name: 'resources',
+      expectedTitle: /(Resources|资源)$/i,
+      menuItemLabel: /^(资源|Resources)$/i
+    },
+    { name: 'draw', expectedTitle: /(Drawing|Draw|绘图)$/i, menuItemLabel: /^(绘图|Draw)$/i },
     { name: 'skills', expectedTitle: /(技能|Skills|Tools)$/i, menuItemLabel: /^(技能|Skills)$/i },
     { name: 'souls', expectedTitle: /SOUL$/i, menuItemLabel: /^SOUL$/i }
   ]
@@ -1173,7 +1177,7 @@ async function main() {
   )
   await waitFor(
     ws,
-    `document.querySelector('[data-testid="assistant-model-avatar"]') &&
+    `document.querySelector('[data-testid="assistant-model-header"]') &&
       [...document.querySelectorAll('button')].some((button) => button.textContent.trim() === ${JSON.stringify(modelName)})`,
     'the reply avatar and visible model name'
   )
@@ -1184,9 +1188,9 @@ async function main() {
     await waitFor(
       ws,
       `
-      document.querySelectorAll('[data-testid="assistant-model-avatar"]').length >= 2 &&
+      document.querySelectorAll('[data-testid="assistant-model-header"]').length >= 2 &&
       [...document.querySelectorAll('[data-message-content] [data-message-id]')].some((message) =>
-        message.querySelector('[data-testid="assistant-model-avatar"]') &&
+        message.querySelector('[data-testid="assistant-model-header"]') &&
         message.textContent.includes(${JSON.stringify(startupReply)}) &&
         message.textContent.includes('第二轮通过。')) &&
       !document.querySelector('${activeComposer} .composer-send .lucide-square')`,
@@ -1202,7 +1206,7 @@ async function main() {
           /^(?:<1|[1-9]\\d*)%$/.test(button.textContent.trim()))`
       : `[...document.querySelectorAll('button[aria-label]')].some((button) =>
           /^(上下文占用：|Context usage: )30\\.0%/.test(button.getAttribute('aria-label')) &&
-          button.textContent.trim() === '30%')`,
+          button.textContent.trim() === '30')`,
     useRealDeepSeek
       ? 'a nonzero context reading from DeepSeek usage'
       : '24k out of an 80k compression budget'

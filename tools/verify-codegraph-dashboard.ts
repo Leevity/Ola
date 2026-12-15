@@ -53,7 +53,7 @@ assert.match(sync, /errorKind\s*!==\s*'not_indexed'/)
 assert.match(sync, /codegraph\/list-projects/)
 assert.match(sync, /codegraph\/sync/)
 assert.match(sync, /OLA_CODEGRAPH_AUTO_SYNC\s*!==\s*'0'/)
-assert.match(main, /stopCodeGraphSync\(\s*\)/)
+assert.match(main, /dispose:\s*stopCodeGraphSync/)
 assert.doesNotMatch(dashboard, /new Worker|WebSocket|canvas|getContext\(/)
 
 console.log('CodeGraph dashboard verification passed')

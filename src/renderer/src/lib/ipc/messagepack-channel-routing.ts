@@ -71,6 +71,13 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'web:search-secret-set',
   'web:search-secret-delete',
   'codegraph:status',
+  // Data maintenance handlers are registered through registerMessagePackHandler in main;
+  // without these entries the renderer invokes plain channels and gets no handler.
+  'data:storage-stats',
+  'data:open-directory',
+  'data:vacuum',
+  'data:cleanup-preview',
+  'data:cleanup-execute',
   'provider:mirror-snapshot',
   'draw-graph:load',
   'draw-graph:list',

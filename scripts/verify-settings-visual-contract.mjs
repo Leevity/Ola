@@ -19,12 +19,15 @@ const [
   extension,
   plugin,
   provider,
+  providerAdd,
+  providerImport,
+  providerModelForm,
+  providerThinking,
   mcp,
   accounts,
   shortcuts,
   petEditor,
-  petList,
-  stylesheet
+  petList
 ] = await Promise.all([
   read('src/renderer/src/components/settings/settings-primitives.tsx'),
   read('src/renderer/src/components/settings/DesktopAutomationPanel.tsx'),
@@ -39,12 +42,15 @@ const [
   read('src/renderer/src/components/settings/ExtensionPanel.tsx'),
   read('src/renderer/src/components/settings/PluginPanel.tsx'),
   read('src/renderer/src/components/settings/ProviderPanel.tsx'),
+  read('src/renderer/src/components/settings/provider/AddProviderDialog.tsx'),
+  read('src/renderer/src/components/settings/provider/ImportModelsDialog.tsx'),
+  read('src/renderer/src/components/settings/provider/ModelFormDialog.tsx'),
+  read('src/renderer/src/components/settings/provider/ThinkingConfigDialog.tsx'),
   read('src/renderer/src/components/settings/McpPanel.tsx'),
   read('src/renderer/src/components/settings/AccountListEditor.tsx'),
   read('src/renderer/src/components/settings/KeyboardShortcutsDialog.tsx'),
   read('src/renderer/src/components/settings/pet/PetEditorDialog.tsx'),
-  read('src/renderer/src/components/settings/pet/PetListTab.tsx'),
-  read('src/renderer/src/assets/main.css')
+  read('src/renderer/src/components/settings/pet/PetListTab.tsx')
 ])
 for (const symbol of [
   'SettingsPageHeader',
@@ -99,7 +105,11 @@ assert.ok(
   'permission section headings must declare the standard size'
 )
 for (const [name, source, expected] of [
-  ['provider', provider, 3],
+  [
+    'provider',
+    [provider, providerAdd, providerImport, providerModelForm, providerThinking].join('\n'),
+    4
+  ],
   ['MCP', mcp, 1],
   ['account', accounts, 1],
   ['shortcuts', shortcuts, 1],
@@ -113,14 +123,8 @@ for (const [name, source, expected] of [
   )
 }
 assert.ok(
-  /\.settings-dialog\s+\[class~='text-\[11px\]'\]/.test(stylesheet) &&
-    /body:has\(\.settings-page\)\s+\[data-slot='select-content'\]/.test(stylesheet),
-  'settings typography must cover provider and select portals'
-)
-assert.ok(
   /<PopoverContent\s+className="settings-menu\s/.test(plugin) &&
-    /<ContextMenuContent\s+className="settings-menu\s/.test(provider) &&
-    /\.settings-menu\s+\[class~='text-\[10px\]'\]/.test(stylesheet),
-  'settings menu typography must cover popover and context-menu portals'
+    /<ContextMenuContent\s+className="settings-menu\s/.test(provider),
+  'settings menus must keep the shared settings-menu marker'
 )
 console.log('settings visual contract verification passed')

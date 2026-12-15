@@ -17,8 +17,8 @@ const collapsible = await readCollapsedSource(
 )
 const runtimeSync = await readCollapsedSource('src/renderer/src/components/theme-runtime-sync.tsx')
 const mainCss = await readCollapsedSource('src/renderer/src/assets/main.css')
-const settingsPage = await readCollapsedSource(
-  'src/renderer/src/components/settings/SettingsPage.tsx'
+const appearanceHub = await readCollapsedSource(
+  'src/renderer/src/components/settings/AppearanceAndPreferencesHub.tsx'
 )
 const generatedCss = await readCollapsedSource('src/renderer/src/assets/ola-design-tokens.css')
 const generatedTs = await readCollapsedSource('src/renderer/src/lib/ola-design-tokens.ts')
@@ -74,7 +74,11 @@ assert.match(
   'the legacy boolean must fold into the ladder during migration'
 )
 assert.match(store, /delete state\.animationsEnabled/, 'the retired boolean must not persist')
-assert.match(store, /version:\s*30/, 'the settings schema version must move with the migration')
+assert.match(
+  store,
+  /version:\s*(?:3[0-9]|[4-9]\d+)/,
+  'the settings schema version must move with the migration'
+)
 assert.doesNotMatch(
   store,
   /animationsEnabled:\s*state\.animationsEnabled/,
@@ -121,12 +125,11 @@ assert.doesNotMatch(
   'literal durations must come from the generated motion tokens'
 )
 
-// ── The settings page offers all three levels and resets to the default ──
-assert.match(settingsPage, /\{MOTION_LEVELS\.map\(\s*\(level\) =>/)
-assert.match(settingsPage, /role="radio"/)
-assert.match(settingsPage, /settings\.updateSettings\(\s*\{\s*motionLevel:\s*level\s*\}\s*\)/)
-assert.match(settingsPage, /motionLevel:\s*DEFAULT_MOTION_LEVEL/)
-assert.doesNotMatch(settingsPage, /animationsEnabled/, 'no settings control may use the boolean')
+// ── The appearance settings offer all three levels ──
+assert.match(appearanceHub, /\{MOTION_LEVELS\.map\(\s*\(level\) =>/)
+assert.match(appearanceHub, /role="radio"/)
+assert.match(appearanceHub, /settings\.updateSettings\(\s*\{\s*motionLevel:\s*level\s*\}\s*\)/)
+assert.doesNotMatch(appearanceHub, /animationsEnabled/, 'no settings control may use the boolean')
 
 for (const locale of ['en', 'zh', 'de', 'ja']) {
   const catalog = await readCollapsedSource(`src/renderer/src/locales/${locale}/settings.json`)

@@ -69,14 +69,11 @@ assert(
   !chatHome.includes('taskProfile.work.label'),
   'duplicate home profile selector should be removed'
 )
-assert(layout.includes('<WorkspaceSidebar />'), 'active layout sidebar is missing')
-assert(
-  workspaceSidebar.includes('sidebar.taskProfileSwitcher'),
-  'sidebar profile switcher is missing'
-)
+assert(layout.includes('<WorkspaceSidebar placement="inline"'), 'active layout sidebar is missing')
+assert(chatHome.includes('defaultTaskProfile'), 'home profile selection is missing')
 assert(workspaceSidebar.includes('sidebar.newChat'), 'sidebar new conversation entry is missing')
 assert(
-  workspaceSidebar.includes("key: 'remote'"),
+  workspaceSidebar.includes('<ToolLibrary onOpenRemoteWindow={openRemoteWindow} />'),
   'remote control entry is missing from the active sidebar'
 )
 assert(
@@ -85,8 +82,8 @@ assert(
 )
 assertOrder(
   workspaceSidebar,
-  ['sidebar.taskProfileSwitcher', /navItems\s*\.\s*slice\(0,\s*3\)\s*\.\s*map\(renderNavItem\)/],
-  'sidebar profile switcher must appear before new conversation'
+  ["key: 'new-chat'", "key: 'search'"],
+  'sidebar navigation order changed unexpectedly'
 )
 assert(
   onboarding.includes("type OnboardingStep = 'welcome' | 'provider' | 'ready'") &&

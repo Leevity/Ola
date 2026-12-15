@@ -145,7 +145,9 @@
     "renameProject": "Rename project",
     "waitingApproval": "Pending approval",
     "running": "Running",
-    "pendingInbox": "Pending approvals"
+    "pendingInbox": "Pending approvals",
+    "recentConversations": "Recent conversations",
+    "pending": "Pending"
   },
   "layout": {
     "newModeSession": "New {{mode}} session",
@@ -676,7 +678,38 @@
     "weekdayThu": "Thu",
     "weekdayFri": "Fri",
     "weekdaySat": "Sat",
-    "statusSkipped": "Skipped"
+    "statusSkipped": "Skipped",
+    "scheduleTypeDaily": "Daily",
+    "scheduleTypeWeekly": "Weekly",
+    "validationFutureTime": "One-time run time must be later than the current time",
+    "validationCronRequired": "Enter a valid Cron expression",
+    "scheduledTitle": "Scheduled tasks",
+    "refresh": "Refresh",
+    "newScheduledTask": "New scheduled task",
+    "tabTasks": "Tasks",
+    "tabRuns": "Run history",
+    "searchPlaceholder": "Search tasks or runs...",
+    "emptyTasksTitle": "No scheduled tasks yet",
+    "emptyTasksDesc": "Click the button above to create a scheduled plan that runs Agent tasks automatically on schedule",
+    "nextRunPrefix": "Next: ",
+    "emptyRunsTitle": "No run history yet",
+    "emptyRunsDesc": "Once a task is triggered or runs manually, its execution process and results will appear here",
+    "groupEarlier": "Earlier",
+    "metaNextRun": "Next run",
+    "metaFrequency": "Frequency",
+    "metaLastRunAndCount": "Last run / total runs",
+    "fireCountLabel": "{{count}} times",
+    "deleteAfterShort": "Delete after run",
+    "recentRunsTitle": "Recent runs",
+    "emptyTaskRuns": "This task has not run yet",
+    "selectTaskPrompt": "Select a scheduled task on the left to view details",
+    "dialogSubtitle": "Configure the schedule and prompt; the app will trigger it automatically while running",
+    "placeholderTaskName": "e.g. Daily code change summary",
+    "placeholderPrompt": "Describe the goal and output requirements for the scheduled Agent task...",
+    "fieldDailyTime": "Daily trigger time",
+    "fieldTriggerTime": "Trigger time",
+    "unitMinutes": "minutes",
+    "scheduleNoticeBanner": "Using {{timezone}}. Missed triggers while the app is closed or asleep are not backfilled; the next matching time will run."
   },
   "commandPalette": {
     "title": "Command palette",
@@ -1229,7 +1262,9 @@
     "downloadGif": "Download GIF",
     "downloadGrid": "Download Grid",
     "downloadSuccess": "Downloaded",
-    "downloadFailed": "Download failed"
+    "downloadFailed": "Download failed",
+    "imageSize": "Image size",
+    "imageSizeHint": "Controls the aspect ratio of the generated image"
   },
   "translatePage": {
     "title": "AI Translate",
@@ -1765,7 +1800,14 @@
     "connectWithoutPassword": "Connect without password",
     "disconnectSession": "Disconnect session",
     "serviceEndpoint": "Service endpoint",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "agentSessionsAttached": "Attached: {{count}} · Approvals: {{approvals}}",
+    "agentReadOnly": "Read-only",
+    "agentActive": "RPC Active",
+    "agentExpiresAt": "Expires {{time}}",
+    "agentResumeWrite": "Resume write",
+    "agentPauseWrite": "Pause write",
+    "agentRevoke": "Revoke"
   },
   "terminalDock": {
     "sshContext": "SSH workspace",
@@ -1930,7 +1972,8 @@
     "closeCurrent": "Close conversation",
     "busy": "Workspace is busy",
     "workspaces": "Workspaces",
-    "personal": "Personal"
+    "personal": "Personal",
+    "newChat": "New chat"
   },
   "profile": {
     "code": "Code",
@@ -1967,7 +2010,8 @@
     "retry": "Try again",
     "pages": {
       "usage": "Usage & Analytics",
-      "petStudio": "Pet Studio"
+      "petStudio": "Pet Studio",
+      "account": "Account"
     }
   },
   "runCue": {
@@ -2075,5 +2119,16 @@
     "results": "Results",
     "wiki": "Wiki",
     "codegraph": "Code Graph"
+  },
+  "toolLibrary": {
+    "items": {
+      "tasks": "Tasks & Automation"
+    },
+    "groups": {
+      "tasksAndContent": "Tasks & Content",
+      "capabilities": "Capabilities",
+      "connections": "Connections"
+    },
+    "title": "Tools"
   }
 }

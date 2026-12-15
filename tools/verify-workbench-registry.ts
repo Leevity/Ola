@@ -53,6 +53,9 @@ const acpSessionsDialog = await readCollapsedSource(
   'src/renderer/src/components/chat/AcpSessionsDialog.tsx'
 )
 const messageList = await readCollapsedSource('src/renderer/src/components/chat/MessageList.tsx')
+const inputAreaModeControls = await readCollapsedSource(
+  'src/renderer/src/components/chat/input-area/useInputAreaModeControls.ts'
+)
 
 // Title bar keeps the sidebar toggle, the session identity, the panel switches and the
 // system window controls; everything low-frequency moves into one overflow menu.
@@ -65,8 +68,8 @@ assertIncludes(
 )
 assertIncludes(
   titleBar,
-  'id="runtime-status-trigger"',
-  'the runtime status panel switch must stay a main entry'
+  'toggleRuntimeStatusPanel',
+  'the runtime status panel switch must stay reachable from the title bar menu'
 )
 assertIncludes(titleBar, '<PendingInboxPopover />', 'the pending inbox must stay reachable')
 assertIncludes(titleBar, '<WindowControls />', 'the system window controls must stay')
@@ -85,32 +88,37 @@ assertNotIncludes(
   'bg-emerald-500/10',
   'the emerald auto-approve pill must not come back into the chrome'
 )
+// Full access lives in the composer permission control after workbench v2, but enabling
+// it must still go through an explicit confirmation instead of a one-click toggle.
 assertIncludes(
-  titleBar,
-  "confirm({ title: t('layout.autoApproveConfirm') })",
-  'auto-approve must keep its confirmation instead of becoming a one-click toggle'
+  inputAreaModeControls,
+  'if (!autoApprove) setFullAccessConfirmOpen(true)',
+  'enabling full access must keep its confirmation instead of becoming a one-click toggle'
 )
 
-// Session rows: exactly 32px, transparent at rest, neutral selection, one status at a time.
+// Session rows: exactly 32px, one neutral active treatment, one status at a time.
 assertIncludes(
   workspaceSidebar,
-  "const SESSION_ROW_CLASS = 'workspace-sidebar-row h-8 rounded-lg border border-transparent'",
-  'session rows must be exactly 32px and borderless'
+  "statusTone: attention ? 'attention' : running ? 'running' : null",
+  'the session row status priority must keep attention ahead of running'
+)
+const conversationHistory = await readCollapsedSource(
+  'src/renderer/src/components/layout/ConversationHistory.tsx'
 )
 assertIncludes(
-  workspaceSidebar,
-  "const SESSION_ROW_ACTIVE_CLASS = 'workspace-sidebar-row--active text-(--workbench-fg)'",
-  'the selected session row must use the neutral background and the main text colour'
+  conversationHistory,
+  'group flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] leading-[18px]',
+  'session rows must be exactly 32px and share one row class'
 )
-assertMatch(
-  workspaceSidebar,
-  /hasWaitingApproval\s*\?\s*'approval'\s*:\s*hasWaitingReply\s*\?\s*'reply'\s*:\s*isRunning\s*\?\s*'running'\s*:\s*'idle'/,
-  'the session row status priority must stay waiting > running > count/time'
+assertIncludes(
+  conversationHistory,
+  'bg-background font-medium text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-background/90',
+  'the selected session row must use the neutral active background and main text colour'
 )
-assertMatch(
-  workspaceSidebar,
-  /session\.pinned\s*\?\s*\(\s*<Pin/,
-  'pinned sessions must stay visibly pinned whatever else the row shows'
+assertIncludes(
+  conversationHistory,
+  'if (item.pinned) { pinned.push(item) }',
+  'pinned sessions must stay grouped visibly above recent conversations'
 )
 
 // Tab strip: reveal only when the selection is out of view, never fight a manual scroll,
@@ -154,7 +162,7 @@ assertIncludes(
 )
 assertIncludes(
   sessionTabStrip,
-  'focus-visible:outline-(--workbench-focus)',
+  'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--workbench-focus)',
   'tabs need a visible focus ring'
 )
 assertIncludes(
@@ -165,9 +173,9 @@ assertIncludes(
 
 // Split view keeps one light title per pane, and its close control must not cover the
 // pane's own "…" menu.
-assertIncludes(
+assertMatch(
   layout,
-  'windowHeaderOwnsTitle={!splitSession || splitSession.id === activeSessionId}',
+  /windowHeaderOwnsTitle=\{\s*!splitSession\s*\|\|\s*splitSession\.id\s*===\s*activeSessionId\s*\}/,
   'a split window must give each pane its own light title'
 )
 assertIncludes(

@@ -51,7 +51,14 @@
     "hideAdvancedNav": "Hide advanced & extensions",
     "showAdvancedNav": "More & advanced settings",
     "matchingSettings": "일치하는 설정",
-    "close": "닫기"
+    "close": "닫기",
+    "clearSearch": "Clear search",
+    "matchingPages": "Matching Pages",
+    "noSearchResults": "No matching settings found",
+    "noSearchResultsHint": "Try searching for proxy, theme, storage, shortcuts, or models",
+    "searchResultsCount": "{{count}} results",
+    "searchResultsHeader": "Matching Settings",
+    "searchResultsTitle": "Results for \"{{query}}\""
   },
   "profile": {
     "title": "프로필",
@@ -316,7 +323,25 @@
     "contextCompressionModelCurrent": "Current session model",
     "providerRetryMaxAttempts": "Provider request attempts",
     "providerRetryMaxAttemptsDesc": "Total attempts for HTTP 429 and 5xx responses. Cancellation stops retry waiting immediately.",
-    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)"
+    "advancedToggle": "Advanced settings (context compression, concurrency limit, and experimental options)",
+    "tabs": {
+      "app": "App & Notifications",
+      "agent": "Agent Runtime",
+      "shell": "Shell & Environment"
+    },
+    "groups": {
+      "basic": "Basics",
+      "workspace": "Workspace Behavior",
+      "concurrency": "Execution & Concurrency",
+      "contextCompression": "Context Compression"
+    },
+    "sounds": {
+      "title": "Notification Sounds",
+      "taskComplete": "Task completed chime",
+      "permissionApproval": "Permission approval chime",
+      "planApproval": "Plan review chime",
+      "preview": "Preview"
+    }
   },
   "sync": {
     "title": "Sync의",
@@ -696,7 +721,11 @@
     "random": "이름 *",
     "maxTokens": "최대 토큰",
     "maxTokensDesc": "응답 당 최대 토큰 제한",
-    "selectProvider": "공급자 선택"
+    "selectProvider": "공급자 선택",
+    "routingGroupTitle": "Model routing",
+    "routingGroupDesc": "Choose default models for new sessions, main chat, fast tasks and multimodal scenarios.",
+    "generationParamsTitle": "Generation parameters",
+    "generationParamsDesc": "Control response randomness and maximum output length per request."
   },
   "plugin": {
     "title": "플러그인",
@@ -1495,7 +1524,80 @@
     "wizardApiKeyInput": "API Key",
     "wizardHideAdvanced": "Hide advanced endpoint",
     "wizardShowAdvanced": "Custom Base URL (optional)",
-    "wizardSaveEnable": "Save & Enable"
+    "wizardSaveEnable": "Save & Enable",
+    "catalogManagedSynced": "Synced latest catalog: {{added}} new models added, {{updated}} specs updated",
+    "catalogSelectiveSynced": "Catalog sync complete ({{updated}} adapters updated, {{providers}} providers and {{models}} models added)",
+    "catalogPreviewTitle": "Sync server model catalog and adapters",
+    "catalogPreviewDesc": "Server model metadata has been updated. Select the new models or providers to add to your provider list as needed.",
+    "catalogMetaUpdatesTitle": "Update protocol and capability adapters for existing models ({{count}})",
+    "catalogMetaUpdatesHint": "Only syncs protocol, context window and capability flags; keeps local keys and enabled state.",
+    "catalogNewModelsTitle": "New models available ({{count}})",
+    "importModelsSelected": "{{count}} selected",
+    "importModelsSearch": "Search model ID or name…",
+    "catalogNewProvidersTitle": "New providers available ({{count}})",
+    "catalogApplySelected": "Apply selected updates",
+    "importModelsTitle": "Fetch model list from provider",
+    "importModelsFetching": "Fetching available models from {{provider}}…",
+    "importModelsHint": "Fetched {{count}} models from the server. Select only the models you need; unchecking removes them from the current list.",
+    "switchBaseUrlAndRetry": "Switch to {{url}} and retry",
+    "importModelsLoading": "Fetching model list…",
+    "importModelsClearVisible": "Deselect all",
+    "importModelsSelectVisible": "Select all visible",
+    "importModelLocalTag": "Local",
+    "importModelAddedTag": "Added",
+    "importModelsLocalOnlyHint": "The last {{count}} models marked \"Local\" were not returned by the upstream this time and stay selected by default; unchecking removes them from the list.",
+    "importModelsUpdateList": "Update list ({{count}})",
+    "modalityDefaultUpdated": "Set {{model}} as the default model",
+    "addProviderCatalogTitle": "Add provider",
+    "noEnabledModalityModels": "No enabled models yet",
+    "browseProvidersAction": "Browse and add providers",
+    "needsApiKey": "API key required",
+    "currentDefault": "Default",
+    "setAsDefault": "Set as default",
+    "onlyConnectedModels": "Connected only",
+    "syncLatestCatalog": "Sync latest catalog",
+    "catalogVersionTooltip": "Fetch latest model adapters from the server (current catalog v{{version}})",
+    "syncCatalogTooltip": "Fetch latest model protocol, context and capability adapters from the server",
+    "vendorFilterHeading": "Filter by vendor",
+    "clearFilters": "Clear filters",
+    "sourceConnectedCount": "{{count}} connected",
+    "presetEnabled": "Added {{name}}. Enter the API key on the right.",
+    "customNameRequired": "Enter a provider name",
+    "customUrlInvalid": "API base URL must start with http:// or https://",
+    "backToPresets": "Back to preset catalog",
+    "actualRequestUrl": "Actual request URL",
+    "useResponsesApi": "Use Responses API",
+    "useResponsesApiHint": "Forces /v1/responses. Enable only when the provider supports the Responses endpoint; otherwise requests return 404.",
+    "customAddHint": "After adding, enter the API key on the right and optionally fetch the model list from the provider.",
+    "catalogSubtitle": "{{count}} built-in presets. Click + to enable one, then enter its API key on the right.",
+    "catalogSearchSummary": "Found {{count}} matching presets out of {{total}}",
+    "customCardDesc1": "Configure a custom OpenAI / Anthropic compatible service",
+    "customCardDesc2": "For self-hosted relays, private deployments or gateways not in the catalog",
+    "syncCatalogCardTitle": "Sync server catalog",
+    "syncCatalogCardDesc1": "Pull the latest model adapters and protocols from Ola servers on demand",
+    "syncCatalogCardDesc2": "Select only the models you need without overwriting local API keys",
+    "openDocs": "Open website or API key page",
+    "alreadyEnabled": "Enabled",
+    "enablePreset": "Add {{name}}",
+    "apiFormatLabel": "API format",
+    "promptCacheLabel": "Prompt cache",
+    "cacheTtl5m": "5 minutes",
+    "cacheTtl1h": "1 hour",
+    "advancedConnectionSettingsSlim": "Advanced settings (User-Agent / special protocols)",
+    "switchedBaseUrlToast": "Switched API base URL to {{url}}, retrying fetch…",
+    "importModelsApplied": "Model list updated ({{count}} models total)",
+    "modalityTabsLabel": "Model categories",
+    "cloudAccountShort": "Cloud account",
+    "routingButton": "Routing & parameters",
+    "enabledModelsHeading": "Enabled models",
+    "enabledModelsSub": "Click on the right to configure; the default model is marked",
+    "noEnabledProvidersHint": "No providers enabled. Click + in the top right to add a built-in preset or a custom provider.",
+    "noModelsShort": "No models configured",
+    "disableProvider": "Disable provider",
+    "addModelOrProvider": "Add provider",
+    "healthDiagnostics": "Provider health diagnostics",
+    "emptyTitle": "No model providers enabled yet",
+    "emptyDesc": "Enable a common provider from the built-in catalog with one click, or add your own custom API relay."
   },
   "channel": {
     "title": "채널 :",
@@ -1872,7 +1974,17 @@
     "previousSession": "Switch to previous session",
     "nextSession": "Switch to next session",
     "scrollTop": "Scroll to conversation top",
-    "scrollBottom": "Scroll to conversation bottom"
+    "scrollBottom": "Scroll to conversation bottom",
+    "closeSessionTab": "Close active conversation tab (keep main window open)",
+    "nextProjectTab": "Next conversation tab in this project",
+    "previousProjectTab": "Previous conversation tab in this project",
+    "customizable": "Customizable Shortcuts",
+    "openSettingsDesc": "Click to record a key combination (Cmd/Ctrl or Alt + key). Press Esc to cancel.",
+    "recording": "Press keys...",
+    "requireModifier": "Please include a modifier key (Cmd/Ctrl or Alt)",
+    "recorded": "Shortcut updated to {{shortcut}}",
+    "resetAction": "Reset to default",
+    "resetDone": "Restored default shortcut"
   },
   "wiki": {
     "title": "Project Wiki",
@@ -2181,7 +2293,9 @@
       "execution": "실행 및 보안",
       "integrations": "확장 및 통합",
       "personalization": "데이터 및 개인화",
-      "advanced": "고급"
+      "advanced": "고급",
+      "data": "Data & Analytics",
+      "system": "System"
     },
     "pages": {
       "modelManagement": {
@@ -2278,6 +2392,174 @@
   },
   "common": {
     "save": "저장",
-    "delete": "삭제"
+    "delete": "삭제",
+    "cancel": "Cancel"
+  },
+  "externalAgents": {
+    "title": "External Agents (ACP)",
+    "subtitle": "Configure local ACP-compatible CLI agents and unify them with Ola ACP delegation mode.",
+    "rescan": "Rescan Local CLIs",
+    "rescanDone": "Local ACP agent scan completed",
+    "openSessions": "Open ACP Sessions",
+    "fusionNotice": "External ACP agents share the same permission ceiling, working folder, cancellation propagation, and implementation/verification evidence gate as built-in sub-agents.",
+    "saved": "ACP agent settings saved",
+    "loading": "Scanning local ACP agents...",
+    "configure": "Configure",
+    "installHint": "Install:",
+    "status": {
+      "ready": "Ready",
+      "unavailable": "ACP Unavailable",
+      "notInstalled": "Not Installed"
+    },
+    "delegation": {
+      "title": "ACP Delegation Execution Backend",
+      "description": "Choose whether delegated tasks in ACP (Delegate) mode run on Ola built-in sub-agents or an enabled external ACP agent by default.",
+      "backendLabel": "Default delegation backend",
+      "backendDesc": "Switch between Ola built-in sub-agents and any enabled external ACP agent.",
+      "builtinOption": "Ola Built-in Sub-Agent (Default)"
+    },
+    "builtin": {
+      "title": "Built-in ACP Agents",
+      "description": "Auto-detected local CLI agents supporting the Agent Client Protocol (Claude Code, Codex, Gemini CLI, OpenCode).",
+      "empty": "No catalog agents found"
+    },
+    "fields": {
+      "executablePath": "Custom executable path (optional)",
+      "permissionMode": "Default permission mode",
+      "extraArgs": "Extra CLI arguments (space-separated)",
+      "mcpForwarding": "Forward MCP servers"
+    },
+    "custom": {
+      "title": "Custom ACP Agents",
+      "description": "Register any custom CLI or wrapper that speaks the Agent Client Protocol over stdio.",
+      "addButton": "Add Custom Agent",
+      "idLabel": "Agent ID",
+      "nameLabel": "Display Name",
+      "commandLabel": "Command",
+      "argsLabel": "Arguments",
+      "empty": "No custom ACP agents configured",
+      "invalidId": "Agent ID must use lowercase letters, digits, or hyphens (not subagent)",
+      "missingFields": "Name and command are required",
+      "duplicateId": "An agent with this ID already exists",
+      "added": "Custom ACP agent added",
+      "removed": "Custom ACP agent removed"
+    }
+  },
+  "preferences": {
+    "title": "Preferences & Appearance",
+    "subtitle": "Customize appearance, persona & memory, default modes, and keyboard shortcuts",
+    "tabs": {
+      "theme": "Appearance",
+      "memory": "Persona & Memory",
+      "profileModes": "Profile",
+      "shortcuts": "Shortcuts"
+    }
+  },
+  "network": {
+    "tabLabel": "Network Proxy",
+    "title": "Network & Proxy",
+    "subtitle": "Configure global HTTP/HTTPS/SOCKS5 proxy and bypass rules with instant reload",
+    "proxyGroup": "System Proxy",
+    "proxyTitle": "Proxy Server URL",
+    "proxyDesc": "Leave empty to use system defaults (supports http://, https://, socks5://)",
+    "proxyApplied": "Proxy configuration applied",
+    "proxyCleared": "Restored system default proxy",
+    "proxyInvalid": "Invalid proxy URL. Start with http://, https://, or socks5://",
+    "bypassTitle": "Proxy Bypass Rules",
+    "bypassDesc": "Comma-separated hosts or domains to bypass the proxy (e.g. localhost,127.0.0.1,<local>)",
+    "bypassApplied": "Proxy bypass rules applied"
+  },
+  "dataStorage": {
+    "title": "Data & Storage",
+    "subtitle": "Inspect local database and attachments, clean up old data, back up or migrate settings",
+    "tabs": {
+      "import": "Import & Migration"
+    },
+    "statsTitle": "Local Storage Overview",
+    "vacuumTitle": "Compact Database",
+    "cleanupTitle": "Storage Cleanup"
+  },
+  "data": {
+    "tabs": {
+      "storage": "Storage & Maintenance",
+      "import": "Import from Other Tools"
+    },
+    "overview": {
+      "title": "Storage Overview"
+    },
+    "refresh": "Refresh",
+    "openDirectory": "Open Data Folder",
+    "openDirFailed": "Failed to open data folder",
+    "loadError": "Failed to load storage stats",
+    "restartRequired": "Storage maintenance service is not active in the current main process. Restart the app to enable storage stats and cleanup.",
+    "stats": {
+      "database": "Local Database",
+      "sessions": "Sessions",
+      "messages": "Messages",
+      "attachments": "Attachments & Cache",
+      "fileCount": "{{count}} files"
+    },
+    "maintenance": {
+      "title": "Storage Maintenance",
+      "vacuumTitle": "Compact Database",
+      "vacuumDesc": "Run SQLite VACUUM to reclaim disk space from deleted records",
+      "vacuumAction": "Compact Now",
+      "vacuuming": "Compacting...",
+      "cleanByAgeTitle": "Clean Old Sessions by Age",
+      "cleanByAgeDesc": "Delete unpinned historical sessions and messages older than the selected window",
+      "daysOption": "Older than {{days}} days",
+      "cleanAction": "Preview & Clean",
+      "cleanOrphansTitle": "Clean Orphaned Attachments",
+      "cleanOrphansDesc": "Scan and remove local attachment directories no longer referenced by any session",
+      "scanAction": "Scan & Clean"
+    },
+    "vacuumSuccess": "Database compacted, reclaimed {{reclaimed}} (now {{after}})",
+    "vacuumFailed": "Database compaction failed",
+    "nothingToClean": "Nothing to clean right now",
+    "activeRunsBlocked": "Tasks are currently running. Wait for them to finish before cleaning up.",
+    "sessionsCleaned": "Cleaned {{sessions}} sessions ({{messages}} messages)",
+    "orphansCleaned": "Cleaned {{files}} orphan files, freed {{bytes}}",
+    "cleanupFailed": "Cleanup failed",
+    "backup": {
+      "title": "Backup & Restore",
+      "exportTitle": "Export / Import Local Settings",
+      "exportDesc": "Export current app preferences to JSON or restore from a backup file",
+      "exportAction": "Export JSON",
+      "importAction": "Import JSON"
+    },
+    "exportSuccess": "Settings backup exported",
+    "importSuccess": "Settings backup imported",
+    "importInvalid": "Invalid settings backup file",
+    "danger": {
+      "title": "Danger Zone",
+      "clearHistoryTitle": "Clear All Session History",
+      "clearHistoryDesc": "Permanently delete all local sessions and messages. This cannot be undone.",
+      "clearHistoryAction": "Clear History",
+      "resetTitle": "Reset to Defaults",
+      "resetDesc": "Reset appearance, notifications, shortcuts, and proxy preferences to factory defaults",
+      "resetAction": "Reset Defaults"
+    },
+    "resetSuccess": "Settings reset to defaults",
+    "confirm": {
+      "cleanupTitle": "Confirm Local Data Cleanup?",
+      "ageDesc": "This will permanently delete {{sessions}} old sessions ({{messages}} messages).",
+      "orphansDesc": "This will permanently delete {{files}} orphaned attachment files ({{bytes}}).",
+      "historyDesc": "This will permanently delete all {{sessions}} sessions and {{messages}} messages.",
+      "cancel": "Cancel",
+      "confirm": "Confirm",
+      "cleaning": "Cleaning...",
+      "resetTitle": "Reset Settings to Defaults?",
+      "resetDesc": "This resets appearance, notification, shortcut, and proxy preferences without deleting saved sessions or provider keys."
+    }
+  },
+  "experimental": {
+    "title": "Experimental",
+    "subtitle": "Preview work-in-progress capabilities and diagnostic tools. Behavior may change in future releases.",
+    "notice": "Experimental features are under active iteration and can be toggled off at any time.",
+    "groups": {
+      "capabilities": "Smart Capabilities",
+      "automation": "Automation & Collaboration",
+      "diagnostics": "Developer & Diagnostics"
+    }
   }
 }

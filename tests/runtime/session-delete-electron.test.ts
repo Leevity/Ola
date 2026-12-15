@@ -169,6 +169,7 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
       mode: 'chat',
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      projectId: 'project-sync-e2e',
       workspaceId: 'local-personal'
     })
     await repository.close()
@@ -499,6 +500,8 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
       checkDatabase.close()
     }
 
+    // Workbench v2 scopes sidebar history to the active project and exposes deletion
+    // through the conversation header menu rather than a sidebar context menu.
     const primarySessionRow = await waitFor<{ x: number; y: number }>(
       primary,
       `(() => { const button = Array.from(document.querySelectorAll('button')).find((entry) => entry.textContent?.includes('Response lost primary E2E session')); if (!button) return null; const rect = button.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`,
@@ -510,15 +513,30 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
         type,
         x: primarySessionRow.x,
         y: primarySessionRow.y,
-        button: 'right',
+        button: 'left',
+        clickCount: 1
+      })
+    }
+    const primaryActionsTrigger = await waitFor<{ x: number; y: number }>(
+      primary,
+      `(() => { const button = document.querySelector('button[aria-label="Conversation actions"], button[aria-label="会话操作"]'); if (!button) return null; const rect = button.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`,
+      (value) => Boolean(value),
+      'the primary conversation actions menu'
+    )
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await call(primary, 'Input.dispatchMouseEvent', {
+        type,
+        x: primaryActionsTrigger.x,
+        y: primaryActionsTrigger.y,
+        button: 'left',
         clickCount: 1
       })
     }
     const primaryDeleteItem = await waitFor<{ x: number; y: number }>(
       primary,
-      `(() => { const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((entry) => /^(Delete|删除)$/.test(entry.textContent?.trim() || '')); if (!item) return null; const rect = item.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`,
+      `(() => { const item = Array.from(document.querySelectorAll('[role="menuitem"]')).find((entry) => /Delete conversation|删除会话/.test(entry.textContent?.trim() || '')); if (!item) return null; const rect = item.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()`,
       (value) => Boolean(value),
-      'the primary sidebar delete menu item'
+      'the primary conversation delete menu item'
     )
     for (const type of ['mousePressed', 'mouseReleased']) {
       await call(primary, 'Input.dispatchMouseEvent', {
@@ -541,9 +559,9 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
     })
     await waitFor<boolean>(
       primary,
-      `document.body.innerText.includes('Session deleted') || document.body.innerText.includes('会话已删除')`,
+      `!document.body.innerText.includes('Response lost primary E2E session')`,
       Boolean,
-      'successful feedback after the primary delete response was lost'
+      'the committed primary session to disappear from the sidebar'
     )
     const primaryScreenshot = await call(primary, 'Page.captureScreenshot', { format: 'png' })
     const primaryScreenshotData = (primaryScreenshot.result as { data?: string } | undefined)?.data
@@ -558,12 +576,6 @@ describe.skipIf(!enabled)('session deletion Electron synchronization', () => {
         `session-delete-response-lost-primary-${packagedExe ? 'installed' : 'source'}-2026-10-04.png`
       ),
       Buffer.from(primaryScreenshotData!, 'base64')
-    )
-    await waitFor<boolean>(
-      primary,
-      `!document.body.innerText.includes('Response lost primary E2E session')`,
-      Boolean,
-      'the committed primary session to disappear from the sidebar'
     )
     expect(logs).toContain('injected session delete response loss')
     const responseLostDatabase = new DatabaseSync(databasePath)

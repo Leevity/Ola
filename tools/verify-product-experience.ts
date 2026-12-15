@@ -98,7 +98,7 @@ assert(
 assert(
   workspaceSidebar.includes('IPC.SSH_WINDOW_OPEN') &&
     !workspaceSidebar.includes('openRemoteDialog') &&
-    (workspaceSidebar.match(/navRail\s*\.\s*remote/g) ?? []).length === 1 &&
+    (workspaceSidebar.match(/IPC\.SSH_WINDOW_OPEN/g) ?? []).length === 1 &&
     !layout.includes('<RemotePage') &&
     !layout.includes('remoteDialogOpen') &&
     app.includes('<RemotePage standalone />') &&
@@ -281,8 +281,16 @@ assert(
   'single ActiveSurface navigation state is missing'
 )
 
-for (const action of ['new-chat', 'search', 'automation', 'remote']) {
+const toolLibrary = await read('src/renderer/src/components/layout/ToolLibrary.tsx')
+const navigationModel = await read('src/renderer/src/lib/workbench/navigation-model.ts')
+for (const action of ['new-chat', 'search']) {
   assert(workspaceSidebar.includes(`key: '${action}'`), `sidebar navigation is missing ${action}`)
+}
+for (const entry of ['tasks', 'resources', 'capabilities', 'remote']) {
+  assert(
+    navigationModel.includes(`${entry}: 'keep'`),
+    `tool library navigation is missing ${entry}`
+  )
 }
 assert(
   workspaceSidebar.includes('item.active ? SIDEBAR_TREE_ACTIVE_CLASS') &&
@@ -290,8 +298,11 @@ assert(
   'sidebar navigation active state is missing'
 )
 assert(
-  workspaceSidebar.includes('openResourcesPage()') &&
-    workspaceSidebar.includes('openSkillsPage()') &&
+  workspaceSidebar.includes('<ToolLibrary onOpenRemoteWindow={openRemoteWindow} />') &&
+    toolLibrary.includes('ui.openTasksPage()') &&
+    toolLibrary.includes('ui.openResourcesPage()') &&
+    toolLibrary.includes('ui.openSkillsPage()') &&
+    toolLibrary.includes('ui.openSoulsPage()') &&
     workspaceSidebar.includes('openSettingsPage('),
   'sidebar feature and settings navigation is incomplete'
 )
@@ -318,9 +329,15 @@ assert(
   'capability center must render the full lifecycle vocabulary'
 )
 
+const projectIntelligence = await read(
+  'src/renderer/src/components/settings/ProjectIntelligenceDashboard.tsx'
+)
+const appPluginPanel = await read('src/renderer/src/components/settings/AppPluginPanel.tsx')
 assert(
-  workspaceHome.includes('<ProjectWikiPanel') && workspaceHome.includes('<CodeGraphDashboard'),
-  'Wiki and CodeGraph are not reachable from the project page'
+  projectIntelligence.includes('<ProjectWikiPanel') &&
+    projectIntelligence.includes('<CodeGraphDashboard') &&
+    appPluginPanel.includes('ProjectIntelligenceDashboard'),
+  'Wiki and CodeGraph are not reachable from the project intelligence panel'
 )
 assert(
   settingsPage.includes('function AiModelsPanel()') &&

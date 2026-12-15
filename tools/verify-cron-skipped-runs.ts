@@ -52,8 +52,9 @@ assert.match(handlers, /await recordSkippedCronRun\(\s*row,\s*firedAt\s*\)/)
 assert.match(handlers, new RegExp(String.raw`status:\s*${runStatusUnion}`))
 assert.match(app, new RegExp(String.raw`status:\s*${finishedStatusUnion}`))
 assert.match(cronEvents, new RegExp(String.raw`status:\s*${finishedStatusUnion}`))
+// Workbench v2 removed the Tasks page status filter; skipped runs are still
+// labelled and styled through the run status helpers.
 assert.match(tasksPage, /status === 'skipped'/)
-assert.match(tasksPage, /\|\s*'skipped'/)
-assert.match(tasksPage, /<option\s+value="skipped"\s*>/)
+assert.match(tasksPage, /tasksPage\.statusSkipped/)
 
 console.log('cron skipped runs verification passed')
