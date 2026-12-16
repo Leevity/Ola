@@ -7,18 +7,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/comp
 import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { TitleBar } from './TitleBar'
 import { WorkspaceSidebar } from './WorkspaceSidebar'
-import { RightPanel } from './RightPanel'
-import { WorkspaceHome } from '@renderer/components/chat/WorkspaceHome'
-import { PermissionDialog } from '@renderer/components/cowork/PermissionDialog'
-import { RemoteControlHost } from '@renderer/components/remote/RemoteControlHost'
-import { RemoteMeshTaskInbox } from '@renderer/components/remote/RemoteMeshTaskInbox'
 import {
   initializeWorkbenchRegistry,
   registerWorkbenchAction,
   runWorkbenchAction
 } from '@renderer/lib/workbench'
 import { workspaceLayoutStorageKey } from '@renderer/lib/workbench/workspace-layout'
-import { SessionConversationPane } from './SessionConversationPane'
 import { SessionTabStrip } from './SessionTabStrip'
 import {
   project,
@@ -146,6 +140,36 @@ const ConversationGuideDialog = lazy(async () => {
 const ExtensionWorkbenchViewDialog = lazy(async () => {
   const mod = await import('./ExtensionWorkbenchViewDialog')
   return { default: mod.ExtensionWorkbenchViewDialog }
+})
+
+const SessionConversationPane = lazy(async () => {
+  const mod = await import('./SessionConversationPane')
+  return { default: mod.SessionConversationPane }
+})
+
+const RightPanel = lazy(async () => {
+  const mod = await import('./RightPanel')
+  return { default: mod.RightPanel }
+})
+
+const PermissionDialog = lazy(async () => {
+  const mod = await import('@renderer/components/cowork/PermissionDialog')
+  return { default: mod.PermissionDialog }
+})
+
+const WorkspaceHome = lazy(async () => {
+  const mod = await import('@renderer/components/chat/WorkspaceHome')
+  return { default: mod.WorkspaceHome }
+})
+
+const RemoteControlHost = lazy(async () => {
+  const mod = await import('@renderer/components/remote/RemoteControlHost')
+  return { default: mod.RemoteControlHost }
+})
+
+const RemoteMeshTaskInbox = lazy(async () => {
+  const mod = await import('@renderer/components/remote/RemoteMeshTaskInbox')
+  return { default: mod.RemoteMeshTaskInbox }
 })
 
 function LazyPageFallback({ label }: { label: string }): React.JSX.Element {
@@ -1559,7 +1583,13 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                 key="workspace-home"
                 className="flex flex-1 min-w-0 flex-col overflow-hidden"
               >
-                <WorkspaceHome />
+                <Suspense
+                  fallback={
+                    <LazyPageFallback label={t('sidebar.newChat', { defaultValue: 'Home' })} />
+                  }
+                >
+                  <WorkspaceHome />
+                </Suspense>
               </PageTransition>
             ) : chatView === 'archive' || chatView === 'channels' ? (
               <PageTransition
@@ -1698,11 +1728,19 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                               : 'pointer-events-none absolute inset-0 -z-10 flex overflow-hidden opacity-0'
                           }
                         >
-                          <SessionConversationPane
-                            windowHeaderOwnsTitle={
-                              !splitSession || splitSession.id === activeSessionId
+                          <Suspense
+                            fallback={
+                              <LazyPageFallback
+                                label={t('sidebar.newChat', { defaultValue: 'Conversation' })}
+                              />
                             }
-                          />
+                          >
+                            <SessionConversationPane
+                              windowHeaderOwnsTitle={
+                                !splitSession || splitSession.id === activeSessionId
+                              }
+                            />
+                          </Suspense>
                         </div>
                         {hasSplitPane && splitSession ? (
                           <>
@@ -1732,10 +1770,18 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                                   : 'pointer-events-none absolute inset-0 -z-10 flex overflow-hidden opacity-0'
                               }
                             >
-                              <SessionConversationPane
-                                sessionId={splitSession.id}
-                                allowOpenInNewWindow
-                              />
+                              <Suspense
+                                fallback={
+                                  <LazyPageFallback
+                                    label={t('sidebar.newChat', { defaultValue: 'Conversation' })}
+                                  />
+                                }
+                              >
+                                <SessionConversationPane
+                                  sessionId={splitSession.id}
+                                  allowOpenInNewWindow
+                                />
+                              </Suspense>
                               {/* Sits left of the pane's own "…" menu instead of on top of it. */}
                               {!projection.onePaneVisible ? (
                                 <button
@@ -1757,11 +1803,15 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                         ) : null}
                       </div>
                     </div>
-                    <RightPanel
-                      placement={projection.right}
-                      drawerOpen={activeDrawer === 'right'}
-                      onCloseDrawer={closeDrawer}
-                    />
+                    {rightPanelOpen || activeDrawer === 'right' ? (
+                      <Suspense fallback={null}>
+                        <RightPanel
+                          placement={projection.right}
+                          drawerOpen={activeDrawer === 'right'}
+                          onCloseDrawer={closeDrawer}
+                        />
+                      </Suspense>
+                    ) : null}
                   </div>
                 </ErrorBoundary>
               </PageTransition>
@@ -1840,8 +1890,10 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
           <KeyboardShortcutsDialog />
         </Suspense>
       ) : null}
-      <RemoteControlHost />
-      <RemoteMeshTaskInbox />
+      <Suspense fallback={null}>
+        <RemoteControlHost />
+        <RemoteMeshTaskInbox />
+      </Suspense>
       {extensionWorkbenchViewOpen ? (
         <Suspense fallback={null}>
           <ExtensionWorkbenchViewDialog />
@@ -1860,11 +1912,15 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
           <SettingsPage />
         </Suspense>
       ) : null}
-      <PermissionDialog
-        toolCall={modalFallbackApproval}
-        onAllow={() => modalFallbackApproval && resolveApproval(modalFallbackApproval.id, true)}
-        onDeny={() => modalFallbackApproval && resolveApproval(modalFallbackApproval.id, false)}
-      />
+      {modalFallbackApproval ? (
+        <Suspense fallback={null}>
+          <PermissionDialog
+            toolCall={modalFallbackApproval}
+            onAllow={() => resolveApproval(modalFallbackApproval.id, true)}
+            onDeny={() => resolveApproval(modalFallbackApproval.id, false)}
+          />
+        </Suspense>
+      ) : null}
     </TooltipProvider>
   )
 }

@@ -7,6 +7,9 @@ import {
   toPermissionPolicySnapshot,
   type PermissionPolicySnapshot
 } from '../../shared/permission-policy'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('SettingsHandlers')
 
 let settingsCache: Record<string, unknown> | null = null
 let settingsHydrated = false
@@ -264,7 +267,7 @@ export async function applySystemProxy(proxyUrl: string, bypassRules?: string): 
   try {
     const config = buildProxyConfig(proxyUrl, bypassRules)
     await session.defaultSession.setProxy(config)
-    console.log(
+    log.info(
       config.mode === 'fixed_servers'
         ? `[Settings] System proxy configured: ${config.proxyRules} (bypass: ${config.proxyBypassRules})`
         : '[Settings] System proxy reset to system default'

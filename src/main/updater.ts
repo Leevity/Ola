@@ -8,6 +8,9 @@ import { writeCrashLog } from './crash-logger'
 import { safeSendMessagePackToWindow } from './window-ipc'
 import { readSettings } from './ipc/settings-handlers'
 import { registerMessagePackHandler } from './ipc/messagepack-handler'
+import { createLogger } from '../shared/logger'
+
+const log = createLogger('Updater')
 
 type WindowGetter = () => BrowserWindow | null
 type QuitMarker = () => void
@@ -162,7 +165,7 @@ function shouldReportUpdaterError(message: string): boolean {
 
 function configureAutoUpdaterLogger(): void {
   ;(autoUpdater as typeof autoUpdater & { logger?: UpdaterLogger }).logger = {
-    info: (...args: unknown[]) => console.log(...args),
+    info: (...args: unknown[]) => log.info(String(args[0] ?? ''), ...args.slice(1)),
     warn: (...args: unknown[]) => console.warn(...args),
     error: (...args: unknown[]) => {
       if (args.some((arg) => isTransientUpdateError(arg))) {
@@ -349,14 +352,14 @@ async function handleUpdateAvailable(
   const newVersion = normalizeVersion(info.version)
 
   if (!isNewerVersion(newVersion, currentVersion)) {
-    console.log(
+    log.info(
       `[Updater] Ignoring non-newer update event: current=${currentVersion}, latest=${newVersion}`
     )
     return
   }
 
   if (notifiedAvailableVersions.has(newVersion)) {
-    console.log(`[Updater] Ignoring duplicate update notification for version ${newVersion}`)
+    log.info(`Ignoring duplicate update notification for version ${newVersion}`)
     return
   }
 
@@ -373,7 +376,7 @@ async function handleUpdateAvailable(
 
   notifiedAvailableVersions.add(newVersion)
   writeCrashLog('updater_update_available', { version: newVersion, currentVersion })
-  console.log(`[Updater] Sent update notification to renderer: ${newVersion}`)
+  log.info(`Sent update notification to renderer: ${newVersion}`)
 }
 
 function handleDownloadProgress(
@@ -432,7 +435,7 @@ async function handleUpdateDownloaded(
   info: DownloadedUpdateInfo,
   options: AutoUpdateOptions
 ): Promise<void> {
-  console.log(`[Updater] Update ${info.version} downloaded. Waiting for user confirmation.`)
+  log.info(`Update ${info.version} downloaded. Waiting for user confirmation.`)
   const expected = expectedChecksum(info)
 
   if (!info.downloadedFile || !expected) {
@@ -477,7 +480,7 @@ function installDownloadedUpdate(
     return { success: false, error: 'No downloaded update is ready to install.' }
   }
 
-  console.log(`[Updater] Installing downloaded update ${downloadedUpdateVersion}`)
+  log.info(`Installing downloaded update ${downloadedUpdateVersion}`)
   writeCrashLog('updater_install_requested', { version: downloadedUpdateVersion })
 
   setTimeout(() => {
@@ -511,7 +514,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
 
   registerMessagePackHandler<void>('update:check', async () => {
     try {
-      console.log('[Updater] User requested update check')
+      log.info('User requested update check')
       const unsupportedReason = getUpdaterUnsupportedReason()
       if (unsupportedReason) {
         return { success: false, error: unsupportedReason }
@@ -544,7 +547,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
 
   registerMessagePackHandler<void>('update:download', async () => {
     try {
-      console.log('[Updater] User requested download')
+      log.info('User requested download')
       const unsupportedReason = getUpdaterUnsupportedReason()
       if (unsupportedReason) {
         return { success: false, error: unsupportedReason }
@@ -571,7 +574,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
   registerMessagePackHandler<void>('update:install', async () => installDownloadedUpdate(options))
 
   if (!app.isPackaged) {
-    console.log('[Updater] Running in development mode - using dev-app-update.yml')
+    log.info('Running in development mode - using dev-app-update.yml')
   }
 
   if (
@@ -579,7 +582,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
     process.platform !== 'linux' &&
     process.platform !== 'darwin'
   ) {
-    console.log(`[Updater] Skip update check on unsupported platform: ${process.platform}`)
+    log.info(`Skip update check on unsupported platform: ${process.platform}`)
     return
   }
 
@@ -597,14 +600,14 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
   autoUpdater.allowPrerelease = false
 
   autoUpdater.on('checking-for-update', () => {
-    console.log('[Updater] Checking for updates...')
+    log.info('Checking for updates...')
   })
 
   autoUpdater.on('update-available', (info) => {
     void handleUpdateAvailable(info, options)
 
     if (!isAutoUpdateEnabled()) {
-      console.log('[Updater] Auto update is disabled. Waiting for manual download.')
+      log.info('Auto update is disabled. Waiting for manual download.')
       return
     }
 
@@ -625,7 +628,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
   })
 
   autoUpdater.on('update-not-available', (info) => {
-    console.log(`[Updater] No update available (latest: ${info.version})`)
+    log.info(`No update available (latest: ${info.version})`)
   })
 
   autoUpdater.on('download-progress', (progress) => {
@@ -661,7 +664,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
   })
 
   if (!isAutoUpdateEnabled()) {
-    console.log('[Updater] Auto update is disabled. Skip startup update check.')
+    log.info('Auto update is disabled. Skip startup update check.')
     return
   }
 
@@ -671,7 +674,7 @@ export function setupAutoUpdater(options: AutoUpdateOptions): void {
   // a normal local startup into an updater ENOENT; packaged builds retain the
   // normal startup check and manual checks still report their own result.
   if (!app.isPackaged) {
-    console.log('[Updater] Source checkout detected. Skip startup update check.')
+    log.info('Source checkout detected. Skip startup update check.')
     return
   }
 

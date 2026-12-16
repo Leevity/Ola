@@ -2,13 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { createConnection } from 'node:net'
 import type { Client, ClientChannel, TcpConnectionDetails } from 'ssh2'
 
-export interface RemoteForwardSpec {
-  id: string
-  remoteAddress: '127.0.0.1'
-  remotePort: number
-  localHost: string
-  localPort: number
-}
+import type { RemoteForwardSpec } from '../../shared/ssh/forward-types'
+
+export type { RemoteForwardSpec }
 
 const MAX_ACTIVE_FORWARDS_PER_SESSION = 16
 const MAX_CHANNELS_PER_FORWARD = 32

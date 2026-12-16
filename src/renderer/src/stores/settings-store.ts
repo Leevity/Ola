@@ -296,7 +296,7 @@ export function resolveReasoningEffortForModel({
   return thinkingConfig?.defaultReasoningEffort ?? reasoningEffort
 }
 
-interface SettingsStore {
+export interface SettingsStore {
   provider: ProviderType
   apiKey: string
   baseUrl: string

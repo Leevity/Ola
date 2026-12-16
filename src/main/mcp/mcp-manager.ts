@@ -7,6 +7,9 @@ import type {
   McpServerInfo,
   McpServerStatus
 } from './mcp-types'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('McpManager')
 
 /**
  * McpManager — manages multiple MCP server connections with lifecycle control.
@@ -30,10 +33,10 @@ export class McpManager {
     try {
       await client.connect()
       if (client.status === 'authorization-required') {
-        console.log(`[McpManager] Authorization required: ${config.name} (${config.id})`)
+        log.info(`Authorization required: ${config.name} (${config.id})`)
         return
       }
-      console.log(`[McpManager] Connected: ${config.name} (${config.id})`)
+      log.info(`Connected: ${config.name} (${config.id})`)
     } catch (err) {
       console.error(`[McpManager] Failed to connect ${config.name}:`, err)
       throw err
@@ -47,7 +50,7 @@ export class McpManager {
 
     try {
       await client.disconnect()
-      console.log(`[McpManager] Disconnected: ${id}`)
+      log.info(`Disconnected: ${id}`)
     } catch (err) {
       console.error(`[McpManager] Error disconnecting ${id}:`, err)
     } finally {
@@ -218,6 +221,6 @@ export class McpManager {
   async disconnectAll(): Promise<void> {
     const ids = Array.from(this.clients.keys())
     await Promise.allSettled(ids.map((id) => this.disconnectServer(id)))
-    console.log(`[McpManager] All MCP servers disconnected`)
+    log.info(`All MCP servers disconnected`)
   }
 }

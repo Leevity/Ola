@@ -9,6 +9,9 @@ import { safeSendMessagePackToWorkspaceWindow } from '../window-ipc'
 import type { ChannelEvent, ChannelInstance, ChannelIncomingMessageData } from './channel-types'
 import type { ChannelManager } from './channel-manager'
 import { tryHandleCommand } from './plugin-commands'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('AutoReply')
 
 let _pluginManager: ChannelManager | null = null
 let channelTaskInbox: ChannelTaskInbox | null = null
@@ -255,7 +258,7 @@ async function handleChannelAutoReplyAsync(event: ChannelEvent): Promise<void> {
     })
     if (queued.status === 'pending') await flushPendingChannelTasks(workspaceId)
 
-    console.log(
+    log.info(
       `[AutoReply] Saved message from ${data.senderName || data.senderId} ` +
         `in chat ${data.chatId} to session ${sessionId}`
     )

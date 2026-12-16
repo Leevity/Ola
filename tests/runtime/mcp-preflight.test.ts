@@ -31,6 +31,7 @@ beforeAll(async () => {
   await writeFile(join(binDir, 'node'), '#!/bin/sh\n', { mode: 0o755 })
   await writeFile(join(binDir, 'node.EXE'), '', { mode: 0o755 })
   await writeFile(join(binDir, 'adb'), '#!/bin/sh\n', { mode: 0o755 })
+  await writeFile(join(binDir, 'adb.EXE'), '', { mode: 0o755 })
 })
 
 describe('mcp preflight', () => {

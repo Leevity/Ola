@@ -170,6 +170,21 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/main/**", "src/renderer/src/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsole": {
+              "level": "error",
+              "options": {
+                "allow": ["warn", "error", "info", "debug"]
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

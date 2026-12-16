@@ -130,6 +130,9 @@ import {
   startIsolatedRuntimeService,
   type IsolatedRuntimeService
 } from './isolated-runtime-service'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('TsRuntime')
 
 /** What Main needs from the runtime, whether it is a child process or in-process. */
 type RuntimeServiceHandle = Pick<
@@ -553,7 +556,7 @@ export class DesktopRuntime {
           capabilities: requestedRuntimeCapabilities(),
           onDisconnected: bridge.reset,
           onRestarted: () => {
-            console.log('[TsRuntime] isolated runtime reconnected after journal recovery')
+            log.info('isolated runtime reconnected after journal recovery')
             // The child marked every unfinished run interrupted while recovering
             // its journal, so observers reconcile instead of waiting for events
             // that will never arrive.

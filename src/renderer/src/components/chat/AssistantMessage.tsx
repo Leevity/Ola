@@ -1,44 +1,33 @@
 import * as React from 'react'
-import { useState, useCallback, useMemo, useEffect, useId, type ReactNode } from 'react'
+import { useState, useMemo, useEffect, useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-import Markdown, { type Components } from 'react-markdown'
-import { useMermaidThemeVersion } from '@renderer/lib/utils/mermaid-theme'
+import { RotateCcw, Eraser, Pencil } from 'lucide-react'
+import { ScaleIn } from '@renderer/components/animate-ui'
+import { ModelThinkingIndicator, StreamingMarkdownContent } from './assistant-message/MarkdownBody'
+import { formatTurnElapsed, RunCapabilityNotice } from './assistant-message/CompletionDebugBar'
 import {
-  Copy,
-  Check,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  Bug,
-  ImageDown,
-  ZoomIn,
-  Trash2,
-  RotateCcw,
-  Play,
-  Ellipsis,
-  Eraser,
-  Languages,
-  Pencil,
-  Volume2,
-  Share2,
-  GitFork,
-  CircleHelp,
-  Info,
-  Archive,
-  BookmarkCheck
-} from 'lucide-react'
-import { FadeIn, ScaleIn } from '@renderer/components/animate-ui'
+  buildToolCallRenderState,
+  formatRetryDelay,
+  normalizeStructuredBlocks,
+  parseThinkTags,
+  resolveLatestSessionRunChangeSet,
+  resolveRunChangeSetForMessage,
+  shouldShowToolInMessageList,
+  stripThinkTags
+} from './assistant-message/message-helpers'
+import { renderAssistantToolBlock } from './assistant-message/ToolBlockRenderer'
+import {
+  AssistantActionBar,
+  buildCompletionSummaryData
+} from './assistant-message/AssistantActionBar'
 import { ImageGeneratingLoader } from './ImageGeneratingLoader'
 import { ImageGenerationErrorCard } from './ImageGenerationErrorCard'
 import { AgentErrorCard } from './AgentErrorCard'
 import { ImagePreview } from './ImagePreview'
-import { ImagePluginToolCard } from './ImagePluginToolCard'
-import { DesktopActionToolCard } from './DesktopActionToolCard'
 import { BrowserToolCard } from './BrowserToolCard'
 import { useChatStore } from '@renderer/stores/chat-store'
-import { useAgentStore } from '@renderer/stores/agent-store'
+import { useAgentStore, type AgentRunFileChange } from '@renderer/stores/agent-store'
 import { useTaskStore, type TaskItem } from '@renderer/stores/task-store'
-import type { AgentRunChangeSet, AgentRunFileChange } from '@renderer/stores/agent-store'
 import { useShallow } from 'zustand/react/shallow'
 import type {
   ContentBlock,
@@ -49,12 +38,7 @@ import type {
   MessageMeta
 } from '@renderer/lib/api/types'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import {
-  isConversationBookmarked,
-  toggleConversationBookmark
-} from '@renderer/lib/conversation-bookmarks'
-import { useMessageResumePoint } from './ResumeAction'
-import { ToolCallCard, WidgetOutputBlock } from './ToolCallCard'
+import { ToolCallCard } from './ToolCallCard'
 import { ToolCallGroup } from './ToolCallGroup'
 import { ExecutionRunSummary } from './ExecutionRunSummary'
 import { RowChevron, RowText } from './ExecutionSurface'
@@ -67,67 +51,27 @@ import {
   type ToolExecutionItem,
   type ToolExecutionRun
 } from './execution-outline'
-import { FileChangeCard } from './FileChangeCard'
-import { SubAgentCard } from './SubAgentCard'
 import { ThinkingBlock } from './ThinkingBlock'
-import { TeamEventCard } from './TeamEventCard'
-import { AskUserQuestionCard } from './AskUserQuestionCard'
 import { OrchestrationBlock } from './OrchestrationBlock'
-import { PlanReviewCard } from './PlanReviewCard'
 import { ContextCompressionMessage } from './ContextCompressionMessage'
 import type { OrchestrationRun } from '@renderer/lib/orchestration/types'
 import { TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
 import { TEAM_TOOL_NAMES } from '@renderer/lib/agent/teams/register'
 import { useProviderStore } from '@renderer/stores/provider-store'
-import {
-  getBillableInputTokens,
-  getCacheCreationTokens,
-  getUsageCacheHitRate,
-  formatCacheHitRate
-} from '@renderer/lib/format-tokens'
-import { formatDurationMs } from '@renderer/lib/format-duration'
 import { useMemoizedTokens } from '@renderer/hooks/use-estimated-tokens'
 import { getLastDebugInfo, getRequestTraceInfo } from '@renderer/lib/debug-store'
-import { readRuntimeDebugBody } from '@renderer/lib/ipc/agent-bridge'
-import { MONO_FONT } from '@renderer/lib/constants'
-import { runCapabilityLabels } from '@renderer/lib/run-capability-labels'
 import {
   getLiveOutputComponentClass,
   getLiveOutputCursorClass
 } from '@renderer/lib/live-output-animation'
-import type { RequestRetryState, ToolCallState, ToolCallStatus } from '@renderer/lib/agent/types'
+import type { RequestRetryState, ToolCallState } from '@renderer/lib/agent/types'
 import {
   DESKTOP_CLICK_TOOL_NAME,
   DESKTOP_SCREENSHOT_TOOL_NAME,
-  DESKTOP_SCROLL_TOOL_NAME,
   DESKTOP_TYPE_TOOL_NAME,
-  DESKTOP_WAIT_TOOL_NAME,
   IMAGE_GENERATE_TOOL_NAME
 } from '@renderer/lib/app-plugin/types'
 import { isBrowserToolName } from '@renderer/lib/app-plugin/browser-tool-names'
-import { LazySyntaxHighlighter } from './LazySyntaxHighlighter'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui/dialog'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
-import { aggregateDisplayableRunFileChanges } from './file-change-utils'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '@renderer/components/ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
-import { useTranslateStore } from '@renderer/stores/translate-store'
-import { useUIStore } from '@renderer/stores/ui-store'
-import { useStreamingRenderPool } from '@renderer/hooks/use-typewriter'
-import { useStreamingMarkdownBlocks } from '@renderer/hooks/use-streaming-markdown-blocks'
-import {
-  MARKDOWN_REHYPE_PLUGINS,
-  MARKDOWN_REMARK_PLUGINS,
-  openMarkdownHref,
-  resolveLocalFilePath,
-  openLocalFilePath
-} from '@renderer/lib/preview/viewers/markdown-components'
 import { imageBlockToAttachment } from '@renderer/lib/image-attachments'
 import { useImageEditStore } from '@renderer/stores/image-edit-store'
 import { ModelIcon } from '@renderer/components/settings/provider-icons'
@@ -176,13 +120,7 @@ interface InlineCompactSummaryEntry {
   afterToolUseId?: string
 }
 
-interface ModelThinkingIndicatorProps {
-  modelName: string
-  label: string
-}
-
 const MARKDOWN_WRAPPER_CLASS = 'text-sm leading-relaxed text-foreground break-words'
-const THINK_OPEN_TAG_RE = /<\s*think\s*>/i
 const SPECIAL_TOOLS = new Set([
   'TaskCreate',
   'TaskUpdate',
@@ -200,1418 +138,6 @@ const SPECIAL_TOOLS = new Set([
 ])
 const EMPTY_LIVE_TOOL_CALLS: ToolCallState[] = []
 const EMPTY_SESSION_TASKS: TaskItem[] = []
-
-function formatRetryDelay(delayMs: number): string {
-  if (delayMs < 1000) return `${delayMs}ms`
-  if (delayMs < 10_000) return `${(delayMs / 1000).toFixed(1)}s`
-  return `${Math.round(delayMs / 1000)}s`
-}
-
-function resolveToolCallStatus(
-  isStreaming: boolean | undefined,
-  liveToolCall: ToolCallState | undefined,
-  result?: { isError?: boolean }
-): ToolCallStatus | 'completed' {
-  if (result) return result.isError ? 'error' : 'completed'
-  if (liveToolCall?.status) return liveToolCall.status
-  if (!result && isStreaming) return 'streaming'
-  return 'completed'
-}
-
-function resolvePendingToolCallStatus(
-  isRunningFallback: boolean | undefined,
-  liveToolCall: ToolCallState | undefined,
-  result?: { isError?: boolean; content?: ToolResultContent }
-): ToolCallStatus | 'completed' {
-  if (result) return result.isError ? 'error' : 'completed'
-  if (liveToolCall?.status) return liveToolCall.status
-  return isRunningFallback ? 'running' : 'canceled'
-}
-
-function getWidgetRenderCode(input?: Record<string, unknown>): string {
-  if (!input) return ''
-  if (typeof input.widget_code === 'string') return input.widget_code
-  if (typeof input.widget_code_preview === 'string') return input.widget_code_preview
-  return ''
-}
-
-function mergeWidgetToolInput(
-  blockInput: Record<string, unknown>,
-  liveInput?: Record<string, unknown>
-): Record<string, unknown> {
-  if (!liveInput || Object.keys(liveInput).length === 0) return blockInput
-  if (!blockInput || Object.keys(blockInput).length === 0) return liveInput
-
-  const merged: Record<string, unknown> = { ...blockInput, ...liveInput }
-  const blockCode = getWidgetRenderCode(blockInput)
-  const liveCode = getWidgetRenderCode(liveInput)
-
-  if (blockCode && (!liveCode || blockCode.length > liveCode.length)) {
-    if (typeof blockInput.widget_code === 'string') {
-      merged.widget_code = blockInput.widget_code
-    } else if (typeof blockInput.widget_code_preview === 'string') {
-      merged.widget_code_preview = blockInput.widget_code_preview
-    }
-  }
-
-  if (
-    typeof blockInput.widget_code_chars === 'number' &&
-    typeof liveInput.widget_code_chars === 'number'
-  ) {
-    merged.widget_code_chars = Math.max(blockInput.widget_code_chars, liveInput.widget_code_chars)
-  }
-
-  return merged
-}
-
-interface ToolCallRenderState {
-  id: string
-  toolUseId: string
-  name: string
-  input: Record<string, unknown>
-  output?: ToolResultContent
-  status: ToolCallStatus | 'completed'
-  error?: string
-  startedAt?: number
-  completedAt?: number
-}
-
-function buildToolCallRenderState(
-  block: Extract<ContentBlock, { type: 'tool_use' }>,
-  options: {
-    isStreaming?: boolean
-    toolResults?: Map<string, { content: ToolResultContent; isError?: boolean }>
-    liveToolCallMap?: Map<string, ToolCallState> | null
-  }
-): ToolCallRenderState {
-  const result = options.toolResults?.get(block.id)
-  const liveToolCall = options.liveToolCallMap?.get(block.id)
-  const liveInput = liveToolCall?.input
-  const effectiveInput = liveInput && Object.keys(liveInput).length > 0 ? liveInput : block.input
-  return {
-    id: block.id,
-    toolUseId: block.id,
-    name: block.name,
-    input: effectiveInput,
-    output: result?.content ?? liveToolCall?.output,
-    status: resolveToolCallStatus(options.isStreaming, liveToolCall, result),
-    error: liveToolCall?.error,
-    startedAt: liveToolCall?.startedAt,
-    completedAt: liveToolCall?.completedAt
-  }
-}
-
-function shouldShowToolInMessageList(name: string): boolean {
-  return name !== 'TaskCreate' && name !== 'TaskUpdate' && name !== 'TaskList'
-}
-
-function stripThinkTagMarkers(text: string): string {
-  return text.replace(/<\s*\/?\s*think\s*>/gi, '')
-}
-
-function toFiniteNumber(value: unknown): number | null {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null
-  }
-  if (typeof value === 'string' && value.trim()) {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : null
-  }
-  return null
-}
-
-interface CompletionTokenSegment {
-  key: string
-  label: string
-  value: number
-  color: string
-}
-
-interface CompletionDetailRow {
-  key: string
-  label: string
-  value: string
-  color?: string
-  hint?: string
-}
-
-interface CompletionSummaryData {
-  totalTokens: number
-  totalValue: string
-  estimated: boolean
-  modelName?: string | null
-  modelId?: string | null
-  modelIcon?: string
-  providerName?: string | null
-  providerBuiltinId?: string
-  segments: CompletionTokenSegment[]
-  tokenRows: CompletionDetailRow[]
-  metricRows: CompletionDetailRow[]
-}
-
-function formatTokenMetric(value: number): string {
-  const safeValue = Number.isFinite(value) ? Math.max(0, value) : 0
-  if (safeValue < 1_000) return String(Math.round(safeValue))
-  if (safeValue < 1_000_000) return `${(safeValue / 1_000).toFixed(1)}K`
-  return `${(safeValue / 1_000_000).toFixed(safeValue < 10_000_000 ? 2 : 1)}M`
-}
-
-function hasAccountingUsage(usage: TokenUsage | undefined): usage is TokenUsage {
-  if (!usage) return false
-  return [
-    usage.inputTokens,
-    usage.outputTokens,
-    usage.billableInputTokens,
-    usage.cacheCreationTokens,
-    usage.cacheCreation5mTokens,
-    usage.cacheCreation1hTokens,
-    usage.cacheReadTokens,
-    usage.reasoningTokens
-  ].some((value) => typeof value === 'number' && Number.isFinite(value) && value > 0)
-}
-
-function formatPreciseDurationMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '0s'
-  if (ms < 10_000) return `${(ms / 1000).toFixed(2)}s`
-  return formatDurationMs(ms)
-}
-
-function formatThroughput(value: number): string {
-  if (!Number.isFinite(value)) return '0'
-  return value >= 100 ? value.toFixed(1) : value.toFixed(2)
-}
-
-/** Whole-turn span for the process fold header: `41m52s`, `12s` or `850ms`. */
-function formatTurnElapsed(durationMs: number | undefined): string | null {
-  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return null
-  if (durationMs < 1000) return `${Math.round(durationMs)}ms`
-  const totalSeconds = Math.round(durationMs / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return minutes > 0 ? `${minutes}m${seconds}s` : `${seconds}s`
-}
-
-function CompletionTokenSummary({
-  summary,
-  inline = false
-}: {
-  summary: CompletionSummaryData
-  inline?: boolean
-}): React.JSX.Element {
-  const { t } = useTranslation('chat')
-  const totalForSegments = summary.segments.reduce((sum, segment) => sum + segment.value, 0)
-  const showDetails = summary.tokenRows.length > 0 || summary.metricRows.length > 0
-  const triggerTitle = t('assistantMessage.tokenTotal', {
-    defaultValue: 'Token total'
-  })
-  const trigger = (
-    <button
-      type="button"
-      className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] font-medium tabular-nums text-muted-foreground/65 transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/50"
-      title={`${triggerTitle}: ${new Intl.NumberFormat().format(summary.totalTokens)}`}
-    >
-      {summary.estimated ? '~' : ''}
-      {summary.totalValue}
-    </button>
-  )
-
-  const content = !showDetails ? (
-    trigger
-  ) : (
-    <HoverCard openDelay={120} closeDelay={120}>
-      <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
-      <HoverCardContent
-        side="top"
-        align="end"
-        sideOffset={6}
-        className="w-[280px] rounded-2xl border-border/60 bg-popover p-3 text-popover-foreground shadow-lg"
-      >
-        <div className="mb-3 flex min-w-0 items-center gap-2">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted ring-1 ring-border/60">
-            <ModelIcon
-              icon={summary.modelIcon}
-              modelId={summary.modelId ?? undefined}
-              providerBuiltinId={summary.providerBuiltinId}
-              size={18}
-            />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-xs font-medium leading-4 text-foreground">
-              {summary.modelName ||
-                t('assistantMessage.tokenUsage', { defaultValue: 'Token usage' })}
-            </div>
-            {summary.providerName || summary.modelId ? (
-              <div className="truncate text-[10px] leading-3 text-muted-foreground">
-                {summary.providerName ?? summary.modelId}
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        {totalForSegments > 0 ? (
-          <div className="mb-2 flex h-1.5 overflow-hidden rounded-full bg-muted">
-            {summary.segments.map((segment) => {
-              const width = Math.max(0, (segment.value / totalForSegments) * 100)
-              if (width <= 0) return null
-              return (
-                <span
-                  key={segment.key}
-                  className="h-full"
-                  title={`${segment.label}: ${segment.value}`}
-                  style={{ width: `${width}%`, backgroundColor: segment.color }}
-                />
-              )
-            })}
-          </div>
-        ) : null}
-
-        <div className="space-y-1">
-          {summary.tokenRows.map((row) => (
-            <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
-              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                {row.color ? (
-                  <span
-                    className="size-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: row.color }}
-                  />
-                ) : null}
-                <span className="truncate">{row.label}</span>
-              </span>
-              <span className="shrink-0 font-semibold tabular-nums text-foreground">
-                {row.value}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        {summary.metricRows.length > 0 ? (
-          <div className="mt-2 space-y-1 border-t border-border/60 pt-2">
-            {summary.metricRows.map((row) => (
-              <div key={row.key} className="flex items-center justify-between gap-4 text-xs">
-                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <span className="truncate">{row.label}</span>
-                  {row.hint ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <CircleHelp
-                          className="size-3 shrink-0 text-muted-foreground/70"
-                          aria-label={row.hint}
-                        />
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="max-w-[220px] text-center text-xs">
-                        {row.hint}
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : null}
-                </span>
-                <span className="shrink-0 font-semibold tabular-nums text-foreground">
-                  {row.value}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </HoverCardContent>
-    </HoverCard>
-  )
-
-  if (inline) return content
-  return <div className="mt-1.5 flex justify-end">{content}</div>
-}
-
-function RunCapabilityNotice({ toolNames }: { toolNames: string[] }): React.JSX.Element | null {
-  const { t } = useTranslation('chat')
-  const labels = runCapabilityLabels(toolNames, (key) => t(key))
-  if (!labels.length) return null
-  return (
-    <div className="my-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-border bg-muted/25 px-3 py-2 text-[12px]">
-      <Info className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="font-medium text-foreground">
-        {t('runCapability.notice', { defaultValue: 'Not available in this run' })}
-      </span>
-      <span className="text-muted-foreground">
-        {t('runCapability.detail', {
-          tools: labels.join(', '),
-          defaultValue: 'This run left out {{tools}}; the TS runtime has no tool for it yet.'
-        })}
-      </span>
-    </div>
-  )
-}
-
-function CompletionSummaryBar({
-  summary,
-  inline = false
-}: {
-  summary: CompletionSummaryData
-  inline?: boolean
-}): React.JSX.Element {
-  return <CompletionTokenSummary summary={summary} inline={inline} />
-}
-
-interface DebugToolCallEntry {
-  id: string
-  name: string
-  input: Record<string, unknown>
-  result?: ToolResultContent
-  isError?: boolean
-}
-
-function formatDebugJson(value: unknown): string {
-  if (typeof value === 'string') return value
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
-
-function collectDebugToolCalls(
-  content: string | ContentBlock[],
-  toolResults?: Map<string, { content: ToolResultContent; isError?: boolean }>
-): DebugToolCallEntry[] {
-  if (!Array.isArray(content)) return []
-
-  const inlineResults = new Map<string, { content: ToolResultContent; isError?: boolean }>()
-  for (const block of content) {
-    if (block.type !== 'tool_result') continue
-    inlineResults.set(block.toolUseId, {
-      content: block.content,
-      isError: block.isError
-    })
-  }
-
-  return content
-    .filter(
-      (block): block is Extract<ContentBlock, { type: 'tool_use' }> => block.type === 'tool_use'
-    )
-    .map((block) => {
-      const result = toolResults?.get(block.id) ?? inlineResults.get(block.id)
-      return {
-        id: block.id,
-        name: block.name,
-        input: block.input,
-        ...(result
-          ? {
-              result: result.content,
-              isError: result.isError
-            }
-          : {})
-      }
-    })
-}
-
-function DebugToggleButton({
-  debugInfo,
-  content,
-  toolResults
-}: {
-  debugInfo: RequestDebugInfo
-  content: string | ContentBlock[]
-  toolResults?: Map<string, { content: ToolResultContent; isError?: boolean }>
-}): React.JSX.Element {
-  const [show, setShow] = useState(false)
-  const [bodyText, setBodyText] = useState<string | null>(null)
-  const [bodyLoading, setBodyLoading] = useState(false)
-  const [bodyLoadError, setBodyLoadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!show) {
-      setBodyText(null)
-      setBodyLoading(false)
-      setBodyLoadError(null)
-      return
-    }
-
-    let cancelled = false
-    setBodyLoadError(null)
-
-    if (debugInfo.body) {
-      setBodyText(debugInfo.body)
-      setBodyLoading(false)
-      return
-    }
-
-    setBodyText(null)
-    if (!debugInfo.bodyRef) {
-      setBodyLoading(false)
-      return
-    }
-
-    setBodyLoading(true)
-    readRuntimeDebugBody(debugInfo.bodyRef)
-      .then((body) => {
-        if (!cancelled) {
-          setBodyText(body)
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setBodyLoadError(error instanceof Error ? error.message : 'Debug body is unavailable')
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setBodyLoading(false)
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [debugInfo.body, debugInfo.bodyRef, show])
-
-  const bodyFormatted = (() => {
-    if (!bodyText) return null
-    try {
-      return JSON.stringify(JSON.parse(bodyText), null, 2)
-    } catch {
-      return bodyText
-    }
-  })()
-  const toolCalls = show ? collectDebugToolCalls(content, toolResults) : []
-  const cacheShapeRows = [
-    { label: 'Prompt cache key hash', value: debugInfo.promptCacheKeyHash },
-    {
-      label: 'Request body bytes',
-      value: typeof debugInfo.bodyBytes === 'number' ? String(debugInfo.bodyBytes) : undefined
-    },
-    { label: 'System hash', value: debugInfo.systemHash },
-    { label: 'Tools hash', value: debugInfo.toolsHash },
-    { label: 'Message prefix hash', value: debugInfo.messagePrefixHash },
-    {
-      label: 'Tool count',
-      value: typeof debugInfo.toolCount === 'number' ? String(debugInfo.toolCount) : undefined
-    },
-    {
-      label: 'Cache read',
-      value:
-        typeof debugInfo.cacheReadRatio === 'number'
-          ? formatCacheHitRate(debugInfo.cacheReadRatio)
-          : undefined
-    }
-  ].filter(
-    (row): row is { label: string; value: string } =>
-      typeof row.value === 'string' && row.value.length > 0
-  )
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setShow(true)}
-        aria-label="Debug"
-        title="Debug"
-        className={`flex items-center gap-1 rounded px-1 py-0.5 text-[11px] transition-colors ${show ? 'bg-orange-500/10 text-orange-500' : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'}`}
-      >
-        <Bug className="size-3.5" />
-        <span>Debug</span>
-      </button>
-      <Dialog open={show} onOpenChange={setShow}>
-        <DialogContent className="flex max-h-[80vh] max-w-[90vw] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
-          <DialogHeader className="border-b bg-muted/30 px-4 py-2.5 pr-10 text-left">
-            <DialogTitle className="flex items-center gap-2 text-xs font-medium">
-              <Bug className="size-3.5 text-orange-500" />
-              <span>Request Debug</span>
-            </DialogTitle>
-          </DialogHeader>
-          <div className="flex-1 overflow-y-auto">
-            <div
-              className="space-y-1.5 border-b px-4 py-2 text-[11px]"
-              style={{ fontFamily: MONO_FONT }}
-            >
-              <div className="flex gap-2">
-                <span className="text-muted-foreground/60 shrink-0">URL</span>
-                <span className="text-foreground break-all">{debugInfo.url}</span>
-              </div>
-              <div className="flex gap-2">
-                <span className="text-muted-foreground/60 shrink-0">Method</span>
-                <span className="text-foreground">{debugInfo.method}</span>
-              </div>
-              <div className="flex gap-2">
-                <span className="text-muted-foreground/60 shrink-0">Time</span>
-                <span className="text-foreground">
-                  {new Date(debugInfo.timestamp).toLocaleTimeString()}
-                </span>
-              </div>
-            </div>
-            {cacheShapeRows.length > 0 ? (
-              <div
-                className="space-y-1.5 border-b px-4 py-2 text-[11px]"
-                style={{ fontFamily: MONO_FONT }}
-              >
-                <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  Cache Shape
-                </div>
-                <div className="grid gap-1 sm:grid-cols-2">
-                  {cacheShapeRows.map((row) => (
-                    <div key={row.label} className="flex min-w-0 gap-2">
-                      <span className="shrink-0 text-muted-foreground/60">{row.label}</span>
-                      <span className="min-w-0 break-all text-foreground">{row.value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-            {bodyFormatted || bodyLoading || bodyLoadError ? (
-              <div>
-                <div className="flex items-center justify-between border-b bg-muted/20 px-4 py-1.5">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                    Last Request Body
-                  </span>
-                  {bodyFormatted ? <CopyButton text={bodyFormatted} /> : null}
-                </div>
-                {bodyFormatted ? (
-                  <LazySyntaxHighlighter
-                    language="json"
-                    customStyle={{
-                      margin: 0,
-                      padding: '12px 16px',
-                      fontSize: '11px',
-                      fontFamily: MONO_FONT,
-                      background: 'transparent',
-                      wordBreak: 'break-all',
-                      whiteSpace: 'pre-wrap'
-                    }}
-                    codeTagProps={{ style: { fontFamily: MONO_FONT } }}
-                  >
-                    {bodyFormatted}
-                  </LazySyntaxHighlighter>
-                ) : (
-                  <div className="px-4 py-3 text-[11px] text-muted-foreground">
-                    {bodyLoading ? 'Loading request body...' : bodyLoadError}
-                  </div>
-                )}
-              </div>
-            ) : null}
-            <div>
-              <div className="flex items-center justify-between border-b bg-muted/20 px-4 py-1.5">
-                <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  Tool Calls In This Message
-                </span>
-                {toolCalls.length > 0 ? (
-                  <span className="text-[10px] text-muted-foreground">
-                    {toolCalls.length} call{toolCalls.length === 1 ? '' : 's'}
-                  </span>
-                ) : null}
-              </div>
-              {toolCalls.length === 0 ? (
-                <div className="px-4 py-3 text-[11px] text-muted-foreground">
-                  No tool calls were produced by this assistant message. The request body may still
-                  contain available tool definitions; actual tool calls appear only after the model
-                  emits them.
-                </div>
-              ) : (
-                <div className="divide-y">
-                  {toolCalls.map((toolCall) => {
-                    const inputText = formatDebugJson(toolCall.input)
-                    const resultText =
-                      toolCall.result === undefined ? null : formatDebugJson(toolCall.result)
-                    return (
-                      <div key={toolCall.id} className="space-y-2 px-4 py-3">
-                        <div className="flex min-w-0 items-center gap-2 text-[11px]">
-                          <span className="rounded bg-orange-500/10 px-1.5 py-0.5 font-medium text-orange-500">
-                            {toolCall.name}
-                          </span>
-                          <span className="min-w-0 break-all text-muted-foreground">
-                            {toolCall.id}
-                          </span>
-                          {toolCall.isError ? (
-                            <span className="ml-auto shrink-0 rounded bg-destructive/10 px-1.5 py-0.5 text-destructive">
-                              error
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="overflow-hidden rounded border">
-                          <div className="border-b bg-muted/20 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                            Input
-                          </div>
-                          <LazySyntaxHighlighter
-                            language="json"
-                            customStyle={{
-                              margin: 0,
-                              padding: '8px',
-                              fontSize: '11px',
-                              fontFamily: MONO_FONT,
-                              background: 'transparent',
-                              wordBreak: 'break-all',
-                              whiteSpace: 'pre-wrap'
-                            }}
-                            codeTagProps={{ style: { fontFamily: MONO_FONT } }}
-                          >
-                            {inputText}
-                          </LazySyntaxHighlighter>
-                        </div>
-                        {resultText !== null ? (
-                          <div className="overflow-hidden rounded border">
-                            <div className="border-b bg-muted/20 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                              Result
-                            </div>
-                            <LazySyntaxHighlighter
-                              language="json"
-                              customStyle={{
-                                margin: 0,
-                                padding: '8px',
-                                fontSize: '11px',
-                                fontFamily: MONO_FONT,
-                                background: 'transparent',
-                                wordBreak: 'break-all',
-                                whiteSpace: 'pre-wrap'
-                              }}
-                              codeTagProps={{ style: { fontFamily: MONO_FONT } }}
-                            >
-                              {resultText}
-                            </LazySyntaxHighlighter>
-                          </div>
-                        ) : null}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </>
-  )
-}
-
-function CopyButton({ text }: { text: string }): React.JSX.Element {
-  const { t } = useTranslation('chat')
-  const [copied, setCopied] = useState(false)
-  const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }, [text])
-
-  return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-    >
-      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-      {copied ? t('userMessage.copied') : t('action.copy', { ns: 'common' })}
-    </button>
-  )
-}
-
-function ActionIconButton({
-  label,
-  icon,
-  onClick,
-  danger = false,
-  disabled = false
-}: {
-  label: string
-  icon: ReactNode
-  onClick: () => void
-  danger?: boolean
-  disabled?: boolean
-}): React.JSX.Element {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          onClick={onClick}
-          disabled={disabled}
-          className={`flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 disabled:pointer-events-none disabled:opacity-50 ${danger ? 'hover:text-destructive' : 'hover:text-foreground'}`}
-        >
-          {icon}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-function ModelThinkingIndicator({
-  modelName,
-  label
-}: ModelThinkingIndicatorProps): React.JSX.Element {
-  const statusLabel = modelName ? `${modelName} ${label}` : label
-
-  return (
-    <div className="pending-assistant-status" role="status" aria-label={statusLabel}>
-      <span className="pending-assistant-wave" aria-hidden="true">
-        {[0, 1, 2, 3].map((index) => (
-          <span
-            key={index}
-            className="pending-assistant-bar"
-            style={{ animationDelay: `${index * 130}ms` }}
-          />
-        ))}
-      </span>
-      <span className="pending-assistant-label">{label}</span>
-    </div>
-  )
-}
-
-function MermaidImageCopyButton({ svg }: { svg: string }): React.JSX.Element {
-  const [copied, setCopied] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const handleCopy = useCallback(async () => {
-    if (!svg.trim()) return
-    setBusy(true)
-    try {
-      const { copyMermaidToClipboard } = await import('@renderer/lib/utils/mermaid-runtime')
-      await copyMermaidToClipboard(svg)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch (err) {
-      console.error('[Mermaid] Copy image failed:', err)
-    } finally {
-      setBusy(false)
-    }
-  }, [svg])
-
-  return (
-    <button
-      type="button"
-      onClick={() => void handleCopy()}
-      disabled={busy || !svg.trim()}
-      title="Copy Mermaid diagram to clipboard"
-      className="flex items-center rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-    >
-      {copied ? <Check className="size-3" /> : <ImageDown className="size-3" />}
-      <span>{copied ? 'Copied' : 'Download'}</span>
-    </button>
-  )
-}
-
-function MermaidCodeBlock({ code }: { code: string }): React.JSX.Element {
-  const [svg, setSvg] = useState('')
-  const [error, setError] = useState('')
-  const [zoomOpen, setZoomOpen] = useState(false)
-  const diagramKey = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const themeVersion = useMermaidThemeVersion()
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function renderDiagram(): Promise<void> {
-      const source = code.trim()
-      if (!source) {
-        setSvg('')
-        setError('')
-        return
-      }
-      try {
-        const { renderMermaidDiagram } = await import('@renderer/lib/utils/mermaid-runtime')
-        const rendered = await renderMermaidDiagram(
-          `mermaid-chat-${diagramKey}-${Date.now()}`,
-          source
-        )
-        if (cancelled) return
-        setSvg(rendered)
-        setError('')
-      } catch (err) {
-        if (cancelled) return
-        setSvg('')
-        setError(err instanceof Error ? err.message : 'Failed to render Mermaid diagram.')
-      }
-    }
-
-    void renderDiagram()
-    return () => {
-      cancelled = true
-    }
-  }, [code, diagramKey, themeVersion])
-
-  return (
-    <div className="group relative my-3 overflow-hidden rounded-lg border border-border/60 shadow-sm">
-      <div className="flex items-center justify-between border-b border-border/60 bg-muted/40 px-3 py-1.5">
-        <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground/70">
-          mermaid
-        </span>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setZoomOpen(true)}
-            disabled={!svg.trim()}
-            title="Zoom in Mermaid diagram"
-            className="flex items-center rounded px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-          >
-            <ZoomIn className="size-3" />
-            <span>Zoom in</span>
-          </button>
-          <MermaidImageCopyButton svg={svg} />
-          <CopyButton text={code} />
-        </div>
-      </div>
-      <div className="bg-[hsl(var(--muted))] p-3">
-        {error ? (
-          <div className="rounded-md border border-destructive/40 bg-destructive/5 p-3">
-            <p className="text-xs font-medium text-destructive/90">Mermaid render failed</p>
-            <p className="mt-1 text-xs text-destructive/70">{error}</p>
-          </div>
-        ) : !svg ? (
-          <div className="rounded-md border border-border/60 bg-background/70 p-3 text-xs text-muted-foreground">
-            Rendering Mermaid diagram...
-          </div>
-        ) : (
-          <div className="overflow-x-auto rounded-md bg-background p-3">
-            <div
-              className="[&_svg]:mx-auto [&_svg]:h-auto [&_svg]:max-w-full"
-              dangerouslySetInnerHTML={{ __html: svg }}
-            />
-          </div>
-        )}
-      </div>
-      <Dialog open={zoomOpen} onOpenChange={setZoomOpen}>
-        <DialogContent className="flex h-[90vh] w-[95vw] max-w-[95vw] flex-col p-4">
-          <DialogHeader className="sr-only">
-            <DialogTitle>Mermaid zoom preview</DialogTitle>
-          </DialogHeader>
-          <div className="flex-1 overflow-auto rounded-md bg-background p-4">
-            {svg ? (
-              <div
-                className="flex min-h-full min-w-max items-start justify-center [&_svg]:h-auto [&_svg]:max-w-none"
-                dangerouslySetInnerHTML={{ __html: svg }}
-              />
-            ) : null}
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
-  )
-}
-
-function PlainCodeBlock({
-  language,
-  code
-}: {
-  language?: string
-  code: string
-}): React.JSX.Element {
-  return (
-    <div className="group relative rounded-lg border border-border/60 overflow-hidden my-3 shadow-sm">
-      <div className="flex items-center justify-between bg-muted/40 px-3 py-1.5 border-b border-border/60">
-        <span className="text-[10px] font-mono text-muted-foreground/70 uppercase tracking-wider">
-          {language || 'text'}
-        </span>
-        <CopyButton text={code} />
-      </div>
-      <pre
-        className="overflow-x-auto bg-[hsl(var(--muted))] px-[14px] py-[14px] text-xs leading-6"
-        style={{
-          fontFamily: MONO_FONT,
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-all'
-        }}
-      >
-        {code}
-      </pre>
-    </div>
-  )
-}
-
-function CodeBlock({
-  language,
-  children,
-  isStreaming = false
-}: {
-  language?: string
-  children: string
-  isStreaming?: boolean
-}): React.JSX.Element {
-  const code = String(children).replace(/\n$/, '')
-  if (isStreaming) {
-    return <PlainCodeBlock language={language} code={code} />
-  }
-  if (language?.toLowerCase() === 'mermaid') {
-    return <MermaidCodeBlock code={code} />
-  }
-  return (
-    <div className="group relative rounded-lg border border-border/60 overflow-hidden my-3 shadow-sm">
-      <div className="flex items-center justify-between bg-muted/40 px-3 py-1.5 border-b border-border/60">
-        <span className="text-[10px] font-mono text-muted-foreground/70 uppercase tracking-wider">
-          {language || 'text'}
-        </span>
-        <CopyButton text={code} />
-      </div>
-      <LazySyntaxHighlighter
-        language={language || 'text'}
-        customStyle={{
-          margin: 0,
-          padding: '14px',
-          fontSize: '12px',
-          lineHeight: '1.5',
-          background: 'transparent',
-          fontFamily: MONO_FONT,
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-all'
-        }}
-        codeTagProps={{
-          style: {
-            fontFamily: 'inherit',
-            fontSize: 'inherit'
-          }
-        }}
-        className="!bg-[hsl(var(--muted))] text-xs"
-      >
-        {code}
-      </LazySyntaxHighlighter>
-    </div>
-  )
-}
-
-// Hoisted once so react-markdown sees a stable `components` reference on every render;
-// without this the Markdown AST was being fully rebuilt every time even when `text` was
-// unchanged, because React was diffing on the components prop identity.
-
-// isStreaming used to be captured via closure inside the inline `components` object,
-// which forced us to recreate the whole object every render. We now pass it through a
-// context so the components themselves can be module-level constants.
-const IsStreamingContext = React.createContext(false)
-
-type MarkdownCodeElementProps = {
-  position?: {
-    start?: { line?: number }
-    end?: { line?: number }
-  }
-}
-
-function isMarkdownCodeBlock(rawCode: string, node?: MarkdownCodeElementProps): boolean {
-  const startLine = node?.position?.start?.line
-  const endLine = node?.position?.end?.line
-  return (
-    (typeof startLine === 'number' && typeof endLine === 'number' && startLine !== endLine) ||
-    rawCode.includes('\n')
-  )
-}
-
-// Extracted as a proper capitalized component so eslint-plugin-react-hooks lets us call
-// useContext inside. The markdown renderer will pass it the standard `code` props.
-const MarkdownCode: NonNullable<Components['code']> = ({ children, className, node, ...props }) => {
-  const isStreaming = React.useContext(IsStreamingContext)
-  const match = /language-([\w-]+)/.exec(className || '')
-  const rawCode = String(children ?? '')
-  const isInline = !match && !className && !isMarkdownCodeBlock(rawCode, node)
-  if (isInline) {
-    const code = rawCode.replace(/\n$/, '')
-    const resolvedPath = resolveLocalFilePath(code)
-    if (resolvedPath) {
-      return (
-        <button
-          type="button"
-          className="cursor-pointer rounded bg-muted px-1.5 py-0.5 text-xs font-mono text-primary underline-offset-2 hover:underline"
-          style={{ fontFamily: MONO_FONT }}
-          title={resolvedPath}
-          onClick={() => {
-            void openLocalFilePath(code)
-          }}
-        >
-          {children}
-        </button>
-      )
-    }
-    return (
-      <code
-        className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono"
-        style={{ fontFamily: MONO_FONT }}
-        {...props}
-      >
-        {children}
-      </code>
-    )
-  }
-  return (
-    <CodeBlock language={match?.[1]} isStreaming={isStreaming}>
-      {rawCode}
-    </CodeBlock>
-  )
-}
-
-const MARKDOWN_COMPONENTS: Components = {
-  h1: ({ children, ...props }) => (
-    <h1
-      className="mt-4 mb-2 first:mt-0 text-lg font-bold text-foreground border-b border-border/40 pb-1"
-      {...props}
-    >
-      {children}
-    </h1>
-  ),
-  h2: ({ children, ...props }) => (
-    <h2 className="mt-3 mb-1.5 first:mt-0 text-base font-semibold text-foreground" {...props}>
-      {children}
-    </h2>
-  ),
-  h3: ({ children, ...props }) => (
-    <h3 className="mt-2 mb-1 first:mt-0 text-sm font-semibold text-foreground" {...props}>
-      {children}
-    </h3>
-  ),
-  h4: ({ children, ...props }) => (
-    <h4 className="mt-2 mb-1 first:mt-0 text-sm font-medium text-foreground/90" {...props}>
-      {children}
-    </h4>
-  ),
-  h5: ({ children, ...props }) => (
-    <h5
-      className="mt-1.5 mb-0.5 first:mt-0 text-xs font-medium text-foreground/80 uppercase tracking-wide"
-      {...props}
-    >
-      {children}
-    </h5>
-  ),
-  h6: ({ children, ...props }) => (
-    <h6
-      className="mt-1.5 mb-0.5 first:mt-0 text-xs font-medium text-muted-foreground uppercase tracking-wide"
-      {...props}
-    >
-      {children}
-    </h6>
-  ),
-  blockquote: ({ children, ...props }) => (
-    <blockquote
-      className="my-2 border-l-2 border-primary/40 pl-3 text-muted-foreground italic"
-      {...props}
-    >
-      {children}
-    </blockquote>
-  ),
-  hr: ({ ...props }) => <hr className="my-3 border-border/50" {...props} />,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      onClick={(e) => {
-        if (!href) return
-        const handled = openMarkdownHref(href)
-        if (handled) e.preventDefault()
-      }}
-      className="text-primary underline underline-offset-2 hover:text-primary/80 cursor-pointer break-all"
-      title={href}
-    >
-      {children}
-    </a>
-  ),
-  p: ({ children, ...props }) => (
-    <p
-      className="my-1.5 first:mt-0 last:mb-0 leading-relaxed whitespace-pre-wrap break-words"
-      {...props}
-    >
-      {children}
-    </p>
-  ),
-  img: ({ src, alt, ...props }) => (
-    <img
-      {...props}
-      src={src || ''}
-      alt={alt || ''}
-      className="my-3 block max-w-full rounded-lg border border-border/50 shadow-sm"
-      loading="lazy"
-    />
-  ),
-  ul: ({ children, ...props }) => (
-    <ul className="my-1.5 last:mb-0 list-disc pl-4 space-y-1" {...props}>
-      {children}
-    </ul>
-  ),
-  ol: ({ children, ...props }) => (
-    <ol className="my-1.5 last:mb-0 list-decimal pl-4 space-y-1" {...props}>
-      {children}
-    </ol>
-  ),
-  li: ({ children, ...props }) => (
-    <li className="leading-relaxed break-words [&>p]:m-0 [&>p]:whitespace-pre-wrap" {...props}>
-      {children}
-    </li>
-  ),
-  table: ({ children, ...props }) => (
-    <div className="my-3 overflow-x-auto max-w-full rounded-lg border border-border/60">
-      <table className="min-w-0 w-full border-collapse text-sm" {...props}>
-        {children}
-      </table>
-    </div>
-  ),
-  thead: ({ children, ...props }) => (
-    <thead className="bg-muted/60" {...props}>
-      {children}
-    </thead>
-  ),
-  tbody: ({ children, ...props }) => (
-    <tbody className="divide-y divide-border/40" {...props}>
-      {children}
-    </tbody>
-  ),
-  tr: ({ children, ...props }) => (
-    <tr className="hover:bg-muted/30 transition-colors" {...props}>
-      {children}
-    </tr>
-  ),
-  th: ({ children, ...props }) => (
-    <th
-      className="whitespace-pre-wrap break-words px-3 py-2 text-left font-semibold text-foreground/90 border-b border-border/60"
-      {...props}
-    >
-      {children}
-    </th>
-  ),
-  td: ({ children, ...props }) => (
-    <td
-      className="whitespace-pre-wrap break-words px-3 py-2 text-foreground/80 border-r border-border/30 last:border-r-0"
-      {...props}
-    >
-      {children}
-    </td>
-  ),
-  pre: ({ children }) => <>{children}</>,
-  code: MarkdownCode
-}
-
-const MarkdownContent = React.memo(function MarkdownContent({
-  text,
-  isStreaming = false
-}: {
-  text: string
-  isStreaming?: boolean
-}): React.JSX.Element {
-  return (
-    <IsStreamingContext.Provider value={isStreaming}>
-      <Markdown
-        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-        rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-        components={MARKDOWN_COMPONENTS}
-      >
-        {text}
-      </Markdown>
-    </IsStreamingContext.Provider>
-  )
-})
-
-function StreamingMarkdownContent({
-  text,
-  isStreaming
-}: {
-  text: string
-  isStreaming: boolean
-}): React.JSX.Element {
-  const liveOutputAnimationStyle = useSettingsStore((s) => s.liveOutputAnimationStyle)
-  const renderPool = useStreamingRenderPool(text, isStreaming, liveOutputAnimationStyle)
-  // Settled blocks keep stable strings so the memoized MarkdownContent skips
-  // re-parsing them; each render-pool tick only re-parses the small tail.
-  const blocks = useStreamingMarkdownBlocks(renderPool.text, isStreaming)
-
-  if (!text.trim()) {
-    return <div className="whitespace-pre-wrap break-words leading-relaxed">{text}</div>
-  }
-
-  if (isStreaming) {
-    return (
-      <div
-        className="contents"
-        data-render-pool-size={renderPool.poolSize}
-        data-rendered-length={renderPool.renderedLength}
-        data-target-length={renderPool.targetLength}
-      >
-        {blocks.settled.map((block, index) => (
-          <MarkdownContent key={index} text={block} isStreaming={false} />
-        ))}
-        {blocks.tail.trim() ? <MarkdownContent text={blocks.tail} isStreaming={false} /> : null}
-      </div>
-    )
-  }
-
-  return <MarkdownContent text={text} isStreaming={false} />
-}
-
-interface ThinkSegment {
-  type: 'text' | 'think'
-  content: string
-  closed?: boolean
-}
-
-function parseThinkTags(text: string): ThinkSegment[] {
-  if (!THINK_OPEN_TAG_RE.test(text)) {
-    return [{ type: 'text', content: stripThinkTagMarkers(text) }]
-  }
-
-  const segments: ThinkSegment[] = []
-  const regex = /<\s*think\s*>([\s\S]*?)(<\s*\/\s*think\s*>|$)/gi
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      const before = stripThinkTagMarkers(text.slice(lastIndex, match.index))
-      if (before.trim()) segments.push({ type: 'text', content: before })
-    }
-    segments.push({ type: 'think', content: stripThinkTagMarkers(match[1]), closed: !!match[2] })
-    lastIndex = regex.lastIndex
-  }
-
-  if (lastIndex < text.length) {
-    const remaining = stripThinkTagMarkers(text.slice(lastIndex))
-    if (remaining.trim()) segments.push({ type: 'text', content: remaining })
-  }
-
-  return segments.length > 0 ? segments : [{ type: 'text', content: stripThinkTagMarkers(text) }]
-}
-
-function stripThinkTags(text: string): string {
-  return text
-    .replace(/<\s*think\s*>[\s\S]*?(<\s*\/\s*think\s*>|$)/gi, '')
-    .replace(/<\s*\/?\s*think\s*>/gi, '')
-    .trim()
-}
-
-function normalizeStructuredBlocks(blocks: ContentBlock[]): ContentBlock[] {
-  const hasStructuredThinkingBlocks = blocks.some((b) => b.type === 'thinking')
-  const normalized: ContentBlock[] = []
-  const toolUseIndices = new Map<string, number>()
-
-  for (const block of blocks) {
-    if (block.type === 'text') {
-      const text = hasStructuredThinkingBlocks ? stripThinkTags(block.text) : block.text
-      if (!text.trim()) continue
-      const last = normalized[normalized.length - 1]
-      if (last && last.type === 'text') {
-        normalized[normalized.length - 1] = { ...last, text: `${last.text}${text}` }
-      } else {
-        normalized.push({ ...block, text })
-      }
-      continue
-    }
-
-    if (block.type === 'thinking') {
-      const cleanedThinking = stripThinkTagMarkers(block.thinking).trim()
-      if (!cleanedThinking) continue
-      const last = normalized[normalized.length - 1]
-      if (last && last.type === 'thinking') {
-        const separator =
-          last.thinking.endsWith('\n') || cleanedThinking.startsWith('\n') ? '' : '\n'
-        normalized[normalized.length - 1] = {
-          ...last,
-          thinking: `${last.thinking}${separator}${cleanedThinking}`,
-          startedAt: last.startedAt ?? block.startedAt,
-          completedAt: block.completedAt ?? last.completedAt
-        }
-      } else {
-        normalized.push({ ...block, thinking: cleanedThinking })
-      }
-      continue
-    }
-
-    if (block.type === 'tool_use' && block.id) {
-      const existingIndex = toolUseIndices.get(block.id)
-      if (existingIndex !== undefined) {
-        normalized[existingIndex] = {
-          ...(normalized[existingIndex] as Extract<ContentBlock, { type: 'tool_use' }>),
-          ...block
-        }
-        continue
-      }
-
-      toolUseIndices.set(block.id, normalized.length)
-    }
-
-    normalized.push(block)
-  }
-
-  return normalized
-}
-
-function resolveRunChangeSetForMessage(
-  changesByRunId: Record<string, AgentRunChangeSet>,
-  msgId?: string,
-  sessionId?: string | null,
-  toolUseIds: readonly string[] = []
-): AgentRunChangeSet | undefined {
-  if (!msgId) return undefined
-
-  const exact = changesByRunId[msgId]
-  if (exact) return exact
-
-  const uniqueChangeSets = new Map<string, AgentRunChangeSet>()
-  for (const changeSet of Object.values(changesByRunId)) {
-    uniqueChangeSets.set(changeSet.runId, changeSet)
-  }
-
-  for (const changeSet of uniqueChangeSets.values()) {
-    if (changeSet.assistantMessageId === msgId) return changeSet
-  }
-
-  const toolUseIdSet = new Set(toolUseIds)
-  if (toolUseIdSet.size === 0) return undefined
-
-  let bestMatch: { changeSet: AgentRunChangeSet; matchCount: number } | null = null
-  for (const changeSet of uniqueChangeSets.values()) {
-    let matchCount = 0
-    for (const change of changeSet.changes) {
-      if (change.toolUseId && toolUseIdSet.has(change.toolUseId)) {
-        matchCount += 1
-      }
-    }
-    if (matchCount === 0) continue
-    if (
-      sessionId &&
-      changeSet.sessionId &&
-      changeSet.sessionId !== sessionId &&
-      !changeSet.changes.some((change) => change.sessionId === sessionId)
-    ) {
-      continue
-    }
-
-    if (
-      !bestMatch ||
-      matchCount > bestMatch.matchCount ||
-      (matchCount === bestMatch.matchCount && changeSet.updatedAt > bestMatch.changeSet.updatedAt)
-    ) {
-      bestMatch = { changeSet, matchCount }
-    }
-  }
-
-  return bestMatch?.changeSet
-}
-
-function changeSetBelongsToSession(
-  changeSet: AgentRunChangeSet,
-  sessionId?: string | null
-): boolean {
-  if (!sessionId) return false
-  return (
-    changeSet.sessionId === sessionId ||
-    changeSet.changes.some((change) => change.sessionId === sessionId)
-  )
-}
-
-function resolveLatestSessionRunChangeSet(
-  changesByRunId: Record<string, AgentRunChangeSet>,
-  sessionId?: string | null,
-  assistantMessageIds: readonly string[] = [],
-  toolUseIds: readonly string[] = []
-): AgentRunChangeSet | undefined {
-  if (!sessionId) return undefined
-
-  const uniqueChangeSets = new Map<string, AgentRunChangeSet>()
-  for (const changeSet of Object.values(changesByRunId)) {
-    uniqueChangeSets.set(changeSet.runId, changeSet)
-  }
-
-  const assistantMessageIdSet = new Set(assistantMessageIds)
-  const toolUseIdSet = new Set(toolUseIds)
-  let latest: AgentRunChangeSet | undefined
-  for (const changeSet of uniqueChangeSets.values()) {
-    const matchesSession =
-      changeSetBelongsToSession(changeSet, sessionId) ||
-      assistantMessageIdSet.has(changeSet.assistantMessageId) ||
-      assistantMessageIdSet.has(changeSet.runId) ||
-      changeSet.changes.some((change) => change.toolUseId && toolUseIdSet.has(change.toolUseId))
-
-    if (!matchesSession) continue
-    if (aggregateDisplayableRunFileChanges(changeSet.changes).length === 0) continue
-    if (!latest || changeSet.updatedAt > latest.updatedAt) {
-      latest = changeSet
-    }
-  }
-
-  return latest
-}
 
 export function AssistantMessage({
   content,
@@ -1652,17 +178,9 @@ export function AssistantMessage({
   const debugInfo = devMode
     ? ((msgId ? getLastDebugInfo(msgId) : undefined) ?? requestDebugInfo)
     : undefined
-  const openTranslatePage = useUIStore((s) => s.openTranslatePage)
-  const navigateToSession = useUIStore((s) => s.navigateToSession)
-  const setTranslateSourceText = useTranslateStore((s) => s.setSourceText)
   const openImageEditor = useImageEditStore((s) => s.openEditor)
-  const forkSessionFromMessage = useChatStore((s) => s.forkSessionFromMessage)
   const [collapsed, setCollapsed] = useState(false)
-  const [forking, setForking] = useState(false)
-  const [bookmarked, setBookmarked] = useState(() =>
-    isConversationBookmarked(sessionId, msgId ?? '')
-  )
-  const { isResumePoint, toggleResumePoint } = useMessageResumePoint(sessionId, msgId)
+
   const sessionModelBinding = useChatStore(
     useShallow((state) => {
       const sessionIndex = sessionId ? state.sessionsById[sessionId] : undefined
@@ -1686,7 +204,6 @@ export function AssistantMessage({
         sessionModelBinding.modelId ??
         (provider?.id === state.activeProviderId ? state.activeModelId : fallbackModelId)
       const model = provider?.models.find((item) => item.id === modelId)
-
       return {
         modelId: modelId || null,
         modelName: model?.name ?? modelId ?? 'AI',
@@ -1698,13 +215,10 @@ export function AssistantMessage({
   )
   const canEditGeneratedImages = useProviderStore((state) => {
     if (renderMode !== 'default') return false
-
     const providerId = sessionModelBinding.providerId ?? state.activeProviderId
     if (!providerId) return false
-
     const provider = state.providers.find((item) => item.id === providerId)
     if (!provider) return false
-
     const fallbackModelId =
       provider.defaultModel ??
       provider.models.find((item) => item.enabled)?.id ??
@@ -1714,14 +228,11 @@ export function AssistantMessage({
       sessionModelBinding.modelId ??
       (provider.id === state.activeProviderId ? state.activeModelId : fallbackModelId)
     const model = provider.models.find((item) => item.id === resolvedModelId)
-    const requestType = model?.type ?? provider.type
-
-    return requestType === 'openai-responses'
+    return (model?.type ?? provider.type) === 'openai-responses'
   })
 
-  // Memoize the plain text extraction for token estimation (used only when no API usage)
   const plainTextForTokens = useMemo(() => {
-    if (usage || isStreaming) return '' // skip expensive computation when API provides usage
+    if (usage || isStreaming) return ''
     if (typeof content === 'string') return stripThinkTags(content)
     if (!Array.isArray(content)) return ''
     return content
@@ -1764,16 +275,13 @@ export function AssistantMessage({
   }, [normalizedContent])
   const runChangeSet = useAgentStore((s) => {
     if (!isLiveMode) return undefined
-
     const directChangeSet = resolveRunChangeSetForMessage(
       s.runChangesByRunId,
       msgId,
       sessionId,
       messageToolUseIds
     )
-
     if (directChangeSet) return directChangeSet
-
     return isLastAssistantMessage
       ? resolveLatestSessionRunChangeSet(
           s.runChangesByRunId,
@@ -1786,10 +294,10 @@ export function AssistantMessage({
   const refreshRunChanges = useAgentStore((s) => s.refreshRunChanges)
   const refreshSessionRunChanges = useAgentStore((s) => s.refreshSessionRunChanges)
 
-  const liveToolCallIds = useMemo(() => {
-    if (!isStreaming) return []
-    return messageToolUseIds
-  }, [isStreaming, messageToolUseIds])
+  const liveToolCallIds = useMemo(
+    () => (isStreaming ? messageToolUseIds : []),
+    [isStreaming, messageToolUseIds]
+  )
   const liveToolCalls = useAgentStore(
     useShallow((s) => {
       if (!isLiveMode || liveToolCallMap || !isStreaming || liveToolCallIds.length === 0) {
@@ -1810,9 +318,7 @@ export function AssistantMessage({
     if (liveToolCallMap) return liveToolCallMap
     if (!isStreaming || liveToolCalls.length === 0) return null
     const map = new Map<string, ToolCallState>()
-    for (const toolCall of liveToolCalls) {
-      map.set(toolCall.id, toolCall)
-    }
+    for (const toolCall of liveToolCalls) map.set(toolCall.id, toolCall)
     return map
   }, [isStreaming, liveToolCalls, liveToolCallMap])
   const orchestrationAnchorIndex = useMemo(() => {
@@ -1825,9 +331,7 @@ export function AssistantMessage({
   const trackedChangeByToolUseId = useMemo(() => {
     const map = new Map<string, AgentRunFileChange>()
     for (const change of runChangeSet?.changes ?? []) {
-      if (change.toolUseId) {
-        map.set(change.toolUseId, change)
-      }
+      if (change.toolUseId) map.set(change.toolUseId, change)
     }
     return map
   }, [runChangeSet])
@@ -1876,9 +380,6 @@ export function AssistantMessage({
     [executionRuns, runChangeSet, sessionTasks, usage, hasRunError]
   )
 
-  // --- whole-turn process fold -------------------------------------------------
-  // One header collapses the entire execution chain of this turn. A manual override always
-  // wins; without one the chain folds itself once every ordinary step has succeeded.
   const turnAnchorRef = React.useRef<HTMLDivElement | null>(null)
   const turnFoldTopRef = React.useRef<HTMLDivElement | null>(null)
   const turnFoldContentId = `${useId()}-turn-process`
@@ -1917,8 +418,6 @@ export function AssistantMessage({
   const turnFolded = turnManualOverride ?? turnAutoCollapsed
 
   useEffect(() => {
-    // A user decision, a density setting that keeps runs open, a running or failed or
-    // pending step, and a changed group id all cancel the pending fold.
     if (turnManualOverride !== undefined) return
     if (
       !turnRunIds ||
@@ -1930,7 +429,6 @@ export function AssistantMessage({
       return
     }
     if (!isLiveMode) {
-      // History lands on the default state directly instead of replaying a fold.
       setTurnAutoCollapsed(true)
       return
     }
@@ -1958,6 +456,7 @@ export function AssistantMessage({
       -1
     )
   }, [isStreaming, normalizedContent])
+
   useEffect(() => {
     if (!isLiveMode || !msgId || isStreaming) return
     void refreshRunChanges(msgId, {
@@ -1987,7 +486,6 @@ export function AssistantMessage({
 
   const renderItems = useMemo(() => {
     if (!normalizedContent) return []
-
     const items: AssistantRenderItem[] = []
     const runByStartIndex = new Map(executionRuns.map((run) => [run.startBlockIndex, run]))
     const coveredToolIndices = new Set(
@@ -2001,9 +499,7 @@ export function AssistantMessage({
         continue
       }
       if (block.type === 'tool_use' && coveredToolIndices.has(i)) continue
-      if (block.type === 'tool_use' && !shouldShowToolInMessageList(block.name)) {
-        continue
-      }
+      if (block.type === 'tool_use' && !shouldShowToolInMessageList(block.name)) continue
       if (
         block.type === 'tool_use' &&
         !SPECIAL_TOOLS.has(block.name) &&
@@ -2022,14 +518,13 @@ export function AssistantMessage({
     }
     return items
   }, [executionRuns, normalizedContent])
+
   const inlineCompactSummaryEntries = useMemo(() => {
     if (!msgId || inlineCompactSummaries.length === 0) return []
-
     const entries: InlineCompactSummaryEntry[] = []
     for (const message of inlineCompactSummaries) {
       const anchor = message.meta?.compactSummary?.displayAnchor
       if (!anchor || anchor.assistantMessageId !== msgId) continue
-
       entries.push({
         message,
         afterContentBlockCount: Number.isFinite(anchor.afterContentBlockCount)
@@ -2038,14 +533,12 @@ export function AssistantMessage({
         ...(anchor.afterToolUseId ? { afterToolUseId: anchor.afterToolUseId } : {})
       })
     }
-
     return entries.sort((a, b) => a.afterContentBlockCount - b.afterContentBlockCount)
   }, [inlineCompactSummaries, msgId])
+
   const renderItemsWithInlineSummaries = useMemo<AssistantRenderItemWithInlineSummary[]>(() => {
     if (!normalizedContent || inlineCompactSummaryEntries.length === 0) return renderItems
-
     const summariesByInsertIndex = new Map<number, UnifiedMessage[]>()
-
     const getItemIndices = (item: AssistantRenderItem): number[] =>
       item.kind === 'block'
         ? [item.index]
@@ -2053,42 +546,26 @@ export function AssistantMessage({
           ? item.run.items.map((runItem) => runItem.blockIndex)
           : item.indices
 
-    const itemContainsToolUseId = (item: AssistantRenderItem, toolUseId: string): boolean =>
-      getItemIndices(item).some((index) => {
-        const block = normalizedContent[index]
-        return block?.type === 'tool_use' && block.id === toolUseId
-      })
-
-    const findLastItemBeforeContentBlockCount = (afterContentBlockCount: number): number => {
-      let insertAfterIndex = -1
-      for (let index = 0; index < renderItems.length; index += 1) {
-        const itemIndices = getItemIndices(renderItems[index])
-        const maxItemIndex = Math.max(...itemIndices)
-        if (maxItemIndex < afterContentBlockCount) {
-          insertAfterIndex = index
-        }
-      }
-      return insertAfterIndex
-    }
-
     for (const entry of inlineCompactSummaryEntries) {
       let insertAfterIndex = -1
-      const afterToolUseId = entry.afterToolUseId
-      if (afterToolUseId) {
+      if (entry.afterToolUseId) {
         insertAfterIndex = renderItems.findIndex((item) =>
-          itemContainsToolUseId(item, afterToolUseId)
+          getItemIndices(item).some((index) => {
+            const block = normalizedContent[index]
+            return block?.type === 'tool_use' && block.id === entry.afterToolUseId
+          })
         )
       }
       if (insertAfterIndex < 0) {
-        insertAfterIndex = findLastItemBeforeContentBlockCount(entry.afterContentBlockCount)
+        for (let index = 0; index < renderItems.length; index += 1) {
+          if (Math.max(...getItemIndices(renderItems[index])) < entry.afterContentBlockCount) {
+            insertAfterIndex = index
+          }
+        }
       }
-
       const existing = summariesByInsertIndex.get(insertAfterIndex)
-      if (existing) {
-        existing.push(entry.message)
-      } else {
-        summariesByInsertIndex.set(insertAfterIndex, [entry.message])
-      }
+      if (existing) existing.push(entry.message)
+      else summariesByInsertIndex.set(insertAfterIndex, [entry.message])
     }
 
     const items: AssistantRenderItemWithInlineSummary[] = []
@@ -2097,15 +574,28 @@ export function AssistantMessage({
         items.push({ kind: 'compact-summary', message })
       }
     }
-
     pushSummaries(-1)
     for (let index = 0; index < renderItems.length; index += 1) {
       items.push(renderItems[index])
       pushSummaries(index)
     }
-
     return items
   }, [inlineCompactSummaryEntries, normalizedContent, renderItems])
+
+  const toolRenderCtx = {
+    isStreaming,
+    isLastAssistantMessage,
+    sessionId,
+    toolResults,
+    effectiveLiveToolCallMap,
+    hiddenToolUseIds,
+    orchestrationRun,
+    orchestrationAnchorIndex,
+    trackedChangeByToolUseId,
+    liveScaleInClassName,
+    liveFadeInClassName
+  }
+
   const renderContent = (): React.JSX.Element => {
     const shouldShowImageGeneratingLoader = isGeneratingImage && isStreaming
     const hasEmptyContent =
@@ -2127,7 +617,6 @@ export function AssistantMessage({
         </div>
       )
     }
-
     if (generatingImagePreviewSrc && hasEmptyContent) {
       return (
         <div className={liveComponentClassName || undefined}>
@@ -2139,38 +628,27 @@ export function AssistantMessage({
         </div>
       )
     }
-
-    // Show thinking indicator when streaming starts with no displayable content yet.
     if (isStreaming && hasEmptyContent) {
       return (
         <div className={liveComponentClassName || undefined}>
           <ModelThinkingIndicator
             modelName={thinkingModel.modelName}
-            label={t('assistantMessage.thinkingStatus', {
-              defaultValue: 'Thinking...'
-            })}
+            label={t('assistantMessage.thinkingStatus', { defaultValue: 'Thinking...' })}
           />
         </div>
       )
     }
-
-    if (hasEmptyContent) {
-      return <></>
-    }
+    if (hasEmptyContent) return <></>
 
     if (typeof content === 'string') {
       const segments = stringSegments ?? []
-      const hasThink = segments.some((s) => s.type === 'think')
-
-      if (!hasThink) {
+      if (!segments.some((s) => s.type === 'think')) {
         return (
           <div className="space-y-2">
             {isStreaming ? (
               <ModelThinkingIndicator
                 modelName={thinkingModel.modelName}
-                label={t('assistantMessage.thinkingStatus', {
-                  defaultValue: 'Thinking...'
-                })}
+                label={t('assistantMessage.thinkingStatus', { defaultValue: 'Thinking...' })}
               />
             ) : null}
             <div className={MARKDOWN_WRAPPER_CLASS}>
@@ -2182,35 +660,28 @@ export function AssistantMessage({
           </div>
         )
       }
-
       const lastTextSegIdx = segments.reduce(
         (acc: number, s, idx) => (s.type === 'text' ? idx : acc),
         -1
       )
       const lastSegment = segments[segments.length - 1]
       const showOuterCursor = isStreaming && !(lastSegment?.type === 'think' && !lastSegment.closed)
-
       return (
         <div className="space-y-2">
           {isStreaming ? (
             <ModelThinkingIndicator
               modelName={thinkingModel.modelName}
-              label={t('assistantMessage.thinkingStatus', {
-                defaultValue: 'Thinking...'
-              })}
+              label={t('assistantMessage.thinkingStatus', { defaultValue: 'Thinking...' })}
             />
           ) : null}
-          {segments.map((seg, idx) => {
-            if (seg.type === 'think') {
-              return (
-                <ThinkingBlock
-                  key={`${idx}-${seg.closed ? 'settled' : 'active'}`}
-                  thinking={seg.content}
-                  isStreaming={!!isStreaming && !seg.closed}
-                />
-              )
-            }
-            return (
+          {segments.map((seg, idx) =>
+            seg.type === 'think' ? (
+              <ThinkingBlock
+                key={`${idx}-${seg.closed ? 'settled' : 'active'}`}
+                thinking={seg.content}
+                isStreaming={!!isStreaming && !seg.closed}
+              />
+            ) : (
               <div key={idx} className={MARKDOWN_WRAPPER_CLASS}>
                 <StreamingMarkdownContent
                   text={seg.content}
@@ -2218,7 +689,7 @@ export function AssistantMessage({
                 />
               </div>
             )
-          })}
+          )}
           {showOuterCursor && (
             <span className={getLiveOutputCursorClass(liveOutputAnimationStyle)} />
           )}
@@ -2226,239 +697,9 @@ export function AssistantMessage({
       )
     }
 
-    if (!normalizedContent) {
-      return <div className={MARKDOWN_WRAPPER_CLASS} />
-    }
-
-    const renderToolBlock = (
-      block: Extract<ContentBlock, { type: 'tool_use' }>,
-      key: string,
-      blockIndex: number,
-      displayMode: 'full' | 'summary' | 'hidden-detail' = 'full'
-    ): React.JSX.Element | null => {
-      if (!shouldShowToolInMessageList(block.name)) return null
-      if (hiddenToolUseIds?.has(block.id)) {
-        const isOrchestrationAnchor =
-          orchestrationRun &&
-          block.name === TASK_TOOL_NAME &&
-          !block.input.run_in_background &&
-          blockIndex === orchestrationAnchorIndex
-        if (!isOrchestrationAnchor) return null
-      }
-      if (block.name === 'AskUserQuestion') {
-        const result = toolResults?.get(block.id)
-        const liveTc = effectiveLiveToolCallMap?.get(block.id)
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <AskUserQuestionCard
-              toolUseId={block.id}
-              input={block.input}
-              output={result?.content ?? liveTc?.output}
-              status={resolvePendingToolCallStatus(
-                isStreaming || isLastAssistantMessage,
-                liveTc,
-                result
-              )}
-              isLive={!!isStreaming}
-            />
-          </ScaleIn>
-        )
-      }
-      if (block.name === 'ExitPlanMode') {
-        const result = toolResults?.get(block.id)
-        const liveTc = effectiveLiveToolCallMap?.get(block.id)
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <PlanReviewCard
-              output={result?.content ?? liveTc?.output}
-              status={resolvePendingToolCallStatus(
-                isStreaming || isLastAssistantMessage,
-                liveTc,
-                result
-              )}
-              isLive={!!isStreaming}
-              sessionId={sessionId}
-            />
-          </ScaleIn>
-        )
-      }
-      if (block.name === 'visualize_show_widget') {
-        const result = toolResults?.get(block.id)
-        const liveTc = effectiveLiveToolCallMap?.get(block.id)
-        const widgetInput = mergeWidgetToolInput(block.input, liveTc?.input)
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <WidgetOutputBlock
-              input={widgetInput}
-              status={resolvePendingToolCallStatus(
-                isStreaming || isLastAssistantMessage,
-                liveTc,
-                result
-              )}
-            />
-          </ScaleIn>
-        )
-      }
-      if (TEAM_TOOL_NAMES.has(block.name)) {
-        const result = toolResults?.get(block.id)
-        return (
-          <FadeIn key={key} className={liveFadeInClassName}>
-            <TeamEventCard name={block.name} input={block.input} output={result?.content} />
-          </FadeIn>
-        )
-      }
-      if (block.name === TASK_TOOL_NAME) {
-        if (block.input.run_in_background) {
-          const result = toolResults?.get(block.id)
-          return (
-            <FadeIn key={key} className={liveFadeInClassName}>
-              <TeamEventCard name={block.name} input={block.input} output={result?.content} />
-            </FadeIn>
-          )
-        }
-        const result = toolResults?.get(block.id)
-        if (orchestrationRun) {
-          return blockIndex === orchestrationAnchorIndex ? (
-            <FadeIn key={key} className={liveFadeInClassName}>
-              <OrchestrationBlock run={orchestrationRun} />
-            </FadeIn>
-          ) : null
-        }
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <SubAgentCard
-              name={block.name}
-              toolUseId={block.id}
-              input={block.input}
-              output={result?.content}
-              error={effectiveLiveToolCallMap?.get(block.id)?.error}
-              isLive={!!isStreaming}
-              sessionId={sessionId}
-            />
-          </ScaleIn>
-        )
-      }
-      if (['Write', 'Edit', 'Delete'].includes(block.name)) {
-        const result = toolResults?.get(block.id)
-        const liveTc = effectiveLiveToolCallMap?.get(block.id)
-        const statusValue = resolveToolCallStatus(isStreaming, liveTc, result)
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <FileChangeCard
-              name={block.name}
-              input={block.input}
-              output={result?.content ?? liveTc?.output}
-              status={statusValue}
-              error={liveTc?.error}
-              startedAt={liveTc?.startedAt}
-              completedAt={liveTc?.completedAt}
-              trackedChange={trackedChangeByToolUseId.get(block.id)}
-            />
-          </ScaleIn>
-        )
-      }
-      if (block.name === IMAGE_GENERATE_TOOL_NAME) {
-        const result = toolResults?.get(block.id)
-        const liveTc = effectiveLiveToolCallMap?.get(block.id)
-        const statusValue = resolveToolCallStatus(isStreaming, liveTc, result)
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <ImagePluginToolCard
-              toolUseId={block.id}
-              input={liveTc?.input ?? block.input}
-              output={result?.content ?? liveTc?.output}
-              status={statusValue}
-              error={liveTc?.error}
-            />
-          </ScaleIn>
-        )
-      }
-      if (isBrowserToolName(block.name)) {
-        const toolCallState = buildToolCallRenderState(block, {
-          isStreaming,
-          toolResults,
-          liveToolCallMap: effectiveLiveToolCallMap
-        })
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <BrowserToolCard
-              name={toolCallState.name}
-              input={toolCallState.input}
-              output={toolCallState.output}
-              status={toolCallState.status}
-              error={toolCallState.error}
-            />
-          </ScaleIn>
-        )
-      }
-      if (
-        block.name === DESKTOP_SCREENSHOT_TOOL_NAME ||
-        block.name === DESKTOP_CLICK_TOOL_NAME ||
-        block.name === DESKTOP_TYPE_TOOL_NAME ||
-        block.name === DESKTOP_SCROLL_TOOL_NAME ||
-        block.name === DESKTOP_WAIT_TOOL_NAME
-      ) {
-        const result = toolResults?.get(block.id)
-        const liveTc = effectiveLiveToolCallMap?.get(block.id)
-        const statusValue = resolveToolCallStatus(isStreaming, liveTc, result)
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <DesktopActionToolCard
-              name={block.name}
-              input={block.input}
-              output={liveTc?.output ?? result?.content}
-              status={statusValue}
-              error={liveTc?.error}
-            />
-          </ScaleIn>
-        )
-      }
-      if (block.name === 'Skill') {
-        const toolCallState = buildToolCallRenderState(block, {
-          isStreaming,
-          toolResults,
-          liveToolCallMap: effectiveLiveToolCallMap
-        })
-        return (
-          <ScaleIn key={key} className={liveScaleInClassName}>
-            <ToolCallCard
-              toolUseId={toolCallState.toolUseId}
-              name={toolCallState.name}
-              input={toolCallState.input}
-              output={toolCallState.output}
-              status={toolCallState.status}
-              error={toolCallState.error}
-              startedAt={toolCallState.startedAt}
-              completedAt={toolCallState.completedAt}
-            />
-          </ScaleIn>
-        )
-      }
-      // Generic ToolCallCard — visibility is controlled by the execution run.
-      const toolCallState = buildToolCallRenderState(block, {
-        isStreaming,
-        toolResults,
-        liveToolCallMap: effectiveLiveToolCallMap
-      })
-      return (
-        <ScaleIn key={key} className={liveScaleInClassName}>
-          <ToolCallCard
-            toolUseId={toolCallState.toolUseId}
-            name={toolCallState.name}
-            input={toolCallState.input}
-            output={toolCallState.output}
-            status={toolCallState.status}
-            error={toolCallState.error}
-            startedAt={toolCallState.startedAt}
-            completedAt={toolCallState.completedAt}
-            displayMode={displayMode}
-          />
-        </ScaleIn>
-      )
-    }
+    if (!normalizedContent) return <div className={MARKDOWN_WRAPPER_CLASS} />
 
     const turnElapsedLabel = formatTurnElapsed(turnElapsedMs)
-
     return (
       <div className="space-y-2" ref={turnAnchorRef}>
         {orchestrationRun && orchestrationAnchorIndex < 0 ? (
@@ -2493,7 +734,13 @@ export function AssistantMessage({
               run.forcedItems.map((runItem) => {
                 const block = normalizedContent[runItem.blockIndex]
                 return block?.type === 'tool_use'
-                  ? renderToolBlock(block, block.id, runItem.blockIndex, 'full')
+                  ? renderAssistantToolBlock(
+                      block,
+                      block.id,
+                      runItem.blockIndex,
+                      toolRenderCtx,
+                      'full'
+                    )
                   : null
               })
             )}
@@ -2523,8 +770,6 @@ export function AssistantMessage({
                   />
                 )
               case 'text': {
-                // When provider already streamed structured thinking blocks, ignore any
-                // duplicated <think>...</think> segments embedded in text blocks.
                 if (hasStructuredThinkingBlocks) {
                   const visibleText = stripThinkTags(block.text)
                   if (!visibleText.trim()) return null
@@ -2537,10 +782,8 @@ export function AssistantMessage({
                     </div>
                   )
                 }
-
                 const textSegments = parseThinkTags(block.text)
-                const hasThinkInBlock = textSegments.some((s) => s.type === 'think')
-                if (!hasThinkInBlock) {
+                if (!textSegments.some((s) => s.type === 'think')) {
                   return (
                     <div key={item.index} className={MARKDOWN_WRAPPER_CLASS}>
                       <StreamingMarkdownContent
@@ -2557,17 +800,14 @@ export function AssistantMessage({
                 )
                 return (
                   <div key={item.index}>
-                    {textSegments.map((seg, j) => {
-                      if (seg.type === 'think') {
-                        return (
-                          <ThinkingBlock
-                            key={`${item.index}-${j}-${seg.closed ? 'settled' : 'active'}`}
-                            thinking={seg.content}
-                            isStreaming={isBlockStreaming && !seg.closed}
-                          />
-                        )
-                      }
-                      return (
+                    {textSegments.map((seg, j) =>
+                      seg.type === 'think' ? (
+                        <ThinkingBlock
+                          key={`${item.index}-${j}-${seg.closed ? 'settled' : 'active'}`}
+                          thinking={seg.content}
+                          isStreaming={isBlockStreaming && !seg.closed}
+                        />
+                      ) : (
                         <div key={j} className={MARKDOWN_WRAPPER_CLASS}>
                           <StreamingMarkdownContent
                             text={seg.content}
@@ -2575,7 +815,7 @@ export function AssistantMessage({
                           />
                         </div>
                       )
-                    })}
+                    )}
                   </div>
                 )
               }
@@ -2592,29 +832,17 @@ export function AssistantMessage({
                     ? [
                         {
                           key: 'edit',
-                          label: t('assistantMessage.editImage', {
-                            defaultValue: 'Edit image'
-                          }),
+                          label: t('assistantMessage.editImage', { defaultValue: 'Edit image' }),
                           icon: <Pencil className="size-4" />,
                           onClick: () =>
-                            openImageEditor({
-                              sessionId,
-                              image: editableImage,
-                              mode: 'edit'
-                            })
+                            openImageEditor({ sessionId, image: editableImage, mode: 'edit' })
                         },
                         {
                           key: 'mask',
-                          label: t('assistantMessage.maskEditImage', {
-                            defaultValue: 'Mask edit'
-                          }),
+                          label: t('assistantMessage.maskEditImage', { defaultValue: 'Mask edit' }),
                           icon: <Eraser className="size-4" />,
                           onClick: () =>
-                            openImageEditor({
-                              sessionId,
-                              image: editableImage,
-                              mode: 'mask'
-                            })
+                            openImageEditor({ sessionId, image: editableImage, mode: 'mask' })
                         }
                       ]
                     : undefined
@@ -2629,31 +857,27 @@ export function AssistantMessage({
                   </ScaleIn>
                 )
               }
-              case 'image_error': {
-                const imageError = block as Extract<ContentBlock, { type: 'image_error' }>
+              case 'image_error':
                 return (
                   <ScaleIn key={item.index} className={liveScaleInClassName}>
-                    <ImageGenerationErrorCard code={imageError.code} message={imageError.message} />
+                    <ImageGenerationErrorCard code={block.code} message={block.message} />
                   </ScaleIn>
                 )
-              }
-              case 'agent_error': {
-                const agentError = block as Extract<ContentBlock, { type: 'agent_error' }>
+              case 'agent_error':
                 return (
                   <ScaleIn key={item.index} className={liveScaleInClassName}>
                     <AgentErrorCard
-                      code={agentError.code}
-                      message={agentError.message}
-                      errorType={agentError.errorType}
-                      details={agentError.details}
-                      stackTrace={agentError.stackTrace}
+                      code={block.code}
+                      message={block.message}
+                      errorType={block.errorType}
+                      details={block.details}
+                      stackTrace={block.stackTrace}
                       onRetry={onRetry && msgId ? () => onRetry(msgId) : undefined}
                     />
                   </ScaleIn>
                 )
-              }
               case 'tool_use':
-                return renderToolBlock(block, block.id, item.index)
+                return renderAssistantToolBlock(block, block.id, item.index, toolRenderCtx)
               case 'extension':
                 return (
                   <details
@@ -2675,18 +899,17 @@ export function AssistantMessage({
 
           if (item.kind === 'execution-run') {
             const run = item.run
-            // The whole-turn fold owns the collapsed chain: it renders the forced items, so
-            // the run rows must not render the same calls a second time.
             if (turnFolded) return null
             const expanded = expandedRunOverrides[run.id] ?? run.defaultExpanded
             const renderRunItems = (runItems: ToolExecutionItem[]): React.ReactNode =>
               runItems.map((runItem) => {
                 const block = normalizedContent[runItem.blockIndex]
                 return block?.type === 'tool_use'
-                  ? renderToolBlock(
+                  ? renderAssistantToolBlock(
                       block,
                       block.id,
                       runItem.blockIndex,
+                      toolRenderCtx,
                       runItem.visibility !== 'ordinary' || run.status === 'running'
                         ? 'full'
                         : toolExecutionDensity === 'verbose'
@@ -2718,8 +941,6 @@ export function AssistantMessage({
             )
           }
 
-          // Legacy fallback for tool blocks that are intentionally excluded from the outline.
-
           const groupBlocks = item.indices.map(
             (idx) => normalizedContent[idx] as Extract<ContentBlock, { type: 'tool_use' }>
           )
@@ -2738,20 +959,17 @@ export function AssistantMessage({
                 items={groupToolCalls}
                 collapsible={groupBlocks.length > 1}
               >
-                {groupToolCalls.map((toolCall) => {
-                  if (isBrowserToolName(toolCall.name)) {
-                    return (
-                      <BrowserToolCard
-                        key={toolCall.toolUseId}
-                        name={toolCall.name}
-                        input={toolCall.input}
-                        output={toolCall.output}
-                        status={toolCall.status}
-                        error={toolCall.error}
-                      />
-                    )
-                  }
-                  return (
+                {groupToolCalls.map((toolCall) =>
+                  isBrowserToolName(toolCall.name) ? (
+                    <BrowserToolCard
+                      key={toolCall.toolUseId}
+                      name={toolCall.name}
+                      input={toolCall.input}
+                      output={toolCall.output}
+                      status={toolCall.status}
+                      error={toolCall.error}
+                    />
+                  ) : (
                     <ToolCallCard
                       key={toolCall.toolUseId}
                       toolUseId={toolCall.toolUseId}
@@ -2764,7 +982,7 @@ export function AssistantMessage({
                       completedAt={toolCall.completedAt}
                     />
                   )
-                })}
+                )}
               </ToolCallGroup>
             </ScaleIn>
           )
@@ -2793,291 +1011,32 @@ export function AssistantMessage({
             .join('\n')
         : ''
 
-  const handleCopy = useCallback((): void => {
-    if (!plainText) return
-    navigator.clipboard.writeText(plainText)
-  }, [plainText])
-
-  const handleTranslate = useCallback((): void => {
-    const text = plainText.trim()
-    if (!text) return
-    setTranslateSourceText(text)
-    openTranslatePage()
-    toast.success(t('messageActions.sentToTranslator'))
-  }, [openTranslatePage, plainText, setTranslateSourceText, t])
-
-  const handleSpeak = useCallback((): void => {
-    const text = plainText.trim()
-    if (!text) return
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      toast.error(t('messageActions.speechNotSupported'))
-      return
-    }
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-CN' : 'en-US'
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(utterance)
-  }, [plainText, t])
-
-  const handleShare = useCallback(async (): Promise<void> => {
-    const text = plainText.trim()
-    if (!text) return
-    try {
-      if (navigator.share) {
-        await navigator.share({ text })
-        return
-      }
-      await navigator.clipboard.writeText(text)
-      toast.success(t('messageActions.copiedForShare'))
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
-      toast.error(t('messageActions.shareFailed'))
-    }
-  }, [plainText, t])
-
-  useEffect(() => {
-    setBookmarked(isConversationBookmarked(sessionId, msgId ?? ''))
-  }, [msgId, sessionId])
-
-  const handleToggleBookmark = useCallback((): void => {
-    if (!msgId) return
-    setBookmarked(toggleConversationBookmark(sessionId, msgId))
-  }, [msgId, sessionId])
-
-  const handleFork = useCallback(async (): Promise<void> => {
-    if (!sessionId || !msgId || forking) return
-
-    setForking(true)
-    try {
-      const forkedSessionId = await forkSessionFromMessage(sessionId, msgId)
-      if (!forkedSessionId) {
-        toast.error(t('messageActions.forkFailed'))
-        return
-      }
-
-      navigateToSession(forkedSessionId)
-      toast.success(t('messageActions.forked'))
-    } catch (error) {
-      console.error('[AssistantMessage] Failed to fork session:', error)
-      toast.error(t('messageActions.forkFailed'))
-    } finally {
-      setForking(false)
-    }
-  }, [forkSessionFromMessage, forking, msgId, navigateToSession, sessionId, t])
-
-  const handleDeleteAndRegenerate = useCallback((): void => {
-    if (!showRetry || !onRetry || !msgId) return
-    onRetry(msgId)
-  }, [msgId, onRetry, showRetry])
-
   const requestTrace = msgId ? getRequestTraceInfo(msgId) : undefined
-  const completionSummary = useMemo<CompletionSummaryData | null>(() => {
-    if (!hasAccountingUsage(usage)) {
-      if (fallbackTokens <= 0) return null
-      return {
-        totalTokens: fallbackTokens,
-        totalValue: formatTokenMetric(fallbackTokens),
-        estimated: true,
-        modelName: thinkingModel.modelName,
-        modelId: thinkingModel.modelId,
-        modelIcon: thinkingModel.modelIcon,
-        providerName: thinkingModel.providerName,
-        providerBuiltinId: thinkingModel.providerBuiltinId,
-        segments: [],
-        tokenRows: [],
-        metricRows: []
-      }
-    }
-
-    const providerStore = useProviderStore.getState()
-    const providers = providerStore.providers
-    const requestModel = meta?.requestModel
-    const tracedProviderId = requestDebugInfo?.providerId ?? requestTrace?.providerId ?? null
-    const tracedModelId = requestDebugInfo?.model ?? requestTrace?.model ?? null
-    const fastProviderConfig =
-      renderMode === 'transcript' && !requestModel?.providerId && !tracedProviderId
-        ? providerStore.getFastProviderConfig()
-        : null
-    const fallbackProviderId =
-      requestModel?.providerId ??
-      tracedProviderId ??
-      fastProviderConfig?.providerId ??
-      sessionModelBinding.providerId ??
-      null
-    const provider = fallbackProviderId
-      ? providers.find((item) => item.id === fallbackProviderId)
-      : null
-    const modelId =
-      requestModel?.modelId ??
-      tracedModelId ??
-      fastProviderConfig?.model ??
-      sessionModelBinding.modelId ??
-      thinkingModel.modelId
-    const modelCfg = provider?.models.find((item) => item.id === modelId) ?? null
-    const billableInput = getBillableInputTokens(usage, modelCfg?.type)
-    const cacheRead = Math.max(0, usage.cacheReadTokens ?? 0)
-    const cacheCreation = getCacheCreationTokens(usage)
-    const output = Math.max(0, usage.outputTokens ?? 0)
-    const composedInput = billableInput + cacheRead + cacheCreation
-    const rawInput = Math.max(0, usage.inputTokens ?? 0, composedInput)
-    const totalTokens = rawInput + output
-    const cacheHitRate = getUsageCacheHitRate(usage, modelCfg?.type)
-    const uncachedColor = '#737373'
-    const cacheReadColor = '#f59e0b'
-    const cacheCreationColor = '#a78bfa'
-    const outputColor = '#a3e635'
-    const tokenRows: CompletionDetailRow[] = []
-    const metricRows: CompletionDetailRow[] = []
-    const segments: CompletionTokenSegment[] = []
-
-    if (billableInput > 0 || rawInput > 0) {
-      tokenRows.push({
-        key: 'uncached-input',
-        label: t('assistantMessage.uncachedInput', { defaultValue: 'Uncached input' }),
-        value: formatTokenMetric(billableInput),
-        color: uncachedColor
-      })
-      segments.push({
-        key: 'uncached-input',
-        label: t('assistantMessage.uncachedInput', { defaultValue: 'Uncached input' }),
-        value: billableInput,
-        color: uncachedColor
-      })
-    }
-
-    if (cacheRead > 0) {
-      tokenRows.push({
-        key: 'cache-read',
-        label: t('assistantMessage.cachedInput', { defaultValue: 'Input cache' }),
-        value: formatTokenMetric(cacheRead),
-        color: cacheReadColor
-      })
-      segments.push({
-        key: 'cache-read',
-        label: t('assistantMessage.cachedInput', { defaultValue: 'Input cache' }),
-        value: cacheRead,
-        color: cacheReadColor
-      })
-    }
-
-    if (cacheCreation > 0) {
-      tokenRows.push({
-        key: 'cache-write',
-        label: t('assistantMessage.cacheWrite', { defaultValue: 'Cache write' }),
-        value: formatTokenMetric(cacheCreation),
-        color: cacheCreationColor
-      })
-      segments.push({
-        key: 'cache-write',
-        label: t('assistantMessage.cacheWrite', { defaultValue: 'Cache write' }),
-        value: cacheCreation,
-        color: cacheCreationColor
-      })
-    }
-
-    if (output > 0) {
-      tokenRows.push({
-        key: 'output',
-        label: t('analytics.outputTokens', { ns: 'settings', defaultValue: 'Output Tokens' }),
-        value: formatTokenMetric(output),
-        color: outputColor
-      })
-      segments.push({
-        key: 'output',
-        label: t('analytics.outputTokens', { ns: 'settings', defaultValue: 'Output Tokens' }),
-        value: output,
-        color: outputColor
-      })
-    }
-
-    if (usage.reasoningTokens) {
-      tokenRows.push({
-        key: 'reasoning',
-        label: t('unit.reasoning', { ns: 'common', defaultValue: 'Reasoning' }),
-        value: formatTokenMetric(usage.reasoningTokens),
-        color: '#38bdf8'
-      })
-    }
-
-    if (billableInput + cacheRead > 0) {
-      metricRows.push({
-        key: 'cache-hit-rate',
-        label: t('analytics.cacheTokenShare', {
-          ns: 'settings',
-          defaultValue: 'Cached Token Share'
-        }),
-        value: formatCacheHitRate(cacheHitRate)
-      })
-    }
-
-    if (totalTokens > 0) {
-      metricRows.push({
-        key: 'total-usage',
-        label: t('assistantMessage.totalUsage', { defaultValue: 'Total usage' }),
-        value: formatTokenMetric(totalTokens)
-      })
-    }
-
-    const perRequest = usage.requestTimings ?? []
-    const lastTiming = perRequest.length > 0 ? perRequest[perRequest.length - 1] : null
-    if (lastTiming) {
-      const tps = toFiniteNumber(lastTiming.tps)
-      const ttftMs = toFiniteNumber(lastTiming.ttftMs)
-
-      if (tps !== null) {
-        metricRows.push({
-          key: 'tps',
-          label: t('assistantMessage.tps'),
-          value: formatThroughput(tps),
-          hint: t('assistantMessage.tpsHint', {
-            defaultValue: 'Output tokens generated per second'
-          })
-        })
-      }
-      if (ttftMs !== null) {
-        metricRows.push({
-          key: 'ttft',
-          label: t('assistantMessage.ttft'),
-          value: formatPreciseDurationMs(ttftMs),
-          hint: t('assistantMessage.ttftHint', {
-            defaultValue: 'Time to first token'
-          })
-        })
-      }
-    }
-
-    return {
-      totalTokens,
-      totalValue: formatTokenMetric(totalTokens),
-      estimated: false,
-      modelName: requestModel?.modelName ?? modelCfg?.name ?? thinkingModel.modelName,
-      modelId,
-      modelIcon: requestModel?.modelIcon ?? modelCfg?.icon ?? thinkingModel.modelIcon,
-      providerName: requestModel?.providerName ?? provider?.name ?? thinkingModel.providerName,
-      providerBuiltinId:
-        requestModel?.providerBuiltinId ?? provider?.builtinId ?? thinkingModel.providerBuiltinId,
-      segments,
-      tokenRows,
-      metricRows
-    }
-  }, [
-    fallbackTokens,
-    meta?.requestModel,
-    renderMode,
-    requestDebugInfo?.model,
-    requestDebugInfo?.providerId,
-    requestTrace?.model,
-    requestTrace?.providerId,
-    sessionModelBinding.modelId,
-    sessionModelBinding.providerId,
-    thinkingModel.modelIcon,
-    thinkingModel.modelId,
-    thinkingModel.modelName,
-    thinkingModel.providerBuiltinId,
-    thinkingModel.providerName,
-    t,
-    usage
-  ])
+  const completionSummary = useMemo(
+    () =>
+      buildCompletionSummaryData({
+        usage,
+        fallbackTokens,
+        meta,
+        renderMode,
+        requestDebugInfo,
+        requestTrace,
+        sessionModelBinding,
+        thinkingModel,
+        t: (key, options) => String(t(key, options as never))
+      }),
+    [
+      fallbackTokens,
+      meta,
+      renderMode,
+      requestDebugInfo,
+      requestTrace,
+      sessionModelBinding,
+      t,
+      thinkingModel,
+      usage
+    ]
+  )
 
   const avatarModel = meta?.requestModel ?? completionSummary ?? thinkingModel
   const modelLabel = avatarModel.modelName?.trim() || avatarModel.modelId?.trim() || ''
@@ -3086,6 +1045,19 @@ export function AssistantMessage({
     providerLabel && modelLabel && providerLabel !== modelLabel
       ? `${providerLabel} / ${modelLabel}`
       : modelLabel
+
+  const showActionBar =
+    !isStreaming &&
+    Boolean(
+      plainText ||
+        completionSummary ||
+        (isLiveMode && sessionId && msgId) ||
+        (msgId && onDelete) ||
+        (devMode && debugInfo) ||
+        (showContinue && onContinue) ||
+        (showRetry && onRetry)
+    )
+
   return (
     <div className="group/msg min-w-0">
       {headerModelText ? (
@@ -3109,9 +1081,7 @@ export function AssistantMessage({
             <RotateCcw className="mt-0.5 size-3.5 shrink-0 animate-spin" />
             <div className="min-w-0 flex-1">
               <div className="font-medium">
-                {t('assistantMessage.retryingRequest', {
-                  defaultValue: 'Request retrying'
-                })}
+                {t('assistantMessage.retryingRequest', { defaultValue: 'Request retrying' })}
               </div>
               <div className="mt-0.5 break-words text-[11px] text-amber-700/80 dark:text-amber-200/80">
                 {t('assistantMessage.retryingRequestDetail', {
@@ -3164,183 +1134,28 @@ export function AssistantMessage({
             ) : null}
           </>
         )}
-        {!isStreaming &&
-          (plainText ||
-            completionSummary ||
-            (isLiveMode && sessionId && msgId) ||
-            (msgId && onDelete) ||
-            (devMode && debugInfo) ||
-            (showContinue && onContinue) ||
-            (showRetry && onRetry)) && (
-            <div
-              className={`mt-2 flex items-center gap-1 transition-opacity ${
-                showContinue && onContinue
-                  ? 'opacity-100'
-                  : isLastAssistantMessage
-                    ? 'opacity-70 hover:opacity-100'
-                    : 'opacity-0 group-hover/msg:opacity-100'
-              }`}
-            >
-              {plainText && (
-                <ActionIconButton
-                  label={t('action.copy', { ns: 'common' })}
-                  icon={<Copy className="size-3.5" />}
-                  onClick={handleCopy}
-                />
-              )}
-              {isLiveMode && sessionId && msgId ? (
-                <ActionIconButton
-                  label={t('messageActions.fork')}
-                  icon={<GitFork className="size-3.5" />}
-                  onClick={() => void handleFork()}
-                  disabled={forking}
-                />
-              ) : null}
-              {showContinue && onContinue ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      type="button"
-                      onClick={onContinue}
-                      aria-label={t('assistantMessage.continueToolExecution', {
-                        defaultValue: 'Continue execution'
-                      })}
-                      className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 hover:text-foreground"
-                    >
-                      <Play className="size-3.5" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent side="top">
-                    {t('assistantMessage.continueToolExecutionHint', {
-                      defaultValue:
-                        'Detected that the last run stopped at tool execution. Click to continue in this message without creating a new AI message'
-                    })}
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-              {showRetry && onRetry ? (
-                <ActionIconButton
-                  label={t('assistantMessage.regenerateReference', {
-                    defaultValue: 'Regenerate reference'
-                  })}
-                  icon={<RotateCcw className="size-3.5" />}
-                  onClick={() => msgId && onRetry?.(msgId)}
-                />
-              ) : null}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('action.showMore', { ns: 'common' })}
-                    title={t('action.showMore', { ns: 'common' })}
-                    className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted/70 hover:text-foreground"
-                  >
-                    <Ellipsis className="size-3.5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-56">
-                  <DropdownMenuItem onSelect={handleCopy} disabled={!plainText.trim()}>
-                    <Copy className="size-4" />
-                    {t('action.copy', { ns: 'common' })}
-                  </DropdownMenuItem>
-                  {isLiveMode && sessionId && msgId ? (
-                    <DropdownMenuItem onSelect={() => void handleFork()} disabled={forking}>
-                      <GitFork className="size-4" />
-                      {t('messageActions.fork')}
-                    </DropdownMenuItem>
-                  ) : null}
-                  <DropdownMenuItem onSelect={handleTranslate} disabled={!plainText.trim()}>
-                    <Languages className="size-4" />
-                    {t('messageActions.translate')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={handleSpeak} disabled={!plainText.trim()}>
-                    <Volume2 className="size-4" />
-                    {t('messageActions.readAloud')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => void handleShare()}
-                    disabled={!plainText.trim()}
-                  >
-                    <Share2 className="size-4" />
-                    {t('messageActions.share')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={handleToggleBookmark} disabled={!sessionId || !msgId}>
-                    <Archive className="size-4" />
-                    {bookmarked ? t('messageActions.unbookmark') : t('messageActions.bookmark')}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={toggleResumePoint} disabled={!sessionId || !msgId}>
-                    <BookmarkCheck className="size-4" />
-                    {isResumePoint
-                      ? t('resumePoint.clearMenu', {
-                          ns: 'layout',
-                          defaultValue: 'Clear resume point'
-                        })
-                      : t('resumePoint.setMenu', {
-                          ns: 'layout',
-                          defaultValue: 'Set as resume point'
-                        })}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setCollapsed((value) => !value)}>
-                    {collapsed ? (
-                      <ChevronsDownUp className="size-4" />
-                    ) : (
-                      <ChevronsUpDown className="size-4" />
-                    )}
-                    {collapsed ? t('messageActions.expand') : t('messageActions.collapse')}
-                  </DropdownMenuItem>
-                  {showContinue && onContinue && (
-                    <DropdownMenuItem onSelect={onContinue}>
-                      <Play className="size-4" />
-                      {t('assistantMessage.continueToolExecution', {
-                        defaultValue: 'Continue execution'
-                      })}
-                    </DropdownMenuItem>
-                  )}
-                  {showRetry && onRetry && (
-                    <DropdownMenuItem onSelect={() => msgId && onRetry?.(msgId)}>
-                      <RotateCcw className="size-4" />
-                      {t('assistantMessage.regenerateReference', {
-                        defaultValue: 'Regenerate reference'
-                      })}
-                    </DropdownMenuItem>
-                  )}
-                  {showRetry && onRetry && (
-                    <DropdownMenuItem onSelect={handleDeleteAndRegenerate}>
-                      <RotateCcw className="size-4" />
-                      {t('messageActions.deleteAndRegenerate')}
-                    </DropdownMenuItem>
-                  )}
-                  {msgId && onRequestContextCompression && (
-                    <DropdownMenuItem onSelect={() => onRequestContextCompression(msgId)}>
-                      <Archive className="size-4" />
-                      {t('messageActions.compressContext')}
-                    </DropdownMenuItem>
-                  )}
-                  {msgId && onDelete && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onSelect={() => onDelete(msgId)}>
-                        <Trash2 className="size-4" />
-                        {t('action.delete', { ns: 'common' })}
-                      </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {devMode && debugInfo && (
-                <DebugToggleButton
-                  debugInfo={debugInfo}
-                  content={content}
-                  toolResults={toolResults}
-                />
-              )}
-              {completionSummary ? (
-                <div className="ml-auto">
-                  <CompletionSummaryBar summary={completionSummary} inline />
-                </div>
-              ) : null}
-            </div>
-          )}
+        {showActionBar ? (
+          <AssistantActionBar
+            plainText={plainText}
+            content={content}
+            toolResults={toolResults}
+            msgId={msgId}
+            sessionId={sessionId}
+            isLiveMode={isLiveMode}
+            isLastAssistantMessage={isLastAssistantMessage}
+            showContinue={showContinue}
+            showRetry={showRetry}
+            devMode={devMode}
+            debugInfo={debugInfo}
+            completionSummary={completionSummary}
+            collapsed={collapsed}
+            onToggleCollapsed={() => setCollapsed((value) => !value)}
+            onContinue={onContinue}
+            onRetry={onRetry}
+            onDelete={onDelete}
+            onRequestContextCompression={onRequestContextCompression}
+          />
+        ) : null}
       </div>
     </div>
   )

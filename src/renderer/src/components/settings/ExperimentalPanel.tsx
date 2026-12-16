@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { useTranslation } from 'react-i18next'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { Switch } from '@renderer/components/ui/switch'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import {
   SETTINGS_PANEL_CLASS,
@@ -15,7 +16,19 @@ const LazyRunTraceDiagnosticsSection = lazy(() => import('./RunTraceDiagnosticsS
 
 export function ExperimentalPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      advancedDrawEnabled: s.advancedDrawEnabled,
+      autoApprove: s.autoApprove,
+      clarifyAutoAcceptRecommended: s.clarifyAutoAcceptRecommended,
+      devMode: s.devMode,
+      editorRemoteLanguageServiceEnabled: s.editorRemoteLanguageServiceEnabled,
+      editorWorkspaceEnabled: s.editorWorkspaceEnabled,
+      teamToolsEnabled: s.teamToolsEnabled,
+      updateSettings: s.updateSettings,
+      videoGenerationEnabled: s.videoGenerationEnabled
+    }))
+  )
 
   return (
     <div className={SETTINGS_PANEL_CLASS}>

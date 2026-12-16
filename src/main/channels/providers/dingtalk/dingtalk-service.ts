@@ -12,6 +12,9 @@ import type {
 } from '../../channel-types'
 import { BasePluginService } from '../../base-plugin-service'
 import { DingTalkApi } from './dingtalk-api'
+import { createLogger } from '../../../../shared/logger'
+
+const log = createLogger('DingTalk')
 
 interface WebhookEntry {
   url: string
@@ -70,7 +73,7 @@ export class DingTalkService extends BasePluginService {
       if (Date.now() >= webhook.expiredTime) continue
       try {
         await this.postWebhook(webhook.url, content)
-        console.log(`[DingTalk] Reply delivered via cached webhook for chat ${chatId}`)
+        log.info(`Reply delivered via cached webhook for chat ${chatId}`)
         return { messageId: '' }
       } catch (err) {
         console.warn(`[DingTalk] Cached webhook reply failed for chat ${chatId}:`, err)
@@ -123,7 +126,7 @@ export class DingTalkService extends BasePluginService {
     // Connect the stream
     try {
       await this.client.connect()
-      console.log(`[DingTalk] Stream connected for plugin ${this.pluginId}`)
+      log.info(`Stream connected for plugin ${this.pluginId}`)
     } catch (err) {
       console.error('[DingTalk] Failed to connect stream:', err)
       this.emit({
@@ -174,7 +177,7 @@ export class DingTalkService extends BasePluginService {
 
     // Filter stale messages (> 15 minutes old)
     if (Date.now() - timestamp > 15 * 60 * 1000) {
-      console.log(`[DingTalk] Ignoring stale message from ${new Date(timestamp).toISOString()}`)
+      log.info(`Ignoring stale message from ${new Date(timestamp).toISOString()}`)
       return
     }
 
@@ -187,7 +190,7 @@ export class DingTalkService extends BasePluginService {
       : 0
     if (sessionWebhook && sessionWebhookExpiredTime) {
       this.webhookCache.set(chatId, { url: sessionWebhook, expiredTime: sessionWebhookExpiredTime })
-      console.log(
+      log.info(
         `[DingTalk] Cached sessionWebhook for chat ${chatId} (expires ${new Date(sessionWebhookExpiredTime).toISOString()})`
       )
     }
@@ -245,7 +248,7 @@ export class DingTalkService extends BasePluginService {
           })
           res.on('end', () => {
             if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
-              console.log(`[DingTalk] Webhook reply sent successfully`)
+              log.info(`Webhook reply sent successfully`)
               resolve()
             } else {
               reject(new Error(`Webhook POST failed: ${res.statusCode} ${responseBody}`))
@@ -355,7 +358,7 @@ export class DingTalkService extends BasePluginService {
       key: streamKey
     })
 
-    console.log(`[DingTalk] Created streaming card ${outTrackId} in space ${openSpaceId}`)
+    log.info(`Created streaming card ${outTrackId} in space ${openSpaceId}`)
 
     let lastUpdateTime = 0
 
@@ -382,7 +385,7 @@ export class DingTalkService extends BasePluginService {
           isFull: true,
           isFinalize: true
         })
-        console.log(`[DingTalk] Finalized streaming card ${outTrackId}`)
+        log.info(`Finalized streaming card ${outTrackId}`)
       }
     }
 

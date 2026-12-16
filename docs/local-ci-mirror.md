@@ -41,30 +41,49 @@
 
 ### 2. 本地聚合门禁：`npm run verify:local-ci`
 
-实现文件为 `scripts/verify-local-ci.mjs`，模拟 GitHub Actions 的 `quality` + `desktop-smoke` 全链路。
+实现文件为 `scripts/verify-local-ci.mjs`，模拟 GitHub Actions 的 `quality` + `migration-exit` + `desktop-smoke` 全链路。
 
 - 与 CI 一样逐项执行检查，但**某个步骤失败后仍会继续执行后续步骤**，结束时汇总全部失败项，一次运行就能看到所有过期契约。
+- `verify:ci-core` 的 74 个独立契约脚本（去重已跑过的 `typecheck:runtime`）默认使用受控并发池并行执行，大幅缩短总耗时。
+- 内置 `migration-exit` 反向门禁校验（与 `.github/workflows/build.yml` 一致，验证 `verify:ts-migration-exit` 按预期失败且 `otherFailures === 0`）。
 - 自动移除子进程环境中的 `ELECTRON_RUN_AS_NODE`，避免 Electron 冒烟误报。
-- 冒烟截图 / 日志改写到系统临时目录（通过 `OLA_E2E_EVIDENCE_DIR`），通过时不会改脏仓库里的证据文件。
+- 冒烟截图 / 日志改写到系统临时目录（通过 `OLA_E2E_EVIDENCE_DIR`），**通过时自动清理，失败时保留并输出路径**，绝不改脏工作区。
 - Linux 无 `DISPLAY` 且存在 `xvfb-run` 时，自动用 `xvfb-run` 启动 Electron 冒烟。
 - 失败步骤会打印末尾 160 行输出，并保存完整日志到系统临时目录 `ola-local-ci-logs/`。
 - 当前 `verify:ci-core` 脚本列表会从 `package.json` 动态读取，新增 `verify:*` 后无需修改脚本。
 
+### 3. 推送前自动拦截：`.githooks/pre-push`
+
+仓库提供托管的 `pre-push` 钩子，防止忘记运行门禁直接推送到远端：
+
+```bash
+npm run hooks:install   # 一次性启用 git config core.hooksPath .githooks
+```
+
+- 默认在 `git push` 前自动运行 `npm run verify:local-ci -- --fast`（不弹 Electron 窗口）。
+- 如需在 push 前强制跑含桌面冒烟的全量检查，可执行 `OLA_PRE_PUSH_FULL=1 git push`。
+- 紧急情况如需跳过，可执行 `OLA_SKIP_PRE_PUSH=1 git push`（或 `git push --no-verify`）。
+
 #### 用法
 
 ```bash
-npm run verify:local-ci
+npm run verify:local-ci        # 全量：quality + verify:ci-core + migration-exit + desktop-smoke
+npm run verify:local-ci:fast   # 快速：跳过 npm audit 和 Electron 冒烟，适合日常迭代
 ```
 
 可用参数：
 
 | 参数 | 说明 |
 | --- | --- |
-| `--verbose` | 实时输出所有子步骤日志（默认只打印失败步骤尾部） |
-| `--bail` | 遇到第一个失败步骤立即停止 |
+| `--fast` | 快速模式：跳过 `npm audit` 与 `desktop-smoke` |
+| `--skip-smoke` | 仅跳过 `desktop-smoke`（保留 `npm audit`） |
 | `--skip-audit` | 跳过 `npm audit`（离线或 npm registry 不可用时） |
 | `--skip-runtime-tests` | 跳过 `test:runtime` |
-| `--with-runtime-tests` | 强制在 Windows 上运行 `test:runtime`（部分 POSIX 语义用例可能失败） |
+| `--with-runtime-tests` | 强制在 Windows 上运行 `test:runtime` |
+| `--with-agent-desktop` | 额外运行发布阶段的 `verify:agent-desktop` / `test:agent-desktop` / `verify:desktop-ax-gate` |
+| `--concurrency <N>` | 指定 `verify:ci-core` 并行度（默认按 CPU 核数自动计算；`--verbose` / `--bail` 时自动降为 1） |
+| `--verbose` | 实时输出所有子步骤日志（默认只打印失败步骤尾部） |
+| `--bail` | 遇到第一个失败步骤立即停止 |
 | `--help` / `-h` | 查看帮助 |
 
 默认行为说明：
@@ -72,13 +91,12 @@ npm run verify:local-ci
 - 在 **Windows** 上默认跳过 `test:runtime`（该测试集在 Linux CI 上会完整执行），其余步骤照常运行。
 - 在 **macOS / Linux** 上默认运行 `test:runtime`。
 - 全部通过时退出码为 `0`，任一失败退出码非 `0`。
-- 本机一次完整运行约 4 分钟（87 个步骤通过 + 1 个跳过）。
 
 #### 覆盖范围
 
 **`quality` 任务：**
 
-1. `npm audit --omit=dev --audit-level=high`
+1. `npm audit --omit=dev --audit-level=high`（`--fast` / `--skip-audit` 时跳过）
 2. `npm run typecheck`
 3. `npm run typecheck:runtime`
 4. `npm run verify:ts-migration-ledger`
@@ -86,15 +104,25 @@ npm run verify:local-ci
 6. `npm run runtime:build`
 7. `npm run lint:ci`
 8. `npm run format:check`
-9. `package.json` 中 `verify:ci-core` 的全部 75 个 `verify:*` 脚本（含 `verify:main-safety`、`verify:permission-policy`、`verify:workbench-registry`、`verify:product-experience`、`verify:settings`、`verify:i18n`、`verify:release-gates` 等）
+9. `package.json` 中 `verify:ci-core` 的全部独立 `verify:*` 契约脚本（并发执行，自动去重已跑过的 `typecheck:runtime`）
 
-**`desktop-smoke` 任务：**
+**`migration-exit` 任务：**
+
+1. `npm run verify:ts-migration-exit` 反向门禁校验（校验非零退出、`openEntries > 0` 且 `otherFailures === 0`）
+
+**`desktop-smoke` 任务（`--fast` / `--skip-smoke` 时跳过）：**
 
 1. `npm run build`
 2. `npm run verify:legacy-artifacts`
 3. `npm run verify:renderer-bundle`
 4. `npm run verify:electron-startup`（真实 Electron 启动冒烟）
 5. `npm run verify:session-delete-electron`（真实 Electron 会话删除冒烟）
+
+**可选 `agent-desktop` 任务（传 `--with-agent-desktop` 时运行）：**
+
+1. `npm run verify:agent-desktop`
+2. `npm run test:agent-desktop`
+3. `npm run verify:desktop-ax-gate`
 
 #### 不包含的内容
 

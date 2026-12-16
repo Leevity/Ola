@@ -679,7 +679,38 @@
     "weekdayThu": "四",
     "weekdayFri": "五",
     "weekdaySat": "六",
-    "statusSkipped": "已跳过"
+    "statusSkipped": "已跳过",
+    "scheduleTypeDaily": "每天",
+    "scheduleTypeWeekly": "每周",
+    "validationFutureTime": "单次执行时间必须晚于当前时间",
+    "validationCronRequired": "请填写有效的 Cron 表达式",
+    "scheduledTitle": "定时任务",
+    "refresh": "刷新",
+    "newScheduledTask": "新建定时任务",
+    "tabTasks": "任务列表",
+    "tabRuns": "执行记录",
+    "searchPlaceholder": "搜索任务或记录...",
+    "emptyTasksTitle": "暂无定时任务",
+    "emptyTasksDesc": "点击上方按钮创建定时计划，自动按期运行 Agent 任务",
+    "nextRunPrefix": "下次: ",
+    "emptyRunsTitle": "暂无执行记录",
+    "emptyRunsDesc": "任务触发或手动运行后，执行过程与结果会显示在这里",
+    "groupEarlier": "更早",
+    "metaNextRun": "下次运行",
+    "metaFrequency": "执行频率",
+    "metaLastRunAndCount": "上次运行 / 累计次数",
+    "fireCountLabel": "{{count}} 次",
+    "deleteAfterShort": "执行后删除",
+    "recentRunsTitle": "最近执行记录",
+    "emptyTaskRuns": "该任务尚未执行过",
+    "selectTaskPrompt": "选择左侧定时任务查看详情",
+    "dialogSubtitle": "配置执行频率与提示词，系统将在应用运行时按计划自动触发",
+    "placeholderTaskName": "例如：每日代码变更汇总",
+    "placeholderPrompt": "描述定时任务需要 Agent 自动完成的目标和输出要求...",
+    "fieldDailyTime": "每天触发时间",
+    "fieldTriggerTime": "触发时间",
+    "unitMinutes": "分钟",
+    "scheduleNoticeBanner": "使用 {{timezone}}。若应用关闭或休眠期间错过触发时间，不会补跑，系统将在下一个匹配时间执行。"
   },
   "commandPalette": {
     "title": "命令面板",
@@ -1413,7 +1444,9 @@
     "downloadGif": "下载 GIF",
     "downloadGrid": "下载原图",
     "downloadSuccess": "下载成功",
-    "downloadFailed": "下载失败"
+    "downloadFailed": "下载失败",
+    "imageSize": "尺寸比例",
+    "imageSizeHint": "控制输出图片的宽高比"
   },
   "translatePage": {
     "title": "AI 翻译",
@@ -1949,7 +1982,14 @@
     "noVncConnectionTimeout": "远程桌面未在规定时间内完成 noVNC 握手，请检查主机、桥接端口与网络后重试。",
     "noVncMacFailure": "无法打开 macOS VNC 会话。请开启屏幕共享并核对主机端口后重试。",
     "restoreWorkspace": "还原工作区大小",
-    "maximizeWorkspace": "最大化工作区"
+    "maximizeWorkspace": "最大化工作区",
+    "agentSessionsAttached": "已接入：{{count}} · 审批：{{approvals}}",
+    "agentReadOnly": "只读",
+    "agentActive": "RPC 运行中",
+    "agentExpiresAt": "过期时间 {{time}}",
+    "agentResumeWrite": "恢复写入",
+    "agentPauseWrite": "暂停写入",
+    "agentRevoke": "撤销"
   },
   "terminalDock": {
     "sshContext": "SSH 工作区",
@@ -2164,7 +2204,8 @@
     "retry": "重试",
     "pages": {
       "usage": "用量与统计",
-      "petStudio": "桌面宠物工坊"
+      "petStudio": "桌面宠物工坊",
+      "account": "账户"
     }
   },
   "runCue": {

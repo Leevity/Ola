@@ -1,6 +1,9 @@
 import type { SyncRecord, SyncTombstone } from '../../shared/sync-types'
 import { getTsDatabaseRouteGuard } from './business-write-canary'
 import { businessWriteCanary } from './business-write-canary'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('SyncDb')
 
 export interface DbSyncRecordDraft {
   domain: string
@@ -52,7 +55,7 @@ export async function captureSyncDbSnapshot(providerId: string): Promise<DbSyncS
       tombstones: snapshot.tombstones
     }
   }
-  console.log('[SyncDb][Native] capture snapshot start')
+  log.info('[SyncDb][Native] capture snapshot start')
   const result = await getTsDatabaseRouteGuard().request<DbSyncSnapshotResult>(
     'db/sync-capture-local',
     { providerId },
@@ -61,7 +64,7 @@ export async function captureSyncDbSnapshot(providerId: string): Promise<DbSyncS
   if (!result.success) {
     throw new Error(result.error || 'Native sync DB snapshot failed')
   }
-  console.log('[SyncDb][Native] capture snapshot done', {
+  log.info('[SyncDb][Native] capture snapshot done', {
     records: result.records.length,
     baseline: result.baseline.length,
     tombstones: result.tombstones.length
@@ -84,7 +87,7 @@ export async function applySyncDbMerge(args: {
     assertMutation(result, 'apply merge')
     return
   }
-  console.log('[SyncDb][Native] apply DB merge start', {
+  log.info('[SyncDb][Native] apply DB merge start', {
     apply: args.recordsToApply.length,
     delete: args.recordsToDelete.length
   })
@@ -94,7 +97,7 @@ export async function applySyncDbMerge(args: {
     120_000
   )
   assertMutation(result, 'apply merge')
-  console.log('[SyncDb][Native] apply DB merge done', { changed: result.changed })
+  log.info('[SyncDb][Native] apply DB merge done', { changed: result.changed })
 }
 
 export async function saveSyncDbMetadata(
@@ -108,7 +111,7 @@ export async function saveSyncDbMetadata(
     assertMutation(result, 'save metadata')
     return
   }
-  console.log('[SyncDb][Native] save metadata start', {
+  log.info('[SyncDb][Native] save metadata start', {
     records: records.length,
     tombstones: tombstones.length
   })
@@ -118,5 +121,5 @@ export async function saveSyncDbMetadata(
     120_000
   )
   assertMutation(result, 'save metadata')
-  console.log('[SyncDb][Native] save metadata done', { changed: result.changed })
+  log.info('[SyncDb][Native] save metadata done', { changed: result.changed })
 }

@@ -21,6 +21,9 @@ import { configStorage } from '../lib/ipc/config-storage'
 import { useSettingsStore, resolveReasoningEffortForModel } from './settings-store'
 import { resolveProviderServiceTier } from '../../../shared/provider-service-tier'
 import { isGpt5Or6Model, resolveOpenAiModelProtocol } from '../../../shared/openai-model-protocol'
+import { createLogger } from '../../../shared/logger'
+
+const log = createLogger('ProviderStore')
 
 export { builtinProviderPresets }
 export type { BuiltinProviderPreset }
@@ -1266,7 +1269,7 @@ export const useProviderStore = create<ProviderStore>()(
         })
         if (activeModel?.category === 'image' && !activeModel?.type) {
           requestType = 'openai-images'
-          console.log(
+          log.info(
             '[Provider Store] Image model without explicit type, routing to openai-images provider',
             {
               modelId: activeModelId,
@@ -1418,7 +1421,7 @@ export const useProviderStore = create<ProviderStore>()(
         })
         if (model?.category === 'image' && !model?.type) {
           requestType = 'openai-images'
-          console.log(
+          log.info(
             '[Provider Store] Image model without explicit type in getProviderConfigById, routing to openai-images provider',
             {
               modelId: resolvedModelId,
@@ -1532,7 +1535,7 @@ export const useProviderStore = create<ProviderStore>()(
         })
         if (fastModel?.category === 'image' && !fastModel?.type) {
           requestType = 'openai-images'
-          console.log(
+          log.info(
             '[Provider Store] Image model without explicit type in getFastProviderConfig, routing to openai-images provider',
             {
               modelId: model,

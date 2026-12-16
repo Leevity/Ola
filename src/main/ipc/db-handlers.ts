@@ -94,6 +94,9 @@ import {
   decodeMessagePackPayload,
   encodeMessagePackPayload
 } from '../../shared/messagepack/binary-ipc'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('DbHandlers')
 
 const CHAT_SESSION_UPDATED = 'chat:session-updated'
 const CHAT_SESSION_DELETED = 'chat:session-deleted'
@@ -148,7 +151,7 @@ function recordDbUpsertTrace(msg: messagesDao.MessageInput): void {
   const now = Date.now()
   if (now - dbUpsertTraceWindowStartedAt < DB_UPSERT_TRACE_WINDOW_MS) return
 
-  console.log('[DBTrace] db:messages:upsert summary', {
+  log.info('[DBTrace] db:messages:upsert summary', {
     windowMs: now - dbUpsertTraceWindowStartedAt,
     total: dbUpsertTraceTotal,
     byReason: Object.fromEntries(dbUpsertTraceByReason.entries()),
@@ -249,7 +252,7 @@ function normalizeGoalEventMetadata(value: unknown): Record<string, unknown> | n
 
 export async function registerDbHandlers(options: RegisterDbHandlersOptions = {}): Promise<void> {
   if (businessWritePromotionStatus().promoted) {
-    console.log('[DB][TS] business ownership already promoted; skipping Native initialization')
+    log.info('[DB][TS] business ownership already promoted; skipping Native initialization')
   } else {
     await initializeDatabase()
   }

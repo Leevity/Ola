@@ -12,6 +12,9 @@ import type {
   PluginIncomingEvent
 } from '@renderer/lib/channel/types'
 import { IPC } from '@renderer/lib/ipc/channels'
+import { createLogger } from '../../../shared/logger'
+
+const log = createLogger('ChannelStore')
 
 interface ChannelStore {
   channels: PluginInstance[]
@@ -130,7 +133,7 @@ export function initChannelEventListener(): void {
       }))
     }
     if (data.type === 'incoming_message') {
-      console.log(`[Plugin:${data.pluginId}] Incoming message:`, data.data)
+      log.info(`[Plugin:${data.pluginId}] Incoming message:`, data.data)
     }
     if (data.type === 'error') {
       console.error(`[Plugin:${data.pluginId}] Error:`, data.data)
@@ -177,7 +180,7 @@ export function initChannelEventListener(): void {
     if (messageKey) {
       const seen = window.__pluginDispatchedIds!
       if (seen.has(messageKey)) {
-        console.log(`[Plugin] Skipping duplicate task for messageId=${task.messageId}`)
+        log.info(`[Plugin] Skipping duplicate task for messageId=${task.messageId}`)
         if (task.deliveryId && window.__pluginAcceptedDeliveryIds?.has(task.deliveryId))
           markChannelTaskAccepted(task)
         return
@@ -225,7 +228,7 @@ export const useChannelStore = create<ChannelStore>((set, get) => ({
       const plugins = (await ipcClient.invoke(IPC.PLUGIN_LIST, { workspaceId })) as PluginInstance[]
       if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
       const arr = Array.isArray(plugins) ? plugins : []
-      console.log(
+      log.info(
         `[ChannelStore] Loaded ${arr.length} plugins:`,
         arr.map((p) => `${p.type}(${p.id})`)
       )

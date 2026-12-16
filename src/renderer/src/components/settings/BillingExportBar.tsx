@@ -7,7 +7,7 @@ import { Input } from '@renderer/components/ui/input'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
-import type { BillingStatement } from '../../../../main/db/usage-billing-service'
+import type { BillingStatement } from '../../../../shared/billing/usage-export-types'
 
 interface BillingExportResult {
   canceled?: boolean

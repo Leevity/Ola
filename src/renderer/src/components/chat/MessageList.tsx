@@ -3,31 +3,22 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
-import { MessageSquare, CircleHelp, Briefcase, Code2, ArrowDown } from 'lucide-react'
-import type { ContentBlock, ToolResultContent, UnifiedMessage } from '@renderer/lib/api/types'
+import { ArrowDown } from 'lucide-react'
+import type { UnifiedMessage } from '@renderer/lib/api/types'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
-import { useTeamStore, type ActiveTeam } from '@renderer/stores/team-store'
+import { useTeamStore } from '@renderer/stores/team-store'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
-import { Skeleton } from '@renderer/components/ui/skeleton'
-import { MessageItem } from './MessageItem'
 import { RunStatusLine } from './RunStatusLine'
 import { LiveCompressionStatus } from './CompressionStatusMessage'
-import {
-  TurnNavigationRail,
-  type TurnNavigationRailItem,
-  type TurnRailMarkerKind
-} from './TurnNavigationRail'
+import { TurnNavigationRail } from './TurnNavigationRail'
 import {
   buildChatRenderableMessageMetaFromAnalysis,
-  buildTranscriptStaticAnalysis,
-  type ChatRenderableMessageMeta,
-  type TailToolExecutionState
+  buildTranscriptStaticAnalysis
 } from './transcript-utils'
 import { buildOrchestrationRuns } from '@renderer/lib/orchestration/build-runs'
 import { type EditableUserMessageDraft } from '@renderer/lib/image-attachments'
-import type { RequestRetryState } from '@renderer/lib/agent/types'
 import { isStreamingPerfEnabled, recordStreamingReactCommit } from '@renderer/lib/streaming-perf'
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
 import { selectSessionScopedAgentState } from '@renderer/lib/agent/session-scoped-agent-state'
@@ -39,7 +30,6 @@ import {
   subscribeToConversationNavigation,
   type ConversationNavigationTarget
 } from '@renderer/lib/conversation-navigation-events'
-import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import {
   resolveChatAutoScrollState,
   shouldCompensateTranscriptRowResize
@@ -62,33 +52,63 @@ import {
   type Target as MessageTarget
 } from '@renderer/stores/message-target-store'
 
-const modeHints = {
-  chat: {
-    icon: <MessageSquare className="size-12 text-muted-foreground/20" />,
-    titleKey: 'messageList.startConversation',
-    descKey: 'messageList.startConversationDesc'
-  },
-  clarify: {
-    icon: <CircleHelp className="size-12 text-muted-foreground/20" />,
-    titleKey: 'messageList.startClarify',
-    descKey: 'messageList.startClarifyDesc'
-  },
-  cowork: {
-    icon: <Briefcase className="size-12 text-muted-foreground/20" />,
-    titleKey: 'messageList.startCowork',
-    descKey: 'messageList.startCoworkDesc'
-  },
-  execute: {
-    icon: <Briefcase className="size-12 text-muted-foreground/20" />,
-    titleKey: 'messageList.startCowork',
-    descKey: 'messageList.startCoworkDesc'
-  },
-  code: {
-    icon: <Code2 className="size-12 text-muted-foreground/20" />,
-    titleKey: 'messageList.startCoding',
-    descKey: 'messageList.startCodingDesc'
-  }
-}
+import {
+  MessageListEmptyState,
+  MessageListLoadingSkeleton,
+  modeHints
+} from './message-list/MessageListEmptyState'
+import { MessageRow } from './message-list/MessageRow'
+import {
+  StaticMessageTranscript,
+  type StaticMessageTranscriptProps
+} from './message-list/StaticMessageTranscript'
+import {
+  ASSISTANT_RAIL_SCROLL_OFFSET,
+  AUTO_SCROLL_BOTTOM_THRESHOLD,
+  AUTO_SCROLL_MIN_DELTA,
+  type AssistantRailMarkerKind,
+  type AssistantReplyRailItem,
+  type AssistantReplyRailLayout,
+  type AutoScrollMode,
+  BOTTOM_SCROLL_CORRECTION_EPSILON,
+  collectDuplicatePlanReviewToolUseIds,
+  type ConversationJumpTarget,
+  countImageBlocks,
+  EMPTY_MESSAGE_LOCATOR_ROWS,
+  EMPTY_ORCHESTRATION_STATE,
+  findPendingAskUserQuestion,
+  FOLLOW_BOTTOM_SETTLE_FRAMES,
+  getAssistantRailKind,
+  getMessageColumnClass,
+  getMessageToolUseIds,
+  getUserMessageText,
+  hasCompleteTailToolExecutionResults,
+  hasEmptyAssistantContent,
+  INITIAL_SCROLL_SETTLE_FRAMES,
+  INITIAL_TAIL_RENDER_COUNT,
+  mergeHiddenToolUseIds,
+  type MessageListRow,
+  type MessageLocatorIndexRow,
+  type MessageLocatorSource,
+  MIN_RENDERABLE_HISTORY_ROWS,
+  normalizeLocatorPreview,
+  OLDER_MESSAGE_LOAD_SCROLL_THRESHOLD,
+  parseLocatorContent,
+  parseLocatorMeta,
+  PROGRAMMATIC_SCROLL_GUARD_MS,
+  selectMessageListSession,
+  selectSessionScopedTeamState,
+  STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD,
+  STREAMING_AUTO_SCROLL_POLL_MS,
+  TAIL_LIVE_MESSAGE_COUNT,
+  TAIL_STATIC_MESSAGE_COUNT,
+  TURN_SPACER_MIN_HEIGHT,
+  USER_LOCATOR_HIGHLIGHT_MS,
+  VIRTUAL_ROW_ESTIMATED_HEIGHT,
+  VIRTUAL_ROW_OVERSCAN
+} from './message-list/message-list-helpers'
+
+export { StaticMessageTranscript, type StaticMessageTranscriptProps }
 
 interface MessageListProps {
   sessionId?: string | null
@@ -102,527 +122,11 @@ interface MessageListProps {
   fullWidth?: boolean
 }
 
-type RenderableMessage = ChatRenderableMessageMeta
-
-type ToolResultsLookup = Map<string, { content: ToolResultContent; isError?: boolean }>
-
-type MessageListRow = { type: 'message'; key: string; data: RenderableMessage }
-
-type AutoScrollMode = 'off' | 'user' | 'stream'
-
-interface AskUserQuestionPresence {
-  assistantMessageId: string
-  toolUseId: string
-}
-
-function getMessageToolUseIds(message: UnifiedMessage): string[] {
-  if (!Array.isArray(message.content)) return []
-  return message.content
-    .filter((block): block is Extract<ContentBlock, { type: 'tool_use' }> => {
-      return block.type === 'tool_use'
-    })
-    .map((block) => block.id)
-    .filter(Boolean)
-}
-
-function toolResultContentToText(content: ToolResultContent | undefined): string {
-  if (!content) return ''
-  if (typeof content === 'string') return content
-  return content
-    .filter((block) => block.type === 'text')
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .join('\n')
-}
-
-function getPlanReviewPlanId(content: ToolResultContent | undefined): string | null {
-  const text = toolResultContentToText(content)
-  if (!text.trim()) return null
-  const parsed = decodeStructuredToolResult(text)
-  if (!parsed || Array.isArray(parsed)) return null
-  const planId = typeof parsed.plan_id === 'string' ? parsed.plan_id.trim() : ''
-  return planId || null
-}
-
-function collectDuplicatePlanReviewToolUseIds(
-  messages: UnifiedMessage[],
-  toolResultsLookup: Map<string, ToolResultsLookup>
-): Set<string> {
-  const latestByPlanId = new Map<string, { toolUseId: string; order: number }>()
-  const occurrences: Array<{ planId: string; toolUseId: string; order: number }> = []
-  let order = 0
-
-  for (const message of messages) {
-    if (message.role !== 'assistant' || !Array.isArray(message.content)) {
-      order += 1
-      continue
-    }
-
-    const toolResults = toolResultsLookup.get(message.id)
-    for (const block of message.content) {
-      if (block.type !== 'tool_use') continue
-      if (block.name !== 'ExitPlanMode') continue
-
-      const planId = getPlanReviewPlanId(toolResults?.get(block.id)?.content)
-      if (!planId) {
-        order += 1
-        continue
-      }
-
-      const occurrence = { planId, toolUseId: block.id, order }
-      occurrences.push(occurrence)
-      const previous = latestByPlanId.get(planId)
-      if (!previous || occurrence.order > previous.order) {
-        latestByPlanId.set(planId, occurrence)
-      }
-      order += 1
-    }
-  }
-
-  const hidden = new Set<string>()
-  for (const occurrence of occurrences) {
-    const latest = latestByPlanId.get(occurrence.planId)
-    if (latest && latest.toolUseId !== occurrence.toolUseId) {
-      hidden.add(occurrence.toolUseId)
-    }
-  }
-  return hidden
-}
-
-function mergeHiddenToolUseIds(first?: Set<string>, second?: Set<string>): Set<string> | undefined {
-  if (!first || first.size === 0) return second && second.size > 0 ? second : undefined
-  if (!second || second.size === 0) return first
-  return new Set([...first, ...second])
-}
-
-function hasCompleteTailToolExecutionResults(state: TailToolExecutionState | null): boolean {
-  if (!state || state.toolUseBlocks.length === 0) return false
-
-  return state.toolUseBlocks.every((toolUse) => state.toolResultMap.has(toolUse.id))
-}
-
-function hasEmptyAssistantContent(message: UnifiedMessage): boolean {
-  if (message.role !== 'assistant') return false
-  if (typeof message.content === 'string') return message.content.length === 0
-  return Array.isArray(message.content) && message.content.length === 0
-}
-
-interface ConversationJumpTarget {
-  messageId: string
-  sortOrder?: number
-  runId?: string
-  changeId?: string | null
-}
-
-interface MessageLocatorIndexRow {
-  id: string
-  session_id: string
-  role: string
-  content: string
-  meta: string | null
-  created_at: number
-  sort_order: number
-}
-
-interface MessageLocatorSource {
-  id: string
-  role: UnifiedMessage['role']
-  content: UnifiedMessage['content']
-  meta?: UnifiedMessage['meta']
-  createdAt: number
-  sortOrder: number
-  source?: UnifiedMessage['source']
-}
-
-type AssistantRailMarkerKind = TurnRailMarkerKind
-type AssistantReplyRailItem = TurnNavigationRailItem
-
-interface AssistantReplyRailLayout {
-  items: AssistantReplyRailItem[]
-  itemIdByMessageId: Map<string, string>
-}
-
-type ChatStoreSnapshot = ReturnType<typeof useChatStore.getState>
-type TeamStoreSnapshot = ReturnType<typeof useTeamStore.getState>
-
-interface MessageRowProps {
-  message: UnifiedMessage
-  sessionId?: string | null
-  sessionAssistantMessageIds?: readonly string[]
-  sessionToolUseIds?: readonly string[]
-  isStreaming: boolean
-  isLastUserMessage: boolean
-  isLastAssistantMessage: boolean
-  showContinue: boolean
-  disableAnimation: boolean
-  toolResults?: ToolResultsLookup
-  inlineCompactSummaries?: readonly UnifiedMessage[]
-  orchestrationRun?: import('@renderer/lib/orchestration/types').OrchestrationRun | null
-  hiddenToolUseIds?: Set<string>
-  anchorMessageId?: string | null
-  highlightMessageId?: string | null
-  requestRetryState?: RequestRetryState | null
-  renderMode?: 'default' | 'transcript' | 'static'
-  fullWidth?: boolean
-  onRetry?: () => void
-  onContinue?: () => void
-  onEditUserMessage?: (messageId: string, draft: EditableUserMessageDraft) => void
-  onDeleteMessage?: (messageId: string) => void
-  onRequestContextCompression?: (messageId: string) => void
-  onCancelRequestRetry?: () => void
-}
-
-const EMPTY_MESSAGES: UnifiedMessage[] = []
-const EMPTY_TEAM_HISTORY: ActiveTeam[] = []
-const AUTO_SCROLL_BOTTOM_THRESHOLD = 24
-const STREAMING_AUTO_SCROLL_BOTTOM_THRESHOLD = 80
-const TAIL_STATIC_MESSAGE_COUNT = 4
-const TAIL_LIVE_MESSAGE_COUNT = 6
-const INITIAL_SCROLL_SETTLE_FRAMES = 2
-const FOLLOW_BOTTOM_SETTLE_FRAMES = 3
-const BOTTOM_SCROLL_CORRECTION_EPSILON = 2
-const AUTO_SCROLL_MIN_DELTA = 24
-const PROGRAMMATIC_SCROLL_GUARD_MS = 160
-const STREAMING_AUTO_SCROLL_POLL_MS = 500
 const ASSISTANT_RAIL_PREVIEW_LIMIT = 120
-const ASSISTANT_RAIL_SCROLL_OFFSET = 28
-const USER_LOCATOR_HIGHLIGHT_MS = 1400
-const OLDER_MESSAGE_LOAD_SCROLL_THRESHOLD = 72
-const MIN_RENDERABLE_HISTORY_ROWS = 3
-const VIRTUAL_ROW_ESTIMATED_HEIGHT = 180
-const VIRTUAL_ROW_OVERSCAN = 8
-const INITIAL_TAIL_RENDER_COUNT = 12
-const TURN_SPACER_MIN_HEIGHT = 24
-const EMPTY_ORCHESTRATION_STATE = { runs: [], byId: new Map(), byMessageId: new Map() }
-const MESSAGE_COLUMN_CLASS = 'mx-auto w-full max-w-[760px] px-5'
-const MESSAGE_COLUMN_COMPACT_CLASS = 'mx-auto w-full max-w-[720px] px-5'
-const MESSAGE_COLUMN_FULL_WIDTH_CLASS = 'mx-auto w-full max-w-none px-5'
-const EMPTY_MESSAGE_LOCATOR_ROWS: MessageLocatorIndexRow[] = []
-
-function getMessageColumnClass(fullWidth: boolean): string {
-  return fullWidth ? MESSAGE_COLUMN_FULL_WIDTH_CLASS : MESSAGE_COLUMN_CLASS
-}
-
-function getMessageColumnCompactClass(fullWidth: boolean): string {
-  return fullWidth ? MESSAGE_COLUMN_FULL_WIDTH_CLASS : MESSAGE_COLUMN_COMPACT_CLASS
-}
-
-interface MessageListSessionSelection {
-  messages: UnifiedMessage[]
-  messagesLoaded: boolean
-  messageCount: number
-  workingFolder?: string
-  loadedRangeStart: number
-  loadedRangeEnd: number
-  projectId?: string
-  workspaceId?: string
-}
-
-interface SessionScopedTeamSelection {
-  activeTeam: ActiveTeam | null
-  teamHistory: ActiveTeam[]
-  isTeamRunning: boolean
-  hasOrchestrationData: boolean
-  signature: string
-}
-
-const EMPTY_MESSAGE_LIST_SESSION_SELECTION: MessageListSessionSelection = {
-  messages: EMPTY_MESSAGES,
-  messagesLoaded: false,
-  messageCount: 0,
-  loadedRangeStart: 0,
-  loadedRangeEnd: 0,
-  projectId: undefined,
-  workspaceId: undefined,
-  workingFolder: undefined
-}
-
-const EMPTY_SESSION_TEAM_SELECTION: SessionScopedTeamSelection = {
-  activeTeam: null,
-  teamHistory: EMPTY_TEAM_HISTORY,
-  isTeamRunning: false,
-  hasOrchestrationData: false,
-  signature: 'empty'
-}
-
-const sessionScopedTeamSelectionCache = new Map<string, SessionScopedTeamSelection>()
-
-function areToolResultsEqual(a?: ToolResultsLookup, b?: ToolResultsLookup): boolean {
-  if (a === b) return true
-  if (!a || !b) return !a && !b
-  if (a.size !== b.size) return false
-
-  for (const [id, value] of a) {
-    const other = b.get(id)
-    if (!other) return false
-    if (other.isError !== value.isError) return false
-    if (other.content !== value.content) return false
-  }
-
-  return true
-}
-
-function areStringSetsEqual(a?: Set<string>, b?: Set<string>): boolean {
-  if (a === b) return true
-  if (!a || !b) return !a && !b
-  if (a.size !== b.size) return false
-
-  for (const value of a) {
-    if (!b.has(value)) return false
-  }
-
-  return true
-}
-
-function areStringArraysEqual(a?: readonly string[], b?: readonly string[]): boolean {
-  if (a === b) return true
-  if (!a || !b) return !a && !b
-  if (a.length !== b.length) return false
-
-  for (let index = 0; index < a.length; index += 1) {
-    if (a[index] !== b[index]) return false
-  }
-
-  return true
-}
-void areStringSetsEqual
-
-function areRequestRetryStatesEqual(
-  a?: RequestRetryState | null,
-  b?: RequestRetryState | null
-): boolean {
-  if (a === b) return true
-  if (!a || !b) return !a && !b
-
-  return (
-    a.attempt === b.attempt &&
-    a.maxAttempts === b.maxAttempts &&
-    a.delayMs === b.delayMs &&
-    a.statusCode === b.statusCode &&
-    a.reason === b.reason
-  )
-}
-
-function buildTeamMemberRenderSignature(team: ActiveTeam): string {
-  return team.members
-    .map((member) =>
-      [
-        member.id,
-        member.name,
-        member.agentName ?? '',
-        member.role ?? '',
-        member.status,
-        String(member.iteration),
-        String(member.currentTaskId ?? ''),
-        String(member.startedAt),
-        String(member.completedAt ?? ''),
-        member.streamingText ?? '',
-        String(member.toolCalls.length)
-      ].join(':')
-    )
-    .join('|')
-}
-
-function buildTeamTaskRenderSignature(team: ActiveTeam): string {
-  return team.tasks
-    .map((task) =>
-      [
-        task.id,
-        task.subject,
-        task.status,
-        task.owner ?? '',
-        task.description ?? '',
-        task.report ?? ''
-      ].join(':')
-    )
-    .join('|')
-}
-
-function buildTeamMessageRenderSignature(team: ActiveTeam): string {
-  const lastMessage = team.messages[team.messages.length - 1]
-  return [
-    String(team.messages.length),
-    lastMessage?.id ?? '',
-    lastMessage?.summary ?? '',
-    lastMessage?.timestamp ?? ''
-  ].join(':')
-}
-
-function buildTeamRenderSignature(team: ActiveTeam): string {
-  return [
-    team.name,
-    team.description,
-    team.sessionId ?? '',
-    String(team.createdAt),
-    String(team.lastRuntimeSyncAt ?? ''),
-    buildTeamMemberRenderSignature(team),
-    buildTeamTaskRenderSignature(team),
-    buildTeamMessageRenderSignature(team)
-  ].join('::')
-}
-
-function isActiveTeamRunning(team: ActiveTeam): boolean {
-  return (
-    team.tasks.some((task) => task.status !== 'completed') ||
-    team.members.some((member) => member.status === 'working' || member.status === 'waiting')
-  )
-}
-
-function selectMessageListSession(
-  state: ChatStoreSnapshot,
-  sessionId: string | null | undefined
-): MessageListSessionSelection {
-  if (!sessionId) return EMPTY_MESSAGE_LIST_SESSION_SELECTION
-
-  const idx = state.sessionsById[sessionId]
-  if (idx === undefined) return EMPTY_MESSAGE_LIST_SESSION_SELECTION
-
-  const session = state.sessions[idx]
-  return {
-    messages: session.messages ?? EMPTY_MESSAGES,
-    messagesLoaded: session.messagesLoaded ?? false,
-    messageCount: session.messageCount ?? 0,
-    workingFolder: session.workingFolder,
-    loadedRangeStart: session.loadedRangeStart ?? 0,
-    loadedRangeEnd: session.loadedRangeEnd ?? 0,
-    projectId: session.projectId,
-    workspaceId: session.workspaceId
-  }
-}
-
-function selectSessionScopedTeamState(
-  state: TeamStoreSnapshot,
-  sessionId: string | null | undefined
-): SessionScopedTeamSelection {
-  if (!sessionId) return EMPTY_SESSION_TEAM_SELECTION
-
-  const activeTeam = state.activeTeam?.sessionId === sessionId ? state.activeTeam : null
-  let teamHistory = EMPTY_TEAM_HISTORY
-  const signatureParts: string[] = []
-
-  if (activeTeam) {
-    signatureParts.push(`active:${buildTeamRenderSignature(activeTeam)}`)
-  }
-
-  for (const team of state.teamHistory) {
-    if (team.sessionId !== sessionId) continue
-    if (teamHistory === EMPTY_TEAM_HISTORY) teamHistory = []
-    teamHistory.push(team)
-    signatureParts.push(`history:${buildTeamRenderSignature(team)}`)
-  }
-
-  const signature = signatureParts.join('\u0001')
-  const cached = sessionScopedTeamSelectionCache.get(sessionId)
-  if (cached?.signature === signature) return cached
-
-  const nextSelection: SessionScopedTeamSelection = {
-    activeTeam,
-    teamHistory,
-    isTeamRunning: activeTeam ? isActiveTeamRunning(activeTeam) : false,
-    hasOrchestrationData: Boolean(activeTeam) || teamHistory !== EMPTY_TEAM_HISTORY,
-    signature
-  }
-
-  sessionScopedTeamSelectionCache.set(sessionId, nextSelection)
-  return nextSelection
-}
-
-function getOrchestrationRunSignature(
-  run?: import('@renderer/lib/orchestration/types').OrchestrationRun | null
-): string {
-  if (!run) return ''
-
-  const memberSig = run.members
-    .map(
-      (member) =>
-        `${member.id}:${member.status}:${member.iteration}:${member.progress}:${member.toolCallCount}:${member.completedAt ?? ''}:${member.latestAction}:${member.summary}`
-    )
-    .join('|')
-
-  return [
-    run.id,
-    run.status,
-    run.stageIndex,
-    run.stageCount,
-    run.selectedMemberId ?? '',
-    run.completedAt ?? '',
-    run.summary,
-    run.latestAction,
-    memberSig
-  ].join('::')
-}
-void getOrchestrationRunSignature
-
-function areMessageRowPropsEqual(prev: MessageRowProps, next: MessageRowProps): boolean {
-  return (
-    prev.message === next.message &&
-    prev.sessionId === next.sessionId &&
-    areStringArraysEqual(prev.sessionAssistantMessageIds, next.sessionAssistantMessageIds) &&
-    areStringArraysEqual(prev.sessionToolUseIds, next.sessionToolUseIds) &&
-    prev.isStreaming === next.isStreaming &&
-    prev.isLastUserMessage === next.isLastUserMessage &&
-    prev.isLastAssistantMessage === next.isLastAssistantMessage &&
-    prev.showContinue === next.showContinue &&
-    prev.disableAnimation === next.disableAnimation &&
-    prev.fullWidth === next.fullWidth &&
-    (prev.toolResults === next.toolResults ||
-      areToolResultsEqual(prev.toolResults, next.toolResults)) &&
-    prev.inlineCompactSummaries === next.inlineCompactSummaries &&
-    prev.orchestrationRun === next.orchestrationRun &&
-    prev.hiddenToolUseIds === next.hiddenToolUseIds &&
-    prev.anchorMessageId === next.anchorMessageId &&
-    prev.highlightMessageId === next.highlightMessageId &&
-    prev.renderMode === next.renderMode &&
-    areRequestRetryStatesEqual(prev.requestRetryState, next.requestRetryState) &&
-    prev.onRetry === next.onRetry &&
-    prev.onContinue === next.onContinue &&
-    prev.onEditUserMessage === next.onEditUserMessage &&
-    prev.onDeleteMessage === next.onDeleteMessage &&
-    prev.onRequestContextCompression === next.onRequestContextCompression
-  )
-}
-
-function findPendingAskUserQuestion(
-  rows: MessageListRow[],
-  toolResultsLookup: Map<string, ToolResultsLookup>,
-  messageLookup: Map<string, UnifiedMessage>
-): AskUserQuestionPresence | null {
-  for (let rowIndex = rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
-    const row = rows[rowIndex]
-    if (row.type !== 'message') continue
-
-    const message = messageLookup.get(row.data.messageId)
-    if (!message || message.role !== 'assistant' || !Array.isArray(message.content)) continue
-
-    const toolResults = toolResultsLookup.get(row.data.messageId)
-    for (const block of message.content) {
-      if (block.type !== 'tool_use' || block.name !== 'AskUserQuestion') continue
-      if (toolResults?.has(block.id)) continue
-      return { assistantMessageId: row.data.messageId, toolUseId: block.id }
-    }
-  }
-
-  return null
-}
-
-function normalizeLocatorPreview(text: string): string {
-  return text.replace(/\s+/g, ' ').trim()
-}
 
 function truncateAssistantRailPreview(text: string): string {
   if (text.length <= ASSISTANT_RAIL_PREVIEW_LIMIT) return text
   return `${text.slice(0, ASSISTANT_RAIL_PREVIEW_LIMIT - 1).trimEnd()}...`
-}
-
-function isSystemPromptText(text: string): boolean {
-  return text.trim().toLowerCase().startsWith('<system')
-}
-
-function getUserMessageText(content: UnifiedMessage['content']): string {
-  if (typeof content === 'string') return isSystemPromptText(content) ? '' : content
-  return content
-    .filter((block) => block.type === 'text' && !isSystemPromptText(block.text))
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .join('\n')
 }
 
 function getAssistantVisibleText(content: UnifiedMessage['content']): string {
@@ -637,60 +141,6 @@ function countToolUseBlocks(content: UnifiedMessage['content']): number {
   return typeof content === 'string'
     ? 0
     : content.filter((block) => block.type === 'tool_use').length
-}
-
-function countImageBlocks(content: UnifiedMessage['content']): number {
-  return typeof content === 'string'
-    ? 0
-    : content.filter((block) => block.type === 'image' || block.type === 'image_error').length
-}
-
-function parseLocatorContent(rawContent: string): UnifiedMessage['content'] {
-  try {
-    const parsed = JSON.parse(rawContent)
-    if (typeof parsed === 'string' || Array.isArray(parsed)) return parsed
-  } catch {
-    return rawContent
-  }
-  return ''
-}
-
-function parseLocatorMeta(rawMeta: string | null): UnifiedMessage['meta'] {
-  if (!rawMeta) return undefined
-  try {
-    return JSON.parse(rawMeta) as UnifiedMessage['meta']
-  } catch {
-    return undefined
-  }
-}
-
-function isTeamLocatorSource(source: MessageLocatorSource): boolean {
-  return (
-    source.source === 'team' ||
-    (typeof source.content === 'string' && /^\[Team message from .+?\]:\n?/u.test(source.content))
-  )
-}
-
-function getAssistantRailKind(
-  source: MessageLocatorSource,
-  streamingMessageId: string | null,
-  hiddenSummaryIds: Set<string>
-): AssistantRailMarkerKind | null {
-  if (
-    hiddenSummaryIds.has(source.id) ||
-    source.meta?.compactBoundary ||
-    source.meta?.compressionStatus
-  ) {
-    return null
-  }
-  if (source.meta?.compactSummary) return 'summary'
-  if (isTeamLocatorSource(source)) return null
-  if (source.role === 'user')
-    return getUserMessageText(source.content) || countImageBlocks(source.content) > 0
-      ? 'user'
-      : null
-  if (source.role !== 'assistant') return null
-  return source.id === streamingMessageId ? 'streaming' : 'assistant'
 }
 
 function buildAssistantRailPreview(
@@ -738,210 +188,6 @@ function appendAssistantRailSummary(current: string, next: string): string {
     .map((value) => normalizeLocatorPreview(value))
     .filter((value, index, values) => value.length > 0 && values.indexOf(value) === index)
   return truncateAssistantRailPreview(parts.join(' | '))
-}
-
-const MessageRow = React.memo(function MessageRow({
-  message,
-  sessionId,
-  sessionAssistantMessageIds,
-  sessionToolUseIds,
-  isStreaming,
-  isLastUserMessage,
-  isLastAssistantMessage,
-  showContinue,
-  disableAnimation,
-  toolResults,
-  inlineCompactSummaries,
-  orchestrationRun,
-  hiddenToolUseIds,
-  anchorMessageId,
-  highlightMessageId,
-  requestRetryState,
-  renderMode,
-  fullWidth = false,
-  onRetry,
-  onContinue,
-  onEditUserMessage,
-  onDeleteMessage,
-  onRequestContextCompression,
-  onCancelRequestRetry
-}: MessageRowProps): React.JSX.Element {
-  const isAnchor = anchorMessageId === message.id
-  const isHighlighted = highlightMessageId === message.id
-
-  return (
-    <div
-      data-message-id={message.id}
-      data-anchor={isAnchor ? 'true' : undefined}
-      className={`${getMessageColumnClass(fullWidth)} pb-7 transition-colors duration-500 ${
-        isHighlighted ? 'rounded-md bg-primary/5 ring-1 ring-primary/20' : ''
-      }`}
-    >
-      <MessageItem
-        message={message}
-        messageId={message.id}
-        sessionId={sessionId}
-        sessionAssistantMessageIds={sessionAssistantMessageIds}
-        sessionToolUseIds={sessionToolUseIds}
-        isStreaming={isStreaming}
-        isLastUserMessage={isLastUserMessage}
-        isLastAssistantMessage={isLastAssistantMessage}
-        showContinue={showContinue}
-        disableAnimation={disableAnimation}
-        renderMode={renderMode}
-        onRetryAssistantMessage={onRetry}
-        onContinueAssistantMessage={onContinue}
-        onEditUserMessage={onEditUserMessage}
-        onDeleteMessage={onDeleteMessage}
-        onRequestContextCompression={onRequestContextCompression}
-        toolResults={toolResults}
-        inlineCompactSummaries={inlineCompactSummaries}
-        orchestrationRun={orchestrationRun}
-        hiddenToolUseIds={hiddenToolUseIds}
-        requestRetryState={requestRetryState}
-        onCancelRequestRetry={onCancelRequestRetry}
-      />
-    </div>
-  )
-}, areMessageRowPropsEqual)
-
-export interface StaticMessageTranscriptProps {
-  sessionId?: string | null
-  messages: UnifiedMessage[]
-  className?: string
-}
-
-export function StaticMessageTranscript({
-  sessionId,
-  messages,
-  className
-}: StaticMessageTranscriptProps): React.JSX.Element {
-  const transcriptAnalysis = React.useMemo(
-    () => buildTranscriptStaticAnalysis(messages),
-    [messages]
-  )
-  const { messageLookup, toolResultsLookup } = transcriptAnalysis
-  const duplicatePlanReviewToolUseIds = React.useMemo(
-    () => collectDuplicatePlanReviewToolUseIds(messages, toolResultsLookup),
-    [messages, toolResultsLookup]
-  )
-  const renderableMessages = React.useMemo(
-    () => buildChatRenderableMessageMetaFromAnalysis(transcriptAnalysis, null, null),
-    [transcriptAnalysis]
-  )
-  const inlineCompactSummaryState = React.useMemo(() => {
-    const byAssistantId = new Map<string, UnifiedMessage[]>()
-    const summaryIds = new Set<string>()
-    const activeCompact = resolveActiveCompactArtifacts(messages)
-    const activeSummaryId = activeCompact?.summaryId ?? null
-    if (!activeSummaryId) return { byAssistantId, summaryIds }
-
-    const summary = messages.find((message) => message.id === activeSummaryId)
-    const anchor = summary?.meta?.compactSummary?.displayAnchor
-    if (!summary || !anchor?.assistantMessageId) return { byAssistantId, summaryIds }
-
-    const assistantExists = messages.some(
-      (message) => message.id === anchor.assistantMessageId && message.role === 'assistant'
-    )
-    if (!assistantExists) return { byAssistantId, summaryIds }
-
-    byAssistantId.set(anchor.assistantMessageId, [summary])
-    summaryIds.add(summary.id)
-    return { byAssistantId, summaryIds }
-  }, [messages])
-  const assistantChangeTargets = React.useMemo(
-    () =>
-      messages
-        .filter((message) => message.role === 'assistant')
-        .map((message) => ({
-          messageId: message.id,
-          toolUseIds: getMessageToolUseIds(message)
-        })),
-    [messages]
-  )
-  const sessionAssistantMessageIds = React.useMemo(
-    () => assistantChangeTargets.map((target) => target.messageId),
-    [assistantChangeTargets]
-  )
-  const sessionToolUseIds = React.useMemo(
-    () => Array.from(new Set(assistantChangeTargets.flatMap((target) => target.toolUseIds))),
-    [assistantChangeTargets]
-  )
-  const {
-    activeSubAgents,
-    completedSubAgents,
-    subAgentHistory,
-    hasOrchestrationData: hasAgentOrchestrationData
-  } = useAgentStore((s) => selectSessionScopedAgentState(s, sessionId, { mode: 'coarse' }))
-  const {
-    activeTeam,
-    teamHistory,
-    hasOrchestrationData: hasTeamOrchestrationData
-  } = useTeamStore((s) => selectSessionScopedTeamState(s, sessionId))
-  const hasSessionOrchestrationData = hasAgentOrchestrationData || hasTeamOrchestrationData
-  const orchestrationState = React.useMemo(
-    () =>
-      hasSessionOrchestrationData
-        ? buildOrchestrationRuns({
-            sessionId,
-            messages,
-            activeSubAgents,
-            completedSubAgents,
-            subAgentHistory,
-            activeTeam,
-            teamHistory
-          })
-        : EMPTY_ORCHESTRATION_STATE,
-    [
-      activeSubAgents,
-      activeTeam,
-      completedSubAgents,
-      hasSessionOrchestrationData,
-      messages,
-      sessionId,
-      subAgentHistory,
-      teamHistory
-    ]
-  )
-
-  return (
-    <div className={className} data-message-content data-session-image-transcript>
-      {renderableMessages
-        .filter((row) => !inlineCompactSummaryState.summaryIds.has(row.messageId))
-        .map((row) => {
-          const message = messageLookup.get(row.messageId)
-          if (!message) return null
-
-          return (
-            <MessageRow
-              key={row.messageId}
-              message={message}
-              sessionId={sessionId}
-              sessionAssistantMessageIds={sessionAssistantMessageIds}
-              sessionToolUseIds={sessionToolUseIds}
-              isStreaming={false}
-              isLastUserMessage={row.isLastUserMessage}
-              isLastAssistantMessage={row.isLastAssistantMessage}
-              showContinue={false}
-              disableAnimation
-              toolResults={toolResultsLookup.get(row.messageId)}
-              inlineCompactSummaries={inlineCompactSummaryState.byAssistantId.get(row.messageId)}
-              orchestrationRun={
-                orchestrationState.byMessageId.get(row.messageId)?.primaryRun ?? null
-              }
-              hiddenToolUseIds={mergeHiddenToolUseIds(
-                orchestrationState.byMessageId.get(row.messageId)?.hiddenToolUseIds,
-                duplicatePlanReviewToolUseIds
-              )}
-              anchorMessageId={null}
-              highlightMessageId={null}
-              renderMode="transcript"
-              requestRetryState={null}
-            />
-          )
-        })}
-    </div>
-  )
 }
 
 function MessageListInner(props: MessageListProps): React.JSX.Element {
@@ -1302,7 +548,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [activeSessionId, activeSessionMessageCount, sessionSelection.workspaceId])
+  }, [activeSessionId, sessionSelection.workspaceId])
 
   const rows = React.useMemo<MessageListRow[]>(() => {
     return renderableMessages
@@ -2043,101 +1289,19 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     requestScrollToBottom({ behavior: 'smooth', force: true })
   }, [requestScrollToBottom])
 
-  const applySuggestedPrompt = React.useCallback((prompt: string) => {
-    const composer = document.querySelector('[data-tour="composer"]')
-    const textarea = composer?.querySelector('textarea')
-    if (textarea instanceof window.HTMLTextAreaElement) {
-      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-        window.HTMLTextAreaElement.prototype,
-        'value'
-      )?.set
-      nativeInputValueSetter?.call(textarea, prompt)
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-      textarea.focus()
-      return
-    }
-
-    const editor = composer?.querySelector('[role="textbox"][contenteditable="true"]')
-    if (editor instanceof HTMLDivElement) {
-      editor.replaceChildren(document.createTextNode(prompt))
-      editor.dispatchEvent(new Event('input', { bubbles: true }))
-      editor.focus()
-    }
-  }, [])
-
   if (isAwaitingInitialMessages) {
-    return (
-      <div className="flex flex-1 flex-col gap-4 overflow-hidden px-4 pt-6">
-        {[0, 1, 2].map((index) => (
-          <div
-            key={index}
-            className={`${getMessageColumnClass(fullWidth)} space-y-2 ${
-              index % 2 === 0 ? 'self-start' : 'self-end'
-            }`}
-          >
-            <Skeleton className="h-3 w-3/5 bg-muted/50" />
-            <Skeleton className="h-3 w-4/5 bg-muted/40" />
-            <Skeleton className="h-3 w-1/2 bg-muted/30" />
-          </div>
-        ))}
-      </div>
-    )
+    return <MessageListLoadingSkeleton fullWidth={fullWidth} />
   }
 
   if (messages.length === 0) {
-    const hint = modeHints[mode]
-    const projectScoped = Boolean(activeProjectId)
-    const emptyTitle = projectScoped
-      ? t('messageList.homeTitleBuildQuestion', {
-          name: activeProjectName ?? t('messageList.thisWorkspace')
-        })
-      : mode === 'chat'
-        ? t('messageList.homeTitleChatQuestion')
-        : t(hint.titleKey)
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 text-center">
-        <div
-          className={`flex flex-col items-center gap-3 ${getMessageColumnCompactClass(fullWidth)}`}
-        >
-          <div>
-            <p className="text-[18px] font-semibold tracking-tight text-foreground/92 sm:text-[19px]">
-              {emptyTitle}
-            </p>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground/70 sm:text-[14px]">
-              {projectScoped ? t('messageList.startCodingDesc') : t(hint.descKey)}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-6 flex max-w-[520px] flex-wrap justify-center gap-2">
-          {(mode === 'chat'
-            ? [
-                t('messageList.analyzeSituation'),
-                t('messageList.summarizeMeeting'),
-                t('messageList.createPptOutline')
-              ]
-            : activeWorkingFolder
-              ? [
-                  t('messageList.summarizeProject'),
-                  t('messageList.findBugs'),
-                  t('messageList.addErrorHandling')
-                ]
-              : [
-                  t('messageList.reviewCodebase'),
-                  t('messageList.addTests'),
-                  t('messageList.refactorError')
-                ]
-          ).map((prompt) => (
-            <button
-              key={prompt}
-              className="rounded-md border border-border/60 bg-background/50 px-3 py-1.5 text-[11px] text-muted-foreground/70 transition-colors hover:bg-muted/50 hover:text-foreground"
-              onClick={() => applySuggestedPrompt(prompt)}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
-      </div>
+      <MessageListEmptyState
+        mode={mode}
+        fullWidth={fullWidth}
+        activeProjectId={activeProjectId}
+        activeProjectName={activeProjectName}
+        activeWorkingFolder={activeWorkingFolder}
+      />
     )
   }
 

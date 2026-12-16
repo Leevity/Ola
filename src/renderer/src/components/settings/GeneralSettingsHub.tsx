@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FolderOpen, Volume2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -141,7 +142,19 @@ function getShellEndpointOptions(platform: string): ShellEndpointOption[] {
 
 function GeneralAppPane(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      collapseExecutionRunsByDefault: s.collapseExecutionRunsByDefault,
+      language: s.language,
+      lastProjectDirectory: s.lastProjectDirectory,
+      notificationSounds: s.notificationSounds,
+      projectDefaultDirectory: s.projectDefaultDirectory,
+      projectDefaultDirectoryMode: s.projectDefaultDirectoryMode,
+      toolExecutionDensity: s.toolExecutionDensity,
+      toolbarCollapsedByDefault: s.toolbarCollapsedByDefault,
+      updateSettings: s.updateSettings
+    }))
+  )
 
   const effectiveProjectDirectory =
     settings.projectDefaultDirectoryMode === 'custom' && settings.projectDefaultDirectory.trim()
@@ -365,7 +378,18 @@ function GeneralAppPane(): React.JSX.Element {
 
 function GeneralAgentPane(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      contextCompressionEnabled: s.contextCompressionEnabled,
+      contextCompressionModel: s.contextCompressionModel,
+      contextCompressionThreshold: s.contextCompressionThreshold,
+      maxConcurrentSubAgents: s.maxConcurrentSubAgents,
+      maxParallelToolCalls: s.maxParallelToolCalls,
+      providerRetryMaxAttempts: s.providerRetryMaxAttempts,
+      toolResultFormat: s.toolResultFormat,
+      updateSettings: s.updateSettings
+    }))
+  )
   const providers = useProviderStore((state) => state.providers)
 
   const compressionModels = useMemo(
@@ -572,7 +596,14 @@ function GeneralAgentPane(): React.JSX.Element {
 
 function GeneralShellPane(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      customShellExecutable: s.customShellExecutable,
+      shellEnvironmentVariablesText: s.shellEnvironmentVariablesText,
+      shellExecutionEndpoint: s.shellExecutionEndpoint,
+      updateSettings: s.updateSettings
+    }))
+  )
   const platform = window.ola?.desktop?.platform ?? ''
   const [shellEnvironmentVariablesDraft, setShellEnvironmentVariablesDraft] = useState(
     settings.shellEnvironmentVariablesText

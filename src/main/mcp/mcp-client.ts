@@ -25,6 +25,9 @@ import { isBlockingPreflightFailure, runMcpPreflight } from './mcp-preflight'
 import { getMcpOAuthCredentialStore, McpOAuthCredentialStore } from './mcp-oauth-store'
 import { McpOAuthProvider, serverScopedBackend } from './mcp-oauth-provider'
 import { DEFAULT_MCP_OAUTH_PORT, redirectUriForPort } from './mcp-oauth-loopback'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('MCP')
 
 /** Both HTTP transports can exchange a pending authorization code for tokens. */
 type AuthorizableTransport = { finishAuth(code: string): Promise<void> }
@@ -268,7 +271,7 @@ export class McpClientWrapper {
         this.config.autoFallback !== false &&
         this.config.url
       ) {
-        console.log(`[MCP:${this.config.name}] Streamable HTTP failed, falling back to SSE...`)
+        log.info(`[MCP:${this.config.name}] Streamable HTTP failed, falling back to SSE...`)
         try {
           await this.tryConnect('sse')
           this._usedFallback = true
@@ -338,7 +341,7 @@ export class McpClientWrapper {
     this.client = null
     this._status = 'authorization-required'
     this._error = undefined
-    console.log(`[MCP:${this.config.name}] Authorization required`)
+    log.info(`[MCP:${this.config.name}] Authorization required`)
   }
 
   /** Internal: attempt connection with a specific transport type */
@@ -358,7 +361,7 @@ export class McpClientWrapper {
     // Cache capabilities
     await this.refreshCapabilities()
 
-    console.log(
+    log.info(
       `[MCP:${this.config.name}] Connected via ${transportType} — ` +
         `${this._tools.length} advertised, ${this._exposed.filter((tool) => tool.externalName).length} exposed` +
         `${this._resources.length ? `, ${this._resources.length} resources` : ''}` +
@@ -444,7 +447,7 @@ export class McpClientWrapper {
     this._exposed = []
     this._unexposable = 0
     this._truncated = false
-    console.log(`[MCP:${this.config.name}] Disconnected`)
+    log.info(`[MCP:${this.config.name}] Disconnected`)
   }
 
   /** Refresh cached tools, resources, and prompts from the server */

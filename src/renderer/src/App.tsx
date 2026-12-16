@@ -1,18 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
 import { useTranslation } from 'react-i18next'
 import { Layout } from './components/layout/Layout'
 import { Toaster } from './components/ui/sonner'
 import { Button } from './components/ui/button'
 import { ConfirmDialogProvider } from './components/ui/confirm-dialog'
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from './components/ui/dialog'
 import { ThemeProvider } from './components/theme-provider'
 import { ThemeRuntimeSync } from './components/theme-runtime-sync'
 import { ErrorBoundary } from './components/error-boundary'
@@ -25,27 +17,12 @@ import { useAgentStore } from './stores/agent-store'
 import { useChatStore } from './stores/chat-store'
 import { usePlanStore } from './stores/plan-store'
 import { installGoalSyncListener, useGoalStore } from './stores/goal-store'
-import { useSshStore } from './stores/ssh-store'
 import { useTaskStore } from './stores/task-store'
 import { useTaskBoardStore } from './stores/task-board-store'
 import { useTeamStore } from './stores/team-store'
 import { useUIStore } from './stores/ui-store'
 import { useWorkspaceStore } from './stores/workspace-store'
-import {
-  registerAllTools,
-  updateCanvasToolRegistration,
-  updateVideoGenerationToolRegistration,
-  updateWebSearchToolRegistration
-} from './lib/tools'
-import { updateAppPluginToolRegistration } from './lib/app-plugin'
-import { refreshExtensionTools } from './lib/extensions/extension-tools'
-import { refreshExtensionWorkbenchContributions } from './lib/extensions/extension-workbench'
 import { registerAllViewers } from './lib/preview/register-viewers'
-import {
-  createMarkdownComponents,
-  MARKDOWN_REHYPE_PLUGINS,
-  MARKDOWN_REMARK_PLUGINS
-} from './lib/preview/viewers/markdown-components'
 import { initChannelEventListener } from './stores/channel-store'
 import { usePluginAutoReply } from './hooks/use-plugin-auto-reply'
 import { toast } from 'sonner'
@@ -56,7 +33,7 @@ import { isCronWorkspaceEventFor } from './lib/cron-workspace-event'
 import { ipcClient } from './lib/ipc/ipc-client'
 import { waitForSettingsWriteIdle } from './lib/ipc/ipc-storage'
 import { IPC } from './lib/ipc/channels'
-import { reattachActiveTsRuntimeRuns } from './lib/agent/runtime-reattach'
+
 import {
   ensureWindowWorkspaceRegistered,
   invalidateWindowWorkspaceRegistration
@@ -78,6 +55,9 @@ import {
   subscribeGlobalMemoryUpdates,
   type GlobalMemorySnapshot
 } from './lib/agent/memory-files'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('App')
 
 // Only the SSH/remote window renders this, and it carries the RDP WASM and noVNC
 // clients. Keeping it static put both on every window's first paint.
@@ -111,6 +91,11 @@ const AcpSessionsDialog = lazy(async () => {
   return { default: mod.AcpSessionsDialog }
 })
 
+const AppUpdateDialog = lazy(async () => {
+  const mod = await import('./components/layout/AppUpdateDialog')
+  return { default: mod.AppUpdateDialog }
+})
+
 // Register synchronous viewers immediately at startup
 registerAllViewers()
 initProviderStore()
@@ -118,7 +103,10 @@ initAppPluginStore()
 
 // Register tools (async because SubAgents are loaded from .md files via IPC)
 initExtensionStore()
-  .then(() => registerAllTools())
+  .then(async () => {
+    const { registerAllTools } = await import('./lib/tools')
+    await registerAllTools()
+  })
   .catch((err) => console.error('[App] Failed to register tools:', err))
 
 // Initialize channel incoming event listener
@@ -316,8 +304,11 @@ function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    void reattachActiveTsRuntimeRuns(useWorkspaceStore.getState().activeWorkspaceId).catch(
-      (error) => {
+    void import('./lib/agent/runtime-reattach')
+      .then(({ reattachActiveTsRuntimeRuns }) =>
+        reattachActiveTsRuntimeRuns(useWorkspaceStore.getState().activeWorkspaceId)
+      )
+      .catch((error) => {
         const message = error instanceof Error ? error.message : String(error)
         // Startup race: the runtime socket is not connected yet, and a fresh data directory has
         // no active runs to reattach. This is a no-op, not a user-facing failure.
@@ -326,8 +317,7 @@ function App(): React.JSX.Element {
           return
         }
         console.warn('[App] Failed to recover active TS runtime runs', message)
-      }
-    )
+      })
   }, [])
 
   useEffect(() => {
@@ -849,7 +839,7 @@ function App(): React.JSX.Element {
   // Reload SSH config when local JSON changes
   useEffect(() => {
     const offSshConfigChanged = ipcClient.on('ssh:config:changed', () => {
-      void useSshStore.getState().loadAll()
+      void import('./stores/ssh-store').then(({ useSshStore }) => useSshStore.getState().loadAll())
     })
 
     return () => {
@@ -865,14 +855,14 @@ function App(): React.JSX.Element {
       const newVersion = normalizeVersion(d.newVersion)
 
       if (compareVersions(newVersion, currentVersion) <= 0) {
-        console.log(
+        log.info(
           `[App] Ignore non-newer update event: current=${currentVersion}, latest=${newVersion}`
         )
         return
       }
 
       if (shownUpdateVersionsRef.current.has(newVersion)) {
-        console.log(`[App] Ignore duplicate update notification for version ${newVersion}`)
+        log.info(`[App] Ignore duplicate update notification for version ${newVersion}`)
         return
       }
 
@@ -991,30 +981,41 @@ function App(): React.JSX.Element {
   // Update web search tool registration based on settings
   const webSearchEnabled = useSettingsStore((s) => s.webSearchEnabled)
   useEffect(() => {
-    updateWebSearchToolRegistration(webSearchEnabled)
+    void import('./lib/tools').then(({ updateWebSearchToolRegistration }) => {
+      updateWebSearchToolRegistration(webSearchEnabled)
+    })
   }, [webSearchEnabled])
 
   const advancedDrawEnabled = useSettingsStore((s) => s.advancedDrawEnabled)
   useEffect(() => {
-    updateCanvasToolRegistration(advancedDrawEnabled)
+    void import('./lib/tools').then(({ updateCanvasToolRegistration }) => {
+      updateCanvasToolRegistration(advancedDrawEnabled)
+    })
   }, [advancedDrawEnabled])
 
   useEffect(() => {
-    updateVideoGenerationToolRegistration(videoGenerationEnabled)
+    void import('./lib/tools').then(({ updateVideoGenerationToolRegistration }) => {
+      updateVideoGenerationToolRegistration(videoGenerationEnabled)
+    })
   }, [videoGenerationEnabled])
 
   useEffect(() => {
-    updateAppPluginToolRegistration()
+    const refreshPluginTools = (): void => {
+      void import('./lib/app-plugin').then(({ updateAppPluginToolRegistration }) => {
+        updateAppPluginToolRegistration()
+      })
+    }
+    refreshPluginTools()
 
     const unsubscribePlugin = useAppPluginStore.subscribe(() => {
-      updateAppPluginToolRegistration()
+      refreshPluginTools()
     })
     const unsubscribeProvider = useProviderStore.subscribe(() => {
-      updateAppPluginToolRegistration()
+      refreshPluginTools()
     })
     const unsubscribeChat = useChatStore.subscribe((state, previousState) => {
       if (state.activeProjectId !== previousState.activeProjectId) {
-        updateAppPluginToolRegistration()
+        refreshPluginTools()
       }
     })
 
@@ -1026,14 +1027,20 @@ function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    void refreshExtensionTools()
+    void import('./lib/extensions/extension-tools').then(({ refreshExtensionTools }) =>
+      refreshExtensionTools()
+    )
   }, [])
 
   useEffect(() => {
     const unsubscribeChat = useChatStore.subscribe((state, previousState) => {
       if (state.activeProjectId !== previousState.activeProjectId) {
-        void refreshExtensionTools()
-        void refreshExtensionWorkbenchContributions()
+        void import('./lib/extensions/extension-tools').then(({ refreshExtensionTools }) =>
+          refreshExtensionTools()
+        )
+        void import('./lib/extensions/extension-workbench').then(
+          ({ refreshExtensionWorkbenchContributions }) => refreshExtensionWorkbenchContributions()
+        )
       }
     })
 
@@ -1189,119 +1196,23 @@ function App(): React.JSX.Element {
           </Suspense>
         ) : null}
 
-        <Dialog
-          open={!!(availableUpdate || downloadedUpdateVersion) && updateDialogOpen}
-          onOpenChange={setUpdateDialogOpen}
-        >
-          <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-2xl">
-            <DialogHeader className="border-b px-6 py-5 pr-12">
-              <DialogTitle>
-                {downloadedUpdateVersion
-                  ? t('app.update.readyTitle', { version: downloadedUpdateVersion })
-                  : t('app.update.availableTitle', { version: availableUpdate?.newVersion ?? '' })}
-              </DialogTitle>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>
-                  {t('app.update.currentVersion', {
-                    version: availableUpdate?.currentVersion ?? '-'
-                  })}
-                </span>
-                <span>→</span>
-                <span>
-                  {t('app.update.latestVersion', {
-                    version: downloadedUpdateVersion ?? availableUpdate?.newVersion ?? '-'
-                  })}
-                </span>
-              </div>
-            </DialogHeader>
-
-            <div className="max-h-[min(60vh,36rem)] overflow-y-auto px-6 py-4">
-              <div className="mb-3 text-xs font-medium text-muted-foreground">
-                {t('app.update.releaseNotes')}
-              </div>
-              {availableUpdate?.releaseNotes ? (
-                <div className="prose prose-sm dark:prose-invert max-w-none">
-                  <ReactMarkdown
-                    remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-                    rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-                    components={createMarkdownComponents()}
-                  >
-                    {availableUpdate.releaseNotes}
-                  </ReactMarkdown>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">{t('app.update.noReleaseNotes')}</p>
-              )}
-              {downloadedUpdateChecksum && (
-                <div className="mt-4 rounded-md border bg-muted/40 px-3 py-2 text-xs">
-                  <div className="font-medium text-foreground">
-                    {t('app.update.checksumVerified')}
-                  </div>
-                  <div className="mt-1 break-all font-mono text-muted-foreground">
-                    SHA-512 {downloadedUpdateChecksum}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <DialogFooter className="border-t px-6 py-4 sm:justify-between">
-              <div className="text-xs text-muted-foreground">
-                {updateDownloadPending
-                  ? typeof updateDownloadProgress === 'number'
-                    ? t('app.update.downloadingProgress', {
-                        progress: Math.round(updateDownloadProgress),
-                        transferred: (updateDownloadBytes.transferred / 1024 / 1024).toFixed(1),
-                        total: (updateDownloadBytes.total / 1024 / 1024).toFixed(1)
-                      })
-                    : t('app.update.downloading')
-                  : downloadedUpdateVersion
-                    ? t('app.update.readyDescription')
-                    : t('app.update.availableDescription')}
-              </div>
-              <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    if (downloadedUpdateVersion) {
-                      toast.info(t('app.update.delayed'))
-                    }
-                    setUpdateDialogOpen(false)
-                  }}
-                  disabled={installingUpdate}
-                >
-                  {downloadedUpdateVersion
-                    ? t('app.update.actions.updateLater')
-                    : t('app.update.actions.remindLater')}
-                </Button>
-                <Button
-                  onClick={() =>
-                    downloadedUpdateVersion
-                      ? void handleInstallDownloadedUpdate()
-                      : void handleUpdateNow()
-                  }
-                  disabled={updateDownloadPending || installingUpdate}
-                >
-                  {(updateDownloadPending || installingUpdate) && (
-                    <Loader2 className="mr-2 size-4 animate-spin" />
-                  )}
-                  {downloadedUpdateVersion
-                    ? installingUpdate
-                      ? t('app.update.installing')
-                      : t('app.update.actions.restartAndInstall')
-                    : updateDownloadPending
-                      ? typeof updateDownloadProgress === 'number'
-                        ? t('app.update.downloadingProgress', {
-                            progress: Math.round(updateDownloadProgress),
-                            transferred: (updateDownloadBytes.transferred / 1024 / 1024).toFixed(1),
-                            total: (updateDownloadBytes.total / 1024 / 1024).toFixed(1)
-                          })
-                        : t('app.update.downloading')
-                      : t('app.update.actions.updateNow')}
-                </Button>
-              </div>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {(availableUpdate || downloadedUpdateVersion) && updateDialogOpen ? (
+          <Suspense fallback={null}>
+            <AppUpdateDialog
+              open={updateDialogOpen}
+              onOpenChange={setUpdateDialogOpen}
+              availableUpdate={availableUpdate}
+              downloadedUpdateVersion={downloadedUpdateVersion}
+              downloadedUpdateChecksum={downloadedUpdateChecksum}
+              updateDownloadPending={updateDownloadPending}
+              updateDownloadProgress={updateDownloadProgress}
+              updateDownloadBytes={updateDownloadBytes}
+              installingUpdate={installingUpdate}
+              onUpdateNow={() => void handleUpdateNow()}
+              onInstallDownloadedUpdate={() => void handleInstallDownloadedUpdate()}
+            />
+          </Suspense>
+        ) : null}
 
         {changelogDialogOpen ? (
           <Suspense fallback={null}>

@@ -3,13 +3,9 @@ import { createServer, type Socket } from 'node:net'
 import type { Client } from 'ssh2'
 import { bridgeSocketToChannel, closeTcpServer, listenLoopbackServer } from './forward-socket-utils'
 
-export interface LocalForwardSpec {
-  id: string
-  localAddress: '127.0.0.1'
-  localPort: number
-  remoteHost: string
-  remotePort: number
-}
+import type { LocalForwardSpec } from '../../shared/ssh/forward-types'
+
+export type { LocalForwardSpec }
 
 const MAX_ACTIVE_FORWARDS_PER_SESSION = 16
 const MAX_CHANNELS_PER_FORWARD = 32

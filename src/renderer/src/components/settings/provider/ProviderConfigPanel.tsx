@@ -2,24 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import {
-  Plus,
-  Search,
   Eye,
   EyeOff,
   Loader2,
   Trash2,
   RefreshCw,
-  Brain,
   ExternalLink,
-  Pencil,
-  Code2,
-  Image as ImageIcon,
-  Mic,
-  Shapes,
-  Video,
-  Sparkles,
   Copy,
-  MonitorSmartphone,
   ChevronDown
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -34,46 +23,36 @@ import {
   SelectTrigger,
   SelectValue
 } from '@renderer/components/ui/select'
-import {
-  useProviderStore,
-  builtinProviderPresets,
-  modelSupportsComputerUse,
-  modelSupportsVision,
-  normalizeProviderBaseUrl
-} from '@renderer/stores/provider-store'
-import {
-  useQuotaStore,
-  type CodexQuota,
-  type CodexQuotaWindow,
-  type CopilotQuota
-} from '@renderer/stores/quota-store'
+import { useProviderStore, builtinProviderPresets } from '@renderer/stores/provider-store'
+import { useQuotaStore, type CopilotQuota } from '@renderer/stores/quota-store'
 import {
   startProviderOAuth,
   disconnectProviderOAuth,
   refreshProviderOAuth,
   applyManualProviderOAuth,
-  ensureProviderAuthReady,
-  sendProviderChannelCode,
-  verifyProviderChannelCode,
-  refreshProviderChannelUserInfo,
-  clearProviderChannelAuth
+  ensureProviderAuthReady
 } from '@renderer/lib/auth/provider-auth'
-import {
-  buildMoonshotCommonHeaders,
-  isMoonshotProviderConfig,
-  type OAuthDeviceCodeInfo
-} from '@renderer/lib/auth/oauth'
+import type { OAuthDeviceCodeInfo } from '@renderer/lib/auth/oauth'
 import { clearCopilotQuota, exchangeCopilotToken } from '@renderer/lib/auth/copilot'
 import { AccountListEditor } from '../AccountListEditor'
 import type { ProviderType, AIModelConfig, AIProvider } from '@renderer/lib/api/types'
 import { resolveProviderUserAgent } from '@renderer/lib/api/api-user-agent'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import { ProviderIcon, ModelIcon } from '../provider-icons'
+import { ProviderIcon } from '../provider-icons'
 import { previewProviderRequestUrl } from '../../../../../shared/openai-model-protocol'
 import { ImportModelsDialog } from './ImportModelsDialog'
 import { ModelFormDialog } from './ModelFormDialog'
 import { ThinkingConfigDialog } from './ThinkingConfigDialog'
+import {
+  buildAccountJsonPayload,
+  fetchCodexQuotaRequest,
+  isAbortError,
+  resolveManualOAuthError,
+  testProviderConnectionRequest
+} from './config-panel/provider-config-helpers'
+import { CodexQuotaSection, CopilotQuotaSection } from './config-panel/ProviderQuotaSections'
+import { ProviderChannelAuthSection } from './config-panel/ProviderChannelAuthSection'
+import { ProviderModelListSection } from './config-panel/ProviderModelListSection'
 
 export function ProviderConfigPanel({ provider }: { provider: AIProvider }): React.JSX.Element {
   const { t } = useTranslation('settings')
@@ -81,19 +60,9 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
   const removeProvider = useProviderStore((s) => s.removeProvider)
   const toggleProviderEnabled = useProviderStore((s) => s.toggleProviderEnabled)
   const addModel = useProviderStore((s) => s.addModel)
-  const removeModel = useProviderStore((s) => s.removeModel)
   const updateModel = useProviderStore((s) => s.updateModel)
-  const toggleModelEnabled = useProviderStore((s) => s.toggleModelEnabled)
   const setProviderModels = useProviderStore((s) => s.setProviderModels)
   const getManagedModelById = useProviderStore((s) => s.getManagedModelById)
-  const activeProviderId = useProviderStore((s) => s.activeProviderId)
-  const activeModelId = useProviderStore((s) => s.activeModelId)
-  const activeFastProviderId = useProviderStore((s) => s.activeFastProviderId)
-  const activeFastModelId = useProviderStore((s) => s.activeFastModelId)
-  const setActiveProvider = useProviderStore((s) => s.setActiveProvider)
-  const setActiveModel = useProviderStore((s) => s.setActiveModel)
-  const setActiveFastProvider = useProviderStore((s) => s.setActiveFastProvider)
-  const setActiveFastModel = useProviderStore((s) => s.setActiveFastModel)
   const quotaByKey = useQuotaStore((s) => s.quotaByKey)
   const clearQuota = useQuotaStore((s) => s.clearQuota)
 
@@ -106,26 +75,14 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
   const supportsManualOAuth = isCodexProvider || isCopilotProvider
 
   const [showKey, setShowKey] = useState(false)
-  const [showChannelToken, setShowChannelToken] = useState(false)
   const [oauthConnecting, setOauthConnecting] = useState(false)
   const [oauthRefreshing, setOauthRefreshing] = useState(false)
   const [manualOAuthJson, setManualOAuthJson] = useState('')
   const [manualOAuthError, setManualOAuthError] = useState('')
-  const [channelSending, setChannelSending] = useState(false)
-  const [channelVerifying, setChannelVerifying] = useState(false)
-  const [channelRefreshing, setChannelRefreshing] = useState(false)
-  const [channelType, setChannelType] = useState<'sms' | 'email'>(
-    provider.channel?.channelType ?? provider.channelConfig?.defaultChannelType ?? 'sms'
-  )
-  const [channelMobile, setChannelMobile] = useState('')
-  const [channelEmail, setChannelEmail] = useState('')
-  const [channelCode, setChannelCode] = useState('')
   const [addModelOpen, setAddModelOpen] = useState(false)
   const [editingModel, setEditingModel] = useState<AIModelConfig | null>(null)
   const [importModelsOpen, setImportModelsOpen] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [modelSearch, setModelSearch] = useState('')
-  const [showDisabledModels, setShowDisabledModels] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [editingThinkingModel, setEditingThinkingModel] = useState<AIModelConfig | null>(null)
   const [testModelId, setTestModelId] = useState(
@@ -160,28 +117,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
       null
     return quota?.type === 'copilot' ? (quota as CopilotQuota) : null
   }, [isCopilotProvider, provider.id, provider.builtinId, quotaByKey])
-  const formatPercent = (value?: number): string | null => {
-    if (value === undefined || Number.isNaN(value)) return null
-    const rounded = Math.round(value * 10) / 10
-    return `${rounded % 1 === 0 ? rounded.toFixed(0) : rounded.toFixed(1)}%`
-  }
-  const formatDurationMinutes = (value?: number): string | null => {
-    if (value === undefined || Number.isNaN(value)) return null
-    const minutes = Math.max(0, Math.round(value))
-    if (minutes < 60) return `${minutes}m`
-
-    const days = Math.floor(minutes / 1440)
-    const remMinutes = minutes % 1440
-    const hours = Math.floor(remMinutes / 60)
-    const mins = remMinutes % 60
-
-    if (days > 0) {
-      return hours > 0 ? `${days}d ${hours}h` : `${days}d`
-    }
-
-    if (hours > 0 && mins > 0) return `${hours}h ${mins}m`
-    return `${hours}h`
-  }
 
   const handleDeleteProvider = async (): Promise<void> => {
     if (provider.builtinId) return
@@ -195,112 +130,7 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     removeProvider(provider.id)
     toast.success(t('provider.providerDeleted'))
   }
-  const formatResetAt = (value?: string): string | null => {
-    if (!value) return null
-    const trimmed = value.trim()
-    if (!trimmed) return null
-    if (['invalid date', 'null', 'undefined', 'nan'].includes(trimmed.toLowerCase())) return null
 
-    const tryParse = (input: string | number): Date | null => {
-      const candidate = new Date(input)
-      return Number.isNaN(candidate.getTime()) ? null : candidate
-    }
-
-    let parsed: Date | null = null
-
-    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-      const numericValue = Number(trimmed)
-      if (Number.isFinite(numericValue)) {
-        const timestamp = numericValue < 1e12 ? numericValue * 1000 : numericValue
-        parsed = tryParse(timestamp)
-      }
-    }
-
-    if (!parsed) {
-      const normalized = trimmed
-        .replace(/\[(?:[^\]]+)\]$/, '')
-        .replace(
-          /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)$/,
-          '$1T$2'
-        )
-        .replace(/(\.\d{3})\d+(?=(?:Z|[+-]\d{2}:?\d{2})$)/i, '$1')
-        .replace(/ UTC$/i, 'Z')
-
-      parsed = tryParse(trimmed) ?? (normalized !== trimmed ? tryParse(normalized) : null)
-    }
-
-    if (!parsed) return null
-
-    const year = parsed.getFullYear()
-    const month = String(parsed.getMonth() + 1).padStart(2, '0')
-    const day = String(parsed.getDate()).padStart(2, '0')
-    return `${year}-${month}-${day}`
-  }
-
-  const QuotaProgressBar = ({
-    label,
-    window
-  }: {
-    label: string
-    window?: CodexQuotaWindow
-  }): React.JSX.Element | null => {
-    if (!window) return null
-    const percent = window.usedPercent ?? 0
-    const resetAt = formatResetAt(window.resetAt)
-    const windowMinutes = formatDurationMinutes(window.windowMinutes)
-
-    let remainingText = ''
-    if (window.resetAfterSeconds !== undefined && Number.isFinite(window.resetAfterSeconds)) {
-      const minutes = Math.max(1, Math.ceil(window.resetAfterSeconds / 60))
-      if (minutes < 60) {
-        remainingText = t('provider.codexQuotaResetIn', { time: `${minutes}m` })
-      } else if (minutes < 1440) {
-        remainingText = t('provider.codexQuotaResetIn', { time: `${Math.floor(minutes / 60)}h` })
-      } else {
-        remainingText = t('provider.codexQuotaResetIn', { time: `${Math.floor(minutes / 1440)}d` })
-      }
-    }
-
-    return (
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-foreground/90">{label}</span>
-          <div className="flex items-center gap-2">
-            <span className="font-bold">{Math.round(percent)}%</span>
-            {(resetAt || remainingText) && (
-              <span className="text-muted-foreground/60">{resetAt || remainingText}</span>
-            )}
-          </div>
-        </div>
-        <div className="h-2 w-full bg-muted/50 rounded-full overflow-hidden">
-          <div
-            className={`h-full transition-all duration-500 rounded-full ${
-              percent >= 100 ? 'bg-destructive' : percent >= 80 ? 'bg-amber-500' : 'bg-emerald-500'
-            }`}
-            style={{ width: `${Math.min(100, percent)}%` }}
-          />
-        </div>
-        {windowMinutes && (
-          <div className="text-xs text-muted-foreground/50 text-right">
-            {t('provider.codexQuotaWindow', { time: windowMinutes })}
-          </div>
-        )}
-      </div>
-    )
-  }
-  const formatBalance = (value?: number): string | null => {
-    if (value === undefined || Number.isNaN(value)) return null
-    const rounded = Math.round(value * 100) / 100
-    return String(rounded)
-  }
-  const formatCredits = (quota: CodexQuota | null): string => {
-    if (!quota?.credits) return '-'
-    if (quota.credits.unlimited) return t('provider.codexQuotaUnlimited')
-    const balance = formatBalance(quota.credits.balance)
-    if (balance) return t('provider.codexQuotaBalance', { balance })
-    if (quota.credits.hasCredits === false) return t('provider.codexQuotaNone')
-    return '-'
-  }
   const apiKeyUrl = builtinPreset?.apiKeyUrl
   const canOpenApiKeyUrl = isApiKeyAuth && provider.requiresApiKey !== false && !!apiKeyUrl
 
@@ -308,20 +138,14 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     return () => {
       oauthAbortRef.current?.abort()
     }
-  }, [provider.id])
+  }, [])
 
   useEffect(() => {
-    const nextType =
-      provider.channel?.channelType ?? provider.channelConfig?.defaultChannelType ?? 'sms'
-    setChannelType(nextType)
-    setChannelMobile('')
-    setChannelEmail('')
-    setChannelCode('')
     setManualOAuthJson('')
     setManualOAuthError('')
     setOauthDeviceInfo(null)
     setOauthLoginTab('connect')
-  }, [provider.id, provider.channel?.channelType, provider.channelConfig?.defaultChannelType])
+  }, [])
 
   const oauthConfig = provider.oauthConfig ?? { authorizeUrl: '', tokenUrl: '', clientId: '' }
   const oauthClientIdLocked = oauthConfig.clientIdLocked === true
@@ -330,11 +154,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     oauthConfig.flowType === 'device_code'
       ? !!(oauthConfig.deviceCodeUrl && oauthConfig.tokenUrl && oauthConfig.clientId)
       : !!(oauthConfig.authorizeUrl && oauthConfig.tokenUrl && oauthConfig.clientId)
-  const channelRequiresAppToken = provider.channelConfig?.requiresAppToken !== false
-  const channelAppIdLocked = provider.channelConfig?.appIdLocked === true
-  const channelAppIdValue = channelAppIdLocked
-    ? provider.channelConfig?.defaultAppId || provider.channel?.appId || ''
-    : (provider.channel?.appId ?? '')
   const authReadyForUi = isApiKeyAuth
     ? provider.requiresApiKey === false || !!provider.apiKey
     : isOAuthAuth
@@ -348,39 +167,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     const nextPatch = oauthClientIdLocked ? { ...patch, clientId: current.clientId } : patch
     updateProvider(provider.id, { oauthConfig: { ...current, ...nextPatch } })
   }
-
-  const handleChannelCredentialChange = (field: 'appId' | 'appToken', value: string): void => {
-    if (field === 'appId' && channelAppIdLocked) return
-    const current = provider.channel ?? { appId: '', appToken: '' }
-    const next = { ...current, [field]: value }
-    if (current[field] !== value) {
-      next.accessToken = undefined
-      next.userInfo = undefined
-    }
-    updateProvider(provider.id, { channel: next })
-  }
-
-  const handleChannelTypeChange = (value: 'sms' | 'email'): void => {
-    setChannelType(value)
-    const current = provider.channel ?? { appId: '', appToken: '' }
-    updateProvider(provider.id, { channel: { ...current, channelType: value } })
-  }
-
-  const enabledModelCount = provider.models.filter((model) => model.enabled).length
-  const hasDisabledModels = enabledModelCount < provider.models.length
-
-  const filteredModels = useMemo(() => {
-    const q = modelSearch.trim().toLowerCase()
-    if (q) {
-      return provider.models.filter(
-        (m) => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)
-      )
-    }
-    if (!showDisabledModels && enabledModelCount > 0) {
-      return provider.models.filter((model) => model.enabled)
-    }
-    return provider.models
-  }, [provider.models, modelSearch, showDisabledModels, enabledModelCount])
 
   const getLatestProvider = (): AIProvider =>
     useProviderStore.getState().providers.find((p) => p.id === provider.id) ?? provider
@@ -403,8 +189,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     }
     return getLatestProvider()
   }
-
-  const isAbortError = (err: unknown): boolean => err instanceof Error && err.name === 'AbortError'
 
   const handleOAuthConnect = async (): Promise<void> => {
     if (!oauthConfigReady && !hideOAuthSettings) {
@@ -475,14 +259,6 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     toast.success(t('provider.oauthDisconnected'))
   }
 
-  const resolveManualOAuthError = (err: unknown): string => {
-    const code = err instanceof Error ? err.message : ''
-    if (code === 'invalid_json') return t('provider.oauthManualInvalidJson')
-    if (code === 'invalid_json_object') return t('provider.oauthManualInvalidJsonObj')
-    if (code === 'missing_access_token') return t('provider.oauthManualMissingAccessToken')
-    return t('provider.oauthManualApplyFailed')
-  }
-
   const handleManualOAuthApply = async (): Promise<void> => {
     setManualOAuthError('')
     try {
@@ -491,87 +267,14 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
       setOauthDeviceInfo(null)
       toast.success(t('provider.oauthManualApplied'))
     } catch (err) {
-      const message = resolveManualOAuthError(err)
+      const message = resolveManualOAuthError(err, t)
       setManualOAuthError(message)
       toast.error(message)
     }
   }
 
-  const handleChannelSendCode = async (): Promise<void> => {
-    setChannelSending(true)
-    try {
-      await sendProviderChannelCode({
-        providerId: provider.id,
-        channelType,
-        mobile: channelMobile.trim() || undefined,
-        email: channelEmail.trim() || undefined
-      })
-      toast.success(t('provider.channelCodeSent'))
-    } catch (err) {
-      toast.error(t('provider.channelSendFailed'), {
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setChannelSending(false)
-    }
-  }
-
-  const handleChannelVerify = async (): Promise<void> => {
-    setChannelVerifying(true)
-    try {
-      await verifyProviderChannelCode({
-        providerId: provider.id,
-        channelType,
-        code: channelCode.trim(),
-        mobile: channelMobile.trim() || undefined,
-        email: channelEmail.trim() || undefined
-      })
-      setChannelCode('')
-      toast.success(t('provider.channelVerified'))
-    } catch (err) {
-      toast.error(t('provider.channelVerifyFailed'), {
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setChannelVerifying(false)
-    }
-  }
-
-  const handleChannelRefreshUser = async (): Promise<void> => {
-    setChannelRefreshing(true)
-    try {
-      await refreshProviderChannelUserInfo(provider.id)
-      toast.success(t('provider.channelUserRefreshed'))
-    } catch (err) {
-      toast.error(t('provider.channelUserRefreshFailed'), {
-        description: err instanceof Error ? err.message : String(err)
-      })
-    } finally {
-      setChannelRefreshing(false)
-    }
-  }
-
-  const handleChannelDisconnect = (): void => {
-    clearProviderChannelAuth(provider.id)
-    toast.success(t('provider.channelDisconnected'))
-  }
-
   const openExternal = async (url: string): Promise<void> => {
     await ipcClient.invoke('shell:openExternal', url)
-  }
-
-  const invokeApiRequest = async (args: {
-    url: string
-    method: string
-    headers: Record<string, string>
-    body?: string
-    useSystemProxy?: boolean
-  }): Promise<{ statusCode?: number; body?: string; error?: string }> => {
-    return (await ipcClient.invoke('api:request', args)) as {
-      statusCode?: number
-      body?: string
-      error?: string
-    }
   }
 
   const handleFetchQuota = async (): Promise<void> => {
@@ -590,35 +293,7 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
         return
       }
 
-      const baseUrl = normalizeProviderBaseUrl(
-        activeProvider.baseUrl?.trim() || 'https://chatgpt.com/backend-api/codex',
-        'openai-responses'
-      )
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      headers['User-Agent'] = resolveProviderUserAgent(activeProvider.userAgent)
-      if (activeProvider.oauth?.accessToken) {
-        headers['Authorization'] = `Bearer ${activeProvider.oauth.accessToken}`
-      }
-      if (activeProvider.oauth?.accountId) {
-        headers['Chatgpt-Account-Id'] = activeProvider.oauth.accountId
-      }
-      const overrides = activeProvider.requestOverrides?.headers
-      if (overrides) {
-        const sid = `quota-${Date.now()}`
-        for (const [key, raw] of Object.entries(overrides)) {
-          const val = String(raw)
-            .replace(/\{\{\s*sessionId\s*\}\}/g, sid)
-            .replace(/\{\{\s*model\s*\}\}/g, activeProvider.models[0]?.id ?? '')
-            .trim()
-          if (val) headers[key] = val
-        }
-      }
-      const result = await invokeApiRequest({
-        url: `${baseUrl}/models`,
-        method: 'GET',
-        headers,
-        useSystemProxy: activeProvider.useSystemProxy
-      })
+      const result = await fetchCodexQuotaRequest(activeProvider)
       if (result?.error) {
         throw new Error(result.error)
       }
@@ -638,26 +313,8 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
   }
 
   const handleCopyAccountJson = async (): Promise<void> => {
-    let payload: Record<string, unknown>
-    if (isOAuthAuth && provider.oauth?.accessToken) {
-      payload = { access_token: provider.oauth.accessToken }
-      if (provider.oauth.refreshToken) payload.refresh_token = provider.oauth.refreshToken
-      if (provider.oauth.expiresAt)
-        payload.expires_at = new Date(provider.oauth.expiresAt).toISOString()
-      if (provider.oauth.idToken) payload.id_token = provider.oauth.idToken
-      if (provider.oauth.accountId) payload.account_id = provider.oauth.accountId
-      if (provider.oauth.copilotAccessToken)
-        payload.copilot_access_token = provider.oauth.copilotAccessToken
-      if (provider.oauth.copilotExpiresAt)
-        payload.copilot_expires_at = new Date(provider.oauth.copilotExpiresAt).toISOString()
-      if (provider.oauth.copilotApiUrl) payload.copilot_api_url = provider.oauth.copilotApiUrl
-      if (provider.oauth.copilotSku) payload.sku = provider.oauth.copilotSku
-      if (provider.oauth.copilotTelemetry) payload.telemetry = provider.oauth.copilotTelemetry
-      if (provider.oauth.copilotChatEnabled !== undefined)
-        payload.chat_enabled = provider.oauth.copilotChatEnabled
-    } else if (isChannelAuth && provider.channel?.accessToken) {
-      payload = { access_token: provider.channel.accessToken }
-    } else {
+    const payload = buildAccountJsonPayload(provider)
+    if (!payload) {
       toast.error(t('provider.copyAccountJsonNoToken'))
       return
     }
@@ -674,106 +331,7 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
     try {
       const activeProvider = await ensureAuthForRequest()
       if (!activeProvider) return
-      const model = testModelId || activeProvider.models[0]?.id || 'mimo-v2-flash'
-      const modelConfig = activeProvider.models.find((m) => m.id === model)
-      const requestType = modelConfig?.type ?? activeProvider.type
-      const isAnthropic = requestType === 'anthropic'
-      const isResponses = requestType === 'openai-responses'
-      const isSeedanceVideo = requestType === 'seedance-video'
-      const defaultBaseUrl = isAnthropic
-        ? 'https://api.anthropic.com'
-        : isSeedanceVideo
-          ? 'https://ark.cn-beijing.volces.com/api/v3'
-          : 'https://api.openai.com/v1'
-      const baseUrl = normalizeProviderBaseUrl(
-        activeProvider.baseUrl?.trim() || defaultBaseUrl,
-        requestType
-      )
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-      headers['User-Agent'] = resolveProviderUserAgent(activeProvider.userAgent)
-      if (isMoonshotProviderConfig(activeProvider)) {
-        Object.assign(headers, await buildMoonshotCommonHeaders(activeProvider.oauth?.deviceId))
-      }
-      const authToken = activeProvider.apiKey || activeProvider.oauth?.accessToken || ''
-      const useAnthropicCompatAuth = activeProvider.builtinId === 'longcat'
-      const applyHeaderOverrides = (modelId: string): void => {
-        const overrides = activeProvider.requestOverrides?.headers
-        if (!overrides) return
-        const sid = `test-${Date.now()}`
-        for (const [key, raw] of Object.entries(overrides)) {
-          const val = String(raw)
-            .replace(/\{\{\s*sessionId\s*\}\}/g, sid)
-            .replace(/\{\{\s*model\s*\}\}/g, modelId)
-            .trim()
-          if (val) headers[key] = val
-        }
-      }
-      let url: string
-      let method = 'POST'
-      let body: string | undefined
-      if (isSeedanceVideo) {
-        url = `${baseUrl.replace(/\/(chat\/completions|responses)$/i, '')}/contents/generations/tasks?page_size=1`
-        method = 'GET'
-        if (authToken) headers['Authorization'] = `Bearer ${authToken}`
-      } else if (isAnthropic) {
-        url = `${baseUrl}/v1/models`
-        method = 'GET'
-        if (useAnthropicCompatAuth) {
-          headers['Authorization'] = `Bearer ${activeProvider.apiKey}`
-          headers['x-api-key'] = activeProvider.apiKey
-        } else {
-          headers['x-api-key'] = activeProvider.apiKey
-        }
-        headers['anthropic-version'] = '2023-06-01'
-        applyHeaderOverrides(model)
-      } else if (isResponses) {
-        url = `${baseUrl}/models`
-        method = 'GET'
-        if (authToken) headers['Authorization'] = `Bearer ${authToken}`
-        if (activeProvider.oauth?.accountId) {
-          headers['Chatgpt-Account-Id'] = activeProvider.oauth.accountId
-        }
-        applyHeaderOverrides(model)
-      } else {
-        url = `${baseUrl}/chat/completions`
-        if (authToken) headers['Authorization'] = `Bearer ${authToken}`
-        applyHeaderOverrides(model)
-        body = JSON.stringify({
-          model,
-          max_completion_tokens: 1,
-          messages: [{ role: 'user', content: 'Hi' }],
-          ...(activeProvider.requestOverrides?.body ?? {})
-        })
-      }
-      let result = await invokeApiRequest({
-        url,
-        method,
-        headers,
-        ...(body ? { body } : {}),
-        useSystemProxy: activeProvider.useSystemProxy
-      })
-      if (
-        method === 'POST' &&
-        !isAnthropic &&
-        !isResponses &&
-        !isSeedanceVideo &&
-        result?.statusCode === 400 &&
-        /max_completion_tokens/i.test(result.body ?? '')
-      ) {
-        body = JSON.stringify({
-          model,
-          max_tokens: 1,
-          messages: [{ role: 'user', content: 'Hi' }],
-          ...(activeProvider.requestOverrides?.body ?? {})
-        })
-        result = await invokeApiRequest({
-          url,
-          method,
-          headers,
-          body,
-          useSystemProxy: activeProvider.useSystemProxy
-        })
-      }
+      const result = await testProviderConnectionRequest(activeProvider, testModelId)
       if (result?.error) {
         toast.error(t('provider.connectionFailed'), { description: result.error })
       } else {
@@ -1065,171 +623,21 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
         )}
 
         {isOAuthAuth && isCodexProvider && (
-          <section className="space-y-4 pt-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">{t('provider.codexQuotaTitle')}</label>
-                {codexQuota && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button className="text-muted-foreground hover:text-foreground transition-colors">
-                        <MonitorSmartphone className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="right" className="p-3 max-w-xs space-y-2">
-                      <div className="flex items-center justify-between gap-4">
-                        <span className="text-xs text-muted-foreground">
-                          {t('provider.codexQuotaPlan')}
-                        </span>
-                        <span className="text-xs font-semibold">{codexQuota.planType || '-'}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4 border-t pt-2">
-                        <span className="text-xs text-muted-foreground">
-                          {t('provider.codexQuotaCredits')}
-                        </span>
-                        <span className="text-xs font-mono">{formatCredits(codexQuota)}</span>
-                      </div>
-                      {codexQuota.primaryOverSecondaryLimitPercent !== undefined && (
-                        <div className="text-xs text-muted-foreground border-t pt-2">
-                          {t('provider.codexQuotaLimitOver', {
-                            percent:
-                              formatPercent(codexQuota.primaryOverSecondaryLimitPercent) ?? '-'
-                          })}
-                        </div>
-                      )}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 text-xs"
-                disabled={!authReadyForUi || fetchingQuota}
-                onClick={() => void handleFetchQuota()}
-              >
-                {fetchingQuota ? (
-                  <Loader2 className="size-3 animate-spin" />
-                ) : (
-                  <RefreshCw className="size-3" />
-                )}
-                {fetchingQuota ? t('provider.fetchingQuota') : t('provider.fetchQuota')}
-              </Button>
-            </div>
-            {codexQuota ? (
-              <div className="space-y-4">
-                <QuotaProgressBar
-                  label={t('provider.codexQuotaPrimary')}
-                  window={codexQuota.primary}
-                />
-                <QuotaProgressBar
-                  label={t('provider.codexQuotaSecondary')}
-                  window={codexQuota.secondary}
-                />
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t('provider.codexQuotaUnavailable')}</p>
-            )}
-          </section>
+          <CodexQuotaSection
+            codexQuota={codexQuota}
+            authReadyForUi={authReadyForUi}
+            fetchingQuota={fetchingQuota}
+            onFetchQuota={() => void handleFetchQuota()}
+          />
         )}
 
         {isOAuthAuth && isCopilotProvider && (
-          <section className="space-y-4 pt-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">{t('provider.copilotStatusTitle')}</label>
-                {copilotQuota && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button className="text-muted-foreground hover:text-foreground transition-colors">
-                        <MonitorSmartphone className="size-3.5" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="right" className="p-3 max-w-xs space-y-2">
-                      <div className="flex items-center justify-between gap-4">
-                        <span className="text-xs text-muted-foreground">
-                          {t('provider.copilotQuotaSku')}
-                        </span>
-                        <span className="text-xs font-semibold">{copilotQuota.sku || '-'}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4 border-t pt-2">
-                        <span className="text-xs text-muted-foreground">
-                          {t('provider.copilotQuotaChat')}
-                        </span>
-                        <span className="text-xs font-semibold">
-                          {copilotQuota.chatEnabled
-                            ? t('provider.copilotChatEnabled')
-                            : t('provider.copilotChatDisabled')}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4 border-t pt-2">
-                        <span className="text-xs text-muted-foreground">
-                          {t('provider.copilotQuotaTelemetry')}
-                        </span>
-                        <span className="text-xs font-semibold">
-                          {copilotQuota.telemetry || '-'}
-                        </span>
-                      </div>
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 text-xs"
-                disabled={!authReadyForUi || fetchingQuota}
-                onClick={() => void handleFetchQuota()}
-              >
-                {fetchingQuota ? (
-                  <Loader2 className="size-3 animate-spin" />
-                ) : (
-                  <RefreshCw className="size-3" />
-                )}
-                {fetchingQuota ? t('provider.fetchingQuota') : t('provider.fetchQuota')}
-              </Button>
-            </div>
-            {copilotQuota ? (
-              <div className="rounded-md border bg-muted/20 px-3 py-3 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">{t('provider.copilotQuotaSku')}</span>
-                  <span className="font-semibold">{copilotQuota.sku || '-'}</span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">{t('provider.copilotQuotaChat')}</span>
-                  <span className="font-semibold">
-                    {copilotQuota.chatEnabled
-                      ? t('provider.copilotChatEnabled')
-                      : t('provider.copilotChatDisabled')}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">
-                    {t('provider.copilotQuotaTelemetry')}
-                  </span>
-                  <span className="font-semibold">{copilotQuota.telemetry || '-'}</span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">
-                    {t('provider.copilotQuotaTokenExpires')}
-                  </span>
-                  <span className="font-semibold">
-                    {copilotQuota.tokenExpiresAt
-                      ? new Date(copilotQuota.tokenExpiresAt).toLocaleString()
-                      : '-'}
-                  </span>
-                </div>
-                <div className="space-y-1 pt-1 border-t">
-                  <div className="text-muted-foreground">{t('provider.copilotQuotaApiBase')}</div>
-                  <div className="font-mono break-all text-xs">
-                    {copilotQuota.apiBaseUrl || '-'}
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">{t('provider.codexQuotaUnavailable')}</p>
-            )}
-          </section>
+          <CopilotQuotaSection
+            copilotQuota={copilotQuota}
+            authReadyForUi={authReadyForUi}
+            fetchingQuota={fetchingQuota}
+            onFetchQuota={() => void handleFetchQuota()}
+          />
         )}
 
         {isOAuthAuth && !hideOAuthSettings && (
@@ -1377,191 +785,10 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
         )}
 
         {isChannelAuth && (
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-medium">{t('provider.channelLogin')}</label>
-              <div className="flex items-center gap-2">
-                <span
-                  className={`text-xs ${provider.channel?.accessToken ? 'text-emerald-600' : 'text-muted-foreground'}`}
-                >
-                  {provider.channel?.accessToken
-                    ? t('provider.channelConnected')
-                    : t('provider.channelNotConnected')}
-                </span>
-                {provider.channel?.accessToken && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-6 gap-1 px-1.5 text-xs"
-                    onClick={() => void handleCopyAccountJson()}
-                  >
-                    <Copy className="size-3" />
-                    {t('provider.copyAccountJson')}
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">{t('provider.channelAppId')}</label>
-                <Input
-                  placeholder={t('provider.channelAppIdPlaceholder')}
-                  value={channelAppIdValue}
-                  onChange={(e) => handleChannelCredentialChange('appId', e.target.value)}
-                  className="text-xs"
-                  disabled={channelAppIdLocked}
-                />
-                {channelAppIdLocked && (
-                  <p className="text-xs text-muted-foreground">
-                    {t('provider.channelAppIdLocked')}
-                  </p>
-                )}
-              </div>
-              {channelRequiresAppToken ? (
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium">{t('provider.channelAppToken')}</label>
-                  <div className="relative w-full sm:w-auto">
-                    <Input
-                      type={showChannelToken ? 'text' : 'password'}
-                      placeholder={t('provider.channelAppTokenPlaceholder')}
-                      value={provider.channel?.appToken ?? ''}
-                      onChange={(e) => handleChannelCredentialChange('appToken', e.target.value)}
-                      className="pr-9 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowChannelToken((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                      tabIndex={-1}
-                    >
-                      {showChannelToken ? (
-                        <EyeOff className="size-3.5" />
-                      ) : (
-                        <Eye className="size-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-end text-xs text-muted-foreground">
-                  {t('provider.channelAppTokenOptional')}
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">{t('provider.channelType')}</label>
-                <Select
-                  value={channelType}
-                  onValueChange={(v) => handleChannelTypeChange(v as 'sms' | 'email')}
-                >
-                  <SelectTrigger className="text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="sms" className="text-xs">
-                      {t('provider.channelSms')}
-                    </SelectItem>
-                    <SelectItem value="email" className="text-xs">
-                      {t('provider.channelEmail')}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">
-                  {channelType === 'sms'
-                    ? t('provider.channelMobile')
-                    : t('provider.channelEmailAddress')}
-                </label>
-                <Input
-                  placeholder={
-                    channelType === 'sms'
-                      ? t('provider.channelMobilePlaceholder')
-                      : t('provider.channelEmailPlaceholder')
-                  }
-                  value={channelType === 'sms' ? channelMobile : channelEmail}
-                  onChange={(e) => {
-                    if (channelType === 'sms') setChannelMobile(e.target.value)
-                    else setChannelEmail(e.target.value)
-                  }}
-                  className="text-xs"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">{t('provider.channelCode')}</label>
-                <Input
-                  placeholder={t('provider.channelCodePlaceholder')}
-                  value={channelCode}
-                  onChange={(e) => setChannelCode(e.target.value)}
-                  className="text-xs"
-                />
-              </div>
-              <div className="flex items-end">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 w-full gap-1 text-xs"
-                  disabled={channelSending}
-                  onClick={handleChannelSendCode}
-                >
-                  {channelSending && <Loader2 className="size-3 animate-spin" />}
-                  {channelSending ? t('provider.channelSending') : t('provider.channelSendCode')}
-                </Button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                disabled={channelVerifying}
-                onClick={handleChannelVerify}
-              >
-                {channelVerifying && <Loader2 className="size-3 animate-spin" />}
-                {channelVerifying ? t('provider.channelVerifying') : t('provider.channelVerify')}
-              </Button>
-              {provider.channel?.accessToken && (
-                <>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-1 text-xs"
-                    disabled={channelRefreshing}
-                    onClick={handleChannelRefreshUser}
-                  >
-                    {channelRefreshing ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="size-3" />
-                    )}
-                    {channelRefreshing
-                      ? t('provider.channelRefreshing')
-                      : t('provider.channelRefreshUser')}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 text-xs"
-                    onClick={handleChannelDisconnect}
-                  >
-                    {t('provider.channelDisconnect')}
-                  </Button>
-                </>
-              )}
-            </div>
-
-            {provider.channel?.accessToken && provider.channel?.userInfo && (
-              <div className="rounded-md border bg-muted/30 p-2 text-xs font-mono whitespace-pre-wrap">
-                {JSON.stringify(provider.channel.userInfo, null, 2)}
-              </div>
-            )}
-          </section>
+          <ProviderChannelAuthSection
+            provider={provider}
+            onCopyAccountJson={() => void handleCopyAccountJson()}
+          />
         )}
 
         {/* Base URL, Request Preview & Responses API switch (aligned with NextCoWork) */}
@@ -1836,351 +1063,13 @@ export function ProviderConfigPanel({ provider }: { provider: AIProvider }): Rea
 
         <Separator className="my-5" />
 
-        {/* Models */}
-        <section className="flex flex-col space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-baseline gap-2">
-              <label className="text-sm font-medium">{t('provider.modelList')}</label>
-              <span className="text-xs tabular-nums text-muted-foreground">
-                {enabledModelCount} / {provider.models.length}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {provider.models.length > 0 &&
-                hasDisabledModels &&
-                enabledModelCount > 0 &&
-                !modelSearch.trim() && (
-                  <Button
-                    variant={showDisabledModels ? 'secondary' : 'outline'}
-                    size="sm"
-                    className="h-7 rounded-full px-2.5 text-xs"
-                    onClick={() => setShowDisabledModels((prev) => !prev)}
-                  >
-                    {showDisabledModels
-                      ? t('provider.hideDisabledModels', { defaultValue: '隐藏已禁用' })
-                      : t('provider.showDisabledModels', {
-                          count: provider.models.length - enabledModelCount,
-                          defaultValue: '显示已禁用 ({{count}})'
-                        })}
-                  </Button>
-                )}
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 gap-1 rounded-full px-2.5 text-xs"
-                onClick={() => setImportModelsOpen(true)}
-              >
-                <RefreshCw className="size-3" />
-                {t('provider.fetchModels')}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 w-7 rounded-full p-0"
-                onClick={() => setAddModelOpen(true)}
-              >
-                <Plus className="size-3.5" />
-              </Button>
-            </div>
-          </div>
-
-          {provider.models.length > 3 && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder={t('provider.searchModels')}
-                value={modelSearch}
-                onChange={(e) => setModelSearch(e.target.value)}
-                className="h-8 bg-muted/20 pl-8 text-xs"
-              />
-            </div>
-          )}
-
-          <div className="rounded-xl border bg-background">
-            {filteredModels.length === 0 ? (
-              <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
-                {provider.models.length === 0
-                  ? t('provider.noModels')
-                  : t('provider.noMatchResults')}
-              </div>
-            ) : (
-              <div>
-                {filteredModels.map((model) => {
-                  const capabilityIndicators: Array<{
-                    key: string
-                    icon: React.ComponentType<{ className?: string }>
-                    label: string
-                  }> = []
-                  if (model.category === 'image') {
-                    capabilityIndicators.push({
-                      key: 'category-image',
-                      icon: ImageIcon,
-                      label: t('provider.modelCategoryImage')
-                    })
-                  } else if (model.category === 'video') {
-                    capabilityIndicators.push({
-                      key: 'category-video',
-                      icon: Video,
-                      label: t('provider.modelCategoryVideo')
-                    })
-                  } else if (model.category === 'speech') {
-                    capabilityIndicators.push({
-                      key: 'category-speech',
-                      icon: Mic,
-                      label: t('provider.modelCategorySpeech')
-                    })
-                  } else if (model.category === 'embedding') {
-                    capabilityIndicators.push({
-                      key: 'category-embedding',
-                      icon: Shapes,
-                      label: t('provider.modelCategoryEmbedding')
-                    })
-                  }
-                  if (modelSupportsVision(model, provider.type)) {
-                    capabilityIndicators.push({
-                      key: 'vision',
-                      icon: Eye,
-                      label: t('provider.supportsVision')
-                    })
-                  }
-                  if (model.supportsFunctionCall !== false) {
-                    capabilityIndicators.push({
-                      key: 'function',
-                      icon: Code2,
-                      label: t('provider.supportsFunctionCall')
-                    })
-                  }
-                  if (modelSupportsComputerUse(model, provider.type)) {
-                    capabilityIndicators.push({
-                      key: 'computer-use',
-                      icon: MonitorSmartphone,
-                      label: model.enableComputerUse
-                        ? t('provider.computerUseEnabled')
-                        : t('provider.supportsComputerUse')
-                    })
-                  }
-                  if (model.supportsThinking) {
-                    capabilityIndicators.push({
-                      key: 'thinking',
-                      icon: Sparkles,
-                      label: t('provider.supportsThinking')
-                    })
-                  }
-
-                  return (
-                    <div
-                      key={model.id}
-                      data-provider-model-row
-                      className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 border-b border-border/60 px-3 py-3 transition-colors last:border-b-0 hover:bg-muted/30"
-                    >
-                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/50 ring-1 ring-border/50">
-                        <ModelIcon
-                          icon={model.icon}
-                          modelId={model.id}
-                          providerBuiltinId={provider.builtinId}
-                          size={18}
-                          className="shrink-0 opacity-70"
-                        />
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-sm font-medium [overflow-wrap:anywhere]">{model.name}</p>
-                        {model.name !== model.id && (
-                          <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                            {model.id}
-                          </p>
-                        )}
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground/70">
-                          {model.type && model.type !== provider.type && (
-                            <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-sky-600 dark:text-sky-400">
-                              {model.type === 'openai-responses'
-                                ? 'Responses API'
-                                : model.type === 'openai-chat'
-                                  ? 'Chat Completions'
-                                  : model.type === 'anthropic'
-                                    ? 'Anthropic'
-                                    : model.type}
-                            </span>
-                          )}
-                          {model.contextLength && (
-                            <span className="rounded-full bg-muted/45 px-2 py-0.5">
-                              {t('provider.modelMetaContext', {
-                                count: Math.round(model.contextLength / 1024)
-                              })}
-                            </span>
-                          )}
-                          {model.maxOutputTokens && (
-                            <span className="rounded-full bg-muted/45 px-2 py-0.5">
-                              {t('provider.modelMetaOutput', {
-                                count: Math.round(model.maxOutputTokens / 1024)
-                              })}
-                            </span>
-                          )}
-                          {(model.inputPrice != null || model.outputPrice != null) && (
-                            <span className="rounded-full bg-muted/45 px-2 py-0.5">
-                              {t('provider.modelMetaPricing', {
-                                input: model.inputPrice ?? '?',
-                                output: model.outputPrice ?? '?'
-                              })}
-                            </span>
-                          )}
-                          {(model.cacheCreationPrice != null || model.cacheHitPrice != null) && (
-                            <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400">
-                              {model.cacheCreationPrice != null && model.cacheHitPrice != null
-                                ? t('provider.modelMetaCachePair', {
-                                    write: model.cacheCreationPrice,
-                                    read: model.cacheHitPrice
-                                  })
-                                : model.cacheCreationPrice != null
-                                  ? t('provider.modelMetaCacheWrite', {
-                                      write: model.cacheCreationPrice
-                                    })
-                                  : t('provider.modelMetaCacheRead', {
-                                      read: model.cacheHitPrice
-                                    })}
-                            </span>
-                          )}
-                          {(model.premiumRequestMultiplier != null ||
-                            model.availablePlans?.length) && (
-                            <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-sky-600 dark:text-sky-400">
-                              {model.premiumRequestMultiplier != null
-                                ? t('provider.modelMetaPremium', {
-                                    multiplier: model.premiumRequestMultiplier
-                                  })
-                                : t('provider.availablePlans')}
-                              {model.availablePlans?.length
-                                ? ` · ${model.availablePlans.join('/')}`
-                                : ''}
-                            </span>
-                          )}
-                          {capabilityIndicators.length > 0 && (
-                            <span className="flex items-center gap-1 text-muted-foreground/60">
-                              {capabilityIndicators.map(({ key, icon: Icon, label }) => (
-                                <Tooltip key={`${model.id}-${key}`}>
-                                  <TooltipTrigger asChild>
-                                    <span className="inline-flex size-5 items-center justify-center rounded-full bg-muted/60 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-                                      <Icon className="size-3" />
-                                    </span>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top" className="text-xs">
-                                    {label}
-                                  </TooltipContent>
-                                </Tooltip>
-                              ))}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="col-span-2 flex flex-wrap items-center justify-end gap-1.5">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              className="flex size-7 items-center justify-center rounded-full border border-transparent text-muted-foreground/40 transition-all hover:border-border hover:bg-background hover:text-foreground"
-                              onClick={() => setEditingModel(model)}
-                            >
-                              <Pencil className="size-3.5" />
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" className="text-xs">
-                            {t('provider.editModel')}
-                          </TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              className={`flex size-7 items-center justify-center rounded-full border border-transparent transition-all hover:border-border hover:bg-background ${
-                                model.supportsThinking
-                                  ? 'text-violet-500 hover:text-violet-500'
-                                  : 'text-muted-foreground/40 hover:text-foreground'
-                              }`}
-                              onClick={() => setEditingThinkingModel(model)}
-                            >
-                              <Brain className="size-3.5" />
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent side="top" className="text-xs">
-                            {model.supportsThinking
-                              ? t('provider.editThinkConfig')
-                              : t('provider.configThinkSupport')}
-                          </TooltipContent>
-                        </Tooltip>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 w-7 rounded-full p-0 text-muted-foreground/40 transition-all hover:bg-background hover:text-destructive"
-                          onClick={() => removeModel(provider.id, model.id)}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                        <div className="flex items-center gap-1">
-                          {model.enabled && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!provider.enabled) toggleProviderEnabled(provider.id)
-                                  setActiveProvider(provider.id)
-                                  setActiveModel(model.id)
-                                  toast.success(
-                                    t('provider.setAsMainModelDone', {
-                                      defaultValue: 'Set {{model}} as default main model',
-                                      model: model.name || model.id
-                                    })
-                                  )
-                                }}
-                                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                                  activeProviderId === provider.id && activeModelId === model.id
-                                    ? 'border-primary/40 bg-primary/15 text-primary'
-                                    : 'border-border/60 bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
-                                }`}
-                              >
-                                {activeProviderId === provider.id && activeModelId === model.id
-                                  ? t('provider.currentMainModel', { defaultValue: 'Main' })
-                                  : t('provider.setAsMainModel', { defaultValue: 'Set Main' })}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!provider.enabled) toggleProviderEnabled(provider.id)
-                                  setActiveFastProvider(provider.id)
-                                  setActiveFastModel(model.id)
-                                  toast.success(
-                                    t('provider.setAsFastModelDone', {
-                                      defaultValue: 'Set {{model}} as fast model',
-                                      model: model.name || model.id
-                                    })
-                                  )
-                                }}
-                                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                                  activeFastProviderId === provider.id &&
-                                  activeFastModelId === model.id
-                                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                    : 'border-border/60 bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
-                                }`}
-                              >
-                                {activeFastProviderId === provider.id &&
-                                activeFastModelId === model.id
-                                  ? t('provider.currentFastModel', { defaultValue: 'Fast' })
-                                  : t('provider.setAsFastModel', { defaultValue: 'Set Fast' })}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                        <div className="rounded-full border bg-background px-1.5 py-1">
-                          <Switch
-                            checked={model.enabled}
-                            onCheckedChange={() => toggleModelEnabled(provider.id, model.id)}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        </section>
+        <ProviderModelListSection
+          provider={provider}
+          onOpenImportModels={() => setImportModelsOpen(true)}
+          onOpenAddModel={() => setAddModelOpen(true)}
+          onEditModel={setEditingModel}
+          onEditThinkingModel={setEditingThinkingModel}
+        />
       </div>
 
       {/* Add model dialog */}

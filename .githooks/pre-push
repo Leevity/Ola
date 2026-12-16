@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "${OLA_SKIP_PRE_PUSH:-0}" = "1" ]; then
+  echo "[pre-push] OLA_SKIP_PRE_PUSH=1 set, skipping local CI mirror."
+  exit 0
+fi
+
+# Ensure Homebrew / standard Node paths are available even when invoked from GUI Git clients.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "[pre-push] npm not found in PATH; install Node.js or set OLA_SKIP_PRE_PUSH=1 to bypass." >&2
+  exit 1
+fi
+
+if [ "${OLA_PRE_PUSH_FULL:-0}" = "1" ]; then
+  echo "[pre-push] Running full local CI mirror (OLA_PRE_PUSH_FULL=1)..."
+  npm run verify:local-ci
+else
+  echo "[pre-push] Running fast local CI mirror (set OLA_PRE_PUSH_FULL=1 for full smoke, or OLA_SKIP_PRE_PUSH=1 to bypass)..."
+  npm run verify:local-ci -- --fast
+fi

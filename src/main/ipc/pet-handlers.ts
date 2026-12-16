@@ -6,6 +6,9 @@ import { registerMessagePackHandler } from './messagepack-handler'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { decodePersistedStoreState, readSettings, setSettingsValue } from './settings-handlers'
 import { olaDataRoot } from '../lib/ola-data-root'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('Pet')
 
 const PET_ENABLED_SETTINGS_KEY = 'petDesktopEnabled'
 const PET_EXP_SETTINGS_KEY = 'ola-pet-exp'
@@ -478,7 +481,7 @@ export async function installBuiltinPets(): Promise<void> {
           installed++
         }
         if (installed > 0) {
-          console.log(`[Pet] Installed built-in pet files: ${entry} (+${installed})`)
+          log.info(`Installed built-in pet files: ${entry} (+${installed})`)
         }
       }
       break // first existing candidate wins

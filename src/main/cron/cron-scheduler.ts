@@ -16,6 +16,9 @@ import type { CronAgentRunOptions } from './cron-runtime-types'
 import { parseCronModelBinding } from '../../shared/runtime/cron-model-binding'
 import { quiesceCronWritesForHandover } from './cron-write-gate'
 import { deliverCronSessionResult, recoverCronSessionDeliveries } from './cron-session-delivery'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('CronScheduler')
 
 export type { CronJobRecord, CronRunRecord }
 
@@ -172,7 +175,7 @@ export async function markFinished(jobId: string): Promise<void> {
         const now = Date.now()
         await softDeleteCronJob(jobId, now, workspaceId)
         sendToRenderer(workspaceId, 'cron:job-removed', { jobId, reason: 'delete_after_run' })
-        console.log(`[CronScheduler] Deferred delete_after_run: soft-deleted job ${jobId}`)
+        log.info(`Deferred delete_after_run: soft-deleted job ${jobId}`)
       } catch (err) {
         console.error(`[CronScheduler] Failed to soft-delete job ${jobId} after run:`, err)
       }
@@ -402,7 +405,7 @@ export async function loadPersistedJobs(): Promise<void> {
         console.warn('[CronScheduler] Failed to schedule job', row.id, row.schedule_kind)
       }
     }
-    console.log(`[CronScheduler] Loaded ${loaded}/${rows.length} persisted cron jobs`)
+    log.info(`Loaded ${loaded}/${rows.length} persisted cron jobs`)
   } catch (err) {
     console.error('[CronScheduler] Failed to load persisted jobs:', err)
   }

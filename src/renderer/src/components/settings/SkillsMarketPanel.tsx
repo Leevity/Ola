@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { CheckCircle2, FolderOpen, Key, RefreshCw, Trash2, Wand2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useSkillsStore } from '@renderer/stores/skills-store'
 import { Button } from '@renderer/components/ui/button'
@@ -14,7 +15,12 @@ import { SETTINGS_PANEL_CLASS, SettingsEmptyState, SettingsPageHeader } from './
 
 export function SkillsMarketPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      skillsMarketApiKey: s.skillsMarketApiKey,
+      updateSettings: s.updateSettings
+    }))
+  )
   const activeTab = useSkillsStore((state) => state.activeTab)
   const skills = useSkillsStore((state) => state.skills)
   const loading = useSkillsStore((state) => state.loading)

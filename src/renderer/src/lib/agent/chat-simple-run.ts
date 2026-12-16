@@ -64,6 +64,9 @@ import {
   clearRequestRetryState,
   createStreamDeltaBuffer
 } from '@renderer/hooks/use-run-stream'
+import { createLogger } from '../../../../shared/logger'
+
+const log = createLogger('ChatSimpleRun')
 
 /**
  * Simple chat path: native provider turn with streaming text and no tool loop.
@@ -144,7 +147,7 @@ export async function runSimpleChat(
     simpleEligibilityReason === 'PROVIDER_OPTIONS_NOT_MIGRATED'
       ? diagnoseTsRuntimeProviderOptions(config)
       : []
-  console.log('[ChatActions] Simple chat TS runtime decision', {
+  log.info('[ChatActions] Simple chat TS runtime decision', {
     sessionId,
     assistantMsgId,
     providerId: config.providerId,

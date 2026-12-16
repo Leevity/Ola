@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useWorkspaceProviders, useWorkspaceModelRoute } from '@renderer/hooks/use-workspace-models'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { isProviderAvailableForModelSelection } from '@renderer/stores/provider-store'
 import { normalizeAssistConsent } from '@renderer/lib/recommendation/consent'
@@ -19,7 +20,17 @@ import { ModelIcon, ProviderIcon } from '../provider-icons'
 
 export function ModelRoutingPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      assistConsent: s.assistConsent,
+      mainModelSelectionMode: s.mainModelSelectionMode,
+      maxTokens: s.maxTokens,
+      newSessionDefaultModel: s.newSessionDefaultModel,
+      promptRecommendationModels: s.promptRecommendationModels,
+      temperature: s.temperature,
+      updateSettings: s.updateSettings
+    }))
+  )
   const providers = useWorkspaceProviders()
   const mainModelSelectionMode = settings.mainModelSelectionMode
   const mainRoute = useWorkspaceModelRoute('main')

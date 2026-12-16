@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
 import {
   ChevronDown,
@@ -359,7 +360,42 @@ export function GitPage(): React.JSX.Element {
     startPolling,
     stopPolling,
     reset
-  } = useGitStore()
+  } = useGitStore(
+    useShallow((s) => ({
+      repositories: s.repositories,
+      selectedRepoPath: s.selectedRepoPath,
+      isScanning: s.isScanning,
+      scanError: s.scanError,
+      repoDetailsByPath: s.repoDetailsByPath,
+      scanRepositories: s.scanRepositories,
+      selectRepository: s.selectRepository,
+      loadFileDiff: s.loadFileDiff,
+      loadFileHistory: s.loadFileHistory,
+      loadHistoryFileDiff: s.loadHistoryFileDiff,
+      loadMoreHistory: s.loadMoreHistory,
+      pullRebase: s.pullRebase,
+      syncRepository: s.syncRepository,
+      pushRepository: s.pushRepository,
+      fetchRepository: s.fetchRepository,
+      createBranch: s.createBranch,
+      checkoutBranch: s.checkoutBranch,
+      mergeBranch: s.mergeBranch,
+      rebaseBranch: s.rebaseBranch,
+      deleteLocalBranch: s.deleteLocalBranch,
+      deleteRemoteBranch: s.deleteRemoteBranch,
+      renameBranch: s.renameBranch,
+      stageFiles: s.stageFiles,
+      unstageFiles: s.unstageFiles,
+      stageAll: s.stageAll,
+      unstageAll: s.unstageAll,
+      discardFiles: s.discardFiles,
+      commit: s.commit,
+      getStagedDiffBundle: s.getStagedDiffBundle,
+      startPolling: s.startPolling,
+      stopPolling: s.stopPolling,
+      reset: s.reset
+    }))
+  )
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [newBranchName, setNewBranchName] = useState('')
   const [commitMessage, setCommitMessage] = useState('')

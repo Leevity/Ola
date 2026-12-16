@@ -704,20 +704,38 @@ export function ModelSwitcher({
   const activeFastProviderId = fastRoute.providerId
   const activeFastModelId = fastRoute.modelId
   const localProviders = useProviderStore((s) => s.providers)
-  const workspaceState = useWorkspaceStore()
-  const selection = workspaceState.getModelSelection(workspaceState.activeWorkspaceId)
-  const activeProviderId = selection?.providerId ?? localActiveProviderId
-  const activeModelId = selection?.modelId ?? localActiveModelId
-  const providers = useMemo(
-    () => [
+  const {
+    activeWorkspaceId,
+    olaWorkspaces,
+    resourcesByWorkspace,
+    selectionProviderId,
+    selectionModelId
+  } = useWorkspaceStore(
+    useShallow((s) => {
+      const selection = s.getModelSelection(s.activeWorkspaceId)
+      return {
+        activeWorkspaceId: s.activeWorkspaceId,
+        olaWorkspaces: s.olaWorkspaces,
+        resourcesByWorkspace: s.resourcesByWorkspace,
+        selectionProviderId: selection?.providerId ?? null,
+        selectionModelId: selection?.modelId ?? null
+      }
+    })
+  )
+  const activeProviderId = selectionProviderId ?? localActiveProviderId
+  const activeModelId = selectionModelId ?? localActiveModelId
+  const providers = useMemo(() => {
+    void activeWorkspaceId
+    void olaWorkspaces
+    void resourcesByWorkspace
+    return [
       ...localProviders.map((provider) => ({
         ...provider,
         name: `${t('sidebar.localModelSource')} · ${provider.name}`
       })),
-      ...workspaceModelProviders(workspaceState)
-    ],
-    [localProviders, workspaceState, t]
-  )
+      ...workspaceModelProviders(useWorkspaceStore.getState())
+    ]
+  }, [localProviders, activeWorkspaceId, olaWorkspaces, resourcesByWorkspace, t])
   const setActiveFastProvider = fastRoute.setProvider
   const setActiveFastModel = fastRoute.setModel
   const fastConfig = isFastRoute ? useProviderStore.getState().getFastProviderConfig() : null

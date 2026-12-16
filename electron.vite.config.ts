@@ -96,8 +96,7 @@ export default defineConfig({
         '@xterm/addon-search',
         'mermaid',
         'partial-json',
-        'motion',
-        'framer-motion'
+        'motion'
       ],
       exclude: ['html-to-image']
     },

@@ -9,6 +9,7 @@ import {
   type ThemePresetDefinition
 } from '@renderer/lib/theme-presets'
 import { cn } from '@renderer/lib/utils'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 
 const MODE_OPTIONS = [
@@ -174,7 +175,14 @@ export function GlobalThemePanel({
 }): React.JSX.Element {
   const { t } = useTranslation('settings')
   const { resolvedTheme, setTheme } = useTheme()
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      sshTerminalThemePreset: s.sshTerminalThemePreset,
+      theme: s.theme,
+      themePreset: s.themePreset,
+      updateSettings: s.updateSettings
+    }))
+  )
   const resolvedMode = resolveAppThemeMode(
     settings.theme === 'system' ? resolvedTheme : settings.theme
   )

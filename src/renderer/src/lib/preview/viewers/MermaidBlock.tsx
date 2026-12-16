@@ -2,6 +2,7 @@ import * as React from 'react'
 import { Check, ImageDown, Eye, Code2, ZoomIn } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
+import { sanitizeMermaidSvg } from '@renderer/lib/security/sanitize-svg'
 import { useMermaidThemeVersion } from '@renderer/lib/utils/mermaid-theme'
 
 export function MermaidBlock({ code }: { code: string }): React.JSX.Element {
@@ -58,6 +59,8 @@ export function MermaidBlock({ code }: { code: string }): React.JSX.Element {
       cancelled = true
     }
   }, [code, renderId, themeVersion])
+
+  const sanitizedSvg = React.useMemo(() => sanitizeMermaidSvg(svg), [svg])
 
   return (
     <div className="my-3 overflow-hidden rounded-md border border-border/60 bg-background">
@@ -131,7 +134,7 @@ export function MermaidBlock({ code }: { code: string }): React.JSX.Element {
           <div className="overflow-x-auto rounded-md bg-background">
             <div
               className="[&_svg]:mx-auto [&_svg]:max-w-full"
-              dangerouslySetInnerHTML={{ __html: svg }}
+              dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
             />
           </div>
         )}
@@ -140,10 +143,10 @@ export function MermaidBlock({ code }: { code: string }): React.JSX.Element {
         <DialogContent className="flex h-[90vh] w-[95vw] max-w-[95vw] flex-col p-4">
           <DialogTitle className="sr-only">Mermaid Zoom Preview</DialogTitle>
           <div className="flex-1 overflow-auto rounded-md bg-background p-4">
-            {svg ? (
+            {sanitizedSvg ? (
               <div
                 className="flex min-h-full min-w-max items-start justify-center [&_svg]:h-auto [&_svg]:max-w-none"
-                dangerouslySetInnerHTML={{ __html: svg }}
+                dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
               />
             ) : null}
           </div>

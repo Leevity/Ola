@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow'
 import { lazy, Suspense, useMemo } from 'react'
 
 const LazyRunTraceDiagnosticsSection = lazy(() => import('./RunTraceDiagnosticsSection'))
@@ -35,7 +36,26 @@ export function AdvancedSettingsPanel({
   embedded?: boolean
 }): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      advancedDrawEnabled: s.advancedDrawEnabled,
+      autoApprove: s.autoApprove,
+      clarifyAutoAcceptRecommended: s.clarifyAutoAcceptRecommended,
+      contextCompressionEnabled: s.contextCompressionEnabled,
+      contextCompressionModel: s.contextCompressionModel,
+      contextCompressionThreshold: s.contextCompressionThreshold,
+      devMode: s.devMode,
+      editorRemoteLanguageServiceEnabled: s.editorRemoteLanguageServiceEnabled,
+      editorWorkspaceEnabled: s.editorWorkspaceEnabled,
+      maxConcurrentSubAgents: s.maxConcurrentSubAgents,
+      maxParallelToolCalls: s.maxParallelToolCalls,
+      providerRetryMaxAttempts: s.providerRetryMaxAttempts,
+      teamToolsEnabled: s.teamToolsEnabled,
+      toolResultFormat: s.toolResultFormat,
+      updateSettings: s.updateSettings,
+      videoGenerationEnabled: s.videoGenerationEnabled
+    }))
+  )
   const providers = useProviderStore((state) => state.providers)
   const compressionModels = useMemo(
     () =>

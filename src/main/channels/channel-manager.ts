@@ -7,6 +7,9 @@ import type {
   ChannelWsMessageParserLoader
 } from './channel-types'
 import type { BasePluginService } from './base-plugin-service'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('ChannelManager')
 
 const DEFAULT_MESSAGE_DEDUP_TTL_MS = 15 * 60 * 1000
 const DEFAULT_MESSAGE_DEDUP_MAX_PER_PLUGIN = 2_000
@@ -143,7 +146,7 @@ export class ChannelManager {
     try {
       await service.start()
       this.statuses.set(instance.id, 'running')
-      console.log(`[ChannelManager] Started channel: ${instance.name} (${instance.id})`)
+      log.info(`Started channel: ${instance.name} (${instance.id})`)
     } catch (err) {
       console.error(`[ChannelManager] Failed to start channel ${instance.id}:`, err)
       this.statuses.set(instance.id, 'error')
@@ -168,7 +171,7 @@ export class ChannelManager {
 
     try {
       await service.stop()
-      console.log(`[ChannelManager] Stopped channel: ${id}`)
+      log.info(`Stopped channel: ${id}`)
       this.services.delete(id)
       this.resumableInstances.delete(id)
       this.statuses.set(id, 'stopped')
@@ -204,7 +207,7 @@ export class ChannelManager {
   async stopAll(): Promise<void> {
     const ids = Array.from(this.services.keys())
     await Promise.allSettled(ids.map((id) => this.stopPlugin(id)))
-    console.log(`[ChannelManager] All channels stopped`)
+    log.info(`All channels stopped`)
   }
 
   /** Resume providers stopped by a successful business handover. */

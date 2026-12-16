@@ -29,6 +29,9 @@ import type {
   SyncStatus,
   SyncTombstone
 } from '../../shared/sync-types'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('SyncEngine')
 
 const SYNC_SCHEMA_VERSION = 1
 const KEY_SEPARATOR = '\u0000'
@@ -560,7 +563,7 @@ export class SyncEngine {
 
     try {
       provider = await getActiveSyncProvider()
-      console.log('[SyncEngine] run start', { runId, mode, providerId: provider.id })
+      log.info('run start', { runId, mode, providerId: provider.id })
       emitSyncEvent('sync:status-changed', await this.getStatus())
       emitSyncEvent('sync:run-progress', { runId, phase: 'started', mode })
       if (!provider.enabled) throw new Error('Sync provider is disabled')
@@ -569,7 +572,7 @@ export class SyncEngine {
 
       const config = await readSyncConfig()
       const local = await captureLocalSnapshot(provider.id, config.deviceId)
-      console.log('[SyncEngine] local snapshot ready', {
+      log.info('local snapshot ready', {
         runId,
         records: local.records.size,
         tombstones: local.tombstones.size,
@@ -583,7 +586,7 @@ export class SyncEngine {
           : mode === 'pull'
             ? mergePull(local, remote.bundle)
             : mergeThreeWay(local, remote.bundle)
-      console.log('[SyncEngine] merge planned', {
+      log.info('merge planned', {
         runId,
         apply: merge.recordsToApply.size,
         delete: merge.recordsToDelete.size,
@@ -734,7 +737,7 @@ export class SyncEngine {
       phase: 'remote-changed'
     })
     const local = await captureLocalSnapshot(args.provider.id, config.deviceId)
-    console.log('[SyncEngine] retry local snapshot ready', {
+    log.info('retry local snapshot ready', {
       runId: args.runId,
       records: local.records.size,
       tombstones: local.tombstones.size,
@@ -802,7 +805,7 @@ export class SyncEngine {
       remote: uploadedRemote
     })
     this.status = 'success'
-    console.log('[SyncEngine] run success', {
+    log.info('run success', {
       runId: args.runId,
       uploaded: summary.uploadedRecords,
       downloaded: summary.downloadedRecords,

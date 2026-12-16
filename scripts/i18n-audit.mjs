@@ -285,6 +285,145 @@ for (const file of await sourceFiles(rendererRoot)) {
   }
 }
 
+// ── 4. Strict zh completeness, BOM hygiene & untranslated English regression guard ──
+function flattenEntries(value, prefix = '') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  return Object.entries(value).flatMap(([key, child]) => {
+    const next = prefix ? `${prefix}.${key}` : key
+    if (child && typeof child === 'object' && !Array.isArray(child)) {
+      return flattenEntries(child, next)
+    }
+    return typeof child === 'string' ? [[next, child]] : []
+  })
+}
+
+const ZH_PLACEHOLDER_KEY_RE = /(?:placeholder(?:posix|windows|sse|http)?|terminalPreview)$/i
+const ZH_ENGLISH_ALLOWLIST = new Set([
+  'PID {{pid}} · {{command}}',
+  'Ola',
+  'Powered by Ola',
+  'Ola Provider',
+  'AI Coding',
+  'Git',
+  'SSH',
+  'SSH Agent',
+  'SSH · {{name}}',
+  'SFTP',
+  'OpenSSH',
+  'OpenSSH config',
+  'Cron',
+  'Shell',
+  'Bash',
+  'Wiki',
+  'Project Wiki',
+  'CodeGraph',
+  'SOUL',
+  'SOUL.md',
+  'USER.md',
+  'MEMORY.md',
+  'Agent',
+  'Prompt',
+  'Auto',
+  'Skills',
+  'UI',
+  'GitHub',
+  'GitHub Host',
+  'GitHub API Host',
+  'Telemetry',
+  'Base URL',
+  'API Key',
+  'URL',
+  'JSON',
+  'PNG',
+  'WebP',
+  'JPEG',
+  'TPS',
+  'CPU',
+  'Tokens',
+  'tokens',
+  'tok',
+  'tok/s',
+  '{{tokens}} tokens',
+  '{{used}} / {{budget}} tokens',
+  '{{value}} tokens',
+  '{{multiplier}}x Premium',
+  'English',
+  'Google Chrome',
+  'Microsoft Edge',
+  'Brave',
+  'Chromium',
+  'Windows PowerShell',
+  'PowerShell 7',
+  'OpenAI Responses',
+  'Anthropic Messages',
+  'Client ID',
+  'Scope',
+  'App ID',
+  'App Secret',
+  'App Token',
+  'App Key',
+  'Secret',
+  'Agent ID',
+  'Client Secret',
+  'Bot Token',
+  'Phone Number ID',
+  'Access Token',
+  'SKRouteTag',
+  'Windows · RDP',
+  'macOS · VNC',
+  'ZRLE',
+  'websockify',
+  'ABCD-1234',
+  'old_string',
+  'new_string',
+  'Work',
+  'Code'
+])
+
+const bomFiles = []
+for (const locale of localeEntries) {
+  const dir = path.join(localesRoot, locale)
+  const files = (await readdir(dir)).filter((name) => name.endsWith('.json'))
+  for (const name of files) {
+    const filePath = path.join(dir, name)
+    const raw = await readFile(filePath)
+    if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
+      bomFiles.push(path.relative(root, filePath))
+    }
+  }
+}
+
+const zhMissingNamespaces = {}
+const zhUntranslated = []
+for (const namespace of namespaces) {
+  const enEntries = flattenEntries(
+    await readJson(path.join(localesRoot, 'en', `${namespace}.json`))
+  )
+  let zhMap = new Map()
+  try {
+    zhMap = new Map(
+      flattenEntries(await readJson(path.join(localesRoot, 'zh', `${namespace}.json`)))
+    )
+  } catch {
+    zhMissingNamespaces[namespace] = enEntries.map(([key]) => key)
+    continue
+  }
+  const missingKeys = enEntries.filter(([key]) => !zhMap.has(key)).map(([key]) => key)
+  if (missingKeys.length > 0) {
+    zhMissingNamespaces[namespace] = missingKeys
+  }
+  for (const [key, enVal] of enEntries) {
+    const zhVal = zhMap.get(key)
+    if (zhVal !== enVal) continue
+    if (/[\u4e00-\u9fff]/.test(zhVal)) continue
+    if (ZH_PLACEHOLDER_KEY_RE.test(key)) continue
+    if (ZH_ENGLISH_ALLOWLIST.has(zhVal)) continue
+    const stripped = zhVal.replace(/\{\{[^}]+\}\}/g, '').trim()
+    if (!/[A-Za-z]{3,}/.test(stripped)) continue
+    zhUntranslated.push({ namespace, key, value: zhVal })
+  }
+}
+
 const settingsMissing = Object.fromEntries(
   Object.entries(settingsFallbacks).filter(([, keys]) => keys.length > 0)
 )
@@ -297,6 +436,9 @@ console.log(
         Object.entries(settingsMissing).map(([locale, keys]) => [locale, keys.length])
       ),
       namespaceCoverage: coverage,
+      zhMissingNamespaces,
+      zhUntranslated,
+      bomFiles,
       unresolvedKeys: unresolved,
       dynamicKeys: dynamicKeys.length,
       strict
@@ -314,5 +456,21 @@ if (strict && unresolved.length > 0) {
   console.error(
     `Strict i18n audit failed: ${unresolved.length} key(s) used by the Renderer are absent from the en catalogs.`
   )
+  process.exitCode = 1
+}
+if (strict && Object.keys(zhMissingNamespaces).length > 0) {
+  console.error(
+    `Strict i18n audit failed: zh locale is missing keys in ${Object.keys(zhMissingNamespaces).join(', ')}.`
+  )
+  process.exitCode = 1
+}
+if (strict && zhUntranslated.length > 0) {
+  console.error(
+    `Strict i18n audit failed: ${zhUntranslated.length} untranslated English string(s) detected in zh catalogs.`
+  )
+  process.exitCode = 1
+}
+if (strict && bomFiles.length > 0) {
+  console.error(`Strict i18n audit failed: UTF-8 BOM detected in ${bomFiles.join(', ')}.`)
   process.exitCode = 1
 }

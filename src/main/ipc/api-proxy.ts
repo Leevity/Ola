@@ -15,6 +15,9 @@ import {
   recordProviderRequestStarted,
   recordProviderRequestSucceeded
 } from '../provider/provider-health-registry'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('ApiProxy')
 
 const MAX_RESPONSE_BODY_CHARS = 10_000_000
 
@@ -396,7 +399,7 @@ async function handleApiRequest(
   }
 
   try {
-    console.log(`[API Proxy] request ${method} ${sanitizeUrlForLog(url)}`)
+    log.info(`[API Proxy] request ${method} ${sanitizeUrlForLog(url)}`)
     const requestStartedAt = Date.now()
     recordProviderRequestStarted(providerId, providerBuiltinId)
     let result: AttemptOutcome = {}

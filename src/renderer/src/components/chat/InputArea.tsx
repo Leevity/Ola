@@ -11,11 +11,14 @@ import {
 } from '@renderer/stores/provider-store'
 import type { AIModelConfig, MessageRequestModelMeta } from '@renderer/lib/api/types'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import { updateWebSearchToolRegistration } from '@renderer/lib/tools'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { selectSessionPendingApproval } from '@renderer/lib/agent/session-scoped-agent-state'
 import { usePromptRecommendation } from '@renderer/hooks/use-prompt-recommendation'
-import { PromptTemplatesModal } from './PromptTemplateDialog'
+
+const PromptTemplatesModal = React.lazy(async () => {
+  const mod = await import('./PromptTemplateDialog')
+  return { default: mod.PromptTemplatesModal }
+})
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
@@ -351,7 +354,9 @@ export function InputArea({
     const store = useSettingsStore.getState()
     const newEnabled = !store.webSearchEnabled
     useSettingsStore.getState().updateSettings({ webSearchEnabled: newEnabled })
-    updateWebSearchToolRegistration(newEnabled)
+    void import('@renderer/lib/tools').then(({ updateWebSearchToolRegistration }) => {
+      updateWebSearchToolRegistration(newEnabled)
+    })
   }, [])
   const openSettingsPage = useUIStore((s) => s.openSettingsPage)
   const openFilePreview = useUIStore((s) => s.openFilePreview)
@@ -1464,13 +1469,17 @@ export function InputArea({
             }}
           />
 
-          <PromptTemplatesModal
-            open={templateModalOpen}
-            onOpenChange={setTemplateModalOpen}
-            workspaceId={activeWorkspaceId}
-            hasExistingDraft={text.trim().length > 0 || hasFileReferences}
-            onInsertTemplate={insertRenderedTemplate}
-          />
+          {templateModalOpen ? (
+            <React.Suspense fallback={null}>
+              <PromptTemplatesModal
+                open={templateModalOpen}
+                onOpenChange={setTemplateModalOpen}
+                workspaceId={activeWorkspaceId}
+                hasExistingDraft={text.trim().length > 0 || hasFileReferences}
+                onInsertTemplate={insertRenderedTemplate}
+              />
+            </React.Suspense>
+          ) : null}
 
           <FullAccessConfirmDialog
             open={fullAccessConfirmOpen}

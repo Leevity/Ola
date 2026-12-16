@@ -5,15 +5,37 @@ import { normalizeLanguageCode, SUPPORTED_LANGUAGE_CODES } from '@renderer/lib/i
 
 type LocaleNamespace = Record<string, unknown>
 
-// English is the fallback for every language, so it stays bundled. The other 15
-// languages used to be eager too, which put ~3.6 MB of translations on first paint
-// no matter which language was selected.
-const fallbackModules = import.meta.glob('./en/*.json', {
-  eager: true,
-  import: 'default'
-}) as Record<string, LocaleNamespace>
+// Keep only core first-paint English fallback namespaces eager; secondary namespaces
+// (settings, ssh, pet, cowork, agent, credentials, login) and all other 15 languages
+// load lazily through lazyLocaleBackend (still awaited by i18nReady when active).
+const CORE_EAGER_EN_NAMESPACES = ['common', 'layout', 'chat'] as const
+const ALL_NAMESPACES = [
+  'agent',
+  'chat',
+  'common',
+  'cowork',
+  'credentials',
+  'layout',
+  'login',
+  'pet',
+  'settings',
+  'ssh'
+] as const
 
-const lazyModules = import.meta.glob(['./*/*.json', '!./en/*.json'])
+const fallbackModules = import.meta.glob(
+  ['./en/common.json', './en/layout.json', './en/chat.json'],
+  {
+    eager: true,
+    import: 'default'
+  }
+) as Record<string, LocaleNamespace>
+
+const lazyModules = import.meta.glob([
+  './*/*.json',
+  '!./en/common.json',
+  '!./en/layout.json',
+  '!./en/chat.json'
+])
 
 function namespacesFor(
   modules: Record<string, LocaleNamespace>,
@@ -29,11 +51,12 @@ function namespacesFor(
 }
 
 const fallbackResources = namespacesFor(fallbackModules, 'en')
+void CORE_EAGER_EN_NAMESPACES
 
 // Stores and tool handlers call i18n.t('chat:…') imperatively, outside React, so they
 // cannot suspend on a namespace. Load every namespace of the active language up front
-// and let callers await i18nReady; only the other 15 languages stay lazy.
-const namespaces = Object.keys(fallbackResources)
+// and let callers await i18nReady; secondary fallbacks and the other 15 languages stay lazy.
+const namespaces = [...ALL_NAMESPACES]
 
 const lazyLocaleBackend: BackendModule = {
   type: 'backend',

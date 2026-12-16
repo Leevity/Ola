@@ -148,14 +148,11 @@ if (process.argv.includes('--report')) {
 
 // Ceilings come from the measured post-optimization baseline plus headroom, not
 // from a guess. Raising one requires a recorded justification in docs/qa/.
-// 2026-11-12 baseline: App 4,178,047 bytes / 5 chunks (docs/qa/2026-11-12-perf-baseline.md).
-const MAX_BYTES = Number(process.env.OLA_MAX_FIRST_PAINT_BYTES ?? 4_600_000)
+// 2026-12-16 baseline (P1 T1.2 final): App 1,747,383 bytes / 6 chunks, heavy: (none).
+const MAX_BYTES = Number(process.env.OLA_MAX_FIRST_PAINT_BYTES ?? 2_000_000)
 const MAX_CHUNKS = Number(process.env.OLA_MAX_FIRST_PAINT_CHUNKS ?? 16)
-// katex stays eager on purpose: its plugin constants sit on the streaming hot path,
-// so a lazy boundary there costs more than the bytes it saves.
-const ALLOWED_HEAVY = new Set(
-  (process.env.OLA_FIRST_PAINT_ALLOW ?? 'katex').split(',').filter(Boolean)
-)
+// All heavy packages (including katex) must stay behind lazy boundaries.
+const ALLOWED_HEAVY = new Set((process.env.OLA_FIRST_PAINT_ALLOW ?? '').split(',').filter(Boolean))
 
 const failures = []
 if (worst.bytes > MAX_BYTES) {

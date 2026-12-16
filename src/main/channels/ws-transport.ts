@@ -1,4 +1,7 @@
 import WebSocket from 'ws'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('WsTransport')
 
 export interface WsTransportOptions {
   url: string
@@ -70,7 +73,7 @@ export class WebSocketTransport {
         this.reconnectAttempt = 0
         this.onStatusChange('connected')
         this.startHeartbeat()
-        console.log(`[WsTransport] Connected to ${this.url}`)
+        log.info(`Connected to ${this.url}`)
       })
 
       ws.on('message', (data: WebSocket.Data) => {
@@ -85,7 +88,7 @@ export class WebSocketTransport {
 
       ws.on('close', (code, reason) => {
         if (this.ws !== ws) return
-        console.log(`[WsTransport] Closed: ${code} ${reason.toString()}`)
+        log.info(`Closed: ${code} ${reason.toString()}`)
         this.stopHeartbeat()
         this.ws = null
         if (!this.intentionalClose && this.shouldReconnect) {
@@ -128,7 +131,7 @@ export class WebSocketTransport {
     )
     this.reconnectAttempt++
     this.onStatusChange('reconnecting')
-    console.log(`[WsTransport] Reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`)
+    log.info(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`)
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null

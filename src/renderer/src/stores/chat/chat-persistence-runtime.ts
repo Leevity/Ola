@@ -820,7 +820,11 @@ export function logWidgetTrace(
   details: Record<string, unknown>
 ): void {
   if (!shouldLogWidgetTrace()) return
-  console[level](message, details)
+  if (level === 'trace') {
+    console.debug(message, details)
+  } else {
+    console.info(message, details)
+  }
 }
 
 function getMessageRevision(msg: UnifiedMessage): number {

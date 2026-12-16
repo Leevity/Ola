@@ -27,6 +27,9 @@ import {
 import { loadOfflineWorkspaceIds } from '../remote/account-client'
 import type { ChannelManager } from './channel-manager'
 import type { ChannelIncomingMessageData, ChannelInstance } from './channel-types'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('PluginCommand')
 
 const WORKSPACE_MEMORY_TEMPLATE_FILES = ['AGENTS.md', 'SOUL.md', 'USER.md', 'MEMORY.md'] as const
 
@@ -176,7 +179,7 @@ export async function tryHandleCommand(ctx: CommandContext): Promise<boolean | s
   const content = stripAtMention(raw)
   if (!content.startsWith('/')) return false
 
-  console.log(
+  log.info(
     `[PluginCommand] Detected command in raw="${raw.slice(0, 80)}" → parsed="${content.slice(0, 80)}"`
   )
 
@@ -208,7 +211,7 @@ export async function tryHandleCommand(ctx: CommandContext): Promise<boolean | s
         })
       }
     }
-    console.log(
+    log.info(
       `[PluginCommand] /${cmd} delegating to agent loop for plugin ${ctx.pluginId} chat ${ctx.chatId}`
     )
     return result.rewriteContent
@@ -233,7 +236,7 @@ export async function tryHandleCommand(ctx: CommandContext): Promise<boolean | s
     }
   }
 
-  console.log(`[PluginCommand] Handled /${cmd} for plugin ${ctx.pluginId} chat ${ctx.chatId}`)
+  log.info(`Handled /${cmd} for plugin ${ctx.pluginId} chat ${ctx.chatId}`)
   return true
 }
 
@@ -272,7 +275,7 @@ async function handleNew(ctx: CommandContext, args: string): Promise<CommandResu
       sessionId: ctx.sessionId,
       workspaceId: ctx.workspaceId
     })
-    console.log(
+    log.info(
       `[PluginCommand] Cleared session ${ctx.sessionId}, removed ${deletedMessages} messages`
     )
     return {
@@ -459,9 +462,7 @@ async function handleCompress(ctx: CommandContext, args: string): Promise<Comman
       return { handled: true, reply: 'Context is already compact.' }
     }
 
-    console.log(
-      `[PluginCommand] Compacted ${result.compacted} messages in session ${ctx.sessionId}`
-    )
+    log.info(`[PluginCommand] Compacted ${result.compacted} messages in session ${ctx.sessionId}`)
     return {
       handled: true,
       reply: `✅ Context compressed, cleaned ${result.compacted} messages (stale tool results and thinking blocks cleared). Compressed ${result.compacted} messages.`

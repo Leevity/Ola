@@ -477,7 +477,7 @@
     "backgroundToast": "后台会话等待你的选择"
   },
   "goal": {
-    "title": "Goal",
+    "title": "目标",
     "runningTitle": "进行中的目标",
     "pausedTitle": "已暂停的目标",
     "blockedTitle": "已阻塞的目标",
@@ -563,7 +563,8 @@
       "complete": "Goal 已完成。最终审计：{{usage}}；没有未完成任务、失败工具、排队用户消息或待处理 Plan gate。",
       "stallPaused": "Goal 已被停滞保护暂停：连续 {{count}} 轮续跑没有工具或任务进展。检查目标后可手动继续。",
       "autoContinueBlocked": "Goal 自动续跑正在等待：{{blockers}}。"
-    }
+    },
+    "label": "目标"
   },
   "permission": {
     "title": "需要权限",
@@ -1125,9 +1126,9 @@
     "editedFiles_other": "已编辑 {{count}} 个文件",
     "deletedFiles_one": "已删除 {{count}} 个文件",
     "deletedFiles_other": "已删除 {{count}} 个文件",
-    "ranCommandsInline": "ran {{count}} commands",
-    "processResponse": "response",
-    "processTools": "tools",
+    "ranCommandsInline": "已执行 {{count}} 条命令",
+    "processResponse": "回复",
+    "processTools": "工具",
     "thinkingStatus": "正在思考中...",
     "streamingText": "流式输出正文",
     "activeTools": "{{count}} 个工具运行中",
@@ -1338,7 +1339,7 @@
     "globResults": "找到 {{count}} 个路径{{suffix}}",
     "listedDirs": "列出了 {{count}} 个目录",
     "ranCommands": "执行了 {{count}} 个命令",
-    "ranCommandsTitle": "Ran {{count}} commands"
+    "ranCommandsTitle": "已执行 {{count}} 条命令"
   },
   "fileChange": {
     "created": "已创建",

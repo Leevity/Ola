@@ -51,6 +51,9 @@ import {
 import { classifyCronDeliveryResult } from '../cron/cron-delivery-tracking'
 import { executeCronDeliveryRetry } from '../cron/cron-delivery-retry'
 import type { CronAgentRunOptions } from '../cron/cron-runtime-types'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('CronHandlers')
 
 export interface CronAddArgs {
   workspaceId?: string
@@ -924,7 +927,7 @@ export function registerCronHandlers(): void {
         return { error: `Job "${args.jobId}" not found` }
       if (args?.jobId) {
         await markFinished(args.jobId)
-        console.log(`[CronHandlers] Marked job ${args.jobId} as finished`)
+        log.info(`Marked job ${args.jobId} as finished`)
       }
       return { success: true }
     }

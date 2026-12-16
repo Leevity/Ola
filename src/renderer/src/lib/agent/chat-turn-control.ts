@@ -106,7 +106,7 @@ import {
   requestLikelyRequiresExecute,
   RUNTIME_CONTEXT_SOURCE_MAX_MESSAGES,
   shouldSuppressTransientRuntimeError as shouldSuppressTransientRuntimeErrorCore
-} from '../../../../runtime/turn/turn-policy'
+} from '../../../../shared/runtime/turn/turn-policy'
 import {
   buildUserMessageContentBlocks,
   extractPluginChatId,
@@ -123,7 +123,7 @@ import {
   sanitizeSelectedFileReference,
   SELECTED_FILE_READ_MAX_LINES,
   summarizeActiveTeamForPromptCache
-} from '../../../../runtime/turn/prompt-context-builder'
+} from '../../../../shared/runtime/turn/prompt-context-builder'
 
 export {
   buildGoalMessageSystemReminder,

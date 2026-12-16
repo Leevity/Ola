@@ -17,6 +17,9 @@ import { QQApi, parseQQChatId } from './qq-api'
 import { decodeQQReplyReference, parseQQWsMessage } from './parse-ws-message'
 import { clearSession, loadSession, saveSession } from './session-store'
 import { qqSessionAccountKey } from './session-file-store'
+import { createLogger } from '../../../../shared/logger'
+
+const log = createLogger('QQ')
 
 interface QQGatewayPayload {
   op?: number
@@ -102,7 +105,7 @@ export class QQService implements MessagingChannelService {
       !this.instance.config.markdownSupport ||
       parseBooleanConfig(this.instance.config.markdownSupport)
     this.api = new QQApi(appId, clientSecret, { useSandbox, markdownSupport })
-    console.log(
+    log.info(
       `[qq-bot:${this.pluginId}] Using QQ ${useSandbox ? 'sandbox' : 'production'} API domain, markdown=${markdownSupport}`
     )
     await this.restoreSession()
@@ -112,7 +115,7 @@ export class QQService implements MessagingChannelService {
     this.running = true
     this.emitStatus('starting')
     await this.connectGateway()
-    console.log(`[qq-bot] Started for plugin ${this.pluginId}`)
+    log.info(`[qq-bot] Started for plugin ${this.pluginId}`)
   }
 
   async stop(): Promise<void> {
@@ -123,7 +126,7 @@ export class QQService implements MessagingChannelService {
     this.stopHeartbeat()
     this.closeSocket()
     this.emitStatus('stopped')
-    console.log(`[qq-bot] Stopped for plugin ${this.pluginId}`)
+    log.info(`[qq-bot] Stopped for plugin ${this.pluginId}`)
   }
 
   isRunning(): boolean {
@@ -221,7 +224,7 @@ export class QQService implements MessagingChannelService {
     this.intentLevelIndex = saved.intentLevelIndex
     this.lastSuccessfulIntentLevel = saved.intentLevelIndex
 
-    console.log(
+    log.info(
       `[qq-bot:${this.pluginId}] Restored session: sessionId=${saved.sessionId}, lastSeq=${saved.lastSeq}, intentLevel=${saved.intentLevelIndex}`
     )
   }
@@ -255,7 +258,7 @@ export class QQService implements MessagingChannelService {
       const gatewayUrl = await this.api.getGatewayUrl()
       if (!this.running) return
 
-      console.log(`[qq-bot:${this.pluginId}] Connecting to ${gatewayUrl}`)
+      log.info(`[qq-bot:${this.pluginId}] Connecting to ${gatewayUrl}`)
 
       this.closeSocket()
 
@@ -264,7 +267,7 @@ export class QQService implements MessagingChannelService {
 
       ws.on('open', () => {
         this.reconnectAttempt = 0
-        console.log(`[qq-bot:${this.pluginId}] Gateway connected`)
+        log.info(`[qq-bot:${this.pluginId}] Gateway connected`)
         this.emitStatus('connected')
       })
 
@@ -284,7 +287,7 @@ export class QQService implements MessagingChannelService {
           this.ws = null
         }
         this.stopHeartbeat()
-        console.log(`[qq-bot:${this.pluginId}] Gateway closed: ${code} ${reason.toString()}`)
+        log.info(`[qq-bot:${this.pluginId}] Gateway closed: ${code} ${reason.toString()}`)
         if (this.running && !this.intentionalClose) {
           this.emitStatus('reconnecting', { code, reason: reason.toString() })
           this.scheduleReconnect()
@@ -334,7 +337,7 @@ export class QQService implements MessagingChannelService {
     }
 
     if (payload.op !== 11) {
-      console.log(
+      log.info(
         `[qq-bot:${this.pluginId}] Received gateway frame op=${String(payload.op)} t=${payload.t ?? 'unknown'}`
       )
     }
@@ -398,7 +401,7 @@ export class QQService implements MessagingChannelService {
 
           const currentLevel =
             INTENT_LEVELS[Math.min(this.intentLevelIndex, INTENT_LEVELS.length - 1)]
-          console.log(
+          log.info(
             `[qq-bot:${this.pluginId}] READY with intents ${currentLevel.name} (${currentLevel.description})`
           )
           this.emitStatus('ready', {
@@ -409,13 +412,13 @@ export class QQService implements MessagingChannelService {
         }
 
         if (payload.t === 'RESUMED') {
-          console.log(`[qq-bot:${this.pluginId}] Gateway session resumed`)
+          log.info(`[qq-bot:${this.pluginId}] Gateway session resumed`)
           this.persistSession()
           this.emitStatus('resumed')
           return
         }
 
-        console.log(`[qq-bot:${this.pluginId}] Dispatch event: ${payload.t ?? 'unknown'}`)
+        log.info(`[qq-bot:${this.pluginId}] Dispatch event: ${payload.t ?? 'unknown'}`)
         break
       default:
         return
@@ -460,7 +463,7 @@ export class QQService implements MessagingChannelService {
     const accessToken = await this.api.getGatewayAccessToken()
 
     if (this.sessionId && this.lastSeq != null) {
-      console.log(`[qq-bot:${this.pluginId}] Resuming session ${this.sessionId}`)
+      log.info(`[qq-bot:${this.pluginId}] Resuming session ${this.sessionId}`)
       this.emitStatus('resuming')
       this.sendJson({
         op: 6,
@@ -477,7 +480,7 @@ export class QQService implements MessagingChannelService {
       this.lastSuccessfulIntentLevel >= 0 ? this.lastSuccessfulIntentLevel : this.intentLevelIndex
     const intentLevel = INTENT_LEVELS[Math.min(levelToUse, INTENT_LEVELS.length - 1)]
 
-    console.log(
+    log.info(
       `[qq-bot:${this.pluginId}] Sending Identify with intents ${intentLevel.name} (${intentLevel.description})`
     )
     this.emitStatus('identifying', {

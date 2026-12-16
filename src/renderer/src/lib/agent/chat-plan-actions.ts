@@ -10,7 +10,7 @@ import { IPC } from '@renderer/lib/ipc/channels'
 import {
   buildPlanExecutionPrompt,
   buildPlanRevisionPrompt
-} from '../../../../runtime/turn/turn-orchestrator'
+} from '../../../../shared/runtime/turn/turn-helpers'
 import {
   confirmPlanExecution,
   ensurePlanAwaitingReview,

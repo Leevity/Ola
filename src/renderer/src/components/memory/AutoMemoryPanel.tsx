@@ -13,6 +13,7 @@ import {
   runManualMemoryAutomationForActiveSession,
   undoMemoryAutomationEntry
 } from '@renderer/lib/agent/memory-automation'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import type {
@@ -104,7 +105,14 @@ export function AutoMemoryPanel({
   sshConnectionId
 }: AutoMemoryPanelProps): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      memoryAutomationDailyRollupEnabled: s.memoryAutomationDailyRollupEnabled,
+      memoryAutomationEnabled: s.memoryAutomationEnabled,
+      memoryAutomationSummaryBudgetTokens: s.memoryAutomationSummaryBudgetTokens,
+      updateSettings: s.updateSettings
+    }))
+  )
   const workspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const scopeKey = JSON.stringify([
     workspaceId,

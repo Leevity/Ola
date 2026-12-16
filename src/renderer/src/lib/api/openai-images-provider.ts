@@ -9,6 +9,9 @@ import type {
 import { ipcClient } from '../ipc/ipc-client'
 import { IPC } from '../ipc/channels'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { createLogger } from '../../../../shared/logger'
+
+const log = createLogger('OpenAIImagesProvider')
 
 interface Base64ImageInput {
   dataUrl: string
@@ -113,7 +116,7 @@ export async function* streamTsOpenAIImages(args: {
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId
   let firstImageAt: number | null = null
 
-  console.log('[OpenAI Images Provider] TypeScript Main image request start:', {
+  log.info('[OpenAI Images Provider] TypeScript Main image request start:', {
     type: args.config.type,
     model: args.config.model,
     baseUrl: args.config.baseUrl

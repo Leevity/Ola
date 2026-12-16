@@ -1,4 +1,7 @@
 import * as https from 'https'
+import { createLogger } from '../../../../shared/logger'
+
+const log = createLogger('DingTalk')
 
 const BASE_URL = 'https://api.dingtalk.com'
 
@@ -123,7 +126,7 @@ export class DingTalkApi {
     if (!openConversationId) {
       throw new Error(`DingTalk replyMessage missing conversation id for message ${messageId}`)
     }
-    console.log(
+    log.info(
       `[DingTalkApi] Replying to messageId=${messageId} in conversation ${openConversationId}`
     )
     return this.sendMessage(openConversationId, content)

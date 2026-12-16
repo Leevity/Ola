@@ -157,8 +157,10 @@ it('authenticates via device link, selects team workspace/model, and runs --prin
     expect(loginRes.stdout).toContain('"nodeId": "node-dev-cli-1"')
     expect(Buffer.from(receivedPublicKey, 'base64url').length).toBe(32)
 
-    const authFileMode = (await stat(join(dataDir, 'cli-auth.json'))).mode & 0o777
-    expect(authFileMode).toBe(0o600)
+    if (process.platform !== 'win32') {
+      const authFileMode = (await stat(join(dataDir, 'cli-auth.json'))).mode & 0o777
+      expect(authFileMode).toBe(0o600)
+    }
 
     const whoamiRes = await exec(process.execPath, [cli, 'whoami', '--data-dir', dataDir])
     expect(JSON.parse(whoamiRes.stdout).email).toBe('dev@ola.test')

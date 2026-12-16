@@ -1,10 +1,9 @@
 import { app, ipcMain, BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { isTrustedRendererIpcEvent } from '../renderer-security'
-import { Client, type ConnectConfig, type ClientChannel, type SFTPWrapper, type Stats } from 'ssh2'
+import { Client, type ClientChannel, type Stats } from 'ssh2'
 import * as fs from 'fs'
 import * as path from 'path'
 import { SftpWorkspaceActivity } from '../ssh/sftp-workspace-activity'
-import { resolveSshScenarioPath } from '../ssh/ssh-scenario-scope'
 import { SshWorkspaceSwitchGate } from '../ssh/ssh-workspace-switch-gate'
 import { revokeUnavailableWorkspaceResources } from '../ssh/ssh-workspace-revocation'
 import {
@@ -23,10 +22,7 @@ import {
   createSshConnection,
   updateSshConnection,
   deleteSshConnection,
-  getOpenSshHostConfig,
-  type SshConfigGroup,
-  type SshConfigConnection,
-  type OpenSshHostConfig
+  type SshConfigConnection
 } from '../ssh/ssh-config'
 import { loadOfflineWorkspaceIds } from '../remote/account-client'
 import { onRemoteAccountCleared, onWorkspaceDirectoryChanged } from '../remote/account-lifecycle'
@@ -45,7 +41,6 @@ import {
   sftpGlob,
   sftpMakeDirectory,
   sftpMoveFile,
-  sftpReadDirectory,
   sftpReadFile,
   sftpReadRange,
   sftpRealPath,
@@ -81,10 +76,8 @@ import {
 } from '../ssh/ssh-transfer'
 import {
   buildFileSnapshot,
-  buildOpaqueExistingSnapshot,
   recordSshTextWriteChange,
-  registerSshChangeAdapter,
-  type FileSnapshot
+  registerSshChangeAdapter
 } from './agent-change-handlers'
 import { safeSendMessagePackToAllWindows, safeSendMessagePackToWindow } from '../window-ipc'
 import {
@@ -92,6 +85,40 @@ import {
   encodeMessagePackPayload,
   toMessagePackChannel
 } from '../../shared/messagepack/binary-ipc'
+import { createLogger } from '../../shared/logger'
+import {
+  connectWithProxyJump,
+  formatLayeredError,
+  getSshConnectionPayload,
+  isAuthFailureMessage,
+  toConnectionRow,
+  toGroupRow,
+  withSftp
+} from '../ssh/ssh-connection-config'
+import {
+  deleteSshFile,
+  globSshRuntimeFiles,
+  grepSshRuntimeFiles,
+  listSshRuntimeDirectory,
+  readSshRuntimeFile,
+  readSshRuntimeText,
+  readSshTextSnapshot,
+  shellEscape,
+  writeSshRuntimeFile,
+  writeSshTextFile
+} from '../ssh/ssh-runtime-fs'
+
+export {
+  getSshConnectionPayload,
+  globSshRuntimeFiles,
+  grepSshRuntimeFiles,
+  listSshRuntimeDirectory,
+  readSshRuntimeFile,
+  readSshRuntimeText,
+  writeSshRuntimeFile
+}
+
+const log = createLogger('SSH')
 
 // ── SSH Session Manager ──
 
@@ -111,18 +138,6 @@ interface SshSession {
   userInitiatedDisconnect: boolean
   reconnectAttempts: number
   reconnectTimer?: ReturnType<typeof setTimeout>
-}
-
-interface ResolvedJumpTarget {
-  source: 'alias' | 'connectionId' | 'string'
-  label: string
-  connection: SshConfigConnection
-}
-
-interface LayeredSshError {
-  stage: 'jump_connect' | 'jump_auth' | 'target_connect' | 'target_auth' | 'config'
-  message: string
-  cause?: unknown
 }
 
 const sshSessions = new Map<string, SshSession>()
@@ -262,54 +277,6 @@ type TransferTaskState = {
   cancel: (reason?: string) => Promise<void>
 }
 
-type SearchLimitReason = 'max_results' | 'max_output_bytes' | 'timeout' | 'max_depth' | null
-type GrepMatchKind = 'match' | 'context'
-type GrepOutputMode = 'matches' | 'files_with_matches' | 'files_without_matches' | 'count'
-type SearchEngine = string
-
-type SearchMeta = {
-  backend: 'ssh'
-  engine?: SearchEngine
-  searchRoot: string
-  pathStyle: 'absolute' | 'relative_to_search_root'
-  truncated: boolean
-  timedOut: boolean
-  limitReason: SearchLimitReason
-  pattern: string
-  include?: string | null
-  exclude?: string | null
-  outputMode?: GrepOutputMode
-  hiddenIncluded: boolean
-  ignoredDefaultsApplied: boolean
-  respectGitignore?: boolean
-  followSymlinks?: boolean
-  warnings?: string[]
-  maxDepth?: number | null
-  beforeContext?: number
-  afterContext?: number
-  maxResults?: number
-}
-
-type SshGlobResult = {
-  kind: 'glob'
-  matches: Array<{ path: string; type?: 'file' | 'directory' }>
-  meta: SearchMeta
-  error?: string
-}
-
-type SshGrepResult = {
-  kind: 'grep'
-  matches: Array<{
-    path: string
-    line?: number
-    text?: string
-    kind?: GrepMatchKind
-    count?: number
-  }>
-  meta: SearchMeta
-  error?: string
-}
-
 const uploadTasks = new Map<string, UploadTaskState>()
 const transferTasks = new Map<string, TransferTaskState>()
 const sftpWorkspaceActivity = new SftpWorkspaceActivity()
@@ -383,7 +350,7 @@ async function revokeUnavailableSshWorkspaceActivity(
 
 function logSshDebug(message: string, details: Record<string, unknown>): void {
   if (!isSshDebugEnabled()) return
-  console.log(`[SSH] ${message}`, details)
+  log.info(`${message}`, details)
 }
 
 function isSshDebugEnabled(): boolean {
@@ -433,33 +400,6 @@ async function checkRemoteCommandExists(session: SshClientSession, cmd: string):
   return result.exitCode === 0
 }
 
-interface SshGroupRow {
-  id: string
-  name: string
-  sort_order: number
-  created_at: number
-  updated_at: number
-}
-
-interface SshConnectionRow {
-  id: string
-  group_id: string | null
-  name: string
-  host: string
-  port: number
-  username: string
-  auth_type: string
-  private_key_path: string | null
-  startup_command: string | null
-  default_directory: string | null
-  proxy_jump: string | null
-  keep_alive_interval: number
-  sort_order: number
-  last_connected_at: number | null
-  created_at: number
-  updated_at: number
-}
-
 function sendSshSessionMessage(session: SshSession, channel: string, data: unknown): void {
   const ownerWindow = BrowserWindow.fromId(session.ownerWindowId)
   if (ownerWindow && !ownerWindow.isDestroyed()) {
@@ -489,286 +429,6 @@ function ensureSshConfigWatcher(): void {
   onSshConfigChange(() => {
     safeSendMessagePackToAllWindows('ssh:config:changed', {})
   })
-}
-
-function toGroupRow(group: SshConfigGroup): SshGroupRow {
-  return {
-    id: group.id,
-    name: group.name,
-    sort_order: group.sortOrder,
-    created_at: group.createdAt,
-    updated_at: group.updatedAt
-  }
-}
-
-function toConnectionRow(connection: SshConfigConnection): SshConnectionRow {
-  return {
-    id: connection.id,
-    group_id: connection.groupId,
-    name: connection.name,
-    host: connection.host,
-    port: connection.port,
-    username: connection.username,
-    auth_type: connection.authType,
-    private_key_path: connection.privateKeyPath,
-    startup_command: connection.startupCommand,
-    default_directory: connection.defaultDirectory,
-    proxy_jump: connection.proxyJump,
-    keep_alive_interval: connection.keepAliveInterval,
-    sort_order: connection.sortOrder,
-    last_connected_at: connection.lastConnectedAt,
-    created_at: connection.createdAt,
-    updated_at: connection.updatedAt
-  }
-}
-
-function buildConnectConfig(connection: SshConfigConnection): ConnectConfig {
-  if (!connection) throw new Error('Connection not found')
-
-  const config: ConnectConfig = {
-    host: connection.host,
-    port: connection.port,
-    username: connection.username,
-    keepaliveInterval: (connection.keepAliveInterval ?? 60) * 1000,
-    keepaliveCountMax: 3,
-    readyTimeout: 30000
-  }
-
-  if (connection.authType === 'password') {
-    if (!connection.password) {
-      throw new Error('Password is required for password authentication')
-    }
-    config.password = connection.password
-  } else if (connection.authType === 'privateKey') {
-    if (!connection.privateKeyPath) {
-      throw new Error('Private key path is required for private key authentication')
-    }
-    try {
-      config.privateKey = fs.readFileSync(connection.privateKeyPath, 'utf-8')
-    } catch (err) {
-      throw new Error(`Failed to read private key: ${err}`)
-    }
-    if (connection.passphrase) {
-      config.passphrase = connection.passphrase
-    }
-  } else if (connection.authType === 'agent') {
-    config.agent =
-      process.platform === 'win32'
-        ? '\\\\.\\pipe\\openssh-ssh-agent'
-        : process.env.SSH_AUTH_SOCK || undefined
-  } else {
-    throw new Error(`Unsupported authentication type: ${connection.authType}`)
-  }
-
-  return config
-}
-
-function toLayeredError(
-  stage: LayeredSshError['stage'],
-  message: string,
-  cause?: unknown
-): LayeredSshError {
-  return { stage, message, cause }
-}
-
-function isAuthFailureMessage(message: string): boolean {
-  return message.includes('All configured authentication methods failed')
-}
-
-function formatLayeredError(
-  err: unknown,
-  fallbackAuthType?: SshConfigConnection['authType']
-): string {
-  if (err && typeof err === 'object' && 'stage' in err && 'message' in err) {
-    const layered = err as LayeredSshError
-    const raw = layered.message || ''
-    if (layered.stage === 'jump_auth') {
-      return `Jump host authentication failed: ${raw}`
-    }
-    if (layered.stage === 'jump_connect') {
-      return `Jump host connection failed: ${raw}`
-    }
-    if (layered.stage === 'target_auth') {
-      if (fallbackAuthType === 'password')
-        return 'Target host password authentication failed, please check your password.'
-      if (fallbackAuthType === 'privateKey')
-        return 'Target host private key authentication failed, please check key or passphrase.'
-      if (fallbackAuthType === 'agent')
-        return 'Target host SSH Agent authentication failed, please check Agent status.'
-      return `Target host authentication failed: ${raw}`
-    }
-    if (layered.stage === 'target_connect') {
-      return `Target host connection failed: ${raw}`
-    }
-    return raw
-  }
-
-  const message = err instanceof Error ? err.message : String(err)
-  if (message.includes('ECONNREFUSED')) return 'Connection refused, please check host and port.'
-  if (message.includes('ETIMEDOUT') || message.includes('timeout'))
-    return 'Connection timed out, please check network reachability.'
-  if (message.includes('ENOTFOUND') || message.includes('getaddrinfo'))
-    return 'Host not resolvable, please check hostname or IP.'
-  if (isAuthFailureMessage(message)) {
-    if (fallbackAuthType === 'password')
-      return 'Password authentication failed, please check password.'
-    if (fallbackAuthType === 'privateKey')
-      return 'Private key authentication failed, please check key file and passphrase.'
-    if (fallbackAuthType === 'agent')
-      return 'SSH Agent authentication failed, please check Agent availability.'
-  }
-  return message
-}
-
-function createDerivedConnection(
-  base: SshConfigConnection,
-  patch: Partial<SshConfigConnection>
-): SshConfigConnection {
-  return {
-    ...base,
-    ...patch,
-    id: patch.id ?? base.id,
-    name: patch.name ?? base.name,
-    host: patch.host ?? base.host,
-    port: patch.port ?? base.port,
-    username: patch.username ?? base.username,
-    authType: patch.authType ?? base.authType,
-    password: patch.password ?? base.password,
-    privateKeyPath: patch.privateKeyPath ?? base.privateKeyPath,
-    passphrase: patch.passphrase ?? base.passphrase,
-    keepAliveInterval: patch.keepAliveInterval ?? base.keepAliveInterval,
-    proxyJump: patch.proxyJump ?? base.proxyJump
-  }
-}
-
-function parseOpenSshJumpString(
-  raw: string
-): { username?: string; host: string; port?: number } | null {
-  const value = raw.trim()
-  if (!value) return null
-  const match = value.match(/^(?:(?<username>[^@]+)@)?(?<host>[^:]+?)(?::(?<port>\d+))?$/)
-  if (!match?.groups?.host) return null
-  const port = match.groups.port ? Number.parseInt(match.groups.port, 10) : undefined
-  return {
-    username: match.groups.username,
-    host: match.groups.host,
-    port: Number.isFinite(port) ? port : undefined
-  }
-}
-
-function openSshHostToConnection(
-  alias: string,
-  hostConfig: OpenSshHostConfig,
-  target: SshConfigConnection
-): SshConfigConnection {
-  return createDerivedConnection(target, {
-    id: `alias:${alias}`,
-    name: alias,
-    host: hostConfig.hostName ?? alias,
-    port: hostConfig.port ?? 22,
-    username: hostConfig.user ?? target.username,
-    authType: hostConfig.identityFile ? 'privateKey' : target.authType,
-    privateKeyPath: hostConfig.identityFile ?? target.privateKeyPath,
-    password: hostConfig.identityFile ? null : target.password,
-    passphrase: hostConfig.identityFile ? target.passphrase : target.passphrase,
-    proxyJump: null
-  })
-}
-
-async function resolveProxyJumpTarget(
-  target: SshConfigConnection
-): Promise<ResolvedJumpTarget | null> {
-  const raw = target.proxyJump?.trim()
-  if (!raw) return null
-
-  const aliasConfig = await getOpenSshHostConfig(raw)
-  if (aliasConfig) {
-    return {
-      source: 'alias',
-      label: raw,
-      connection: openSshHostToConnection(raw, aliasConfig, target)
-    }
-  }
-
-  const saved = getSshConnection(raw)
-  if (saved) {
-    return {
-      source: 'connectionId',
-      label: saved.name || saved.id,
-      connection: createDerivedConnection(saved, { proxyJump: null })
-    }
-  }
-
-  const parsed = parseOpenSshJumpString(raw)
-  if (!parsed) return null
-  return {
-    source: 'string',
-    label: raw,
-    connection: createDerivedConnection(target, {
-      id: `jump:${raw}`,
-      name: raw,
-      host: parsed.host,
-      port: parsed.port ?? 22,
-      username: parsed.username ?? target.username,
-      proxyJump: null
-    })
-  }
-}
-
-function formatProxyJumpConnection(connection: SshConfigConnection): string {
-  const host = connection.host.includes(':') ? `[${connection.host}]` : connection.host
-  const prefix = connection.username ? `${connection.username}@` : ''
-  return connection.port && connection.port !== 22
-    ? `${prefix}${host}:${connection.port}`
-    : `${prefix}${host}`
-}
-
-function resolveNativeProxyJump(target: SshConfigConnection): string | null {
-  const raw = target.proxyJump?.trim()
-  if (!raw) return null
-
-  const saved = getSshConnection(raw)
-  if (saved) {
-    return formatProxyJumpConnection(createDerivedConnection(saved, { proxyJump: null }))
-  }
-
-  const parsed = parseOpenSshJumpString(raw)
-  if (!parsed || (!raw.includes('@') && !raw.includes(':'))) return raw
-  return formatProxyJumpConnection(
-    createDerivedConnection(target, {
-      id: `jump:${raw}`,
-      name: raw,
-      host: parsed.host,
-      port: parsed.port ?? 22,
-      username: parsed.username ?? target.username,
-      proxyJump: null
-    })
-  )
-}
-
-function toSshConnectionPayload(connection: SshConfigConnection): Record<string, unknown> {
-  const authFields: Record<string, unknown> = {}
-  if (connection.authType === 'password') {
-    authFields.password = connection.password
-  } else if (connection.authType === 'privateKey') {
-    authFields.privateKeyPath = connection.privateKeyPath
-    authFields.passphrase = connection.passphrase
-  }
-
-  return {
-    id: connection.id,
-    host: connection.host,
-    port: connection.port,
-    username: connection.username,
-    authType: connection.authType,
-    proxyJump: resolveNativeProxyJump(connection),
-    ...authFields
-  }
-}
-
-export function getSshConnectionPayload(connectionId: string): Record<string, unknown> | null {
-  const connection = getSshConnection(connectionId)
-  return connection ? toSshConnectionPayload(connection) : null
 }
 
 export async function execSshCommand(
@@ -882,80 +542,6 @@ async function resolveSshPath(connectionId: string, inputPath: string): Promise<
   )
   logSshDebug('remote path resolved', { connectionId, inputPath, resolvedPath })
   return resolvedPath
-}
-
-async function connectClient(client: Client, config: ConnectConfig): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    client
-      .once('ready', () => resolve())
-      .once('error', (err) => reject(err))
-      .connect(config)
-  })
-}
-
-async function connectWithProxyJump(
-  connection: SshConfigConnection
-): Promise<{ client: Client; jumpClient?: Client }> {
-  const targetConfig = buildConnectConfig(connection)
-  const jumpTarget = await resolveProxyJumpTarget(connection)
-  if (!jumpTarget) {
-    const client = new Client()
-    await connectClient(client, targetConfig)
-    return { client }
-  }
-
-  const jumpClient = new Client()
-  try {
-    await connectClient(jumpClient, buildConnectConfig(jumpTarget.connection))
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    throw isAuthFailureMessage(message)
-      ? toLayeredError('jump_auth', message, err)
-      : toLayeredError('jump_connect', message, err)
-  }
-
-  const targetClient = new Client()
-  try {
-    const stream = await new Promise<ClientChannel>((resolve, reject) => {
-      jumpClient.forwardOut('127.0.0.1', 0, connection.host, connection.port, (err, channel) => {
-        if (err) return reject(err)
-        resolve(channel)
-      })
-    })
-
-    await connectClient(targetClient, { ...targetConfig, sock: stream })
-    return { client: targetClient, jumpClient }
-  } catch (err) {
-    try {
-      jumpClient.end()
-    } catch {
-      // ignore
-    }
-    const message = err instanceof Error ? err.message : String(err)
-    throw isAuthFailureMessage(message)
-      ? toLayeredError('target_auth', message, err)
-      : toLayeredError('target_connect', message, err)
-  }
-}
-
-async function withSftp<T>(
-  connectionId: string,
-  operation: (sftp: SFTPWrapper) => Promise<T>
-): Promise<T> {
-  const connection = getSshConnection(connectionId)
-  if (!connection) throw new Error('Connection not found')
-  const connected = await withSshWorkspace(currentSshWorkspaceId(), () =>
-    connectWithProxyJump(connection)
-  )
-  try {
-    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
-      connected.client.sftp((error, value) => (error ? reject(error) : resolve(value)))
-    })
-    return await operation(sftp)
-  } finally {
-    connected.client.end()
-    connected.jumpClient?.end()
-  }
 }
 
 async function uploadLocalPath(
@@ -2572,220 +2158,6 @@ function sshExec(
     stdout: result.stdout,
     stderr: result.stderr || result.error || ''
   }))
-}
-
-function shellEscape(str: string): string {
-  return "'" + str.replace(/'/g, "'\\''") + "'"
-}
-
-async function readSshTextSnapshot(connectionId: string, filePath: string): Promise<FileSnapshot> {
-  return await withSftp(connectionId, async (sftp) => {
-    let stats
-    try {
-      stats = await new Promise<Stats>((resolve, reject) => {
-        sftp.stat(filePath, (error, value) => (error ? reject(error) : resolve(value)))
-      })
-    } catch {
-      return buildFileSnapshot(false)
-    }
-    if (stats.isDirectory()) return buildOpaqueExistingSnapshot()
-    const content = await sftpReadFile(sftp, filePath)
-    return buildFileSnapshot(true, content.toString('utf8'))
-  })
-}
-
-async function writeSshTextFile(
-  connectionId: string,
-  filePath: string,
-  content: string
-): Promise<void> {
-  await withSftp(connectionId, async (sftp) => await sftpWriteFile(sftp, filePath, content))
-}
-
-async function deleteSshFile(connectionId: string, filePath: string): Promise<void> {
-  await withSftp(connectionId, async (sftp) => await sftpDeleteFile(sftp, filePath))
-}
-
-/** Narrow Main-owned SSH filesystem primitives used by the TS agent runtime. */
-export async function readSshRuntimeFile(
-  connectionId: string,
-  filePath: string,
-  offset = 1,
-  limit = 2000,
-  scenarioRoot?: string
-): Promise<string> {
-  const content = await withSftp(connectionId, async (sftp) => {
-    const safePath = scenarioRoot
-      ? await resolveSshScenarioPath((input) => sftpRealPath(sftp, input), scenarioRoot, filePath)
-      : filePath
-    return await sftpReadFile(sftp, safePath)
-  })
-  const lines = content.toString('utf8').replace(/\r\n/g, '\n').split('\n')
-  const start = Math.max(0, offset - 1)
-  const end = Math.min(lines.length, start + Math.max(1, Math.min(limit, 2000)))
-  return lines
-    .slice(start, end)
-    .map((line, index) => `${String(start + index + 1).padStart(6)}\t${line}`)
-    .join('\n')
-}
-
-export async function readSshRuntimeText(connectionId: string, filePath: string): Promise<string> {
-  const content = await withSftp(connectionId, async (sftp) => await sftpReadFile(sftp, filePath))
-  return content.toString('utf8')
-}
-
-export async function writeSshRuntimeFile(
-  connectionId: string,
-  filePath: string,
-  content: string
-): Promise<void> {
-  await withSftp(connectionId, async (sftp) => await sftpWriteFile(sftp, filePath, content))
-}
-
-export async function listSshRuntimeDirectory(
-  connectionId: string,
-  filePath: string,
-  scenarioRoot?: string
-): Promise<unknown[]> {
-  return await withSftp(connectionId, async (sftp) => {
-    const safePath = scenarioRoot
-      ? await resolveSshScenarioPath((input) => sftpRealPath(sftp, input), scenarioRoot, filePath)
-      : filePath
-    const entries = await sftpReadDirectory(sftp, safePath)
-    return entries.slice(0, 1000)
-  })
-}
-
-export async function globSshRuntimeFiles(
-  connectionId: string,
-  pattern: string,
-  filePath = '.',
-  scenarioRoot?: string
-): Promise<unknown> {
-  return await withSftp(connectionId, async (sftp) => {
-    const searchRoot = scenarioRoot
-      ? await resolveSshScenarioPath((input) => sftpRealPath(sftp, input), scenarioRoot, filePath)
-      : filePath
-    const matches = await sftpGlob(sftp, searchRoot, pattern, Boolean(scenarioRoot))
-    return {
-      kind: 'glob',
-      matches,
-      meta: {
-        backend: 'ssh',
-        engine: 'ssh2-sftp',
-        searchRoot,
-        pathStyle: 'absolute',
-        truncated: matches.length >= 1000,
-        timedOut: false,
-        limitReason: matches.length >= 1000 ? 'max_results' : null,
-        pattern,
-        hiddenIncluded: true,
-        ignoredDefaultsApplied: false
-      }
-    } satisfies SshGlobResult
-  })
-}
-
-export async function grepSshRuntimeFiles(
-  connectionId: string,
-  input: Record<string, unknown>,
-  scenarioRoot?: string
-): Promise<unknown> {
-  const pattern = typeof input.pattern === 'string' ? input.pattern : ''
-  if (!pattern.trim()) throw new Error('Grep pattern is required')
-  const searchRoot = typeof input.path === 'string' && input.path.trim() ? input.path : '.'
-  const maxResults =
-    typeof input.maxResults === 'number' && Number.isSafeInteger(input.maxResults)
-      ? Math.max(1, Math.min(input.maxResults, 1000))
-      : 1000
-  const flags = input.caseSensitive === false ? 'i' : ''
-  let matcher: RegExp
-  try {
-    matcher = new RegExp(pattern, flags)
-  } catch {
-    matcher = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags)
-  }
-  const outputMode =
-    input.outputMode === 'files_with_matches' ||
-    input.outputMode === 'files_without_matches' ||
-    input.outputMode === 'count'
-      ? input.outputMode
-      : 'matches'
-
-  return await withSftp(connectionId, async (sftp) => {
-    const safeSearchRoot = scenarioRoot
-      ? await resolveSshScenarioPath((path) => sftpRealPath(sftp, path), scenarioRoot, searchRoot)
-      : searchRoot
-    const candidates = (await sftpGlob(sftp, safeSearchRoot, '**/*', Boolean(scenarioRoot))).filter(
-      (entry) => entry.type === 'file'
-    )
-    const matches: SshGrepResult['matches'] = []
-    const matchingFiles = new Set<string>()
-    const maxBytes = 256 * 1024
-    for (const candidate of candidates) {
-      if (matches.length >= maxResults) break
-      let text: string
-      try {
-        const bytes = await sftpReadFile(sftp, candidate.path)
-        if (bytes.byteLength > maxBytes) continue
-        text = bytes.toString('utf8')
-      } catch {
-        continue
-      }
-      const lines = text.replace(/\r\n/g, '\n').split('\n')
-      const fileMatches = lines.flatMap((line, index) => {
-        matcher.lastIndex = 0
-        return matcher.test(line)
-          ? [{ path: candidate.path, line: index + 1, text: line, kind: 'match' as const }]
-          : []
-      })
-      if (fileMatches.length > 0) matchingFiles.add(candidate.path)
-      if (outputMode === 'matches')
-        matches.push(...fileMatches.slice(0, maxResults - matches.length))
-    }
-    const resultMatches =
-      outputMode === 'matches'
-        ? matches
-        : [...matchingFiles].slice(0, maxResults).map((path) => ({ path }))
-    if (outputMode === 'files_without_matches') {
-      const matched = new Set(matchingFiles)
-      resultMatches.splice(
-        0,
-        resultMatches.length,
-        ...candidates
-          .filter((candidate) => !matched.has(candidate.path))
-          .slice(0, maxResults)
-          .map((candidate) => ({ path: candidate.path }))
-      )
-    }
-    if (outputMode === 'count') {
-      resultMatches.splice(
-        0,
-        resultMatches.length,
-        ...[...matchingFiles]
-          .slice(0, maxResults)
-          .map((path) => ({ path, count: matches.filter((match) => match.path === path).length }))
-      )
-    }
-    return {
-      kind: 'grep',
-      matches: resultMatches,
-      meta: {
-        backend: 'ssh',
-        engine: 'ssh2-sftp',
-        searchRoot: safeSearchRoot,
-        pathStyle: 'absolute',
-        truncated: candidates.length > maxResults || matches.length >= maxResults,
-        timedOut: false,
-        limitReason:
-          candidates.length > maxResults || matches.length >= maxResults ? 'max_results' : null,
-        pattern,
-        hiddenIncluded: true,
-        ignoredDefaultsApplied: false,
-        outputMode
-      }
-    } satisfies SshGrepResult
-  })
 }
 
 // ── Cleanup ──

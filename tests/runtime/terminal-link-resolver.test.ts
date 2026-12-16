@@ -1,8 +1,9 @@
-import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveTerminalLink } from '../../src/main/lib/terminal-link-resolver'
+import { tryCreateTestSymlink } from './symlink-fixture'
 
 const roots: string[] = []
 
@@ -31,9 +32,11 @@ describe('terminal link resolver', () => {
     const outside = join(root, 'outside.txt')
     await mkdir(workspace)
     await writeFile(outside, 'private')
-    await symlink(outside, join(workspace, 'external.txt'))
+    const linked = await tryCreateTestSymlink(outside, join(workspace, 'external.txt'), 'file')
     await expect(resolveTerminalLink(workspace, '../outside.txt')).rejects.toThrow('outside')
-    await expect(resolveTerminalLink(workspace, 'external.txt')).rejects.toThrow('outside')
+    if (linked) {
+      await expect(resolveTerminalLink(workspace, 'external.txt')).rejects.toThrow('outside')
+    }
     await expect(resolveTerminalLink(workspace, 'https://example.com')).rejects.toThrow('Invalid')
     await expect(resolveTerminalLink(workspace, 'missing.ts')).rejects.toThrow()
   })

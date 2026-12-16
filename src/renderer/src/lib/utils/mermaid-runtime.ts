@@ -267,7 +267,7 @@ async function tryRenderWithoutHtmlLabels(
   try {
     mermaid.initialize({
       startOnLoad: false,
-      securityLevel: 'loose',
+      securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: 'base',
       htmlLabels: false,

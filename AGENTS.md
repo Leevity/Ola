@@ -69,7 +69,9 @@ npm run lint         # Biome lint (biome.json)
 npm run typecheck    # TypeScript check (tsc --noEmit for both tsconfig.node.json & tsconfig.web.json)
 npm run format       # Biome format (single quotes, no semicolons, 100-col width)
 npm run postinstall  # Prepare native Electron dependencies
-npm run verify:local-ci  # Local mirror of CI quality + desktop-smoke; keeps going to list every failure
+npm run verify:local-ci  # Full local mirror of CI quality + migration-exit + desktop-smoke
+npm run verify:local-ci:fast  # Fast pre-push gate (skips npm audit and Electron smoke, runs verify:ci-core in parallel)
+npm run hooks:install  # Enable repo-managed .githooks/pre-push gate
 npm run verify:ts-migration-ledger  # Check migration acceptance inventory
 npm run verify:ts-migration-exit    # Strict final gate; expected to fail until full migration
 ```

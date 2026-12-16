@@ -35,7 +35,7 @@ describe('ACP MCP configuration file', () => {
       mcpServers: Record<string, Record<string, unknown>>
     }
 
-    expect(mode).toBe(0o600)
+    if (process.platform !== 'win32') expect(mode).toBe(0o600)
     expect(config.mcpServers.local).toEqual({
       command: 'node',
       args: ['server.js'],

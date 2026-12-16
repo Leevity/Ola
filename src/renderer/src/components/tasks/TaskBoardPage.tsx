@@ -33,6 +33,7 @@ import {
   type TaskPriority,
   type TaskStatus
 } from '@renderer/stores/task-store'
+import { useShallow } from 'zustand/react/shallow'
 import { useTaskBoardStore, type TaskBoardView } from '@renderer/stores/task-board-store'
 import { fromTaskDateInput } from '@renderer/lib/task-calendar-date'
 import {
@@ -326,7 +327,18 @@ function Gantt({
 export function TaskBoardPage({ onBack }: { onBack: () => void }): React.JSX.Element {
   useTranslation('layout')
   const { tasks, loading, error, view, selectedTaskId, load, setView, selectTask } =
-    useTaskBoardStore()
+    useTaskBoardStore(
+      useShallow((state) => ({
+        tasks: state.tasks,
+        loading: state.loading,
+        error: state.error,
+        view: state.view,
+        selectedTaskId: state.selectedTaskId,
+        load: state.load,
+        setView: state.setView,
+        selectTask: state.selectTask
+      }))
+    )
   const workspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const sessions = useChatStore((state) => state.sessions)
   const activeSessionId = useChatStore((state) => state.activeSessionId)

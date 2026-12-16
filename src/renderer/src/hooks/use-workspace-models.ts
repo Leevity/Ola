@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useMemo } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useProviderStore } from '@renderer/stores/provider-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { workspaceModelProviders } from '@renderer/lib/workspace-models'
@@ -7,17 +8,25 @@ import { workspaceModelProviders } from '@renderer/lib/workspace-models'
 export function useWorkspaceProviders() {
   const { t } = useTranslation('layout')
   const local = useProviderStore((state) => state.providers)
-  const workspace = useWorkspaceStore()
-  return useMemo(
-    () => [
+  const { activeWorkspaceId, olaWorkspaces, resourcesByWorkspace } = useWorkspaceStore(
+    useShallow((state) => ({
+      activeWorkspaceId: state.activeWorkspaceId,
+      olaWorkspaces: state.olaWorkspaces,
+      resourcesByWorkspace: state.resourcesByWorkspace
+    }))
+  )
+  return useMemo(() => {
+    void activeWorkspaceId
+    void olaWorkspaces
+    void resourcesByWorkspace
+    return [
       ...local.map((provider) => ({
         ...provider,
         name: `${t('sidebar.localModelSource')} · ${provider.name}`
       })),
-      ...workspaceModelProviders(workspace)
-    ],
-    [local, workspace, t]
-  )
+      ...workspaceModelProviders(useWorkspaceStore.getState())
+    ]
+  }, [local, activeWorkspaceId, olaWorkspaces, resourcesByWorkspace, t])
 }
 
 export type WorkspaceModelRoute = 'main' | 'fast' | 'translation' | 'speech' | 'image'
@@ -27,14 +36,33 @@ export function workspaceModelRouteKey(workspaceId: string, route: WorkspaceMode
 
 export function useWorkspaceModelRoute(route: WorkspaceModelRoute) {
   const providers = useWorkspaceProviders()
-  const local = useProviderStore()
-  const workspace = useWorkspaceStore()
-  const key = workspaceModelRouteKey(workspace.activeWorkspaceId, route)
-  const selected = workspace.getModelSelection(key)
   const prefix = route === 'main' ? '' : route[0].toUpperCase() + route.slice(1)
-  const fallback = local as unknown as Record<string, string | null>
-  const providerId = selected?.providerId ?? fallback[`active${prefix}ProviderId`]
-  const modelId = selected?.modelId ?? fallback[`active${prefix}ModelId`] ?? ''
+  const { fallbackProviderId, fallbackModelId } = useProviderStore(
+    useShallow((state) => {
+      const record = state as unknown as Record<string, string | null>
+      return {
+        fallbackProviderId: record[`active${prefix}ProviderId`] ?? null,
+        fallbackModelId: record[`active${prefix}ModelId`] ?? ''
+      }
+    })
+  )
+  const { activeWorkspaceId, selectedProviderId, selectedModelId, setModelSelection } =
+    useWorkspaceStore(
+      useShallow((state) => {
+        const selected = state.getModelSelection(
+          workspaceModelRouteKey(state.activeWorkspaceId, route)
+        )
+        return {
+          activeWorkspaceId: state.activeWorkspaceId,
+          selectedProviderId: selected?.providerId ?? null,
+          selectedModelId: selected?.modelId ?? null,
+          setModelSelection: state.setModelSelection
+        }
+      })
+    )
+  const key = workspaceModelRouteKey(activeWorkspaceId, route)
+  const providerId = selectedProviderId ?? fallbackProviderId
+  const modelId = selectedModelId ?? fallbackModelId ?? ''
   return {
     providerId,
     modelId,
@@ -47,13 +75,12 @@ export function useWorkspaceModelRoute(route: WorkspaceModelRoute) {
       // empty binding: an empty modelId is rejected by parseModelSource and crashes
       // the whole surface (e.g. DrawPage) before the user can fix the selection.
       const model = candidates.find((item) => item.enabled) ?? candidates[0]
-      workspace.setModelSelection(key, { providerId: id, modelId: model.id })
+      setModelSelection(key, { providerId: id, modelId: model.id })
     },
     setModel: (id: string) => {
       const current = useWorkspaceStore.getState().getModelSelection(key)
       const targetProvider = current?.providerId ?? providerId
-      if (targetProvider)
-        workspace.setModelSelection(key, { providerId: targetProvider, modelId: id })
+      if (targetProvider) setModelSelection(key, { providerId: targetProvider, modelId: id })
     }
   }
 }

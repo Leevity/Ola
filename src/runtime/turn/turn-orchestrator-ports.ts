@@ -8,7 +8,10 @@
  */
 
 import type { ConversationMode } from '../../shared/runtime/conversation-mode'
+import type { TurnTokenUsage } from '../../shared/runtime/turn/turn-helpers'
 import type { TurnMessageLike } from './turn-policy'
+
+export type { TurnTokenUsage }
 
 export type TurnMessageSource =
   | 'user'
@@ -20,19 +23,6 @@ export type TurnMessageSource =
   | 'cron'
 
 export type TurnLoopEndReason = 'completed' | 'max_iterations' | 'aborted' | 'error' | null
-
-export interface TurnTokenUsage {
-  inputTokens: number
-  outputTokens: number
-  billableInputTokens?: number
-  cacheCreationTokens?: number
-  cacheCreation5mTokens?: number
-  cacheCreation1hTokens?: number
-  cacheReadTokens?: number
-  cacheReadRatio?: number
-  reasoningTokens?: number
-  contextLength?: number
-}
 
 export interface TurnSessionSnapshot {
   id: string

@@ -49,6 +49,9 @@ import {
 } from '../channels/providers/weixin/weixin-login'
 import type { FeishuService } from '../channels/providers/feishu/feishu-service'
 import type { WeixinService } from '../channels/providers/weixin/weixin-service'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('ChannelHandlers')
 
 void BrowserWindow
 
@@ -298,7 +301,7 @@ export async function autoStartChannels(channelManager: ChannelManager): Promise
       )
       if (!current.enabled || !(current.features?.autoStart ?? true)) continue
       await channelManager.startPlugin(current, notifyRenderer)
-      console.log(`[Channel Manager] Auto-started: ${instance.name} (${instance.type})`)
+      log.info(`[Channel Manager] Auto-started: ${instance.name} (${instance.type})`)
     } catch (err) {
       console.error(`[Channel Manager] Auto-start failed for ${instance.name}:`, err)
     }
@@ -410,9 +413,9 @@ export async function executeChannelSpecificPluginTool(
       try {
         let buf: Buffer
         const src = String(args.filePath ?? '').trim()
-        console.log(`[Feishu] send-image: src=${src}, chatId=${args.chatId}`)
+        log.info(`[Feishu] send-image: src=${src}, chatId=${args.chatId}`)
         if (/^https?:\/\//i.test(src)) {
-          console.log(`[Feishu] Downloading image from URL...`)
+          log.info(`[Feishu] Downloading image from URL...`)
           buf = await FeishuApi.downloadUrl(src)
         } else {
           if (!fs.existsSync(src)) {
@@ -422,12 +425,12 @@ export async function executeChannelSpecificPluginTool(
           }
           buf = fs.readFileSync(src)
         }
-        console.log(`[Feishu] Uploading image (${buf.byteLength} bytes)...`)
+        log.info(`[Feishu] Uploading image (${buf.byteLength} bytes)...`)
         const fileName = path.basename(src.split('?')[0]) || 'image.png'
         const imageKey = await service.api.uploadImage(buf, fileName)
-        console.log(`[Feishu] Uploaded image_key=${imageKey}, sending to chat...`)
+        log.info(`[Feishu] Uploaded image_key=${imageKey}, sending to chat...`)
         const result = await service.api.sendImageMessage(String(args.chatId ?? ''), imageKey)
-        console.log(`[Feishu] Sent image to ${args.chatId}: messageId=${result.messageId}`)
+        log.info(`[Feishu] Sent image to ${args.chatId}: messageId=${result.messageId}`)
         return { ok: true, messageId: result.messageId }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -442,9 +445,9 @@ export async function executeChannelSpecificPluginTool(
       try {
         let buf: Buffer
         const src = String(args.filePath ?? '').trim()
-        console.log(`[Feishu] send-file: src=${src}, chatId=${args.chatId}`)
+        log.info(`[Feishu] send-file: src=${src}, chatId=${args.chatId}`)
         if (/^https?:\/\//i.test(src)) {
-          console.log(`[Feishu] Downloading file from URL...`)
+          log.info(`[Feishu] Downloading file from URL...`)
           buf = await FeishuApi.downloadUrl(src)
         } else {
           if (!fs.existsSync(src)) {
@@ -479,13 +482,13 @@ export async function executeChannelSpecificPluginTool(
             ? rawFileType
             : (typeMap[ext] ?? 'stream')
 
-        console.log(
+        log.info(
           `[Feishu] Uploading file "${fileName}" (${buf.byteLength} bytes, type=${fileType})...`
         )
         const fileKey = await service.api.uploadFile(buf, fileName, fileType)
-        console.log(`[Feishu] Uploaded file_key=${fileKey}, sending to chat...`)
+        log.info(`[Feishu] Uploaded file_key=${fileKey}, sending to chat...`)
         const result = await service.api.sendFileMessage(String(args.chatId ?? ''), fileKey)
-        console.log(
+        log.info(
           `[Feishu] Sent file "${fileName}" to ${args.chatId}: messageId=${result.messageId}`
         )
         return { ok: true, messageId: result.messageId }
@@ -873,7 +876,7 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
 
     if (changed) await writePlugins(plugins)
     const scoped = plugins.filter(belongsToWorkspace)
-    console.log(
+    log.info(
       `[Channels] Loaded ${scoped.length} channels (${scoped.filter((p) => p.builtin).length} built-in)`
     )
     return scoped
@@ -1247,7 +1250,7 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
         service
       })
       streamContents.set(key, args.initialContent ?? '')
-      console.log(`[PluginStream] Started streaming for ${args.pluginId}:${args.chatId}:${key}`)
+      log.info(`[PluginStream] Started streaming for ${args.pluginId}:${args.chatId}:${key}`)
       return { ok: true, supportsStreaming: true }
     } catch (err) {
       console.error('[PluginStream] Failed to start streaming:', err)
@@ -1412,9 +1415,9 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
       try {
         let buf: Buffer
         const src = args.filePath.trim()
-        console.log(`[Feishu] send-image: src=${src}, chatId=${args.chatId}`)
+        log.info(`[Feishu] send-image: src=${src}, chatId=${args.chatId}`)
         if (/^https?:\/\//i.test(src)) {
-          console.log(`[Feishu] Downloading image from URL...`)
+          log.info(`[Feishu] Downloading image from URL...`)
           buf = await FeishuApi.downloadUrl(src)
         } else {
           if (!fs.existsSync(src)) {
@@ -1424,12 +1427,12 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
           }
           buf = fs.readFileSync(src)
         }
-        console.log(`[Feishu] Uploading image (${buf.byteLength} bytes)...`)
+        log.info(`[Feishu] Uploading image (${buf.byteLength} bytes)...`)
         const fileName = path.basename(src.split('?')[0]) || 'image.png'
         const imageKey = await service.api.uploadImage(buf, fileName)
-        console.log(`[Feishu] Uploaded image_key=${imageKey}, sending to chat...`)
+        log.info(`[Feishu] Uploaded image_key=${imageKey}, sending to chat...`)
         const result = await service.api.sendImageMessage(args.chatId, imageKey)
-        console.log(`[Feishu] Sent image to ${args.chatId}: messageId=${result.messageId}`)
+        log.info(`[Feishu] Sent image to ${args.chatId}: messageId=${result.messageId}`)
         return { ok: true, messageId: result.messageId }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
@@ -1460,9 +1463,9 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
     try {
       let buf: Buffer
       const src = args.filePath.trim()
-      console.log(`[Feishu] send-file: src=${src}, chatId=${args.chatId}`)
+      log.info(`[Feishu] send-file: src=${src}, chatId=${args.chatId}`)
       if (/^https?:\/\//i.test(src)) {
-        console.log(`[Feishu] Downloading file from URL...`)
+        log.info(`[Feishu] Downloading file from URL...`)
         buf = await FeishuApi.downloadUrl(src)
       } else {
         if (!fs.existsSync(src)) {
@@ -1492,15 +1495,13 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
         typeMap[ext] ??
         'stream'
 
-      console.log(
+      log.info(
         `[Feishu] Uploading file "${fileName}" (${buf.byteLength} bytes, type=${fileType})...`
       )
       const fileKey = await service.api.uploadFile(buf, fileName, fileType)
-      console.log(`[Feishu] Uploaded file_key=${fileKey}, sending to chat...`)
+      log.info(`[Feishu] Uploaded file_key=${fileKey}, sending to chat...`)
       const result = await service.api.sendFileMessage(args.chatId, fileKey)
-      console.log(
-        `[Feishu] Sent file "${fileName}" to ${args.chatId}: messageId=${result.messageId}`
-      )
+      log.info(`[Feishu] Sent file "${fileName}" to ${args.chatId}: messageId=${result.messageId}`)
       return { ok: true, messageId: result.messageId }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -1854,7 +1855,7 @@ export function registerChannelHandlers(channelManager: ChannelManager): void {
       await stream.handle.finish(args.content)
       streamHandles.delete(key)
       streamContents.delete(key)
-      console.log(`[PluginStream] Finished streaming for ${args.pluginId}:${args.chatId}:${key}`)
+      log.info(`[PluginStream] Finished streaming for ${args.pluginId}:${args.chatId}:${key}`)
       return { ok: true }
     } catch (err) {
       console.error(`[PluginStream] Finish failed for ${args.pluginId}:${args.chatId}:${key}:`, err)

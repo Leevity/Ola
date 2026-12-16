@@ -28,7 +28,6 @@ import {
   appendRuntimeTextDelta,
   flushBackgroundSessionToForeground
 } from '@renderer/lib/agent/session-runtime-router'
-import { installMemoryAutomationDailyRollup } from '@renderer/lib/agent/memory-automation'
 import { getTailToolExecutionState } from '@renderer/components/chat/transcript-utils'
 import { clearPendingSessionMessages } from '@renderer/hooks/use-pending-session-queue'
 import type { MessageSource, SendMessageOptions } from '@renderer/hooks/send-message-options'
@@ -60,17 +59,12 @@ import {
   stopSessionStreaming,
   tryDispatchPendingGoalContinuation
 } from '@renderer/lib/agent/chat-turn-control'
-import {
-  compressWithCompactHooks,
-  mergeCompressedMessagesIntoSession
-} from '@renderer/lib/agent/compaction-runtime'
 import { estimateManualCompressionInputTokens } from '@renderer/lib/agent/context-usage'
 import { ensureTokenEncoder } from '@renderer/lib/token-encoder'
-import {
-  type ManualCompressionResult,
-  type ContextCompressionPreview
+import type {
+  ManualCompressionResult,
+  ContextCompressionPreview
 } from '@renderer/lib/agent/compaction-runtime'
-import { sendChatMessage } from '@renderer/lib/agent/chat-send-message'
 
 // Turn control lives in lib/agent/chat-turn-control.ts; re-exported here so the
 // existing component imports keep working unchanged.
@@ -105,13 +99,13 @@ export type {
   ManualCompressionResult
 } from '@renderer/lib/agent/compaction-runtime'
 
-// Plan execution helpers live in lib/agent/chat-send-message.ts; re-exported so
-// the existing panel imports keep working unchanged.
+// Plan execution helpers live in lib/agent/chat-plan-actions.ts; re-exported so
+// the existing panel imports keep working unchanged without pulling chat-send-message into first paint.
 export {
   sendImplementPlan,
   sendImplementPlanInNewSession,
   sendPlanRevision
-} from '@renderer/lib/agent/chat-send-message'
+} from '@renderer/lib/agent/chat-plan-actions'
 export function useChatActions(): {
   sendMessage: (
     text: string,
@@ -155,10 +149,34 @@ export function useChatActions(): {
     }
   }, [activeSessionId])
 
-  const sendMessage = useCallback(sendChatMessage, [])
+  const sendMessage = useCallback(
+    async (
+      text: string,
+      images?: ImageAttachment[],
+      source?: MessageSource,
+      targetSessionId?: string,
+      commandOverride?: SystemCommandSnapshot | null,
+      reuseAssistantMessageId?: string,
+      options?: SendMessageOptions
+    ): Promise<void> => {
+      const { sendChatMessage } = await import('@renderer/lib/agent/chat-send-message')
+      return sendChatMessage(
+        text,
+        images,
+        source,
+        targetSessionId,
+        commandOverride,
+        reuseAssistantMessageId,
+        options
+      )
+    },
+    []
+  )
 
   useEffect(() => {
-    installMemoryAutomationDailyRollup()
+    void import('@renderer/lib/agent/memory-automation')
+      .then((mod) => mod.installMemoryAutomationDailyRollup())
+      .catch((err) => console.warn('[useChatActions] Failed to install memory rollup:', err))
     ensureTeamLeadListener()
     if (useTeamStore.getState().activeTeam) {
       scheduleDrain()
@@ -486,6 +504,7 @@ export function useChatActions(): {
       }
 
       const preTokens = estimateManualCompressionInputTokens(messages, config)
+      const { compressWithCompactHooks } = await import('@renderer/lib/agent/compaction-runtime')
       const compacted = await compressWithCompactHooks(
         {
           sessionId,
@@ -534,6 +553,9 @@ export function useChatActions(): {
       }
 
       const nextMessageId = currentMessages[targetIndex + 1]?.id
+      const { mergeCompressedMessagesIntoSession } = await import(
+        '@renderer/lib/agent/compaction-runtime'
+      )
       const merged = await mergeCompressedMessagesIntoSession({
         sessionId,
         compressedMessages: preview.compressedMessages,
@@ -658,6 +680,9 @@ export function useChatActions(): {
 
     try {
       const preTokens = estimateManualCompressionInputTokens(messages, config)
+      const { compressWithCompactHooks, mergeCompressedMessagesIntoSession } = await import(
+        '@renderer/lib/agent/compaction-runtime'
+      )
       const compacted = await compressWithCompactHooks(
         {
           sessionId,

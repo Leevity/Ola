@@ -16,6 +16,7 @@ import {
   getLiveOutputSurfaceClass
 } from '@renderer/lib/live-output-animation'
 import { MOTION_LEVELS } from '@renderer/lib/motion-level'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { GlobalThemePanel } from './GlobalThemePanel'
 import { MemorySettingsPanel } from './MemorySettingsPanel'
@@ -36,7 +37,16 @@ type PreferencesSubTab = (typeof PREFERENCES_TABS)[number]
 
 function ThemeAppearancePane(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      backgroundColor: s.backgroundColor,
+      fontFamily: s.fontFamily,
+      fontSize: s.fontSize,
+      liveOutputAnimationStyle: s.liveOutputAnimationStyle,
+      motionLevel: s.motionLevel,
+      updateSettings: s.updateSettings
+    }))
+  )
 
   const clampFontSize = (value: number): number => Math.min(20, Math.max(12, value))
 

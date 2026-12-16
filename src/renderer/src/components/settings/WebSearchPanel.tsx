@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { Search, Key, Clock, Hash } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
@@ -21,7 +22,17 @@ import { SETTINGS_PANEL_CLASS, SettingsPageHeader } from './settings-primitives'
 
 export function WebSearchPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      updateSettings: s.updateSettings,
+      webSearchApiKey: s.webSearchApiKey,
+      webSearchEnabled: s.webSearchEnabled,
+      webSearchEngine: s.webSearchEngine,
+      webSearchMaxResults: s.webSearchMaxResults,
+      webSearchProvider: s.webSearchProvider,
+      webSearchTimeout: s.webSearchTimeout
+    }))
+  )
   const [testing, setTesting] = useState(false)
   const [savingKey, setSavingKey] = useState(false)
   const [apiKeyDraft, setApiKeyDraft] = useState('')

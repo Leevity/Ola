@@ -3,11 +3,9 @@ import { createServer, type Socket } from 'node:net'
 import type { Client } from 'ssh2'
 import { bridgeSocketToChannel, closeTcpServer, listenLoopbackServer } from './forward-socket-utils'
 
-export interface DynamicForwardSpec {
-  id: string
-  localAddress: '127.0.0.1'
-  localPort: number
-}
+import type { DynamicForwardSpec } from '../../shared/ssh/forward-types'
+
+export type { DynamicForwardSpec }
 
 const MAX_ACTIVE_FORWARDS_PER_SESSION = 16
 const MAX_CHANNELS_PER_FORWARD = 32

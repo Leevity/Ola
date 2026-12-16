@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { RunTraceRecordView } from './RunTracePanel'
 
 const LazyRunTracePanel = lazy(() => import('./RunTracePanel'))
 
 export default function RunTraceDiagnosticsSection(): React.JSX.Element {
+  const { t } = useTranslation('settings')
   const [open, setOpen] = useState(false)
   const [runs, setRuns] = useState<RunTraceRecordView[]>([])
 
@@ -22,9 +24,14 @@ export default function RunTraceDiagnosticsSection(): React.JSX.Element {
     <section className="rounded-xl border border-border/60 bg-muted/15 p-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <p className="text-sm font-medium">Run Trace Diagnostics</p>
+          <p className="text-sm font-medium">
+            {t('runTrace.title', { defaultValue: 'Run Trace Diagnostics' })}
+          </p>
           <p className="text-xs text-muted-foreground">
-            Inspect redacted runtime turn and remote RPC spans linked by runId/requestId.
+            {t('runTrace.sectionDesc', {
+              defaultValue:
+                'Inspect redacted runtime turn and remote RPC spans linked by runId/requestId.'
+            })}
           </p>
         </div>
         <button
@@ -32,12 +39,20 @@ export default function RunTraceDiagnosticsSection(): React.JSX.Element {
           onClick={() => setOpen((prev) => !prev)}
           className="rounded border px-2.5 py-1 text-xs"
         >
-          {open ? 'Hide' : 'Open'}
+          {open
+            ? t('runTrace.hide', { defaultValue: 'Hide' })
+            : t('runTrace.open', { defaultValue: 'Open' })}
         </button>
       </div>
       {open && (
         <div className="mt-3">
-          <Suspense fallback={<div className="p-4 text-xs opacity-60">Loading traces...</div>}>
+          <Suspense
+            fallback={
+              <div className="p-4 text-xs opacity-60">
+                {t('runTrace.loading', { defaultValue: 'Loading traces...' })}
+              </div>
+            }
+          >
             <LazyRunTracePanel
               runs={runs}
               onRefresh={refresh}

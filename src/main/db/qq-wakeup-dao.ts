@@ -3,6 +3,9 @@ import { authorizeChannelSessionWorkspace } from '../channels/channel-session-wo
 import { loadOfflineWorkspaceIds } from '../remote/account-client'
 import { canaryResolveQqWakeupEligibility } from './legacy-read-canary'
 import { businessWriteCanary } from './business-write-canary'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('QqWakeup')
 
 export interface QqWakeupEligibility {
   enabled: boolean
@@ -77,7 +80,7 @@ export async function resolveQqWakeupEligibility(
     await authorizeChannelSessionWorkspace(workspaceId, loadOfflineWorkspaceIds)
     return canary
   }
-  console.log('[QqWakeup][Native] resolve start', { pluginId })
+  log.info('[QqWakeup][Native] resolve start', { pluginId })
   const result = await getTsDatabaseRouteGuard().request<QqWakeupEligibilityResult>(
     'db/qq-wakeup-resolve',
     { pluginId, openId, workspaceId, now },
@@ -87,7 +90,7 @@ export async function resolveQqWakeupEligibility(
     throw new Error(result.error || 'Native QQ wakeup resolve failed')
   }
   await authorizeChannelSessionWorkspace(workspaceId, loadOfflineWorkspaceIds)
-  console.log('[QqWakeup][Native] resolve done', {
+  log.info('[QqWakeup][Native] resolve done', {
     pluginId,
     enabled: result.enabled,
     periodKey: result.periodKey
@@ -122,7 +125,7 @@ export async function markQqWakeupSent(args: {
     })
     return
   }
-  console.log('[QqWakeup][Native] mark sent start', {
+  log.info('[QqWakeup][Native] mark sent start', {
     pluginId: args.pluginId,
     periodKey: args.periodKey
   })
@@ -134,7 +137,7 @@ export async function markQqWakeupSent(args: {
   if (!result.success) {
     throw new Error(result.error || 'Native QQ wakeup mark sent failed')
   }
-  console.log('[QqWakeup][Native] mark sent done', {
+  log.info('[QqWakeup][Native] mark sent done', {
     pluginId: args.pluginId,
     changed: result.changed
   })

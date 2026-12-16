@@ -19,9 +19,11 @@ import { cn } from '@renderer/lib/utils'
 import { useSshStore } from '@renderer/stores/ssh-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import type { SshDiagnosticEntry } from '../../../../shared/ssh-contract'
-import type { DynamicForwardSpec } from '../../../../main/ssh/dynamic-forward'
-import type { LocalForwardSpec } from '../../../../main/ssh/local-forward'
-import type { RemoteForwardSpec } from '../../../../main/ssh/remote-forward'
+import type {
+  DynamicForwardSpec,
+  LocalForwardSpec,
+  RemoteForwardSpec
+} from '../../../../shared/ssh/forward-types'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { Badge } from '@renderer/components/ui/badge'

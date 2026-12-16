@@ -6,7 +6,7 @@ import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
-import type { PairedPeerRecord } from '../../../../main/remote/e2e/paired-peers'
+import type { PairedPeerRecord } from '../../../../shared/remote/paired-peer-types'
 
 interface E2eIdentityInfo {
   deviceId: string

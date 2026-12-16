@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RuntimeError, type RunSpec, type RuntimeCapability } from '../../shared/runtime/contracts'
 import type { RuntimeClient } from '../../runtime/host/runtime-client'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('TsRuntime')
 
 /**
  * The child bundle is unpacked because it opens sibling SQLite Workers by file
@@ -109,7 +112,7 @@ export async function startIsolatedRuntimeService(
     })
     endpoint = ready.endpoint
     token = ready.token
-    console.log(`[TsRuntime] isolated runtime ready (pid ${started.pid})`)
+    log.info(`isolated runtime ready (pid ${started.pid})`)
     if (stableTimer) clearTimeout(stableTimer)
     stableTimer = setTimeout(() => {
       failures = 0

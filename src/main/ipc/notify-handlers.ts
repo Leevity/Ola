@@ -1,6 +1,9 @@
 import { Notification } from 'electron'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
 import { registerMessagePackHandler } from './messagepack-handler'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('Notify')
 
 // Deduplication cache to prevent duplicate notifications
 const notificationCache = new Map<string, number>()
@@ -22,7 +25,7 @@ export function showSystemNotification(
 
   // Skip if same notification was shown recently
   if (lastShown && now - lastShown < DEBOUNCE_MS) {
-    console.log('[Notify] Skipping duplicate notification')
+    log.info('Skipping duplicate notification')
     return Promise.resolve('unknown')
   }
 

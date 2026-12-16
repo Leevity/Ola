@@ -174,7 +174,7 @@ async function sampleRendererMemory(): Promise<void> {
     residentContentChars >= WARN_RESIDENT_CONTENT_CHARS ||
     agentStoreChars >= WARN_RESIDENT_CONTENT_CHARS ||
     previewContentChars >= WARN_RESIDENT_CONTENT_CHARS
-  const log = shouldWarn ? console.warn : console.log
+  const log = shouldWarn ? console.warn : console.info
   log('[RendererMemory] sample', details)
 }
 

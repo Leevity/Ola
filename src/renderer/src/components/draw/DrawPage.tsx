@@ -12,12 +12,9 @@ import {
 import { nanoid } from 'nanoid'
 import {
   ArrowLeft,
-  ChevronDown,
-  Download,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
-  RefreshCcw,
   Settings,
   Sparkles,
   Square,
@@ -28,19 +25,6 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger
-} from '@renderer/components/ui/collapsible'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@renderer/components/ui/dialog'
 import { Input } from '@renderer/components/ui/input'
 import {
   Select,
@@ -52,18 +36,12 @@ import {
 import { Switch } from '@renderer/components/ui/switch'
 import { Textarea } from '@renderer/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
-import { ImageGenerationErrorCard } from '@renderer/components/chat/ImageGenerationErrorCard'
-import { ImagePreview } from '@renderer/components/chat/ImagePreview'
 import { ModelIcon, ProviderIcon } from '@renderer/components/settings/provider-icons'
 import { ensureProviderAuthReady } from '@renderer/lib/auth/provider-auth'
 import { streamTsOpenAIImages } from '@renderer/lib/api/openai-images-provider'
 import type {
-  AIModelConfig,
-  AIProvider,
   ContentBlock,
-  ProviderConfig,
   ResponsesImageGenerationQuality,
-  StreamEvent,
   UnifiedMessage
 } from '@renderer/lib/api/types'
 import {
@@ -103,505 +81,41 @@ import {
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { DrawGraphCanvas } from './DrawGraphCanvas'
-
-interface ProviderModelGroup {
-  provider: AIProvider
-  models: AIModelConfig[]
-}
-
-function toOptionValue(providerId: string, modelId: string): string {
-  return `${providerId}::${modelId}`
-}
-
-function fromOptionValue(value: string): { providerId: string; modelId: string } {
-  const separatorIndex = value.indexOf('::')
-  if (separatorIndex === -1) {
-    return { providerId: '', modelId: '' }
-  }
-
-  return {
-    providerId: value.slice(0, separatorIndex),
-    modelId: value.slice(separatorIndex + 2)
-  }
-}
-
-function normalizeImageSrc(event: StreamEvent): DrawRunImage | null {
-  const imageBlock = event.imageBlock
-  if (!imageBlock) return null
-
-  const src =
-    imageBlock.source.type === 'base64'
-      ? `data:${imageBlock.source.mediaType || 'image/png'};base64,${imageBlock.source.data}`
-      : (imageBlock.source.url ?? '')
-
-  if (!src) return null
-
-  return {
-    id: nanoid(),
-    src,
-    mediaType: imageBlock.source.mediaType,
-    filePath: imageBlock.source.filePath
-  }
-}
-
-function appendPreviewImageFallback(run: DrawRun): DrawRunImage[] {
-  if (!run.previewImage) {
-    return run.images
-  }
-
-  if (run.images.some((image) => image.src === run.previewImage?.src)) {
-    return run.images
-  }
-
-  return [
-    ...run.images,
-    {
-      ...run.previewImage,
-      id: nanoid(),
-      kind: run.previewImage.kind ?? 'generated'
-    }
-  ]
-}
-
-function pickFastTextModel(
-  providers: AIProvider[]
-): { provider: AIProvider; model: AIModelConfig; config: ProviderConfig } | null {
-  const enabledProviders = providers.filter(
-    (provider) =>
-      isProviderAvailableForModelSelection(provider) &&
-      provider.models.some((model) => model.enabled && (model.category ?? 'chat') === 'chat')
-  )
-
-  const provider =
-    enabledProviders.find((candidate) =>
-      candidate.models.some(
-        (model) =>
-          model.enabled &&
-          (model.category ?? 'chat') === 'chat' &&
-          (model.id.includes('haiku') ||
-            model.id.includes('4o-mini') ||
-            model.id.includes('gpt-4o-mini'))
-      )
-    ) ?? enabledProviders[0]
-
-  if (!provider) return null
-
-  const model =
-    provider.models.find(
-      (candidate) =>
-        candidate.enabled &&
-        (candidate.category ?? 'chat') === 'chat' &&
-        (candidate.id.includes('haiku') ||
-          candidate.id.includes('4o-mini') ||
-          candidate.id.includes('gpt-4o-mini'))
-    ) ??
-    provider.models.find(
-      (candidate) => candidate.enabled && (candidate.category ?? 'chat') === 'chat'
-    )
-
-  if (!model) return null
-
-  const config = useProviderStore.getState().getProviderConfigById(provider.id, model.id)
-  if (!config) return null
-
-  return { provider, model, config }
-}
-
-function formatTime(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit'
-  })
-}
-
-function formatElapsedSeconds(elapsedMs: number): string {
-  const seconds = Math.max(0, elapsedMs) / 1000
-  return seconds < 10 ? seconds.toFixed(1) : Math.round(seconds).toString()
-}
-
-const GIF_GRID_SIZE = 768
-const GIF_FRAME_DURATION_MS = 120
-const DRAW_STREAM_STORAGE_KEY = 'ola.draw.stream-preview-enabled'
-const DRAW_STREAM_PARTIAL_IMAGES = 2
-const DRAW_IMAGE_QUALITY_OPTIONS: ResponsesImageGenerationQuality[] = [
-  'auto',
-  'low',
-  'medium',
-  'high'
-]
-type DrawImageSizeOption = 'auto' | '1024x1024' | '1536x1024' | '1024x1536'
-const DRAW_IMAGE_SIZE_OPTIONS: DrawImageSizeOption[] = [
-  'auto',
-  '1024x1024',
-  '1536x1024',
-  '1024x1536'
-]
-const MAX_REFERENCE_IMAGES = 4
-const DRAW_PROMPT_STYLE_OPTIONS = [
-  {
-    id: 'photoreal',
-    description: 'photorealistic photography, natural lens proportions, real materials and texture'
-  },
-  {
-    id: 'cinematic',
-    description:
-      'cinematic shot design, clear depth layers, motivated lighting, dramatic composition'
-  },
-  {
-    id: 'editorial',
-    description:
-      'editorial art direction, refined layout, premium color palette, magazine-ready polish'
-  },
-  {
-    id: 'product',
-    description:
-      'commercial product photography, precise material finish, controlled reflections and shadows'
-  },
-  {
-    id: 'minimalist',
-    description:
-      'minimal composition, ample negative space, restrained palette, clean visual hierarchy'
-  },
-  {
-    id: 'anime',
-    description:
-      'anime-inspired character design, expressive silhouette, clean linework, vivid color accents'
-  },
-  {
-    id: 'conceptArt',
-    description:
-      'concept art mood frame, strong silhouette, environment storytelling, painterly atmosphere'
-  },
-  {
-    id: 'threeD',
-    description:
-      'stylized 3D render, tactile forms, controlled studio lighting, polished material shaders'
-  },
-  {
-    id: 'watercolor',
-    description: 'watercolor illustration, soft pigment edges, paper texture, gentle color bleeding'
-  },
-  {
-    id: 'ink',
-    description: 'ink illustration, confident line weight, high-contrast shapes, graphic detail'
-  },
-  {
-    id: 'cyberpunk',
-    description: 'cyberpunk atmosphere, neon lighting, dense urban detail, wet reflective surfaces'
-  },
-  {
-    id: 'pixelArt',
-    description:
-      'pixel art style, crisp low-resolution shapes, deliberate limited palette, readable silhouette'
-  }
-] as const
-
-type DrawPromptStyleId = (typeof DRAW_PROMPT_STYLE_OPTIONS)[number]['id']
-
-type GenerateTarget = {
-  provider: AIProvider
-  model: AIModelConfig
-  config: ProviderConfig
-}
-
-interface PersistedImageAsset {
-  filePath: string
-  data: string
-  mediaType: string
-}
-
-interface GifPostprocessResult {
-  success: boolean
-  error?: string
-  grid?: PersistedImageAsset
-  frames?: PersistedImageAsset[]
-  gif?: PersistedImageAsset
-}
-
-function isOpenAiTransparentProvider(config: ProviderConfig): boolean {
-  return (
-    config.type === 'openai-images' ||
-    (config.type === 'openai-responses' && config.responsesImageGeneration?.enabled !== false)
-  )
-}
-
-function supportsImageStreamPreview(config?: ProviderConfig | null): boolean {
-  if (!config) return false
-  return (
-    config.type === 'openai-images' ||
-    (config.type === 'openai-responses' && config.responsesImageGeneration?.enabled !== false)
-  )
-}
-
-function withImageStreamPreviewConfig(config: ProviderConfig, enabled: boolean): ProviderConfig {
-  if (!supportsImageStreamPreview(config)) return config
-
-  const imageGenerationStream = {
-    enabled,
-    partialImages: enabled ? DRAW_STREAM_PARTIAL_IMAGES : 0
-  }
-
-  if (config.type === 'openai-responses') {
-    return {
-      ...config,
-      imageGenerationStream,
-      responsesImageGeneration: {
-        ...(config.responsesImageGeneration ?? {}),
-        partialImages: imageGenerationStream.partialImages
-      }
-    }
-  }
-
-  return {
-    ...config,
-    imageGenerationStream
-  }
-}
-
-function supportsImageQuality(config?: ProviderConfig | null): boolean {
-  if (!config) return false
-  return (
-    config.type === 'openai-images' ||
-    (config.type === 'openai-responses' && config.responsesImageGeneration?.enabled !== false)
-  )
-}
-
-function withImageQualityConfig(
-  config: ProviderConfig,
-  quality: ResponsesImageGenerationQuality
-): ProviderConfig {
-  if (!supportsImageQuality(config) || quality === 'auto') return config
-
-  if (config.type === 'openai-responses') {
-    return {
-      ...config,
-      responsesImageGeneration: {
-        ...(config.responsesImageGeneration ?? {}),
-        quality
-      }
-    }
-  }
-
-  const requestOverrides = config.requestOverrides
-  return {
-    ...config,
-    requestOverrides: {
-      headers: requestOverrides?.headers,
-      omitBodyKeys: requestOverrides?.omitBodyKeys,
-      body: {
-        ...(requestOverrides?.body ?? {}),
-        quality
-      }
-    }
-  }
-}
-
-function withImageSizeConfig(config: ProviderConfig, size: DrawImageSizeOption): ProviderConfig {
-  if (size === 'auto') return config
-
-  if (config.type === 'openai-responses') {
-    return {
-      ...config,
-      responsesImageGeneration: {
-        ...(config.responsesImageGeneration ?? {}),
-        size
-      }
-    }
-  }
-
-  const requestOverrides = config.requestOverrides
-  return {
-    ...config,
-    requestOverrides: {
-      headers: requestOverrides?.headers,
-      omitBodyKeys: requestOverrides?.omitBodyKeys,
-      body: {
-        ...(requestOverrides?.body ?? {}),
-        size
-      }
-    }
-  }
-}
-
-function buildGifProviderConfig(config: ProviderConfig): ProviderConfig {
-  if (!isOpenAiTransparentProvider(config)) {
-    return config
-  }
-
-  const requestOverrides = config.requestOverrides
-  return {
-    ...config,
-    requestOverrides: {
-      headers: requestOverrides?.headers,
-      omitBodyKeys: requestOverrides?.omitBodyKeys,
-      body: {
-        ...(requestOverrides?.body ?? {}),
-        output_format: 'png'
-      }
-    }
-  }
-}
-
-function toDataUrl(data: string, mediaType: string): string {
-  return `data:${mediaType};base64,${data}`
-}
-
-function attachmentToPersistableReference(image: ImageAttachment | null): {
-  dataUrl: string
-  mediaType: string
-} | null {
-  if (!image) return null
-  return {
-    dataUrl: image.dataUrl,
-    mediaType: image.mediaType
-  }
-}
-
-function readStoredStreamPreviewEnabled(): boolean {
-  try {
-    return window.localStorage.getItem(DRAW_STREAM_STORAGE_KEY) === 'true'
-  } catch {
-    return false
-  }
-}
-
-function writeStoredStreamPreviewEnabled(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(DRAW_STREAM_STORAGE_KEY, enabled ? 'true' : 'false')
-  } catch {
-    // Storage can be unavailable in unusual embedded contexts; the switch still works in memory.
-  }
-}
-
-function buildGifPrompt(
-  input: DrawGifInputSnapshot,
-  options?: { transparentBackgroundRequested?: boolean }
-): string {
-  const referenceInstruction =
-    input.inputMode === 'reference'
-      ? `Use the attached reference image as the primary character reference. Preserve identity, silhouette, clothing, colors, and facial traits across all nine panels. Additional character notes: ${input.characterPrompt || 'none'}.`
-      : `Character design: ${input.characterPrompt}.`
-
-  return [
-    'Create one single square 3x3 animation sprite sheet for a GIF workflow.',
-    'Exactly 9 panels arranged in 3 columns and 3 rows.',
-    'One character only, full body visible in every panel.',
-    ...(options?.transparentBackgroundRequested
-      ? [
-          'The output must be a real PNG sprite sheet with a true alpha channel and a fully transparent background.',
-          'Do not draw checkerboards, transparency grids, matte patterns, colored backdrops, shadows on a floor, or any fake transparency indicator.',
-          'This is a hard requirement: output a true transparent PNG asset with alpha pixels, not a simulated transparent background.'
-        ]
-      : ['Use a plain, clean, uniform background with no texture or distracting pattern.']),
-    'No borders, no gutters, no spacing, no captions, no text, no speech bubbles, no watermarks.',
-    'Do not place panel numbers, frame markers, labels, badges, corner tags, or any text such as P1, P2, 1, 2, frame1, frame 01 in any corner or panel.',
-    'Keep the same camera angle, framing, lighting, composition, character size, center position, and foot baseline across all 9 panels.',
-    'The action must be a single simple continuous motion only.',
-    'Do not combine multiple actions, do not switch to a second action, and do not create complex choreography.',
-    'Interpret the user action as one simple motion arc and spread it across 9 consecutive frames.',
-    'Each adjacent panel must differ only slightly from the previous one.',
-    'Use micro-movements only: very small pose changes, very small limb displacement, very small head movement.',
-    'Avoid large pose changes, big swings, jumps, squash and stretch, dramatic anticipation, or abrupt transitions.',
-    'Prioritize maximum continuity and smoothness over dramatic expression.',
-    'Each panel must be equal-sized and perfectly aligned for precise slicing.',
-    referenceInstruction,
-    `Style direction: ${input.stylePrompt}.`,
-    `Single simple action to animate continuously: ${input.actionPrompt}.`,
-    `The final output must be a single square image designed for exact ${GIF_GRID_SIZE}x${GIF_GRID_SIZE} normalization and left-to-right, top-to-bottom playback.`
-  ].join(' ')
-}
-
-function buildGifRunSummary(input: DrawGifInputSnapshot): string {
-  const parts = [
-    input.inputMode === 'reference'
-      ? 'Reference image mode'
-      : `Character: ${input.characterPrompt}`,
-    input.inputMode === 'reference' && input.characterPrompt
-      ? `Character notes: ${input.characterPrompt}`
-      : null,
-    `Style: ${input.stylePrompt}`,
-    `Action: ${input.actionPrompt}`
-  ].filter(Boolean)
-
-  return parts.join('｜')
-}
-
-function drawRunImageFromAsset(
-  asset: PersistedImageAsset,
-  kind: DrawRunImage['kind'],
-  label: string,
-  frameIndex?: number
-): DrawRunImage {
-  return {
-    id: nanoid(),
-    src: toDataUrl(asset.data, asset.mediaType),
-    mediaType: asset.mediaType,
-    filePath: asset.filePath,
-    kind,
-    label,
-    frameIndex
-  }
-}
-
-function getGifAssets(run: DrawRun): {
-  grid: DrawRunImage | null
-  gif: DrawRunImage | null
-  frames: DrawRunImage[]
-} {
-  return {
-    grid: run.images.find((image) => image.kind === 'gif-grid') ?? null,
-    gif: run.images.find((image) => image.kind === 'gif-output') ?? null,
-    frames: run.images.filter((image) => image.kind === 'gif-frame')
-  }
-}
-
-function getRunStatusLabel(
-  run: DrawRun,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string {
-  if (!run.isGenerating) {
-    return run.error ? t('drawPage.failed') : t('drawPage.completed')
-  }
-
-  if (run.mode === 'gif' && run.meta?.gif?.stage === 'processing') {
-    return t('drawPage.processingGif')
-  }
-
-  if (run.previewImage) {
-    return t('drawPage.streamingPreviewStatus')
-  }
-
-  return t('drawPage.generating')
-}
-
-function buildNoImageOutputDetails(
-  run: DrawRun,
-  t: (key: string, options?: Record<string, unknown>) => string
-): string {
-  const providerIdSuffix = run.meta?.providerId ? ` (${run.meta.providerId})` : ''
-  const modelIdSuffix = run.meta?.modelId ? ` (${run.meta.modelId})` : ''
-
-  return t('drawPage.noImageOutputDetails', {
-    providerName: run.providerName,
-    providerIdSuffix,
-    modelName: run.modelName,
-    modelIdSuffix,
-    requestType: run.meta?.requestType?.trim() || 'unknown',
-    baseUrl: run.meta?.baseUrl?.trim() || 'default'
-  })
-}
-
-function isNoImageOutputErrorMessage(message: string): boolean {
-  const normalized = message.trim().toLowerCase()
-  return (
-    normalized.includes('no image output') ||
-    normalized.includes('no image block') ||
-    normalized.includes('image output') ||
-    normalized.includes('模型未返回任何图片内容') ||
-    normalized.includes('未返回任何图片内容') ||
-    normalized.includes('没有收到可识别的图片块')
-  )
-}
+import { DrawModelPickerDialog, DrawOptimizationDialog } from './draw-page/DrawDialogs'
+import { DrawRunCard } from './draw-page/DrawRunCard'
+import {
+  appendPreviewImageFallback,
+  attachmentToPersistableReference,
+  buildGifPrompt,
+  buildGifProviderConfig,
+  buildGifRunSummary,
+  buildNoImageOutputDetails,
+  DRAW_IMAGE_QUALITY_OPTIONS,
+  DRAW_IMAGE_SIZE_OPTIONS,
+  DRAW_PROMPT_STYLE_OPTIONS,
+  DRAW_STREAM_PARTIAL_IMAGES,
+  drawRunImageFromAsset,
+  fromOptionValue,
+  GIF_FRAME_DURATION_MS,
+  GIF_GRID_SIZE,
+  isOpenAiTransparentProvider,
+  MAX_REFERENCE_IMAGES,
+  normalizeImageSrc,
+  pickFastTextModel,
+  readStoredStreamPreviewEnabled,
+  supportsImageQuality,
+  supportsImageStreamPreview,
+  toOptionValue,
+  withImageQualityConfig,
+  withImageSizeConfig,
+  withImageStreamPreviewConfig,
+  writeStoredStreamPreviewEnabled,
+  type DrawImageSizeOption,
+  type DrawPromptStyleId,
+  type GenerateTarget,
+  type GifPostprocessResult,
+  type ProviderModelGroup
+} from './draw-page/draw-page-helpers'
 
 export function DrawPage(): React.JSX.Element {
   const [pageMode, setPageMode] = useState<'generate' | 'graph'>('generate')
@@ -1714,221 +1228,15 @@ export function DrawPage(): React.JSX.Element {
     providerModelGroups[0] ??
     null
 
-  const renderRunCard = (run: DrawRun): React.JSX.Element => {
-    const gifAssets = run.mode === 'gif' ? getGifAssets(run) : { grid: null, gif: null, frames: [] }
-    const gifFallbackImages =
-      run.mode === 'gif'
-        ? run.images.filter((image) => !image.kind || image.kind === 'generated')
-        : []
-    const errorDetails =
-      run.error?.details ??
-      (run.error && isNoImageOutputErrorMessage(run.error.message)
-        ? buildNoImageOutputDetails(run, t)
-        : undefined)
-
-    return (
-      <div key={run.id} className="rounded-2xl border bg-background/70 p-4 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium leading-relaxed">{run.prompt}</p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-              <Badge variant="secondary" className="text-[10px] font-normal">
-                {run.providerName}
-              </Badge>
-              <Badge variant="outline" className="text-[10px] font-normal">
-                {run.modelName}
-              </Badge>
-              <Badge variant="outline" className="text-[10px] font-normal">
-                {run.mode === 'gif' ? t('drawPage.modeGif') : t('drawPage.modeImage')}
-              </Badge>
-              <span>{formatTime(run.createdAt)}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <div
-              className={cn(
-                'flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-medium',
-                run.isGenerating
-                  ? 'bg-primary/10 text-primary'
-                  : run.error
-                    ? 'bg-destructive/10 text-destructive'
-                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-              )}
-            >
-              {run.isGenerating ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : run.error ? (
-                <Square className="size-3.5" />
-              ) : (
-                <Sparkles className="size-3.5" />
-              )}
-              {getRunStatusLabel(run, t)}
-            </div>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              onClick={() => handleDeleteRun(run.id)}
-              disabled={run.isGenerating}
-              aria-label={t('drawPage.deleteRecord')}
-              title={t('drawPage.deleteRecord')}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
-          </div>
-        </div>
-
-        {run.mode === 'gif' && (
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => void handleRetryGifRun(run)}
-              disabled={run.isGenerating || !run.meta?.gif}
-            >
-              <RefreshCcw className="size-3.5" />
-              {t('drawPage.retryGif')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => void handleDownloadAsset(gifAssets.gif, 'animation.gif')}
-              disabled={!gifAssets.gif}
-            >
-              <Download className="size-3.5" />
-              {t('drawPage.downloadGif')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 text-xs"
-              onClick={() => void handleDownloadAsset(gifAssets.grid, 'grid.png')}
-              disabled={!gifAssets.grid}
-            >
-              <Download className="size-3.5" />
-              {t('drawPage.downloadGrid')}
-            </Button>
-          </div>
-        )}
-
-        {run.isGenerating && run.previewImage && (
-          <div className="mt-4">
-            <div className="mb-2 flex items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t('drawPage.realtimePreview')}
-              </span>
-              {typeof run.previewImageIndex === 'number' && (
-                <Badge variant="outline" className="text-[10px] font-normal">
-                  {t('drawPage.previewIndex', { index: run.previewImageIndex + 1 })}
-                </Badge>
-              )}
-            </div>
-            <ImagePreview
-              src={run.previewImage.src}
-              alt={run.prompt}
-              filePath={run.previewImage.filePath}
-            />
-          </div>
-        )}
-
-        {run.error && (
-          <div className="mt-4">
-            <ImageGenerationErrorCard
-              code={run.error.code}
-              message={run.error.message}
-              details={errorDetails}
-            />
-          </div>
-        )}
-
-        {run.mode === 'gif' ? (
-          <>
-            {(gifAssets.gif || gifAssets.grid) && (
-              <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                {gifAssets.gif && (
-                  <div>
-                    <p className="mb-2 text-xs font-medium text-muted-foreground">
-                      {t('drawPage.gifOutputLabel')}
-                    </p>
-                    <ImagePreview
-                      src={gifAssets.gif.src}
-                      alt={run.prompt}
-                      filePath={gifAssets.gif.filePath}
-                    />
-                  </div>
-                )}
-                {gifAssets.grid && (
-                  <div>
-                    <p className="mb-2 text-xs font-medium text-muted-foreground">
-                      {t('drawPage.gifGridLabel')}
-                    </p>
-                    <ImagePreview
-                      src={gifAssets.grid.src}
-                      alt={run.prompt}
-                      filePath={gifAssets.grid.filePath}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {gifAssets.frames.length > 0 && (
-              <Collapsible className="mt-4 rounded-xl border bg-muted/10 px-3 py-2">
-                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-foreground">
-                  <span>
-                    {t('drawPage.framesSectionTitle', { count: gifAssets.frames.length })}
-                  </span>
-                  <ChevronDown className="size-4 text-muted-foreground" />
-                </CollapsibleTrigger>
-                <CollapsibleContent className="pt-3">
-                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {gifAssets.frames.map((image, index) => (
-                      <div key={image.id}>
-                        <p className="mb-2 text-xs font-medium text-muted-foreground">
-                          {t('drawPage.gifFrameLabel', { index: index + 1 })}
-                        </p>
-                        <ImagePreview src={image.src} alt={run.prompt} filePath={image.filePath} />
-                      </div>
-                    ))}
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            )}
-
-            {gifFallbackImages.length > 0 &&
-              !gifAssets.gif &&
-              !gifAssets.grid &&
-              gifAssets.frames.length === 0 && (
-                <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                  {gifFallbackImages.map((image) => (
-                    <ImagePreview
-                      key={image.id}
-                      src={image.src}
-                      alt={run.prompt}
-                      filePath={image.filePath}
-                    />
-                  ))}
-                </div>
-              )}
-          </>
-        ) : (
-          run.images.length > 0 && (
-            <div className="mt-4 grid gap-3 lg:grid-cols-2">
-              {run.images.map((image) => (
-                <ImagePreview
-                  key={image.id}
-                  src={image.src}
-                  alt={run.prompt}
-                  filePath={image.filePath}
-                />
-              ))}
-            </div>
-          )
-        )}
-      </div>
-    )
-  }
+  const renderRunCard = (run: DrawRun): React.JSX.Element => (
+    <DrawRunCard
+      key={run.id}
+      run={run}
+      onDeleteRun={handleDeleteRun}
+      onRetryGifRun={(targetRun) => void handleRetryGifRun(targetRun)}
+      onDownloadAsset={(image, fallbackName) => void handleDownloadAsset(image, fallbackName)}
+    />
+  )
 
   if (providerModelGroups.length === 0 && pageMode === 'generate') {
     return (
@@ -2428,219 +1736,31 @@ export function DrawPage(): React.JSX.Element {
             </div>
           </div>
 
-          <Dialog open={optimizationDialogOpen} onOpenChange={handleOptimizationDialogChange}>
-            <DialogContent className="sm:max-w-2xl">
-              <DialogHeader>
-                <DialogTitle className="text-sm">{t('drawPage.optimizePrompt')}</DialogTitle>
-                <DialogDescription className="text-xs">
-                  {t('drawPage.optimizePromptDesc')}
-                </DialogDescription>
-                {optimizationElapsedMs !== null && (
-                  <div className="mt-2 flex items-center gap-2">
-                    <Badge variant="secondary" className="gap-1 text-[10px] font-normal">
-                      {isOptimizingPrompt && <Loader2 className="size-3 animate-spin" />}
-                      {t(
-                        isOptimizingPrompt
-                          ? 'drawPage.optimizeElapsedRunning'
-                          : 'drawPage.optimizeElapsed',
-                        { seconds: formatElapsedSeconds(optimizationElapsedMs) }
-                      )}
-                    </Badge>
-                  </div>
-                )}
-              </DialogHeader>
-              <div className="space-y-3">
-                <div>
-                  <p className="mb-1 text-xs font-medium text-foreground">
-                    {t('drawPage.promptCoreSuggestionLabel')}
-                  </p>
-                  <Input
-                    value={promptCoreSuggestion}
-                    onChange={(event) => setPromptCoreSuggestion(event.target.value)}
-                    placeholder={t('drawPage.promptCoreSuggestionPlaceholder')}
-                    disabled={isOptimizingPrompt}
-                  />
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {t('drawPage.promptCoreSuggestionHint')}
-                  </p>
-                </div>
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-foreground">
-                      {t('drawPage.promptStyleLabel')}
-                    </p>
-                    <Badge variant="secondary" className="text-[10px] font-normal">
-                      {t('drawPage.promptStyleSelectedCount', {
-                        count: selectedPromptStyleIds.length
-                      })}
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {DRAW_PROMPT_STYLE_OPTIONS.map((style) => {
-                      const selected = selectedPromptStyleIds.includes(style.id)
-                      return (
-                        <Button
-                          key={style.id}
-                          type="button"
-                          variant={selected ? 'default' : 'outline'}
-                          size="sm"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => handleTogglePromptStyle(style.id)}
-                          disabled={isOptimizingPrompt}
-                        >
-                          {t(`drawPage.promptStyleOptions.${style.id}`)}
-                        </Button>
-                      )
-                    })}
-                  </div>
-                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                    {t('drawPage.promptStyleHint')}
-                  </p>
-                </div>
-                {optimizedPrompt.trim() ? (
-                  <div className="max-h-[42vh] overflow-y-auto rounded-lg border bg-muted/30 p-3 text-sm leading-6 whitespace-pre-wrap">
-                    {optimizedPrompt}
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-dashed bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
-                    {t('drawPage.optimizeDialogHint')}
-                  </div>
-                )}
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => handleOptimizationDialogChange(false)}>
-                  {t('drawPage.cancelOptimize')}
-                </Button>
-                <Button
-                  variant={optimizedPrompt.trim() ? 'outline' : 'default'}
-                  onClick={() => void handleOptimizePrompt()}
-                  disabled={isOptimizingPrompt || !prompt.trim()}
-                >
-                  {isOptimizingPrompt && <Loader2 className="size-4 animate-spin" />}
-                  {optimizedPrompt.trim()
-                    ? t('drawPage.reOptimizePrompt')
-                    : t('drawPage.startOptimizePrompt')}
-                </Button>
-                {optimizedPrompt.trim() && (
-                  <Button onClick={handleUseOptimizedPrompt} disabled={isOptimizingPrompt}>
-                    {t('drawPage.useOptimizedPrompt')}
-                  </Button>
-                )}
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+          <DrawOptimizationDialog
+            open={optimizationDialogOpen}
+            onOpenChange={handleOptimizationDialogChange}
+            prompt={prompt}
+            promptCoreSuggestion={promptCoreSuggestion}
+            onPromptCoreSuggestionChange={setPromptCoreSuggestion}
+            selectedPromptStyleIds={selectedPromptStyleIds}
+            onTogglePromptStyle={handleTogglePromptStyle}
+            optimizedPrompt={optimizedPrompt}
+            isOptimizingPrompt={isOptimizingPrompt}
+            optimizationElapsedMs={optimizationElapsedMs}
+            onOptimizePrompt={() => void handleOptimizePrompt()}
+            onUseOptimizedPrompt={handleUseOptimizedPrompt}
+          />
 
-          <Dialog open={modelDialogOpen} onOpenChange={setModelDialogOpen}>
-            <DialogContent className="h-[min(85vh,720px)] max-h-[85vh] grid-rows-[auto,minmax(0,1fr)] overflow-hidden p-4 sm:max-w-2xl">
-              <DialogHeader className="pr-8">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <DialogTitle className="text-sm">{t('drawPage.modelSection')}</DialogTitle>
-                    <DialogDescription className="mt-1 text-xs">
-                      {t('drawPage.modelSectionDesc')}
-                    </DialogDescription>
-                  </div>
-                  <Badge variant="secondary" className="text-[10px]">
-                    {t('drawPage.modelsLoaded', { count: imageModelCount })}
-                  </Badge>
-                </div>
-              </DialogHeader>
-
-              <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-background/50 p-3">
-                <div className="shrink-0 border-b pb-3">
-                  <div className="mb-2 text-xs font-medium text-muted-foreground">
-                    {t('drawPage.providerSection')}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {dialogGroup && (
-                      <ProviderIcon builtinId={dialogGroup.provider.builtinId} size={16} />
-                    )}
-                    <Select
-                      value={dialogGroup?.provider.id ?? ''}
-                      onValueChange={(value) => setDialogProviderId(value)}
-                    >
-                      <SelectTrigger className="w-full min-w-0 text-sm">
-                        <SelectValue placeholder={t('drawPage.selectProvider')} />
-                      </SelectTrigger>
-                      <SelectContent align="start" className="max-h-80">
-                        {providerModelGroups.map((group) => (
-                          <SelectItem key={group.provider.id} value={group.provider.id}>
-                            <span className="flex min-w-0 items-center gap-2">
-                              <ProviderIcon builtinId={group.provider.builtinId} size={16} />
-                              <span className="truncate">{group.provider.name}</span>
-                            </span>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="mt-3 flex items-center gap-2">
-                    <Badge
-                      variant={dialogGroup?.provider.enabled ? 'secondary' : 'outline'}
-                      className="text-[10px]"
-                    >
-                      {dialogGroup?.provider.enabled
-                        ? t('drawPage.providerEnabled')
-                        : t('drawPage.providerDisabledBadge')}
-                    </Badge>
-                    <Badge variant="outline" className="text-[10px]">
-                      {dialogGroup?.models.length ?? 0}
-                    </Badge>
-                  </div>
-                </div>
-
-                <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <div className="text-xs font-medium text-muted-foreground">
-                      {t('drawPage.selectModel')}
-                    </div>
-                    <span className="text-xs text-muted-foreground">
-                      {dialogGroup?.provider.name}
-                    </span>
-                  </div>
-
-                  <div className="flex-1 min-h-0 space-y-2 overflow-y-auto pr-1">
-                    {dialogGroup?.models.map((model) => {
-                      const optionValue = toOptionValue(dialogGroup.provider.id, model.id)
-                      const isSelected = optionValue === selectedOptionValue
-
-                      return (
-                        <button
-                          key={optionValue}
-                          type="button"
-                          onClick={() => handleSelectModel(optionValue)}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
-                            isSelected
-                              ? 'border-primary bg-primary/5'
-                              : 'border-transparent hover:border-border hover:bg-muted/50'
-                          )}
-                        >
-                          <div className="min-w-0 flex items-center gap-2">
-                            <ModelIcon icon={model.icon} size={16} />
-                            <div className="min-w-0">
-                              <div className="truncate text-sm font-medium">{model.name}</div>
-                              <div className="text-xs text-muted-foreground">
-                                {model.type || dialogGroup.provider.type}
-                              </div>
-                            </div>
-                          </div>
-                          <Badge
-                            variant={model.enabled ? 'secondary' : 'outline'}
-                            className="text-[10px]"
-                          >
-                            {model.enabled
-                              ? t('drawPage.modelEnabled')
-                              : t('drawPage.modelDisabledBadge')}
-                          </Badge>
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              </div>
-            </DialogContent>
-          </Dialog>
+          <DrawModelPickerDialog
+            open={modelDialogOpen}
+            onOpenChange={setModelDialogOpen}
+            imageModelCount={imageModelCount}
+            providerModelGroups={providerModelGroups}
+            dialogGroup={dialogGroup}
+            selectedOptionValue={selectedOptionValue}
+            onDialogProviderChange={setDialogProviderId}
+            onSelectModel={handleSelectModel}
+          />
         </div>
 
         <div className="flex min-h-[420px] min-w-0 flex-1 flex-col md:min-h-0">

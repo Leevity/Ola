@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useTranslation } from 'react-i18next'
 
 export interface RunTraceSpanView {
   spanId: string
@@ -42,6 +43,7 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
   onExportJson,
   onClear
 }) => {
+  const { t } = useTranslation('settings')
   const [selectedRunId, setSelectedRunId] = React.useState<string | null>(runs[0]?.runId ?? null)
   const selected = runs.find((r) => r.runId === selectedRunId) ?? runs[0] ?? null
 
@@ -49,9 +51,13 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
     <div className="flex flex-col gap-3 p-4 text-sm">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="font-semibold text-base">Run Trace Diagnostics</h3>
+          <h3 className="font-semibold text-base">
+            {t('runTrace.title', { defaultValue: 'Run Trace Diagnostics' })}
+          </h3>
           <p className="text-xs opacity-70">
-            Redacted Runtime execution timeline linked by runId and requestId.
+            {t('runTrace.panelDesc', {
+              defaultValue: 'Redacted Runtime execution timeline linked by runId and requestId.'
+            })}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -61,7 +67,7 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
               onClick={onRefresh}
               className="px-2.5 py-1 rounded border text-xs"
             >
-              Refresh
+              {t('runTrace.refresh', { defaultValue: 'Refresh' })}
             </button>
           )}
           {onExportJson && (
@@ -70,12 +76,12 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
               onClick={() => onExportJson(selected?.runId)}
               className="px-2.5 py-1 rounded border text-xs"
             >
-              Export JSON
+              {t('runTrace.exportJson', { defaultValue: 'Export JSON' })}
             </button>
           )}
           {onClear && (
             <button type="button" onClick={onClear} className="px-2.5 py-1 rounded border text-xs">
-              Clear
+              {t('runTrace.clear', { defaultValue: 'Clear' })}
             </button>
           )}
         </div>
@@ -83,7 +89,7 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
 
       {runs.length === 0 ? (
         <div className="p-6 text-center opacity-60 border rounded">
-          No run traces recorded in this session yet.
+          {t('runTrace.empty', { defaultValue: 'No run traces recorded in this session yet.' })}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -102,7 +108,11 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
                   <span>{run.status}</span>
                 </div>
                 <div className="text-[11px] opacity-70">
-                  {run.spans.length} spans • {run.durationMs ?? 0}ms
+                  {t('runTrace.spansSummary', {
+                    count: run.spans.length,
+                    duration: run.durationMs ?? 0,
+                    defaultValue: '{{count}} spans • {{duration}}ms'
+                  })}
                   {run.requestId ? ` • req:${run.requestId}` : ''}
                 </div>
               </button>
@@ -113,7 +123,12 @@ export const RunTracePanel: React.FC<RunTracePanelProps> = ({
             {selected ? (
               <div className="flex flex-col gap-2">
                 <div className="text-xs font-mono opacity-80">
-                  Run {selected.runId} ({selected.status}) — {selected.durationMs ?? 0}ms
+                  {t('runTrace.runHeader', {
+                    runId: selected.runId,
+                    status: selected.status,
+                    duration: selected.durationMs ?? 0,
+                    defaultValue: 'Run {{runId}} ({{status}}) — {{duration}}ms'
+                  })}
                 </div>
                 {selected.spans.map((span) => (
                   <div key={span.spanId} className="border rounded px-2.5 py-1.5 text-xs">

@@ -2541,5 +2541,19 @@
       "automation": "Automation & Collaboration",
       "diagnostics": "Developer & Diagnostics"
     }
+  },
+  "runTrace": {
+    "title": "Run Trace Diagnostics",
+    "sectionDesc": "Inspect redacted runtime turn and remote RPC spans linked by runId/requestId.",
+    "panelDesc": "Redacted Runtime execution timeline linked by runId and requestId.",
+    "open": "Open",
+    "hide": "Hide",
+    "loading": "Loading traces...",
+    "refresh": "Refresh",
+    "exportJson": "Export JSON",
+    "clear": "Clear",
+    "empty": "No run traces recorded in this session yet.",
+    "spansSummary": "{{count}} spans • {{duration}}ms",
+    "runHeader": "Run {{runId}} ({{status}}) — {{duration}}ms"
   }
 }

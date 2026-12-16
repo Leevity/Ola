@@ -2,12 +2,9 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { assertValidP256Point, deriveDeviceId } from './crypto-primitives'
 
-export interface PairedPeerRecord {
-  deviceId: string
-  name: string
-  publicPointBase64Url: string
-  pairedAt: number
-}
+import type { PairedPeerRecord } from '../../../shared/remote/paired-peer-types'
+
+export type { PairedPeerRecord }
 
 interface PairedPeersFile {
   version: 1

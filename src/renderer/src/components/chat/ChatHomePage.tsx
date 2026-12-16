@@ -12,7 +12,6 @@ import {
   type SessionEnvironmentKind
 } from '@renderer/components/chat/SessionStatusRow'
 import { GoalFooterPill } from '@renderer/components/goal/GoalSessionControls'
-import { ProjectTerminalDock } from '@renderer/components/terminal/ProjectTerminalDock'
 import {
   mapConversationModeToSendParams,
   resolveAcpAvailability,
@@ -20,15 +19,32 @@ import {
 } from '@renderer/lib/conversation-mode'
 import { isTsRuntimeAvailable } from '@renderer/lib/ipc/ts-runtime-bridge'
 import { useSshStore } from '@renderer/stores/ssh-store'
-import { WorkingFolderSelectorDialog } from './WorkingFolderSelectorDialog'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { awaitPendingSessionCreate, useChatStore, type Project } from '@renderer/stores/chat-store'
 import { useChatActions, type SendMessageOptions } from '@renderer/hooks/use-chat-actions'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
 import { ensureDefaultChatWorkingFolder } from '@renderer/lib/chat-working-folder'
 import type { NewSessionProjectOption } from './NewSessionProjectSelector'
-import { ChatHomeInsights } from './ChatHomeInsights'
-import { FirstSuccessPanel } from './FirstSuccessPanel'
+
+const ProjectTerminalDock = React.lazy(async () => {
+  const mod = await import('@renderer/components/terminal/ProjectTerminalDock')
+  return { default: mod.ProjectTerminalDock }
+})
+
+const WorkingFolderSelectorDialog = React.lazy(async () => {
+  const mod = await import('./WorkingFolderSelectorDialog')
+  return { default: mod.WorkingFolderSelectorDialog }
+})
+
+const ChatHomeInsights = React.lazy(async () => {
+  const mod = await import('./ChatHomeInsights')
+  return { default: mod.ChatHomeInsights }
+})
+
+const FirstSuccessPanel = React.lazy(async () => {
+  const mod = await import('./FirstSuccessPanel')
+  return { default: mod.FirstSuccessPanel }
+})
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import type { TaskProfileConfig } from '@renderer/lib/task-profile'
@@ -570,33 +586,35 @@ export function ChatHomePage(): React.JSX.Element {
               </button>
 
               {showExploreExtras ? (
-                <div className="flex w-full flex-col gap-4">
-                  <FirstSuccessPanel
-                    hasLocalProject={Boolean(homeWorkingFolder && !homeSshConnectionId)}
-                    hasRemoteProject={Boolean(homeSshConnectionId && homeWorkingFolder)}
-                    sshConnectionId={homeSshConnectionId}
-                    workingFolder={homeWorkingFolder}
-                    onUsePrompt={(prompt, scenarioId) => {
-                      setPendingScenarioPolicy(
-                        scenarioId === 'project-review'
-                          ? 'project-read-only'
-                          : scenarioId === 'ssh-review'
-                            ? 'ssh-read-only'
-                            : 'materials-no-tools'
-                      )
-                      applySuggestedPrompt(prompt)
-                    }}
-                    onOpenTasks={openTasksPage}
-                    onOpenModelSettings={() => useUIStore.getState().openSettingsPage('model')}
-                    onChooseProject={() => setCreateProjectDialogOpen(true)}
-                    onOpenSshConnections={() => {
-                      useUIStore.getState().setRemoteWorkspaceSection('ssh')
-                      useUIStore.getState().setActiveNavItem('remote')
-                    }}
-                  />
+                <React.Suspense fallback={null}>
+                  <div className="flex w-full flex-col gap-4">
+                    <FirstSuccessPanel
+                      hasLocalProject={Boolean(homeWorkingFolder && !homeSshConnectionId)}
+                      hasRemoteProject={Boolean(homeSshConnectionId && homeWorkingFolder)}
+                      sshConnectionId={homeSshConnectionId}
+                      workingFolder={homeWorkingFolder}
+                      onUsePrompt={(prompt, scenarioId) => {
+                        setPendingScenarioPolicy(
+                          scenarioId === 'project-review'
+                            ? 'project-read-only'
+                            : scenarioId === 'ssh-review'
+                              ? 'ssh-read-only'
+                              : 'materials-no-tools'
+                        )
+                        applySuggestedPrompt(prompt)
+                      }}
+                      onOpenTasks={openTasksPage}
+                      onOpenModelSettings={() => useUIStore.getState().openSettingsPage('model')}
+                      onChooseProject={() => setCreateProjectDialogOpen(true)}
+                      onOpenSshConnections={() => {
+                        useUIStore.getState().setRemoteWorkspaceSection('ssh')
+                        useUIStore.getState().setActiveNavItem('remote')
+                      }}
+                    />
 
-                  <ChatHomeInsights />
-                </div>
+                    <ChatHomeInsights />
+                  </div>
+                </React.Suspense>
               ) : null}
             </div>
           </div>
@@ -612,55 +630,63 @@ export function ChatHomePage(): React.JSX.Element {
               : 'shrink-0 border-t border-border/50'
           }
         >
-          <ProjectTerminalDock
-            projectId={homeProject.id}
-            projectName={homeProject.name}
-            workingFolder={homeWorkingFolder ?? null}
-            sshConnectionId={homeSshConnectionId}
-            dockArea={terminalDockLayout.effectiveArea}
-            canMove
-            moveDisabledReason={
-              !terminalDockLayout.canMoveRight
-                ? t('layout:terminalDock.rightDockNeedsSpace', {
-                    defaultValue: 'Expand the workspace to move the terminal to the right.'
-                  })
-                : undefined
-            }
-          />
+          <React.Suspense fallback={null}>
+            <ProjectTerminalDock
+              projectId={homeProject.id}
+              projectName={homeProject.name}
+              workingFolder={homeWorkingFolder ?? null}
+              sshConnectionId={homeSshConnectionId}
+              dockArea={terminalDockLayout.effectiveArea}
+              canMove
+              moveDisabledReason={
+                !terminalDockLayout.canMoveRight
+                  ? t('layout:terminalDock.rightDockNeedsSpace', {
+                      defaultValue: 'Expand the workspace to move the terminal to the right.'
+                    })
+                  : undefined
+              }
+            />
+          </React.Suspense>
         </div>
       )}
 
-      {taskProfile === 'code' && (
-        <WorkingFolderSelectorDialog
-          open={folderDialogOpen}
-          onOpenChange={setFolderDialogOpen}
-          workingFolder={homeWorkingFolder}
-          sshConnectionId={homeSshConnectionId}
-          onSelectLocalFolder={(folderPath) =>
-            updateHomeProjectDirectory({
-              workingFolder: folderPath,
-              sshConnectionId: null
-            })
-          }
-          onSelectSshFolder={(folderPath, connectionId) =>
-            updateHomeProjectDirectory({
-              workingFolder: folderPath,
-              sshConnectionId: connectionId
-            })
-          }
-        />
-      )}
+      {taskProfile === 'code' && folderDialogOpen ? (
+        <React.Suspense fallback={null}>
+          <WorkingFolderSelectorDialog
+            open={folderDialogOpen}
+            onOpenChange={setFolderDialogOpen}
+            workingFolder={homeWorkingFolder}
+            sshConnectionId={homeSshConnectionId}
+            onSelectLocalFolder={(folderPath) =>
+              updateHomeProjectDirectory({
+                workingFolder: folderPath,
+                sshConnectionId: null
+              })
+            }
+            onSelectSshFolder={(folderPath, connectionId) =>
+              updateHomeProjectDirectory({
+                workingFolder: folderPath,
+                sshConnectionId: connectionId
+              })
+            }
+          />
+        </React.Suspense>
+      ) : null}
 
-      <WorkingFolderSelectorDialog
-        open={createProjectDialogOpen}
-        onOpenChange={setCreateProjectDialogOpen}
-        createMode
-        projectName={t('input.newProject', { defaultValue: 'New project' })}
-        onSelectLocalFolder={(folderPath) => handleCreateProjectWithDirectory(folderPath, null)}
-        onSelectSshFolder={(folderPath, connectionId) =>
-          handleCreateProjectWithDirectory(folderPath, connectionId)
-        }
-      />
+      {createProjectDialogOpen ? (
+        <React.Suspense fallback={null}>
+          <WorkingFolderSelectorDialog
+            open={createProjectDialogOpen}
+            onOpenChange={setCreateProjectDialogOpen}
+            createMode
+            projectName={t('input.newProject', { defaultValue: 'New project' })}
+            onSelectLocalFolder={(folderPath) => handleCreateProjectWithDirectory(folderPath, null)}
+            onSelectSshFolder={(folderPath, connectionId) =>
+              handleCreateProjectWithDirectory(folderPath, connectionId)
+            }
+          />
+        </React.Suspense>
+      ) : null}
     </div>
   )
 }

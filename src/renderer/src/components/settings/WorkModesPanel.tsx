@@ -8,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@renderer/components/ui/select'
+import { useShallow } from 'zustand/react/shallow'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useProviderStore } from '@renderer/stores/provider-store'
 import {
@@ -25,7 +26,14 @@ type ProfileTab = TaskProfile | 'shared'
 
 export function WorkModesPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
-  const settings = useSettingsStore()
+  const settings = useSettingsStore(
+    useShallow((s) => ({
+      codeProfileConfig: s.codeProfileConfig,
+      defaultTaskProfile: s.defaultTaskProfile,
+      updateSettings: s.updateSettings,
+      workProfileConfig: s.workProfileConfig
+    }))
+  )
   const providers = useProviderStore((state) => state.providers)
   const [activeTab, setActiveTab] = React.useState<ProfileTab>('work')
 

@@ -12,6 +12,7 @@ const read = (relativePath: string): Promise<string> => readCollapsedSource(rela
 
 const [
   uiStore,
+  uiStoreTypes,
   chatStore,
   layout,
   settingsPage,
@@ -49,6 +50,7 @@ const [
   webContentsViewService
 ] = await Promise.all([
   read('src/renderer/src/stores/ui-store.ts'),
+  read('src/renderer/src/stores/ui-store/types.ts'),
   read('src/renderer/src/stores/chat/chat-types.ts'),
   read('src/renderer/src/components/layout/Layout.tsx'),
   read('src/renderer/src/components/settings/SettingsPage.tsx'),
@@ -86,11 +88,12 @@ const [
   read('src/main/browser/web-contents-view-service.ts')
 ])
 
+const uiStoreCombined = `${uiStore}\n${uiStoreTypes}`
 assert(
-  uiStore.includes("export type AppMode = 'chat' | 'clarify' | 'execute'") &&
-    uiStore.includes("mode === 'cowork' || mode === 'code' || mode === 'execute'") &&
-    uiStore.includes('export type LegacyAppMode = ') &&
-    uiStore.includes("mode === 'acp'"),
+  uiStoreCombined.includes("export type AppMode = 'chat' | 'clarify' | 'execute'") &&
+    uiStoreCombined.includes("mode === 'cowork' || mode === 'code' || mode === 'execute'") &&
+    uiStoreCombined.includes('export type LegacyAppMode = ') &&
+    uiStoreCombined.includes("mode === 'acp'"),
   'App mode migration to Execute is incomplete'
 )
 assert(
@@ -273,7 +276,7 @@ assert(
   'legacy session modes are not normalized to Execute'
 )
 assert(
-  uiStore.includes('export type ActiveSurface =') &&
+  uiStoreCombined.includes('export type ActiveSurface =') &&
     uiStore.match(/function activeSurfacePatch\(\s*activeSurface:\s*ActiveSurface\s*\)/) &&
     layout.includes('const activeSurface = useUIStore((s) => s.activeSurface)'),
   'single ActiveSurface navigation state is missing'
