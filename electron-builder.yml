@@ -14,6 +14,7 @@ files:
   # The TypeScript runtime is authoritative. Ignored build outputs can leave
   # old Native Worker binaries under resources/, so never package that tree.
   - '!resources/native-worker/**'
+  - '!packages/desktop-native/**'
   - '!**/.vscode/*'
   - '!src/*'
   - '!{tools,tests,scripts,docs}/**'
@@ -128,6 +129,9 @@ win:
   executableName: ola
   icon: build/icon.ico
   legalTrademarks: Ola
+  extraResources:
+    - from: build/desktop-native/win32-x64/ola-desktop-helper.exe
+      to: bin/ola-desktop-helper.exe
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
@@ -148,6 +152,9 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   hardenedRuntime: true
+  extraFiles:
+    - from: build/desktop-native/darwin-arm64/ola-desktop-helper
+      to: Contents/Helpers/ola-desktop-helper
   signIgnore:
     - '\.(?:pak|dat|bin|nib|icns|asar|png|ico|wasm|jpg|jpeg|gif|svg|webp|ttf|otf|woff|woff2|eot|mp3|wav|ogg|mp4|webm|pdf|zip|tar|gz|tgz|db|sqlite|DS_Store)$'
   extendInfo:
@@ -165,6 +172,9 @@ linux:
     - deb
   maintainer: electronjs.org
   category: Utility
+  extraResources:
+    - from: build/desktop-native/linux-x64/ola-desktop-helper
+      to: bin/ola-desktop-helper
 appImage:
   artifactName: ${name}-${version}.${ext}
 # Native modules are rebuilt by scripts/postinstall.mjs during npm ci.

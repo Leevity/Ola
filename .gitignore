@@ -1,4 +1,4 @@
-﻿node_modules
+node_modules
 dist
 out
 dist-local-release-smoke/
@@ -38,3 +38,7 @@ pnpm-lock.yaml
 # Scratch space for one-off local scripts and captures
 /tmp/
 .workbuddy/
+# Built-in desktop native helper build outputs
+packages/desktop-native/macos/.build/
+packages/desktop-native/rust/target/
+build/desktop-native/

@@ -21,6 +21,7 @@
       "!.tmp-*.cjs",
       "!out-e2e/**",
       "!.workbuddy/**",
+      "!packages/desktop-native/**",
       "!**/.next/**",
       "!**/.claude/**",
       "!pnpm-lock.yaml",
