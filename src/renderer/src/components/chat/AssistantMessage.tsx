@@ -65,12 +65,7 @@ import {
   getLiveOutputCursorClass
 } from '@renderer/lib/live-output-animation'
 import type { RequestRetryState, ToolCallState } from '@renderer/lib/agent/types'
-import {
-  DESKTOP_CLICK_TOOL_NAME,
-  DESKTOP_SCREENSHOT_TOOL_NAME,
-  DESKTOP_TYPE_TOOL_NAME,
-  IMAGE_GENERATE_TOOL_NAME
-} from '@renderer/lib/app-plugin/types'
+import { IMAGE_GENERATE_TOOL_NAME } from '@renderer/lib/app-plugin/types'
 import { isBrowserToolName } from '@renderer/lib/app-plugin/browser-tool-names'
 import { imageBlockToAttachment } from '@renderer/lib/image-attachments'
 import { useImageEditStore } from '@renderer/stores/image-edit-store'
@@ -132,9 +127,11 @@ const SPECIAL_TOOLS = new Set([
   'ExitPlanMode',
   'visualize_show_widget',
   IMAGE_GENERATE_TOOL_NAME,
-  DESKTOP_SCREENSHOT_TOOL_NAME,
-  DESKTOP_CLICK_TOOL_NAME,
-  DESKTOP_TYPE_TOOL_NAME
+  'desktop_observe',
+  'desktop_act',
+  'desktop_open',
+  'desktop_guide',
+  'desktop_stop'
 ])
 const EMPTY_LIVE_TOOL_CALLS: ToolCallState[] = []
 const EMPTY_SESSION_TASKS: TaskItem[] = []

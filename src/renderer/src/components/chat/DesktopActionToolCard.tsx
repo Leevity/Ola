@@ -3,18 +3,30 @@ import { useTranslation } from 'react-i18next'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ChevronDown,
-  Keyboard,
+  Eye,
+  ExternalLink,
   Loader2,
-  Monitor,
   MousePointerClick,
-  MoveVertical,
-  Clock3,
+  OctagonX,
+  Sparkles,
   TriangleAlert
 } from 'lucide-react'
 import type { ToolCallStatus } from '@renderer/lib/agent/types'
 import type { ImageBlock, TextBlock, ToolResultContent } from '@renderer/lib/api/types'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import { ImagePreview } from './ImagePreview'
+
+export const DESKTOP_ENGINE_TOOL_NAMES = new Set([
+  'desktop_observe',
+  'desktop_act',
+  'desktop_open',
+  'desktop_guide',
+  'desktop_stop'
+])
+
+export function isDesktopEngineToolName(name: string): boolean {
+  return DESKTOP_ENGINE_TOOL_NAMES.has(name)
+}
 
 interface DesktopActionToolCardProps {
   name: string
@@ -40,7 +52,7 @@ function parseErrorMessage(output: ToolResultContent | undefined): string | null
   if (parsed && !Array.isArray(parsed) && typeof parsed.error === 'string' && parsed.error.trim()) {
     return parsed.error
   }
-  return output.trim() || null
+  return null
 }
 
 function parseStructuredOutput(
@@ -52,11 +64,11 @@ function parseStructuredOutput(
 }
 
 function getToolIcon(name: string): React.JSX.Element {
-  if (name === 'DesktopScreenshot') return <Monitor className="size-4" />
-  if (name === 'DesktopClick') return <MousePointerClick className="size-4" />
-  if (name === 'DesktopScroll') return <MoveVertical className="size-4" />
-  if (name === 'DesktopWait') return <Clock3 className="size-4" />
-  return <Keyboard className="size-4" />
+  if (name === 'desktop_observe') return <Eye className="size-4" />
+  if (name === 'desktop_act') return <MousePointerClick className="size-4" />
+  if (name === 'desktop_open') return <ExternalLink className="size-4" />
+  if (name === 'desktop_guide') return <Sparkles className="size-4" />
+  return <OctagonX className="size-4" />
 }
 
 export function DesktopActionToolCard({
@@ -85,33 +97,43 @@ export function DesktopActionToolCard({
   }, [output])
 
   const summary = (() => {
-    if (name === 'DesktopScreenshot') {
-      return t('toolCall.desktop.screenshot.summary', {
-        width: notes[0]?.text.match(/(\d+)x(\d+)/)?.[1] ?? '?',
-        height: notes[0]?.text.match(/(\d+)x(\d+)/)?.[2] ?? '?'
+    if (name === 'desktop_observe') {
+      const app =
+        typeof jsonOutput?.app === 'string'
+          ? jsonOutput.app
+          : typeof input.target === 'string'
+            ? input.target
+            : ''
+      return app
+        ? t('toolCall.desktop.desktop_observe.summaryApp', {
+            app,
+            defaultValue: 'Observe {{app}}'
+          })
+        : t('toolCall.desktop.desktop_observe.summary', { defaultValue: 'Inspect screen' })
+    }
+    if (name === 'desktop_act') {
+      const action = typeof input.action === 'string' ? input.action : 'act'
+      return t('toolCall.desktop.desktop_act.summary', {
+        action,
+        defaultValue: 'Action: {{action}}'
       })
     }
-    if (name === 'DesktopClick') {
-      return t('toolCall.desktop.click.summary', {
-        x: jsonOutput?.x ?? input.x ?? '?',
-        y: jsonOutput?.y ?? input.y ?? '?',
-        action: jsonOutput?.action ?? input.action ?? 'click'
+    if (name === 'desktop_open') {
+      const target =
+        typeof input.app === 'string' ? input.app : typeof input.url === 'string' ? input.url : ''
+      return t('toolCall.desktop.desktop_open.summary', {
+        target: target || 'target',
+        defaultValue: 'Open {{target}}'
       })
     }
-    if (name === 'DesktopScroll') {
-      return t('toolCall.desktop.scroll.summary', {
-        scrollX: jsonOutput?.scrollX ?? input.scrollX ?? 0,
-        scrollY: jsonOutput?.scrollY ?? input.scrollY ?? 0
+    if (name === 'desktop_guide') {
+      const count = Array.isArray(input.markers) ? input.markers.length : 1
+      return t('toolCall.desktop.desktop_guide.summary', {
+        count,
+        defaultValue: 'Guide ({{count}})'
       })
     }
-    if (name === 'DesktopWait') {
-      return t('toolCall.desktop.wait.summary', {
-        delayMs: jsonOutput?.delayMs ?? input.delayMs ?? 0
-      })
-    }
-    return t('toolCall.desktop.type.summary', {
-      mode: jsonOutput?.mode ?? (input.text ? 'text' : input.key ? 'key' : 'hotkey')
-    })
+    return t('toolCall.desktop.desktop_stop.summary', { defaultValue: 'Emergency stop' })
   })()
 
   return (
@@ -139,7 +161,9 @@ export function DesktopActionToolCard({
             {getToolIcon(name)}
           </motion.span>
           <div>
-            <p className="text-sm font-medium">{t(`toolCall.desktop.${name}.title`)}</p>
+            <p className="text-sm font-medium">
+              {t(`toolCall.desktop.${name}.title`, { defaultValue: name })}
+            </p>
             <motion.p
               key={`${name}-${status}-${hasError ? 'error' : 'ok'}`}
               initial={{ opacity: 0, y: 4 }}
@@ -148,10 +172,10 @@ export function DesktopActionToolCard({
               className="text-[11px] text-muted-foreground"
             >
               {isRunning
-                ? t('toolCall.desktop.running')
+                ? t('toolCall.desktop.running', { defaultValue: 'Running' })
                 : hasError
-                  ? t('toolCall.desktop.failed')
-                  : t('toolCall.desktop.completed')}
+                  ? t('toolCall.desktop.failed', { defaultValue: 'Failed' })
+                  : t('toolCall.desktop.completed', { defaultValue: 'Completed' })}
             </motion.p>
           </div>
         </div>
@@ -167,8 +191,8 @@ export function DesktopActionToolCard({
           >
             <span>
               {collapsed
-                ? t('action.showMore', { ns: 'common' })
-                : t('action.showLess', { ns: 'common' })}
+                ? t('action.showMore', { ns: 'common', defaultValue: 'Show more' })
+                : t('action.showLess', { ns: 'common', defaultValue: 'Show less' })}
             </span>
             <motion.span animate={{ rotate: collapsed ? 0 : 180 }} transition={ITEM_TRANSITION}>
               <ChevronDown className="size-3" />
@@ -197,7 +221,11 @@ export function DesktopActionToolCard({
                   className="flex items-center gap-2 rounded-lg border border-dashed px-3 py-3 text-sm text-muted-foreground"
                 >
                   <Loader2 className="size-4 animate-spin" />
-                  <span>{t('toolCall.desktop.executing')}</span>
+                  <span>
+                    {t('toolCall.desktop.executing', {
+                      defaultValue: 'Executing desktop action...'
+                    })}
+                  </span>
                 </motion.div>
               ) : null}
 
@@ -218,7 +246,7 @@ export function DesktopActionToolCard({
               {images.length > 0 ? (
                 <div className="space-y-3">
                   <p className="text-xs font-medium text-muted-foreground">
-                    {t('toolCall.desktop.screenshot.preview')}
+                    {t('toolCall.desktop.screenshot.preview', { defaultValue: 'Screen preview' })}
                   </p>
                   {images.map((image, index) => {
                     const src =
@@ -240,7 +268,7 @@ export function DesktopActionToolCard({
 
               <div className="space-y-2">
                 <p className="text-xs font-medium text-muted-foreground">
-                  {t('toolCall.desktop.input')}
+                  {t('toolCall.desktop.input', { defaultValue: 'Input' })}
                 </p>
                 <pre className="overflow-x-auto rounded-lg bg-muted/20 px-3 py-2 text-xs text-foreground whitespace-pre-wrap break-words">
                   {JSON.stringify(input, null, 2)}
@@ -250,7 +278,7 @@ export function DesktopActionToolCard({
               {jsonOutput ? (
                 <div className="space-y-2">
                   <p className="text-xs font-medium text-muted-foreground">
-                    {t('toolCall.desktop.output')}
+                    {t('toolCall.desktop.output', { defaultValue: 'Output' })}
                   </p>
                   <pre className="overflow-x-auto rounded-lg bg-muted/20 px-3 py-2 text-xs text-foreground whitespace-pre-wrap break-words">
                     {JSON.stringify(jsonOutput, null, 2)}
@@ -261,7 +289,7 @@ export function DesktopActionToolCard({
               {notes.length > 0 ? (
                 <div className="space-y-2">
                   <p className="text-xs font-medium text-muted-foreground">
-                    {t('toolCall.desktop.notes')}
+                    {t('toolCall.desktop.notes', { defaultValue: 'Notes' })}
                   </p>
                   {notes.map((note, index) => (
                     <p

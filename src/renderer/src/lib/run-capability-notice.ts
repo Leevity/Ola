@@ -1,17 +1,9 @@
-import {
-  TS_RUNTIME_UNMIGRATED_CAPABILITY_TOOLS,
-  isUnmigratedTsRuntimeCapabilityTool
-} from './ipc/ts-runtime-text-eligibility'
-
-const DESKTOP_TOOL_NAMES = [...TS_RUNTIME_UNMIGRATED_CAPABILITY_TOOLS].filter((name) =>
-  name.startsWith('Desktop')
-)
+import { isUnmigratedTsRuntimeCapabilityTool } from './ipc/ts-runtime-text-eligibility'
 
 export interface DroppedCapabilitySources {
   advancedDrawEnabled?: boolean
   videoGenerationEnabled?: boolean
   codeGraphEnabled?: boolean
-  desktopControlEnabled?: boolean
   /** Tool names present in this run's registry snapshot (secondary signal). */
   snapshotToolNames: readonly string[]
 }
@@ -29,9 +21,6 @@ export function resolveDroppedCapabilities(input: DroppedCapabilitySources): str
   const names = new Set<string>()
   if (input.advancedDrawEnabled) names.add('CanvasOperation')
   if (input.videoGenerationEnabled) names.add('GenerateVideo')
-  if (input.desktopControlEnabled) {
-    for (const name of DESKTOP_TOOL_NAMES) names.add(name)
-  }
   for (const name of input.snapshotToolNames) {
     if (isUnmigratedTsRuntimeCapabilityTool(name)) names.add(name)
   }

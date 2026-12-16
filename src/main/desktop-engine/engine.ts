@@ -195,6 +195,10 @@ export class DesktopEngineService extends EventEmitter {
     return this.bridge
   }
 
+  withAcpExecutionLock<T>(fn: () => Promise<T>): Promise<T> {
+    return this.acpMutex.runExclusive(fn)
+  }
+
   getGate(): TsSafetyGate {
     return this.gate
   }

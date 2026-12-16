@@ -8,13 +8,14 @@ import {
   APP_PLUGIN_DESCRIPTORS,
   BROWSER_PLUGIN_ID,
   CODEGRAPH_PLUGIN_ID,
-  DESKTOP_CONTROL_PLUGIN_ID,
   IMAGE_PLUGIN_ID,
   isAppPluginEnabledByDefault,
   type AppPluginDescriptor,
   type AppPluginId,
   type AppPluginInstance
 } from '@renderer/lib/app-plugin/types'
+
+const KNOWN_PLUGIN_IDS = new Set<string>(APP_PLUGIN_DESCRIPTORS.map((d) => d.id))
 
 function createDefaultPlugin(id: AppPluginId): AppPluginInstance {
   return {
@@ -55,9 +56,6 @@ function clonePlugin(plugin: AppPluginInstance): AppPluginInstance {
 function normalizePluginOverride(plugin: AppPluginInstance): AppPluginInstance {
   const next = clonePlugin(plugin)
 
-  if (next.id === DESKTOP_CONTROL_PLUGIN_ID) {
-    next.enabled = false
-  }
   if (next.id === BROWSER_PLUGIN_ID) {
     next.browserAllowedDomains = sanitizeStringList(next.browserAllowedDomains)
     next.browserBlockedDomains = sanitizeStringList(next.browserBlockedDomains)
@@ -76,16 +74,15 @@ function normalizePluginOverride(plugin: AppPluginInstance): AppPluginInstance {
 }
 
 function provisionBuiltinPlugins(plugins: AppPluginInstance[]): AppPluginInstance[] {
-  const next = plugins.map((plugin) => ({ ...plugin }))
+  const next = plugins
+    .filter((plugin) => KNOWN_PLUGIN_IDS.has(plugin.id))
+    .map((plugin) => ({ ...plugin }))
 
   for (const descriptor of APP_PLUGIN_DESCRIPTORS) {
     const existing = next.find((plugin) => plugin.id === descriptor.id)
     if (!existing) {
       next.push(createDefaultPlugin(descriptor.id))
       continue
-    }
-    if (descriptor.id === DESKTOP_CONTROL_PLUGIN_ID) {
-      existing.enabled = false
     }
     if (descriptor.id === BROWSER_PLUGIN_ID) {
       existing.browserAllowedDomains = sanitizeStringList(existing.browserAllowedDomains)
@@ -120,7 +117,9 @@ export function resolvePluginsForProject(
   }
 
   const projectOverrides = Array.isArray(pluginsByProject[resolvedProjectId])
-    ? pluginsByProject[resolvedProjectId].map(normalizePluginOverride)
+    ? pluginsByProject[resolvedProjectId]
+        .filter((item) => KNOWN_PLUGIN_IDS.has(item.id))
+        .map(normalizePluginOverride)
     : []
 
   return globalPlugins.map((plugin) => {
@@ -173,7 +172,6 @@ interface AppPluginStore {
   getResolvedImagePluginConfig: (projectId?: string | null) => ProviderConfig | null
   isImageToolAvailable: (projectId?: string | null) => boolean
   isBrowserToolAvailable: (projectId?: string | null) => boolean
-  isDesktopControlToolAvailable: () => boolean
   isCodeGraphToolAvailable: (projectId?: string | null) => boolean
 }
 
@@ -244,7 +242,6 @@ export const useAppPluginStore = create<AppPluginStore>()(
         return Boolean(plugin?.enabled)
       },
 
-      isDesktopControlToolAvailable: () => false,
       isCodeGraphToolAvailable: (projectId) => {
         const plugin = get().getPlugin(CODEGRAPH_PLUGIN_ID, projectId)
         return Boolean(plugin?.enabled)

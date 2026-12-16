@@ -3,8 +3,8 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { basename, extname, join, relative, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createReleaseSbom, findPackagedArchive, readPackagedInventory } from './release-sbom.mjs'
-import { bundledBinaryComponents } from './agent-desktop-sbom.mjs'
-import { verifyAgentDesktopSignatures } from './agent-desktop-mac-sign.mjs'
+import { bundledDesktopNativeComponents } from './desktop-native-sbom.mjs'
+import { verifyDesktopNativeSignatures } from './desktop-native-mac-sign.mjs'
 
 // Keep the release verifier's static contract visible for verify:ci-core. The
 // generated document includes spdxVersion: 'SPDX-2.3', SPDXRef-Artifact-,
@@ -38,9 +38,8 @@ async function writeSpdxSbom(file, artifacts, smokeDir) {
   if (manifest.name !== expected.name || manifest.version !== expected.version) {
     throw new Error('Packaged app name/version differs from release source')
   }
-  // Dependency manifests inside the archive say nothing about the bare executables staged next to
-  // it, so the pinned third-party CLI is inventoried from its supply lock instead.
-  const bundled = [await bundledBinaryComponents()]
+  const nativeComponent = await bundledDesktopNativeComponents()
+  const bundled = nativeComponent.files.length > 0 ? [nativeComponent] : []
   writeFileSync(
     file,
     `${JSON.stringify(createReleaseSbom(manifest, components, artifacts, bundled), null, 2)}\n`
@@ -102,10 +101,7 @@ async function assertMacArtifact(artifacts, smokeDir, requireSignature) {
   } else {
     console.log('macOS package signature verification skipped for unsigned release')
   }
-  // The bundled accessibility CLI is a bare Mach-O, so a valid app signature does not cover it.
-  // Presence and architecture are asserted on every build; the identity check only applies to a
-  // signed release, because an unsigned CI bundle carries an ad-hoc signature by design.
-  await verifyAgentDesktopSignatures({
+  await verifyDesktopNativeSignatures({
     appPath: app,
     executable: basename(app, '.app'),
     requireSignature

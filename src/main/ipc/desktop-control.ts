@@ -1,6 +1,6 @@
+// Transitional backend for WebRTC remote control only (replaced in Phase 4 by DesktopEngineService).
 import { desktopCapturer, screen, systemPreferences } from 'electron'
 import { createRequire } from 'module'
-import { recordDesktopFlowStep } from '../desktop/desktop-flow-recorder'
 import { recordRemoteAudit } from '../remote/remote-audit'
 
 export const DESKTOP_SCREENSHOT_CAPTURE = 'desktop:screenshot:capture'
@@ -179,7 +179,7 @@ export async function captureDesktopScreenshot(): Promise<DesktopScreenshotResul
 
 export function desktopInputClick(
   args: ClickArgs,
-  ownerId?: number
+  _ownerId?: number
 ):
   | { success: true; x: number; y: number; button: string; action: string }
   | { success: false; error: string } {
@@ -224,10 +224,6 @@ export function desktopInputClick(
       robot.mouseClick(button)
     }
 
-    recordDesktopFlowStep(
-      { type: action === 'double_click' ? 'double_click' : 'click', x, y, button },
-      ownerId
-    )
     return { success: true, x, y, button, action }
   } catch (error) {
     return {
@@ -259,7 +255,7 @@ export function desktopInputMove(
 
 export function desktopInputType(
   args: TypeArgs,
-  ownerId?: number
+  _ownerId?: number
 ):
   | { success: true; mode: 'text'; textLength: number }
   | { success: true; mode: 'key'; key: string; action?: 'down' | 'up' }
@@ -274,7 +270,6 @@ export function desktopInputType(
     if (typeof args.text === 'string') {
       robot.setKeyboardDelay(0)
       robot.typeString(args.text)
-      recordDesktopFlowStep({ type: 'type', text: args.text }, ownerId)
       return { success: true, mode: 'text', textLength: args.text.length }
     }
 
@@ -293,14 +288,9 @@ export function desktopInputType(
           args.action,
           modifiers.length === 0 ? undefined : (modifiers as string[])
         )
-        recordDesktopFlowStep(
-          { type: 'keypress', key: args.key, keys: args.modifiers ?? [] },
-          ownerId
-        )
         return { success: true, mode: 'key', key: args.key, action: args.action }
       }
       robot.keyTap(resolved)
-      recordDesktopFlowStep({ type: 'keypress', key: args.key }, ownerId)
       return { success: true, mode: 'key', key: args.key }
     }
 
@@ -317,7 +307,6 @@ export function desktopInputType(
       const modifiers = keys.slice(0, -1)
       const mainKey = keys[keys.length - 1]
       robot.keyTap(mainKey, modifiers.length === 1 ? modifiers[0] : modifiers)
-      recordDesktopFlowStep({ type: 'keypress', keys: args.hotkey }, ownerId)
       return { success: true, mode: 'hotkey', hotkey: args.hotkey }
     }
 
@@ -332,7 +321,7 @@ export function desktopInputType(
 
 export function desktopInputScroll(
   args: ScrollArgs,
-  ownerId?: number
+  _ownerId?: number
 ):
   | { success: true; x?: number; y?: number; scrollX: number; scrollY: number }
   | { success: false; error: string } {
@@ -366,11 +355,6 @@ export function desktopInputScroll(
     }
 
     robot.scrollMouse(Math.round(scrollX), Math.round(scrollY))
-
-    recordDesktopFlowStep(
-      { type: 'scroll', x: x ?? undefined, y: y ?? undefined, scrollX, scrollY },
-      ownerId
-    )
 
     return {
       success: true,

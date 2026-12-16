@@ -7,7 +7,6 @@ import {
   CircleAlert,
   Globe,
   Image,
-  MonitorSmartphone,
   Palette,
   Puzzle,
   Trash2,
@@ -54,12 +53,6 @@ import {
   BROWSER_TYPE_TOOL_NAME,
   CODEGRAPH_PLUGIN_ID,
   CODEGRAPH_EXPLORE_TOOL_NAME,
-  DESKTOP_CLICK_TOOL_NAME,
-  DESKTOP_CONTROL_PLUGIN_ID,
-  DESKTOP_SCREENSHOT_TOOL_NAME,
-  DESKTOP_SCROLL_TOOL_NAME,
-  DESKTOP_TYPE_TOOL_NAME,
-  DESKTOP_WAIT_TOOL_NAME,
   IMAGE_GENERATE_TOOL_NAME,
   IMAGE_PLUGIN_ID,
   PRODUCT_DESIGN_PLUGIN_ID,
@@ -102,11 +95,6 @@ const TOOL_ARG_LABELS: Record<AppPluginToolName, string[]> = {
   [BROWSER_CLICK_TOOL_NAME]: ['selector'],
   [BROWSER_TYPE_TOOL_NAME]: ['selector', 'text', 'clear', 'submit'],
   [BROWSER_SCROLL_TOOL_NAME]: ['direction', 'amount'],
-  [DESKTOP_SCREENSHOT_TOOL_NAME]: ['no args'],
-  [DESKTOP_CLICK_TOOL_NAME]: ['x', 'y', 'button', 'action'],
-  [DESKTOP_TYPE_TOOL_NAME]: ['text', 'key', 'hotkey'],
-  [DESKTOP_SCROLL_TOOL_NAME]: ['x', 'y', 'scrollX', 'scrollY'],
-  [DESKTOP_WAIT_TOOL_NAME]: ['delayMs'],
   [CODEGRAPH_EXPLORE_TOOL_NAME]: ['query', 'projectPath']
 }
 
@@ -120,10 +108,6 @@ function resolveDefaultImageModelId(providerId: string): string | null {
 
 function ImagePluginIcon(): React.JSX.Element {
   return <Image className="size-4" />
-}
-
-function DesktopControlPluginIcon(): React.JSX.Element {
-  return <MonitorSmartphone className="size-4" />
 }
 
 function BrowserPluginIcon(): React.JSX.Element {
@@ -140,9 +124,6 @@ function getPluginIcon(id: AppPluginId): React.JSX.Element {
   }
   if (id === BROWSER_PLUGIN_ID) {
     return <BrowserPluginIcon />
-  }
-  if (id === DESKTOP_CONTROL_PLUGIN_ID) {
-    return <DesktopControlPluginIcon />
   }
   if (id === PRODUCT_DESIGN_PLUGIN_ID) {
     return <ProductDesignPluginIcon />

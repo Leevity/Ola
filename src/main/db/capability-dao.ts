@@ -1,6 +1,27 @@
 import { getTsDatabaseRouteGuard } from './business-write-canary'
-import type { DesktopFlow, DesktopFlowRun } from '../../shared/desktop-flow'
 import type { ProjectWikiDocument } from '../../shared/project-wiki'
+
+/** Minimal legacy row shapes retained solely for SQLite historical table compatibility. */
+export interface LegacyDesktopFlowRecord {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt?: number
+  steps?: unknown[]
+  [key: string]: unknown
+}
+
+export interface LegacyDesktopFlowRunRecord {
+  id: string
+  flowId: string
+  state: 'running' | 'succeeded' | 'failed' | 'cancelled'
+  startedAt: number
+  finishedAt?: number | null
+  errorMessage?: string | null
+  [key: string]: unknown
+}
+type DesktopFlow = LegacyDesktopFlowRecord
+type DesktopFlowRun = LegacyDesktopFlowRunRecord
 import { wikiWorkspaceStorageKey } from '../wiki/wiki-workspace-key'
 import {
   canaryGetWikiDocument,

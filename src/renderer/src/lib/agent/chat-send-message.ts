@@ -82,10 +82,6 @@ import { runMemoryAutomationForSession } from '@renderer/lib/agent/memory-automa
 import { resolveDroppedCapabilities } from '@renderer/lib/run-capability-notice'
 import { updateAppPluginToolRegistration } from '@renderer/lib/app-plugin'
 import {
-  isDesktopControlToolName,
-  resolveDesktopControlMode
-} from '@renderer/lib/app-plugin/desktop-routing'
-import {
   extractLatestUserInput,
   shouldAllowToolsForRequest
 } from '@renderer/lib/api/auto-model-selector'
@@ -911,7 +907,6 @@ export async function sendChatMessage(
       advancedDrawEnabled: settings.advancedDrawEnabled,
       videoGenerationEnabled: settings.videoGenerationEnabled,
       codeGraphEnabled: pluginState.isCodeGraphToolAvailable(session?.projectId ?? null),
-      desktopControlEnabled: pluginState.isDesktopControlToolAvailable(),
       snapshotToolNames: requestToolSnapshot.map((definition) => definition.name)
     })
     const registeredToolDefs = requestToolSnapshot.filter(
@@ -1134,20 +1129,6 @@ export async function sendChatMessage(
         promptCandidateToolDefs = []
       }
 
-      const desktopControlMode = session?.scenarioPolicy
-        ? 'disabled'
-        : resolveDesktopControlMode({
-            providerConfig: baseProviderConfig,
-            modelConfig: resolvedModelConfig,
-            desktopPluginEnabled: useAppPluginStore.getState().isDesktopControlToolAvailable()
-          })
-
-      if (desktopControlMode === 'computer-use') {
-        promptCandidateToolDefs = promptCandidateToolDefs.filter(
-          (tool) => !isDesktopControlToolName(tool.name)
-        )
-      }
-
       promptCandidateToolDefs = sortToolDefinitionsForTaskProfile(
         promptCandidateToolDefs,
         session?.taskProfile ?? 'work'
@@ -1182,7 +1163,6 @@ export async function sendChatMessage(
         scopedActiveChannels,
         activeMcps,
         activeMcpTools,
-        desktopControlMode,
         promptToolDefs,
         effectiveToolDefs,
         promptAllowsToolContext
@@ -1191,7 +1171,6 @@ export async function sendChatMessage(
       const agentProviderConfig = withResponsesSessionScope(
         {
           ...baseProviderConfig,
-          computerUseEnabled: promptAllowsToolContext && desktopControlMode === 'computer-use',
           systemPrompt: agentSystemPrompt
         },
         RESPONSES_SESSION_SCOPE_AGENT_MAIN

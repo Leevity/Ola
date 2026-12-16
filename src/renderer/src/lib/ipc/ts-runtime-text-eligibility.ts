@@ -25,7 +25,10 @@ const TS_RUNTIME_READ_ONLY_TOOL_NAMES = new Set([
   'Grep',
   'codegraph_explore',
   'WebSearch',
-  'WebFetch'
+  'WebFetch',
+  'desktop_observe',
+  'desktop_guide',
+  'desktop_stop'
 ])
 const TS_RUNTIME_LOCAL_READ_TOOL_NAMES = new Set([
   'Read',
@@ -99,14 +102,12 @@ const TS_RUNTIME_AGENT_TOOL_NAMES = new Set([
   'BrowserClick',
   'BrowserType',
   'BrowserScroll',
-  // Accessibility desktop control is Main-owned and needs no workspace root.
-  'desktop_ax_launch',
-  'desktop_ax_list',
-  'desktop_ax_snapshot',
-  'desktop_ax_inspect',
-  'desktop_ax_click',
-  'desktop_ax_input_text',
-  'desktop_ax_adjust',
+  // Unified DesktopEngine tools are Main-owned and need no workspace root.
+  'desktop_observe',
+  'desktop_act',
+  'desktop_open',
+  'desktop_guide',
+  'desktop_stop',
   'TeamCreate',
   'SendMessage',
   'TeamStatus',
@@ -135,12 +136,7 @@ const TS_RUNTIME_LOCAL_AGENT_TOOL_NAMES = new Set([
  */
 export const TS_RUNTIME_UNMIGRATED_CAPABILITY_TOOLS: ReadonlySet<string> = new Set([
   'CanvasOperation',
-  'GenerateVideo',
-  'DesktopScreenshot',
-  'DesktopClick',
-  'DesktopType',
-  'DesktopScroll',
-  'DesktopWait'
+  'GenerateVideo'
 ])
 
 export function isUnmigratedTsRuntimeCapabilityTool(name: string): boolean {

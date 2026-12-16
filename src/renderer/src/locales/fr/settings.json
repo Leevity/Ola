@@ -758,11 +758,6 @@
       "BrowserClick": "Args disponibles: sélecteur",
       "BrowserType": "Args disponibles: sélecteur, texte, effacer, soumettre",
       "BrowserScroll": "Args disponibles: direction, quantité",
-      "DesktopScreenshot": "Args disponibles: aucun",
-      "DesktopClick": "Args disponibles: x, y, bouton, action",
-      "DesktopType": "Args disponibles: texte, clé, hotkey",
-      "DesktopScroll": "Args disponibles: x, y, défilementX, défilement",
-      "DesktopWait": "Args disponibles: delayMs",
       "codegraph_explore": "Available args: query, projectPath"
     },
     "status": {
@@ -1998,54 +1993,110 @@
   },
   "desktopAutomation": {
     "title": "Desktop Automation",
-    "subtitle": "Record and replay approved desktop flows",
-    "defaultFlowName": "Desktop flow",
-    "safetyNotice": "Typed text is never saved. Every high-risk replay requires a separate native confirmation.",
-    "recording": {
-      "title": "Record a flow",
-      "description": "Create a local workflow from your desktop actions."
-    },
-    "flowName": "Flow name",
-    "flowNameDescription": "Use a clear name so this flow is easy to find later.",
-    "start": "Start recording",
-    "stopAndSave": "Stop and save",
-    "status": {
-      "recording": "Recording · {{count}} steps",
-      "idle": "Idle · {{count}} steps"
-    },
-    "replay": {
-      "success": "Replay completed · {{count}} steps changed the screen.",
-      "failed": "Replay stopped: {{error}}"
-    },
-    "unknownError": "Unknown error",
-    "current": {
-      "title": "Current flow",
-      "description": "The recording currently held in memory."
-    },
-    "saveCurrent": "Save current flow",
-    "saved": {
-      "title": "Saved flows",
-      "description": "Run or remove a previously saved desktop workflow.",
-      "empty": "No saved desktop flows yet."
-    },
-    "cancelReplay": "Cancel replay",
-    "flowSummary": "{{name}} · {{count}} steps",
-    "run": "Run",
-    "delete": "Delete {{name}}",
+    "subtitle": "Built-in native desktop engine for observing windows, accessibility trees, and guarded input execution.",
+    "safetyNotice": "High-risk system shortcuts and destructive commands are always blocked or require explicit confirmation. Press Esc twice within 1 second to immediately halt input and release all keys.",
     "errors": {
-      "workspaceUnavailable": "This workspace is temporarily unavailable. Desktop flows could not be loaded.",
-      "loadFailed": "Could not load desktop flows. Try again.",
-      "retry": "Retry loading",
-      "startFailed": "Could not start recording. Check desktop recording permissions and try again.",
-      "stopFailed": "Could not stop or save the recording. Check the current recording state.",
-      "saveFailed": "Could not save the desktop flow.",
-      "replayFailed": "Replay failed. Check the flow and run history.",
-      "cancelFailed": "Could not cancel replay.",
-      "deleteFailed": "Could not delete the desktop flow."
+      "loadFailed": "Unable to load desktop engine status.",
+      "retry": "Retry",
+      "configUpdateFailed": "Failed to update desktop automation settings",
+      "permissionCheckFailed": "Permission check failed",
+      "openSettingsFailed": "Could not open System Settings",
+      "stopFailed": "Failed to stop desktop automation"
     },
-    "reviewRequired": "Les étapes de saisie ne peuvent pas être rejouées ; réenregistrez sans saisir de texte.",
-    "runs": {
-      "title": "Exécutions récentes"
+    "platform": {
+      "unsupportedNotice": "This platform/architecture ({{platform}}-{{arch}}) is not supported by the built-in desktop automation engine.",
+      "previewNotice": "Desktop automation on {{platform}}-{{arch}} is currently in Preview. Some window focus or portal behaviors may vary.",
+      "tiers": {
+        "stable": "Stable",
+        "preview": "Preview",
+        "unsupported": "Unsupported"
+      }
+    },
+    "engine": {
+      "title": "Native Engine & Permissions",
+      "description": "Runs locally via the built-in ola-desktop-helper binary with loopback HMAC authentication.",
+      "checkPermissions": "Check Permissions",
+      "frontmostApp": "Frontmost: {{app}}",
+      "remoteControlActive": "WebRTC Remote Active",
+      "states": {
+        "stopped": "Stopped",
+        "starting": "Starting",
+        "ready": "Ready",
+        "sleeping": "Sleeping (Idle)",
+        "error": "Error",
+        "unsupported": "Unsupported"
+      }
+    },
+    "permissions": {
+      "screenRecording": "Screen Recording",
+      "accessibility": "Accessibility",
+      "postEvents": "Event Posting",
+      "inputMonitoring": "Input Monitoring",
+      "openSettings": "Open Settings",
+      "granted": "Granted",
+      "missing": "Required"
+    },
+    "dryRun": {
+      "run": "Dry-run Self-check",
+      "running": "Checking...",
+      "successToast": "Dry-run self-check passed",
+      "failedToast": "Dry-run self-check failed",
+      "summaryOk": "Dry-run OK: frontmost={{app}}, {{count}} AX elements, {{ms}}ms.",
+      "summaryFailed": "Dry-run failed: {{error}}"
+    },
+    "stop": {
+      "button": "Emergency Stop",
+      "stoppedToast": "Desktop automation stopped and all keys released"
+    },
+    "mode": {
+      "title": "Execution Mode",
+      "description": "Choose how much control the agent has over desktop input. Background mode uses accessibility actions without moving your cursor.",
+      "active": "Active",
+      "driveConsentTitle": "Allow Full Input Control (Drive Mode)",
+      "driveConsentDesc": "Explicitly authorize Drive mode so the engine can move your pointer and type into focused apps when accessibility actions are unavailable.",
+      "options": {
+        "dry-run": {
+          "title": "Observe Only (Dry-run)",
+          "desc": "Inspect screens and accessibility trees without sending any clicks or keystrokes."
+        },
+        "background": {
+          "title": "Background (Recommended)",
+          "desc": "Prefer direct accessibility actions without stealing focus or moving your cursor."
+        },
+        "guide": {
+          "title": "Visual Guide",
+          "desc": "Highlight target UI elements with on-screen markers while you stay in control."
+        },
+        "drive": {
+          "title": "Drive (Full Control)",
+          "desc": "Allow pointer movement, clicks, and keyboard typing when AX fast-path is unavailable."
+        }
+      }
+    },
+    "safety": {
+      "confirmHighRiskTitle": "Require Confirmation for High-Risk Actions",
+      "confirmHighRiskDesc": "Prompt before sensitive submits, purchases, or window changes. Hard-deny rules and Quit/Close shortcuts are always enforced even if auto-approve is enabled."
+    },
+    "privacy": {
+      "title": "Privacy & Safety Gate",
+      "description": "Control screen capture scope, password field redaction, excluded apps, and hardware emergency stop.",
+      "captureMode": "Capture Scope",
+      "captureModes": {
+        "screen": "Full Screen (Redacted)",
+        "app": "Single App Only"
+      },
+      "targetApp": "Target App Bundle ID / Name",
+      "passwordMasking": "Mask Password Fields & Pause Frames",
+      "passwordMaskingDesc": "Automatically hold frames and block input whenever a password manager or secure text field is focused.",
+      "doubleEscStop": "Double-Esc Physical Emergency Stop",
+      "doubleEscStopDesc": "Pressing Esc twice within 1 second immediately halts execution and releases all held keys.",
+      "excludedApps": "Excluded Applications (one per line)"
+    },
+    "audit": {
+      "title": "Recent Audit Log",
+      "description": "Latest 20 redacted desktop automation decisions and actions.",
+      "refresh": "Refresh",
+      "empty": "No desktop automation actions recorded yet."
     }
   },
   "permission": {

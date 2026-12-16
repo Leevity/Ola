@@ -68,19 +68,11 @@ async function performWorkspaceSwitch(workspaceId: string): Promise<boolean> {
   const releaseChannelTaskSwitch = beginChannelTaskWorkspaceSwitch()
   if (!releaseChannelTaskSwitch) return false
   try {
-    try {
-      const desktopFlowActivity = await ipcClient.invoke('desktop-flow:activity', {
+    void ipcClient
+      .invoke(IPC.DESKTOP_AUTOMATION_WORKSPACE_SWITCH, {
         workspaceId: workspace.activeWorkspaceId
       })
-      if (
-        !desktopFlowActivity ||
-        typeof desktopFlowActivity !== 'object' ||
-        (desktopFlowActivity as { busy?: boolean }).busy !== false
-      )
-        return false
-    } catch {
-      return false
-    }
+      .catch(() => undefined)
     try {
       const sshActivity = await ipcClient.invoke(IPC.SSH_WORKSPACE_ACTIVITY)
       if (

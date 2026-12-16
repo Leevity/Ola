@@ -70,9 +70,9 @@ import {
 } from './ipc/pet-handlers'
 import { registerScreenshotHandlers } from './ipc/screenshot-handlers'
 import {
-  isDesktopFlowActiveForSender,
-  registerDesktopFlowHandlers
-} from './ipc/desktop-flow-handlers'
+  registerDesktopAutomationHandlers,
+  shutdownDesktopEngineOnQuit
+} from './ipc/desktop-automation-handlers'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'
@@ -345,11 +345,7 @@ function registerWindowControlHandlers(): void {
         args?.workspaceId,
         loadOfflineWorkspaceIds
       )
-      if (
-        getRegisteredWindowWorkspace(targetWindow) !== workspaceId &&
-        isDesktopFlowActiveForSender(event.sender.id)
-      )
-        throw new Error('DESKTOP_FLOW_WORKSPACE_BUSY')
+
       if (!registerWindowWorkspace(targetWindow, workspaceId, version, targetWindow === mainWindow))
         throw new Error('WINDOW_WORKSPACE_SUPERSEDED')
       if (targetWindow === mainWindow)
@@ -657,6 +653,7 @@ app.on('before-quit', (event) => {
       log.error('[Pet] Failed to mark desktop pet closed before quit:', error)
     })
     flushBuiltInBrowserStorage()
+    await shutdownDesktopEngineOnQuit()
     await desktopRuntime.stop().catch((error) => {
       log.error('[TsRuntime] Failed to stop desktop runtime before quit:', error)
     })
@@ -743,9 +740,9 @@ if (gotSingleInstanceLock) {
       })
       .register({ id: 'screenshot', category: 'peripheral', register: registerScreenshotHandlers })
       .register({
-        id: 'desktop-flow',
+        id: 'desktop-automation',
         category: 'peripheral',
-        register: registerDesktopFlowHandlers
+        register: registerDesktopAutomationHandlers
       })
       .register({ id: 'hooks', category: 'peripheral', register: registerHooksHandlers })
       .register({

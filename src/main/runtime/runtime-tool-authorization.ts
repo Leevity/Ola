@@ -1,11 +1,17 @@
 import { capabilityForTool, evaluateToolCapability } from '../../shared/capabilities'
 import {
+  DESKTOP_AUTOMATION_MUTATING_TOOLS,
+  type DesktopActStep
+} from '../../shared/desktop-automation'
+import {
   hasShellExpansion,
   splitCommandSegments,
   type PermissionPolicy,
   type PermissionPolicySnapshot
 } from '../../shared/permission-policy'
 import type { RunSpec } from '../../shared/runtime/contracts'
+import { getDesktopEngineService } from '../desktop-engine/engine'
+import type { GateCommand } from '../desktop-engine/safety-gate'
 
 const SAFE_READ_ONLY_GIT_DIAGNOSTIC_RE =
   /^git\s+(status|diff|log|branch|show|rev-parse)(\s+[A-Za-z0-9_.\-/\\:@^~=*+,]+)*$/i
@@ -23,6 +29,127 @@ export interface RuntimeToolAuthorizationInput {
   tool: { name: string; effect: 'read' | 'write' }
   input: unknown
   permissionPolicy?: PermissionPolicySnapshot
+}
+
+function desktopStepToGateCommand(step: DesktopActStep): GateCommand | null {
+  switch (step.kind) {
+    case 'press_element':
+      return {
+        verb: 'el_press',
+        raw: `press #${step.elementId}`,
+        element: getDesktopEngineService().getBridgeForTesting().findElementById(step.elementId)
+      }
+    case 'type_element':
+      return {
+        verb: 'el_type',
+        raw: `type #${step.elementId} ${JSON.stringify(step.text)}`,
+        text: step.text,
+        element: getDesktopEngineService().getBridgeForTesting().findElementById(step.elementId)
+      }
+    case 'focus_element':
+      return {
+        verb: 'el_focus',
+        raw: `focus #${step.elementId}`,
+        element: getDesktopEngineService().getBridgeForTesting().findElementById(step.elementId)
+      }
+    case 'click':
+      return { verb: 'click', raw: `click ${step.x} ${step.y}` }
+    case 'double_click':
+      return { verb: 'double', raw: `double ${step.x} ${step.y}` }
+    case 'drag':
+      return { verb: 'drag', raw: `drag ${step.fromX} ${step.fromY} ${step.toX} ${step.toY}` }
+    case 'scroll':
+      return { verb: 'scroll', raw: `scroll ${step.x} ${step.y} ${step.deltaY}` }
+    case 'press_key':
+      return { verb: 'press', raw: `press ${step.keys.join('+')}`, keys: step.keys }
+    case 'type_text':
+      return { verb: 'type', raw: `type ${JSON.stringify(step.text)}`, text: step.text }
+    case 'wait':
+      return { verb: 'wait', raw: `wait ${step.ms}` }
+    default:
+      return null
+  }
+}
+
+/**
+ * Evaluate whether a mutating desktop automation tool (`desktop_act` / `desktop_open`)
+ * is hard-denied by the 5-ConversationMode matrix, unattended Fail-Closed policy,
+ * execution mode (`guide`), or TsSafetyGate Level 1 Hard Deny.
+ */
+function evaluateDesktopMutationPolicy(
+  run: RunSpec,
+  toolName: string,
+  safeInput: Record<string, unknown> | undefined
+): 'deny' | 'allow' | 'confirm' {
+  // 5-ConversationMode matrix (Section 5.2):
+  // - chat / plan: hard-deny desktop_act & desktop_open
+  // - acp main coordinator (non-subagent): hard-deny desktop_act & desktop_open
+  // - execute / code / acp subagent: allowed subject to execution mode & TsSafetyGate
+  if (run.conversationMode === 'chat' || run.conversationMode === 'plan') {
+    return 'deny'
+  }
+  const isSubAgent = run.taskId.startsWith('subagent:')
+  if (run.conversationMode === 'acp' && !isSubAgent) {
+    return 'deny'
+  }
+
+  const engine = getDesktopEngineService()
+  const config = engine.getConfig()
+
+  if (config.executionMode === 'guide') {
+    return 'deny'
+  }
+
+  // Unattended (IM / Cron): Fail-Closed on Drive mode and desktop_open
+  if (run.unattended) {
+    if (config.executionMode === 'drive' || toolName === 'desktop_open') {
+      return 'deny'
+    }
+  }
+
+  if (toolName === 'desktop_open') {
+    const target = typeof safeInput?.target === 'string' ? safeInput.target.trim() : ''
+    if (
+      config.captureMode === 'app' &&
+      config.privateTargetApp &&
+      target.toLowerCase() !== config.privateTargetApp.toLowerCase()
+    ) {
+      return 'deny'
+    }
+    return 'confirm'
+  }
+
+  // Evaluate desktop_act steps against TsSafetyGate Level 1-4
+  const rawSteps = Array.isArray(safeInput?.steps) ? (safeInput.steps as DesktopActStep[]) : []
+  if (rawSteps.length === 0) return 'confirm'
+
+  const gate = engine.getGate()
+  const context = typeof safeInput?.context === 'string' ? safeInput.context : ''
+  let allFastOrSafe = true
+
+  for (const step of rawSteps) {
+    if (
+      config.executionMode === 'background' &&
+      (step.kind === 'click' || step.kind === 'double_click' || step.kind === 'drag')
+    ) {
+      return 'deny'
+    }
+    const cmd = desktopStepToGateCommand(step)
+    if (!cmd) return 'confirm'
+    const verdict = gate.evaluateLocal(cmd, { context, autoApprove: false })
+    if (verdict.action === 'deny') {
+      return 'deny'
+    }
+    if (verdict.action !== 'allow') {
+      allFastOrSafe = false
+    }
+  }
+
+  if (run.unattended) {
+    return allFastOrSafe ? 'allow' : 'deny'
+  }
+
+  return allFastOrSafe ? 'allow' : 'confirm'
 }
 
 /** Snapshot rules omit UI-only ids and `enabled`; every serialized rule is enabled by definition. */
@@ -94,13 +221,16 @@ export function isDeniedDesktopRuntimeTool({
   input,
   permissionPolicy
 }: RuntimeToolAuthorizationInput): boolean {
-  if (tool.effect === 'read' || run.unattended || run.toolNames?.includes(tool.name) !== true) {
-    return false
-  }
   const safeInput =
     input && typeof input === 'object' && !Array.isArray(input)
       ? (input as Record<string, unknown>)
       : undefined
+  if (DESKTOP_AUTOMATION_MUTATING_TOOLS.has(tool.name)) {
+    return evaluateDesktopMutationPolicy(run, tool.name, safeInput) === 'deny'
+  }
+  if (tool.effect === 'read' || run.unattended || run.toolNames?.includes(tool.name) !== true) {
+    return false
+  }
   return capabilityDenies(tool, safeInput, run, permissionPolicy)
 }
 
@@ -124,10 +254,11 @@ export function isAuthorizedDesktopRuntimeTool({
     input && typeof input === 'object' && !Array.isArray(input)
       ? (input as Record<string, unknown>)
       : undefined
-  // Deliberately not `interactiveMutationAuthorized`: that returns true and would let the run
-  // skip the approval dialog. A false here routes an interactive run to `tool-approval` and
-  // refuses an unattended one outright, which is the whole point of the accessibility surface.
-  if (tool.name.startsWith('desktop_ax_')) return false
+  if (DESKTOP_AUTOMATION_MUTATING_TOOLS.has(tool.name)) {
+    if (run.toolNames?.includes(tool.name) !== true) return false
+    const decision = evaluateDesktopMutationPolicy(run, tool.name, safeInput)
+    return decision === 'allow'
+  }
   if (tool.name === 'Task' || tool.name === 'Agent') {
     return interactiveMutationAuthorized(tool, safeInput, run, permissionPolicy)
   }

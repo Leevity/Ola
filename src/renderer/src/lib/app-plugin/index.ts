@@ -1,10 +1,5 @@
 import { toolRegistry } from '@renderer/lib/agent/tool-registry'
 import { useAppPluginStore } from '@renderer/stores/app-plugin-store'
-import { desktopClickTool } from './desktop-click-tool'
-import { desktopScreenshotTool } from './desktop-screenshot-tool'
-import { desktopScrollTool } from './desktop-scroll-tool'
-import { desktopTypeTool } from './desktop-type-tool'
-import { desktopWaitTool } from './desktop-wait-tool'
 import { imageGenerateTool } from './image-tool'
 import {
   registerBrowserTool,
@@ -13,17 +8,9 @@ import {
 } from '../tools/browser-tool'
 import { registerCodeGraphTool, unregisterCodeGraphTool } from '../tools/codegraph-tool'
 import { agentBridge } from '../ipc/agent-bridge'
-import {
-  DESKTOP_CLICK_TOOL_NAME,
-  DESKTOP_SCREENSHOT_TOOL_NAME,
-  DESKTOP_SCROLL_TOOL_NAME,
-  DESKTOP_TYPE_TOOL_NAME,
-  DESKTOP_WAIT_TOOL_NAME,
-  IMAGE_GENERATE_TOOL_NAME
-} from './types'
+import { IMAGE_GENERATE_TOOL_NAME } from './types'
 
 let imageToolRegistered = false
-let desktopControlToolsRegistered = false
 let codeGraphWasEnabled = false
 
 export function registerImagePluginTools(): void {
@@ -42,45 +29,8 @@ export function unregisterImagePluginTools(): void {
   imageToolRegistered = false
 }
 
-export function registerDesktopControlTools(): void {
-  if (desktopControlToolsRegistered) return
-  for (const handler of [
-    desktopScreenshotTool,
-    desktopClickTool,
-    desktopTypeTool,
-    desktopScrollTool,
-    desktopWaitTool
-  ]) {
-    toolRegistry.register(handler, {
-      namespace: 'plugin',
-      owner: 'core',
-      capability: {
-        readOnly: handler === desktopScreenshotTool,
-        riskLevel: handler === desktopScreenshotTool ? 'medium' : 'high',
-        projectScoped: false
-      }
-    })
-  }
-  desktopControlToolsRegistered = true
-}
-
-export function unregisterDesktopControlTools(): void {
-  if (!desktopControlToolsRegistered) return
-  toolRegistry.unregister(DESKTOP_SCREENSHOT_TOOL_NAME)
-  toolRegistry.unregister(DESKTOP_CLICK_TOOL_NAME)
-  toolRegistry.unregister(DESKTOP_TYPE_TOOL_NAME)
-  toolRegistry.unregister(DESKTOP_SCROLL_TOOL_NAME)
-  toolRegistry.unregister(DESKTOP_WAIT_TOOL_NAME)
-  desktopControlToolsRegistered = false
-}
-
 export function isAppPluginToolsRegistered(): boolean {
-  return (
-    imageToolRegistered ||
-    desktopControlToolsRegistered ||
-    isBrowserToolRegistered() ||
-    codeGraphWasEnabled
-  )
+  return imageToolRegistered || isBrowserToolRegistered() || codeGraphWasEnabled
 }
 
 export function updateAppPluginToolRegistration(): void {
@@ -96,12 +46,6 @@ export function updateAppPluginToolRegistration(): void {
     registerBrowserTool()
   } else {
     unregisterBrowserTool()
-  }
-
-  if (store.isDesktopControlToolAvailable()) {
-    registerDesktopControlTools()
-  } else {
-    unregisterDesktopControlTools()
   }
 
   if (store.isCodeGraphToolAvailable()) {

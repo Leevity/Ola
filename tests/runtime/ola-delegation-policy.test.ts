@@ -50,7 +50,7 @@ function run(
       'Agent',
       'mcp__server__write',
       'extension_write',
-      'desktop_ax_click'
+      'desktop_act'
     ],
     ...overrides
   }
@@ -326,7 +326,7 @@ describe('Main conversation mode execution boundary', () => {
       },
       { id: 'mcp', name: 'mcp__server__write', input: {} },
       { id: 'plugin', name: 'extension_write', input: {} },
-      { id: 'ax', name: 'desktop_ax_click', input: {} }
+      { id: 'desktop', name: 'desktop_act', input: {} }
     ]
     const blocked = await executor.executeAll(
       directMutationCalls,
@@ -373,7 +373,7 @@ describe('Main conversation mode execution boundary', () => {
       expect(childSpec.unattended).toBe(false)
       expect(childSpec.toolNames).not.toContain('Task')
       expect(childSpec.toolNames).not.toContain('Agent')
-      expect(childSpec.toolNames).not.toContain('desktop_ax_click')
+      expect(childSpec.toolNames).toContain('desktop_act')
       expect(childSpec.toolNames).toContain('Write')
     }
     expect(

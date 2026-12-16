@@ -65,6 +65,34 @@ assert.match(
   /DESKTOP_SCREENSHOT_CAPTURE[\s\S]*isTrustedDesktopIpcSender\(\s*event\s*\)/
 )
 assert.match(screenshotHandlers, /success:\s*false,\s*error:\s*'Unauthorized desktop IPC sender'/)
+
+const desktopAutomationHandlers = await readCollapsedSource(
+  'src/main/ipc/desktop-automation-handlers.ts'
+)
+assert.match(
+  desktopAutomationHandlers,
+  /function isTrustedDesktopAutomationSender\(\s*event:\s*IpcMainInvokeEvent/
+)
+assert.match(desktopAutomationHandlers, /isTrustedRendererIpcEvent\(\s*event\s*\)/)
+assert.match(desktopAutomationHandlers, /getRegisteredWindowWorkspace\(\s*win\s*\)/)
+for (const channel of [
+  'DESKTOP_AUTOMATION_STATUS',
+  'DESKTOP_AUTOMATION_CONFIG_GET',
+  'DESKTOP_AUTOMATION_CONFIG_UPDATE',
+  'DESKTOP_AUTOMATION_CHECK_PERMISSIONS',
+  'DESKTOP_AUTOMATION_OPEN_PERMISSION_SETTINGS',
+  'DESKTOP_AUTOMATION_DRY_RUN',
+  'DESKTOP_AUTOMATION_AUDIT_LIST',
+  'DESKTOP_AUTOMATION_STOP',
+  'DESKTOP_AUTOMATION_WORKSPACE_SWITCH'
+]) {
+  assert.match(
+    desktopAutomationHandlers,
+    new RegExp(`${channel}[\\s\\S]{0,220}isTrustedDesktopAutomationSender\\(\\s*event`),
+    `${channel} must enforce isTrustedDesktopAutomationSender`
+  )
+}
+
 assert.match(packageJson, /"verify:desktop-ipc-authorization"/)
 assert.match(packageJson, /npm run verify:desktop-ipc-authorization/)
 

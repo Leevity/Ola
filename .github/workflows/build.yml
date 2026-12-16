@@ -62,8 +62,7 @@ jobs:
             ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-            resources/agent-desktop
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
 
@@ -298,8 +297,7 @@ jobs:
             ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-            resources/agent-desktop
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
 
@@ -369,8 +367,7 @@ jobs:
             ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-            resources/agent-desktop
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
 
@@ -386,19 +383,19 @@ jobs:
       # 所以至少要让供应链解包和 argv/审批门在真正的目标 runner 上跑一次。
       - name: Fetch the pinned agent-desktop binary
         timeout-minutes: 5
-        run: npm run fetch:agent-desktop
+        run: npm run build:desktop-native
 
       - name: Verify the pinned agent-desktop supply chain
         timeout-minutes: 2
-        run: npm run verify:agent-desktop
+        run: npm run verify:desktop-engine-gate
 
       - name: Run the agent-desktop contract tests
         timeout-minutes: 5
-        run: npm run test:agent-desktop
+        run: npm run test:desktop-engine
 
       - name: Verify the agent-desktop acceptance gate
         timeout-minutes: 2
-        run: npm run verify:desktop-ax-gate
+        run: npm run verify:desktop-engine-gate
 
       # 将 Release 版本号同步写入 package.json
       - name: Sync version to package.json
@@ -712,8 +709,7 @@ jobs:
             ~/.cache/electron-builder
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-            resources/agent-desktop
-          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'resources/agent-desktop.lock.json') }}
+          key: ola-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ola-build-${{ runner.os }}-${{ runner.arch }}-
 
@@ -739,19 +735,19 @@ jobs:
       # 下载/解包只有在本机 triple 上才算被证明，argv 与审批门在 mac 上跑一次才有 Windows 之外的第二份证据。
       - name: Fetch the pinned agent-desktop binary
         timeout-minutes: 5
-        run: npm run fetch:agent-desktop
+        run: npm run build:desktop-native
 
       - name: Verify the pinned agent-desktop supply chain
         timeout-minutes: 2
-        run: npm run verify:agent-desktop
+        run: npm run verify:desktop-engine-gate
 
       - name: Run the agent-desktop contract tests
         timeout-minutes: 5
-        run: npm run test:agent-desktop
+        run: npm run test:desktop-engine
 
       - name: Verify the agent-desktop acceptance gate
         timeout-minutes: 2
-        run: npm run verify:desktop-ax-gate
+        run: npm run verify:desktop-engine-gate
 
       # 将 Release 版本号同步写入 package.json
       - name: Sync version to package.json

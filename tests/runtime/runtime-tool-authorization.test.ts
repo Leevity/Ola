@@ -215,48 +215,48 @@ describe('desktop runtime tool authorization', () => {
     ).toBe(false)
   })
 
-  it('sends every accessibility desktop mutation to the approval dialog', () => {
+  it('gates desktop automation mutations and enforces Fail-Closed on unattended runs', () => {
     const interactive = run('task', false)
-    interactive.toolNames = ['desktop_ax_launch', 'desktop_ax_click']
+    interactive.conversationMode = 'execute'
+    interactive.toolNames = ['desktop_open', 'desktop_act', 'desktop_observe']
     const background = run('cron:job')
-    background.toolNames = ['desktop_ax_launch', 'desktop_ax_click']
+    background.conversationMode = 'execute'
+    background.toolNames = ['desktop_open', 'desktop_act', 'desktop_observe']
     const grantedPolicy = {
       enabled: true,
-      whitelistedTools: ['desktop_ax_launch'],
+      whitelistedTools: ['desktop_open', 'desktop_act'],
       bashAllowRules: [],
       bashDenyRules: []
     }
-    // false here means "ask the user", which is the only acceptable answer for a foreground run.
+    // false here means "ask the user" for interactive mutations that are not fast-path allow.
     expect(
       isAuthorizedDesktopRuntimeTool({
         run: interactive,
-        tool: { name: 'desktop_ax_launch', effect: 'write' },
-        input: { app: 'TextEdit' }
+        tool: { name: 'desktop_open', effect: 'write' },
+        input: { target: 'TextEdit' }
       })
     ).toBe(false)
-    for (const mutation of ['desktop_ax_click', 'desktop_ax_input_text', 'desktop_ax_adjust']) {
-      expect(
-        isAuthorizedDesktopRuntimeTool({
-          run: interactive,
-          tool: { name: mutation, effect: 'write' },
-          input: { ref: '@s1:e2' }
-        })
-      ).toBe(false)
-      expect(
-        isAuthorizedDesktopRuntimeTool({
-          run: background,
-          tool: { name: mutation, effect: 'write' },
-          input: { ref: '@s1:e2' },
-          permissionPolicy: grantedPolicy
-        })
-      ).toBe(false)
-    }
-    // A remembered grant or a Cron whitelist entry must not self-authorize it either.
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: interactive,
+        tool: { name: 'desktop_act', effect: 'write' },
+        input: { steps: [{ kind: 'press_key', keys: ['cmd', 'q'] }] }
+      })
+    ).toBe(false)
+    // A remembered grant or a Cron whitelist entry must not self-authorize unattended mutations.
     expect(
       isAuthorizedDesktopRuntimeTool({
         run: background,
-        tool: { name: 'desktop_ax_launch', effect: 'write' },
-        input: { app: 'TextEdit' },
+        tool: { name: 'desktop_open', effect: 'write' },
+        input: { target: 'TextEdit' },
+        permissionPolicy: grantedPolicy
+      })
+    ).toBe(false)
+    expect(
+      isAuthorizedDesktopRuntimeTool({
+        run: background,
+        tool: { name: 'desktop_act', effect: 'write' },
+        input: { steps: [{ kind: 'click', x: 10, y: 20 }] },
         permissionPolicy: grantedPolicy
       })
     ).toBe(false)
@@ -264,7 +264,7 @@ describe('desktop runtime tool authorization', () => {
     expect(
       isAuthorizedDesktopRuntimeTool({
         run: background,
-        tool: { name: 'desktop_ax_snapshot', effect: 'read' },
+        tool: { name: 'desktop_observe', effect: 'read' },
         input: {}
       })
     ).toBe(true)

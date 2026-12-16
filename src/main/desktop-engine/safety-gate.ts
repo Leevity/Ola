@@ -844,6 +844,96 @@ export class TsSafetyGate {
   }
 
   /**
+   * Synchronous local evaluation (Levels 1-4 without async fast-model decider).
+   * Used by synchronous authorization gates (`runtime-tool-authorization.ts`).
+   */
+  evaluateLocal(
+    cmd: GateCommand,
+    options: {
+      targets?: AxElement[]
+      context?: string
+      allowFast?: boolean
+      autoApprove?: boolean
+    } = {}
+  ): GateVerdict {
+    const targets = options.targets ?? []
+    const context = options.context ?? ''
+    const allowFast = options.allowFast ?? true
+    const autoApprove = options.autoApprove ?? !this.confirmations
+
+    let verdict = this.checkRuleTiers(cmd)
+
+    const lineVerdict = this.checkTypedLineOnEnter(cmd)
+    if (lineVerdict && (!verdict || (verdict.action !== 'deny' && lineVerdict.action === 'deny'))) {
+      verdict = lineVerdict
+    }
+
+    if (verdict?.action === 'deny') {
+      return { ...verdict, penetratesAutoApprove: true }
+    }
+
+    if (!verdict && this.needsRiskCheck(cmd)) {
+      const canFast =
+        allowFast &&
+        this.fastPath &&
+        FAST_VERBS.has(cmd.verb) &&
+        this.heldKeys().size === 0 &&
+        !this.mouseHeld() &&
+        (cmd.verb !== 'el_type' || isPlainLine(cmd.text ?? '')) &&
+        this.isFastField(cmd.element) &&
+        !this.checkFloor(cmd, targets)
+
+      if (canFast && cmd.element) {
+        const what = describeElement(cmd.element)
+        return this.makeVerdict(
+          'allow',
+          `fast path: ${cmd.verb === 'el_press' ? 'focuses' : 'one line into'} ${what}`,
+          { backend: 'fast-path', fast: true, axOnly: true }
+        )
+      }
+
+      const score = this.localHeuristicRisk(cmd, targets, context)
+      let floorReason = this.checkFloor(cmd, targets)
+      if (!floorReason && this.isFocusKey(cmd) && !cmd.element && targets.length === 0) {
+        floorReason = 'the focused element is unknown'
+      }
+
+      if (score >= this.threshold) {
+        verdict = this.makeVerdict(
+          'confirm',
+          `risk ${score.toFixed(2)} >= ${this.threshold.toFixed(2)}`,
+          { risk: score, backend: 'local' }
+        )
+      } else if (floorReason) {
+        verdict = this.makeVerdict('confirm', floorReason, { risk: score, backend: 'local' })
+      } else {
+        verdict = this.makeVerdict('allow', '', { risk: score, backend: 'local' })
+      }
+    }
+
+    const finalVerdict = verdict ?? this.makeVerdict('allow', '')
+
+    if (finalVerdict.action === 'confirm' && autoApprove) {
+      const closeReason = this.checkCloseOnly(cmd)
+      if (closeReason || finalVerdict.penetratesAutoApprove) {
+        return {
+          ...finalVerdict,
+          action: 'confirm',
+          reason: closeReason ?? finalVerdict.reason,
+          penetratesAutoApprove: true
+        }
+      }
+      return {
+        ...finalVerdict,
+        action: 'allow',
+        reason: `${finalVerdict.reason} (autoApprove)`
+      }
+    }
+
+    return finalVerdict
+  }
+
+  /**
    * Commit state updates (held keys and TypedLine buffer) once a command is approved to run.
    */
   recordExecuted(cmd: GateCommand): void {

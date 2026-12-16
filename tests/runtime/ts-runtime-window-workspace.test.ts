@@ -6,8 +6,7 @@ const state = vi.hoisted(() => ({
   runtimeAvailable: true,
   cronBusy: false,
   cronSwitchPending: false,
-  desktopFlowBusy: false,
-  desktopFlowSwitchPending: false,
+
   sshBusy: false,
   sshSwitchPending: false,
   statSshRuntimePath:
@@ -79,16 +78,6 @@ vi.mock('../../src/main/cron/cron-scheduler', () => ({
     }
   }
 }))
-vi.mock('../../src/main/ipc/desktop-flow-handlers', () => ({
-  beginDesktopFlowWorkspaceSwitch: () => {
-    if (state.desktopFlowBusy || state.desktopFlowSwitchPending)
-      throw new Error('WORKSPACE_BUSY_DESKTOP_FLOW')
-    state.desktopFlowSwitchPending = true
-    return () => {
-      state.desktopFlowSwitchPending = false
-    }
-  }
-}))
 
 import { registerTsRuntimeHandlers } from '../../src/main/ipc/ts-runtime-handlers'
 
@@ -98,8 +87,7 @@ beforeEach(() => {
   state.runtimeAvailable = true
   state.cronBusy = false
   state.cronSwitchPending = false
-  state.desktopFlowBusy = false
-  state.desktopFlowSwitchPending = false
+
   state.sshBusy = false
   state.sshSwitchPending = false
   state.statSshRuntimePath.mockReset()
@@ -797,7 +785,7 @@ it('requires the registered source workspace before switching the runtime', asyn
     workspaceId: 'local-personal'
   })
   expect(state.cronSwitchPending).toBe(false)
-  expect(state.desktopFlowSwitchPending).toBe(false)
+
   expect(state.sshSwitchPending).toBe(false)
 })
 
@@ -913,7 +901,6 @@ it('rejects a delayed switch acknowledgement after the window changes workspace'
   })
   await vi.waitFor(() => expect(state.request).toHaveBeenCalledOnce())
   expect(state.cronSwitchPending).toBe(true)
-  expect(state.desktopFlowSwitchPending).toBe(true)
   expect(state.sshSwitchPending).toBe(true)
   await expect(
     invoke('ts-runtime:workspace-switch', {
@@ -928,21 +915,7 @@ it('rejects a delayed switch acknowledgement after the window changes workspace'
     error: 'WINDOW_WORKSPACE_MISMATCH'
   })
   expect(state.cronSwitchPending).toBe(false)
-  expect(state.desktopFlowSwitchPending).toBe(false)
   expect(state.sshSwitchPending).toBe(false)
-})
-
-it('releases earlier admission guards when a desktop flow blocks switching', async () => {
-  state.desktopFlowBusy = true
-  await expect(
-    invoke('ts-runtime:workspace-switch', {
-      fromWorkspaceId: 'team-a',
-      workspaceId: 'local-personal'
-    })
-  ).resolves.toMatchObject({ switched: false, error: 'WORKSPACE_BUSY_DESKTOP_FLOW' })
-  expect(state.cronSwitchPending).toBe(false)
-  expect(state.desktopFlowSwitchPending).toBe(false)
-  expect(state.request).not.toHaveBeenCalled()
 })
 
 it('releases earlier admission guards when SSH blocks switching', async () => {
@@ -954,7 +927,6 @@ it('releases earlier admission guards when SSH blocks switching', async () => {
     })
   ).resolves.toMatchObject({ switched: false, error: 'WORKSPACE_BUSY_SSH' })
   expect(state.cronSwitchPending).toBe(false)
-  expect(state.desktopFlowSwitchPending).toBe(false)
   expect(state.sshSwitchPending).toBe(false)
   expect(state.request).not.toHaveBeenCalled()
 })

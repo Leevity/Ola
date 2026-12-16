@@ -46,7 +46,7 @@ Options:
   --skip-audit          skip npm audit (offline or registry unavailable)
   --skip-runtime-tests  skip test:runtime
   --with-runtime-tests  also run test:runtime on Windows; POSIX-only host tests may fail
-  --with-agent-desktop  also run release-stage agent-desktop verification & tests
+  --with-desktop-engine also run desktop-engine verification & tests
   --concurrency <N>     parallel workers for verify:ci-core (default: auto, 1 with --verbose/--bail)
   --verbose             stream child output live instead of printing a failure tail
   --bail                stop at the first failing step
@@ -66,7 +66,7 @@ const options = {
   fast: flags.has('--fast'),
   skipSmoke: flags.has('--fast') || flags.has('--skip-smoke'),
   skipAudit: flags.has('--fast') || flags.has('--skip-audit'),
-  withAgentDesktop: flags.has('--with-agent-desktop'),
+  withDesktopEngine: flags.has('--with-desktop-engine') || flags.has('--with-agent-desktop'),
   skipRuntimeTests:
     flags.has('--skip-runtime-tests') ||
     (process.platform === 'win32' && !flags.has('--with-runtime-tests')),
@@ -75,9 +75,10 @@ const options = {
 
 const packageJson = JSON.parse(readFileSync('package.json', 'utf8'))
 const packageScripts = packageJson.scripts ?? {}
-const verifyCoreCommand = packageScripts['verify:ci-core']
+const verifyCoreCommand =
+  packageScripts['verify:ci-core:serial'] ?? packageScripts['verify:ci-core']
 if (typeof verifyCoreCommand !== 'string') {
-  throw new Error('package.json is missing scripts.verify:ci-core')
+  throw new Error('package.json is missing scripts.verify:ci-core:serial / verify:ci-core')
 }
 const allVerifyCoreScripts = [...verifyCoreCommand.matchAll(/npm run ([A-Za-z0-9:_-]+)/g)].map(
   ([, script]) => script
@@ -211,13 +212,12 @@ const groups = [
   }
 ]
 
-if (options.withAgentDesktop) {
+if (options.withDesktopEngine) {
   groups.push({
-    name: 'agent-desktop',
+    name: 'desktop-engine',
     steps: [
-      { id: 'verify:agent-desktop', npmArgs: ['run', 'verify:agent-desktop'] },
-      { id: 'test:agent-desktop', npmArgs: ['run', 'test:agent-desktop'] },
-      { id: 'verify:desktop-ax-gate', npmArgs: ['run', 'verify:desktop-ax-gate'] }
+      { id: 'test:desktop-engine', npmArgs: ['run', 'test:desktop-engine'] },
+      { id: 'verify:desktop-engine-gate', npmArgs: ['run', 'verify:desktop-engine-gate'] }
     ]
   })
 }

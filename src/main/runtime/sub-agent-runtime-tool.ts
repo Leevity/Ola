@@ -193,12 +193,11 @@ export function createSubAgentRuntimeTool(
       if (!context.runNested && !context.submitNested)
         throw new RuntimeError('NESTED_RUNTIME_UNAVAILABLE')
 
-      // An accessibility verb drives the user's own screen under the user's own OS grant, and the
-      // approval card plus the application bound are framed around the interactive run that asked
-      // for them. A nested loop must not inherit that reach, so the names never cross the boundary.
+      // Sub-agents in ACP delegation may inherit desktop_observe/desktop_act/desktop_open/
+      // desktop_guide/desktop_stop (serialized by DesktopEngineService's global ACP mutex and
+      // gated by TsSafetyGate + parent approval cards). Recursive Task/Agent/Plan tools remain excluded.
       const childToolNames = (context.run.toolNames ?? []).filter(
         (toolName) =>
-          !toolName.startsWith('desktop_ax_') &&
           toolName !== 'Task' &&
           toolName !== 'Agent' &&
           toolName !== 'EnterPlanMode' &&

@@ -5,7 +5,7 @@ const state = vi.hoisted(() => ({
   availableWorkspaceIds: ['local-personal', 'team-a', 'team-b'],
   invocations: [] as string[],
   releases: 0,
-  desktopFlowResponse: null as Promise<unknown> | null,
+  sshActivityResponse: null as Promise<unknown> | null,
   runtimeAvailable: false,
   runtimeSwitchResponse: null as Promise<unknown> | null,
   runtimeSwitchCalls: 0
@@ -93,8 +93,8 @@ vi.mock('../../src/renderer/src/lib/ipc/ipc-client', () => ({
   ipcClient: {
     invoke: (channel: string) => {
       state.invocations.push(channel)
-      if (channel === 'desktop-flow:activity' && state.desktopFlowResponse)
-        return state.desktopFlowResponse
+      if (channel === 'ssh:workspace-activity' && state.sshActivityResponse)
+        return state.sshActivityResponse
       return Promise.resolve({ busy: false })
     }
   }
@@ -113,48 +113,48 @@ beforeEach(() => {
   state.availableWorkspaceIds = ['local-personal', 'team-a', 'team-b']
   state.invocations.length = 0
   state.releases = 0
-  state.desktopFlowResponse = null
+  state.sshActivityResponse = null
   state.runtimeAvailable = false
   state.runtimeSwitchResponse = null
   state.runtimeSwitchCalls = 0
 })
 
 it('serializes concurrent switches and releases the guard after completion', async () => {
-  let releaseDesktopFlow: ((value: unknown) => void) | undefined
-  state.desktopFlowResponse = new Promise((resolve) => {
-    releaseDesktopFlow = resolve
+  let releaseSsh: ((value: unknown) => void) | undefined
+  state.sshActivityResponse = new Promise((resolve) => {
+    releaseSsh = resolve
   })
   const { switchWorkspace } = await import('../../src/renderer/src/lib/switch-workspace')
   const first = switchWorkspace('team-a')
-  await vi.waitFor(() => expect(state.invocations).toContain('desktop-flow:activity'))
+  await vi.waitFor(() => expect(state.invocations).toContain('ssh:workspace-activity'))
   await expect(switchWorkspace('team-b')).resolves.toBe(false)
-  expect(state.invocations).toHaveLength(1)
-  releaseDesktopFlow?.({ busy: false })
+  expect(state.invocations).toContain('desktop-automation:workspace-switch')
+  releaseSsh?.({ busy: false })
   await expect(first).resolves.toBe(true)
   expect(state.activeWorkspaceId).toBe('team-a')
   expect(state.releases).toBe(1)
 
-  state.desktopFlowResponse = null
+  state.sshActivityResponse = null
   await expect(switchWorkspace('team-b')).resolves.toBe(true)
   expect(state.activeWorkspaceId).toBe('team-b')
   expect(state.releases).toBe(2)
 })
 
 it('rejects a workspace revoked during preflight and permits a later valid retry', async () => {
-  let releaseDesktopFlow: ((value: unknown) => void) | undefined
-  state.desktopFlowResponse = new Promise((resolve) => {
-    releaseDesktopFlow = resolve
+  let releaseSsh: ((value: unknown) => void) | undefined
+  state.sshActivityResponse = new Promise((resolve) => {
+    releaseSsh = resolve
   })
   const { switchWorkspace } = await import('../../src/renderer/src/lib/switch-workspace')
   const pending = switchWorkspace('team-a')
-  await vi.waitFor(() => expect(state.invocations).toContain('desktop-flow:activity'))
+  await vi.waitFor(() => expect(state.invocations).toContain('ssh:workspace-activity'))
   state.availableWorkspaceIds = ['local-personal', 'team-b']
-  releaseDesktopFlow?.({ busy: false })
+  releaseSsh?.({ busy: false })
   await expect(pending).resolves.toBe(false)
   expect(state.activeWorkspaceId).toBe('local-personal')
   expect(state.releases).toBe(1)
 
-  state.desktopFlowResponse = null
+  state.sshActivityResponse = null
   await expect(switchWorkspace('team-b')).resolves.toBe(true)
   expect(state.activeWorkspaceId).toBe('team-b')
   expect(state.releases).toBe(2)

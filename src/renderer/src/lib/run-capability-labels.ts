@@ -5,12 +5,7 @@
  */
 export const RUN_CAPABILITY_LABEL_KEYS: Record<string, string> = {
   CanvasOperation: 'runCapability.canvas',
-  GenerateVideo: 'runCapability.video',
-  DesktopScreenshot: 'runCapability.desktop',
-  DesktopClick: 'runCapability.desktop',
-  DesktopType: 'runCapability.desktop',
-  DesktopScroll: 'runCapability.desktop',
-  DesktopWait: 'runCapability.desktop'
+  GenerateVideo: 'runCapability.video'
 }
 
 export function runCapabilityLabels(

@@ -5,7 +5,6 @@ import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { collectRuntimeMainDependencies } from './runtime-main-dependencies.mjs'
 import { stageCodegraphGrammars } from './stage-codegraph-grammars.mjs'
-import { stageAgentDesktop } from './stage-agent-desktop.mjs'
 import { createNativeUnsignedDmg } from './native-unsigned-dmg.mjs'
 import { releaseBuilderEnvironment, releaseTargets } from './release-packaging-options.mjs'
 
@@ -258,7 +257,6 @@ try {
 
   const targetPlatform = platform === 'win' ? 'win32' : platform === 'mac' ? 'darwin' : 'linux'
   const targetArch = arch ?? process.arch
-  await stageAgentDesktop(root, staging, targetPlatform, targetArch)
   await spawnStreaming(process.execPath, [join(root, 'scripts/postinstall.mjs')], {
     cwd: staging,
     env: { ...process.env, OLA_TARGET_PLATFORM: targetPlatform, OLA_TARGET_ARCH: targetArch }

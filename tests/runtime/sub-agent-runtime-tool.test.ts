@@ -112,7 +112,7 @@ describe('TS Task runtime tool', () => {
     })
   })
 
-  it('never carries an accessibility verb into a nested run', async () => {
+  it('allows ACP sub-agents to inherit unified desktop tools while excluding recursive Task/Plan tools', async () => {
     const tool = createSubAgentRuntimeTool()
     let submitted: Record<string, unknown> | undefined
     await tool.execute(
@@ -120,14 +120,7 @@ describe('TS Task runtime tool', () => {
       context({
         run: {
           ...run(),
-          toolNames: [
-            'Read',
-            'desktop_ax_launch',
-            'desktop_ax_snapshot',
-            'desktop_ax_click',
-            'desktop_ax_input_text',
-            'desktop_ax_adjust'
-          ]
+          toolNames: ['Read', 'Task', 'Agent', 'desktop_observe', 'desktop_act', 'desktop_open']
         },
         runNested: async (input) => {
           submitted = input as Record<string, unknown>
@@ -135,7 +128,7 @@ describe('TS Task runtime tool', () => {
         }
       })
     )
-    expect(submitted?.toolNames).toEqual(['Read'])
+    expect(submitted?.toolNames).toEqual(['Read', 'desktop_observe', 'desktop_act', 'desktop_open'])
   })
 
   it('uses the current custom agent snapshot for schema, prompt, tool scope and turn limit', async () => {

@@ -8,7 +8,7 @@ import {
   findPackagedArchive,
   readPackagedInventory
 } from '../../scripts/release-sbom.mjs'
-import { bundledBinaryComponents } from '../../scripts/agent-desktop-sbom.mjs'
+import { bundledDesktopNativeComponents } from '../../scripts/desktop-native-sbom.mjs'
 
 const asar = createRequire(import.meta.url)('@electron/asar')
 const temporary: string[] = []
@@ -207,29 +207,19 @@ describe('packaged release dependency inventory', () => {
       'lacks name/version/license'
     )
   })
-  it('pins every published triple of the shipped agent-desktop lock', async () => {
-    const component = await bundledBinaryComponents()
+  it('describes built-in ola-desktop-helper native components under MIT license', async () => {
+    const component = await bundledDesktopNativeComponents()
     expect(component).toMatchObject({
-      name: 'agent-desktop',
-      versionInfo: '1.4.0',
-      licenseDeclared: 'Apache-2.0'
+      name: 'ola-desktop-helper',
+      licenseDeclared: 'MIT',
+      source: 'packages/desktop-native'
     })
-    expect(component.files.length).toBeGreaterThanOrEqual(6)
     for (const file of component.files) {
-      expect(file.fileName).toMatch(/^\.\/resources\/agent-desktop\/[a-z0-9-]+\/[a-z0-9.-]+$/)
+      expect(file.fileName).toMatch(
+        /^\.\/build\/desktop-native\/[a-z0-9-]+\/ola-desktop-helper(\.exe)?$/
+      )
       expect(file.sha256).toMatch(/^[a-f0-9]{64}$/)
       expect(file.size).toBeGreaterThan(0)
-    }
-    // The CLI executable is named in every triple, so the SBOM cannot list helpers only.
-    for (const key of [
-      'darwin-arm64',
-      'darwin-x64',
-      'linux-arm64',
-      'linux-x64',
-      'win32-arm64',
-      'win32-x64'
-    ]) {
-      expect(component.files.some((file) => file.fileName.includes(`/${key}/`))).toBe(true)
     }
   })
   it('rejects base64 or truncated artifact checksum values', () => {

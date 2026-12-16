@@ -776,6 +776,27 @@
       },
       "type": {
         "summary": "模式：{{mode}}"
+      },
+      "desktop_observe": {
+        "title": "观测桌面",
+        "summary": "观测屏幕与元素树",
+        "summaryApp": "观测 {{app}}"
+      },
+      "desktop_act": {
+        "title": "执行桌面动作",
+        "summary": "动作：{{action}}"
+      },
+      "desktop_open": {
+        "title": "打开应用或链接",
+        "summary": "打开 {{target}}"
+      },
+      "desktop_guide": {
+        "title": "屏幕视觉引导",
+        "summary": "高亮指引（{{count}}）"
+      },
+      "desktop_stop": {
+        "title": "桌面急停",
+        "summary": "急停并释放按键"
       }
     },
     "browser": {

@@ -16,7 +16,7 @@ import {
   statSshRuntimePath
 } from './ssh-handlers'
 import { beginCronWorkspaceSwitch, hasActiveOrFinishingCronRuns } from '../cron/cron-scheduler'
-import { beginDesktopFlowWorkspaceSwitch } from './desktop-flow-handlers'
+import { getDesktopEngineService } from '../desktop-engine/engine'
 import { getRegisteredWindowWorkspace, safeSendMessagePackToWindow } from '../window-ipc'
 import { hasActiveLocalTerminalSessions } from './terminal-handlers'
 import { getSession } from '../db/sessions-dao'
@@ -395,17 +395,16 @@ export function registerTsRuntimeHandlers(): void {
     if (!trusted(event)) return { switched: false, error: 'UNAUTHORIZED_IPC_SENDER' }
     let releaseTsAdmission: (() => void) | undefined
     let releaseCronAdmission: (() => void) | undefined
-    let releaseDesktopFlowAdmission: (() => void) | undefined
     let releaseSshAdmission: (() => void) | undefined
     try {
       const { fromWorkspaceId, workspaceId } = parseRuntimeWorkspaceSwitchRequest(args)
       assertWindowWorkspace(event, fromWorkspaceId)
       releaseTsAdmission = admission.beginSwitch()
       releaseCronAdmission = beginCronWorkspaceSwitch()
-      releaseDesktopFlowAdmission = beginDesktopFlowWorkspaceSwitch()
       releaseSshAdmission = beginMainSshWorkspaceSwitch()
       const busyReason = workspaceSwitchBusyReason(fromWorkspaceId)
       if (busyReason) return { switched: false, error: busyReason }
+      getDesktopEngineService().onWorkspaceSwitch()
       await desktopRuntime.request('workspace.switch', { workspaceId })
       assertWindowWorkspace(event, fromWorkspaceId)
       return { switched: true }
@@ -416,7 +415,6 @@ export function registerTsRuntimeHandlers(): void {
       }
     } finally {
       releaseSshAdmission?.()
-      releaseDesktopFlowAdmission?.()
       releaseCronAdmission?.()
       releaseTsAdmission?.()
     }

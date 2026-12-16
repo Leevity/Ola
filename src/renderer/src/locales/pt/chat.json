@@ -543,6 +543,27 @@
       },
       "type": {
         "summary": "Modo: {{mode}}"
+      },
+      "desktop_observe": {
+        "title": "Observe Desktop",
+        "summary": "Inspect screen",
+        "summaryApp": "Observe {{app}}"
+      },
+      "desktop_act": {
+        "title": "Desktop Action",
+        "summary": "Action: {{action}}"
+      },
+      "desktop_open": {
+        "title": "Open App / URL",
+        "summary": "Open {{target}}"
+      },
+      "desktop_guide": {
+        "title": "Visual Guide",
+        "summary": "Guide ({{count}})"
+      },
+      "desktop_stop": {
+        "title": "Emergency Stop",
+        "summary": "Emergency stop"
       }
     },
     "browser": {

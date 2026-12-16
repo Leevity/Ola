@@ -59,8 +59,7 @@ import { createCronRuntimeTools } from './cron-runtime-tools'
 import { createMemoryRuntimeTools } from './memory-runtime-tools'
 import { createBrowserRuntimeTools } from './browser-runtime-tools'
 import { createCodeGraphExploreRuntimeTool } from './codegraph-runtime-tool'
-import { createDesktopAxRuntimeTools } from './desktop-ax-runtime-tools'
-import { resolveDesktopAxAllowedApps } from '../agent-desktop/allowed-apps'
+import { createDesktopEngineTools } from './desktop-engine-tools'
 import { createVideoRuntimeTool } from './video-runtime-tool'
 import { createImageRuntimeTool } from './image-runtime-tool'
 import { createTeamRuntimeTools } from './team-runtime-tools'
@@ -481,11 +480,6 @@ export class DesktopRuntime {
                     ])
                   })()
                 : Promise.resolve([])
-        // The application bound lives in the plugin configuration, which only Main may read here;
-        // a run that does not name an accessibility tool never pays for the lookup.
-        const desktopAxAllowedApps = run.toolNames?.some((name) => name.startsWith('desktop_ax_'))
-          ? await resolveDesktopAxAllowedApps(run.projectId)
-          : []
         return new ToolExecutor(
           withToolHooks(
             selectExplicitTools(
@@ -503,9 +497,7 @@ export class DesktopRuntime {
                 ...createCronRuntimeTools(),
                 ...createMemoryRuntimeTools(),
                 ...createBrowserRuntimeTools(),
-                ...createDesktopAxRuntimeTools({
-                  allowedApps: desktopAxAllowedApps
-                }),
+                ...createDesktopEngineTools(),
                 createAskUserRuntimeTool(),
                 createWidgetRuntimeTool(),
                 ...(run.translationContext ? createTranslationRuntimeTools() : []),

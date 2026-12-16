@@ -14,6 +14,7 @@ import { selectExplicitTools } from '../../runtime/tools/explicit-tools'
 import { ToolExecutor } from '../../runtime/tools/tool-executor'
 import type { AgentInfo } from '../user-content/agent-catalog'
 import { createAskUserRuntimeTool } from './ask-user-runtime-tool'
+import { createDesktopEngineReadOnlyTools } from './desktop-engine-tools'
 import { createSubAgentRuntimeTool } from './sub-agent-runtime-tool'
 
 export {
@@ -48,6 +49,7 @@ export function isReadOnlyConversation(run: RunSpec): boolean {
 function createReadOnlyInvestigationTools(root?: string) {
   return [
     createAskUserRuntimeTool(),
+    ...createDesktopEngineReadOnlyTools(),
     ...(root
       ? [
           createLocalReadFileTool(root),
