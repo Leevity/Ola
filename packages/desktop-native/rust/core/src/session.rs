@@ -353,9 +353,88 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
+            BrainEvent::RemoteInput(r) => {
+                if !self.stopped && !self.cfg.mode.posts_nothing() {
+                    self.post_remote_input(r);
+                }
+            }
             BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
         }
         Ok(())
+    }
+
+    /// High-frequency WebRTC remote desktop input (300Hz fire-and-forget).
+    /// Bypasses the agent command queue and receipts; Drop/disconnect releases all.
+    fn post_remote_input(&mut self, r: &RemoteInputPayload) {
+        use crate::lines::Button;
+        use crate::plan::PlannedEvent;
+        let events: Vec<PlannedEvent> = match r.kind.as_str() {
+            "releaseAll" => {
+                let _ = self.release_input();
+                return;
+            }
+            "pointerMove" => match (r.x, r.y) {
+                (Some(x), Some(y)) if x.is_finite() && y.is_finite() => {
+                    vec![PlannedEvent::MouseMove { x, y }]
+                }
+                _ => return,
+            },
+            "pointerButton" => {
+                let button = match r.button.as_deref() {
+                    Some("right") => Button::Right,
+                    Some("middle") => Button::Middle,
+                    _ => Button::Left,
+                };
+                let mut evs = Vec::with_capacity(2);
+                if let (Some(x), Some(y)) = (r.x, r.y)
+                    && x.is_finite()
+                    && y.is_finite()
+                {
+                    evs.push(PlannedEvent::MouseMove { x, y });
+                }
+                if r.pressed.unwrap_or(true) {
+                    evs.push(PlannedEvent::MouseDown { button });
+                } else {
+                    evs.push(PlannedEvent::MouseUp { button });
+                }
+                evs
+            }
+            "wheel" => {
+                let mut evs = Vec::with_capacity(2);
+                if let (Some(x), Some(y)) = (r.x, r.y)
+                    && x.is_finite()
+                    && y.is_finite()
+                {
+                    evs.push(PlannedEvent::MouseMove { x, y });
+                }
+                evs.push(PlannedEvent::Scroll {
+                    dx: r.delta_x.unwrap_or(0.0).round() as i64,
+                    dy: r.delta_y.unwrap_or(0.0).round() as i64,
+                });
+                evs
+            }
+            "key" => match r.key.as_deref() {
+                Some(k) if !k.is_empty() => {
+                    let key = k.to_lowercase();
+                    if r.pressed.unwrap_or(true) {
+                        vec![PlannedEvent::KeyDown { key }]
+                    } else {
+                        vec![PlannedEvent::KeyUp { key }]
+                    }
+                }
+                _ => return,
+            },
+            "text" => match r.text.as_deref() {
+                Some(t) if !t.is_empty() => vec![PlannedEvent::Unicode {
+                    text: t.to_string(),
+                }],
+                _ => return,
+            },
+            _ => return,
+        };
+        if let Err(e) = self.b.input.post(&events, Mode::Drive, None) {
+            self.log.push(format!("remote.input failed: {e}"));
+        }
     }
 
     /// Run queued commands up to a `wait` that is not over, and send their

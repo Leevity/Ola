@@ -67,8 +67,8 @@ describe('runtime main dependency collection', () => {
 
   it('collects dependencies across out/main and out/runtime and resolves versions', async () => {
     const root = await fixture(
-      "const h5=createRequire(import.meta.url);h5('omggif');h5('@jitsi/robotjs')",
-      { omggif: '1.0.10', '@jitsi/robotjs': '0.6.24', ws: '8.19.0' }
+      "const h5=createRequire(import.meta.url);h5('omggif');h5('better-sqlite3')",
+      { omggif: '1.0.10', 'better-sqlite3': '11.8.1', ws: '8.19.0' }
     )
     await mkdir(join(root, 'out', 'runtime'), { recursive: true })
     await writeFile(join(root, 'out', 'runtime', 'cli.mjs'), "import WebSocket from 'ws'\n")
@@ -80,7 +80,7 @@ describe('runtime main dependency collection', () => {
     )
 
     expect(dependencies).toEqual({
-      '@jitsi/robotjs': '0.6.24',
+      'better-sqlite3': '11.8.1',
       omggif: '^1.0.10',
       ws: '8.19.0'
     })

@@ -42,12 +42,17 @@ src/
   may be started; any remaining compatibility boundary is fail-closed and the exact exit state is
   tracked in the migration acceptance ledger.
 - **Tool system:** Tools in `src/renderer/src/lib/tools/`, registered in phases (core → skills → sub-agents → teams).
-- **Desktop input backend:** `@jitsi/robotjs` is reached only through `getRobot()` in
-  `src/main/ipc/desktop-control.ts` — memoized, with a single degraded-result path. Swapping the
-  backend means changing that function and `KEY_MAP`, not the call sites. A load failure is recorded
-  to the remote audit log as `input_backend_unavailable`, because the desktop-flow recorder drops
-  events while no flow is recording. Screenshots use Electron `desktopCapturer` and geometry uses
-  `screen.getAllDisplays`; no robotjs screen/pixel API is used.
+- **Desktop automation & remote input engine:** Built-in Freefall native helper
+  (`packages/desktop-native/{macos,rust}` -> `ola-desktop-helper`) managed on demand by
+  `DesktopEngineService` (`src/main/desktop-engine/engine.ts`) over loopback `127.0.0.1:0` with
+  bidirectional HMAC-SHA256 authentication (`FREEFALL_OWNER_TOKEN`) and a 4-tier `TsSafetyGate`.
+  Agent desktop capabilities use the 5 unified tools (`desktop_observe`, `desktop_act`,
+  `desktop_open`, `desktop_guide`, `desktop_stop`); WebRTC remote control routes through the
+  300Hz `remote.input` channel via `src/main/remote/input-controller.ts` with global mutex
+  isolation against Agent input. Backend unavailability is recorded once per process to the remote
+  audit log as `input_backend_unavailable`. Screenshots use Electron `desktopCapturer` in
+  `src/main/ipc/screenshot-handlers.ts`. Legacy `agent-desktop`, `desktop-flow`, `desktop-control`
+  and `@jitsi/robotjs` have been removed.
 - **Session modes:** `chat`, `clarify`, `cowork`, `code` — each with distinct prompts/tools/UI.
 - **Run events:** `RunEvent` (`src/shared/runtime/contracts.ts`) is the single source of truth for
   runtime events. `TsRuntimeProjectedEvent` may only project those into UI vocabulary; never invent a

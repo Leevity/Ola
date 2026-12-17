@@ -176,7 +176,6 @@
     "@codemirror/view": "^6.43.15",
     "@e965/xlsx": "0.20.3",
     "@electron-toolkit/utils": "^4.0.0",
-    "@jitsi/robotjs": "^0.6.24",
     "@larksuiteoapi/node-sdk": "^1.59.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@msgpack/msgpack": "^3.1.3",

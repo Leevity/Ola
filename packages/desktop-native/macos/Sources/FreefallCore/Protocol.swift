@@ -41,6 +41,8 @@ public enum EventType {
     public static let taskUpdated = "task.updated"
     public static let clockReport = "clock.report"
     public static let error = "error"
+    /// High-frequency fire-and-forget WebRTC remote control input (300Hz).
+    public static let remoteInput = "remote.input"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.
@@ -686,6 +688,36 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
     public init(code: String, message: String) {
         self.code = code
         self.message = message
+    }
+}
+
+/// High-frequency remote desktop input payload (`remote.input`), bypassing the
+/// agent command queue and receipts for 300Hz WebRTC remote control.
+public struct RemoteInputPayload: Codable, Equatable, Sendable {
+    public var kind: String  // pointerMove | pointerButton | wheel | key | text | releaseAll
+    public var x: Double?
+    public var y: Double?
+    public var button: String?  // left | right | middle
+    public var pressed: Bool?
+    public var deltaX: Double?
+    public var deltaY: Double?
+    public var key: String?
+    public var modifiers: [String]?
+    public var text: String?
+
+    public init(kind: String, x: Double? = nil, y: Double? = nil, button: String? = nil, pressed: Bool? = nil,
+                deltaX: Double? = nil, deltaY: Double? = nil, key: String? = nil, modifiers: [String]? = nil,
+                text: String? = nil) {
+        self.kind = kind
+        self.x = x
+        self.y = y
+        self.button = button
+        self.pressed = pressed
+        self.deltaX = deltaX
+        self.deltaY = deltaY
+        self.key = key
+        self.modifiers = modifiers
+        self.text = text
     }
 }
 

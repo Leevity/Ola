@@ -55,6 +55,7 @@ pub mod ev {
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
     pub const AX_QUERY: &str = "ax.query";
+    pub const REMOTE_INPUT: &str = "remote.input";
 }
 
 pub const CLIENT_TO_BRAIN: [&str; 19] = [
@@ -78,7 +79,7 @@ pub const CLIENT_TO_BRAIN: [&str; 19] = [
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 15] = [
+pub const BRAIN_TO_CLIENT: [&str; 16] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -94,6 +95,7 @@ pub const BRAIN_TO_CLIENT: [&str; 15] = [
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
     ev::AX_QUERY,
+    ev::REMOTE_INPUT,
 ];
 
 /// Capabilities this skeleton implements. `live` and `voice.out` come later.
@@ -404,6 +406,30 @@ pub struct TaskUpdated {
     pub title: String,
 }
 
+/// High-frequency WebRTC remote desktop input payload (`remote.input`, 300Hz).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RemoteInputPayload {
+    pub kind: String,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+    #[serde(default)]
+    pub button: Option<String>,
+    #[serde(default)]
+    pub pressed: Option<bool>,
+    #[serde(default, rename = "deltaX")]
+    pub delta_x: Option<f64>,
+    #[serde(default, rename = "deltaY")]
+    pub delta_y: Option<f64>,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub modifiers: Option<Vec<String>>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
 /// A decoded brain event. Events this skeleton does not act on stay `Other`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrainEvent {
@@ -415,6 +441,7 @@ pub enum BrainEvent {
     Error(ErrorEvent),
     AxQuery(AxQuery),
     TaskUpdated(TaskUpdated),
+    RemoteInput(RemoteInputPayload),
     Other(String),
 }
 
@@ -443,6 +470,7 @@ impl BrainEvent {
             ev::ERROR => BrainEvent::Error(data(&env)?),
             ev::AX_QUERY => BrainEvent::AxQuery(data(&env)?),
             ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            ev::REMOTE_INPUT => BrainEvent::RemoteInput(data(&env)?),
             other if BRAIN_TO_CLIENT.contains(&other) => BrainEvent::Other(other.to_string()),
             other => return Err(format!("unknown event {other}")),
         })

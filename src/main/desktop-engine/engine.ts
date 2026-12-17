@@ -817,6 +817,55 @@ export class DesktopEngineService extends EventEmitter {
     this.emit('status-changed', this.getStatus())
   }
 
+  isRemoteInputAvailable(): { available: boolean; error?: string } {
+    const cap = resolvePlatformCapability(this.binaryOptions.platform, this.binaryOptions.arch)
+    if (cap.supportTier === 'unsupported') {
+      return {
+        available: false,
+        error: cap.reason ?? 'Desktop input is unsupported on this platform.'
+      }
+    }
+    if (!this.launcher.getBinaryPath()) {
+      return {
+        available: false,
+        error: 'Embedded ola-desktop-helper binary is not installed.'
+      }
+    }
+    return { available: true }
+  }
+
+  /**
+   * Synchronous 300Hz fire-and-forget remote input dispatch for WebRTC remote control.
+   * Triggers on-demand helper startup if not yet connected.
+   */
+  sendRemoteInputSync(
+    event: RemoteInputEvent
+  ): { success: true } | { success: false; error: string } {
+    const availability = this.isRemoteInputAvailable()
+    if (!availability.available) {
+      return {
+        success: false,
+        error: availability.error ?? 'Desktop input backend is unavailable.'
+      }
+    }
+    this.touchActivity()
+    if (!this.bridge.isConnected) {
+      void this.ensureStarted().catch((err) => {
+        log.warn('Failed to start ola-desktop-helper for remote input', {
+          error: err instanceof Error ? err.message : String(err)
+        })
+      })
+      return {
+        success: false,
+        error: 'Desktop native helper is starting; please retry shortly.'
+      }
+    }
+    const sent = this.bridge.sendRemoteInput(event)
+    return sent
+      ? { success: true }
+      : { success: false, error: 'Failed to dispatch remote.input to ola-desktop-helper.' }
+  }
+
   async dispatchRemoteInput(event: RemoteInputEvent): Promise<boolean> {
     if (!this.remoteControlActive) {
       return false

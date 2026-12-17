@@ -22,7 +22,7 @@ async function main() {
   const targetPlatform = process.env.OLA_TARGET_PLATFORM ?? process.platform
   const targetArch = process.env.OLA_TARGET_ARCH ?? process.arch
   // These packages ship prebuilt binaries; forcing node-gyp rebuilds makes CI require compilers.
-  const prebuiltNativeModules = ['@jitsi/robotjs']
+  const prebuiltNativeModules = []
   const windowsPrebuiltNativeModules = targetPlatform === 'win32' ? ['node-pty'] : []
   const ignoreModules = [...prebuiltNativeModules, ...windowsPrebuiltNativeModules]
 

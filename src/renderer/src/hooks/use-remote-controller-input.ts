@@ -5,7 +5,7 @@ type Point = { x: number; y: number }
 type PointerButton = 'left' | 'middle' | 'right'
 type HeldKey = { key: string; modifiers: string[] }
 
-/** Mirrors resolveRobotKey in src/main/ipc/desktop-control.ts; a test binds the two. */
+/** Mirrors resolveNativeKey in src/main/remote/input-controller.ts; a test binds the two. */
 export const REMOTE_NAMED_KEYS: ReadonlySet<string> = new Set([
   'Enter',
   'Tab',
@@ -31,9 +31,9 @@ export const REMOTE_NAMED_KEYS: ReadonlySet<string> = new Set([
 const MAX_TEXT_LENGTH = 4096
 
 /**
- * robotjs can only press keys it has a name for, so punctuation has to travel as
- * text instead. Letters and digits stay key events: they carry modifiers, which
- * is what makes Ctrl+C and Shift+A work.
+ * The native helper dispatches named keys and alphanumerics as key events so
+ * modifiers (Ctrl+C, Shift+A, Cmd+V) apply, while punctuation and non-ASCII
+ * characters travel as Unicode text events.
  */
 export function classifyRemoteKey(key: string): 'key' | 'text' | null {
   if (key.length === 1) return /[a-zA-Z0-9]/.test(key) ? 'key' : 'text'

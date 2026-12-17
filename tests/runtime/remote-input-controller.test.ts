@@ -1,26 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { desktopInputClick, desktopInputMove, desktopInputScroll, desktopInputType } = vi.hoisted(
-  () => ({
-    desktopInputClick: vi.fn(() => ({ success: true as const })),
-    desktopInputMove: vi.fn(() => ({ success: true as const })),
-    desktopInputScroll: vi.fn(() => ({ success: true as const })),
-    desktopInputType: vi.fn(() => ({ success: true as const }))
-  })
-)
+const { sendRemoteInputSync, setRemoteControlActive, isRemoteInputAvailable } = vi.hoisted(() => ({
+  sendRemoteInputSync: vi.fn(() => ({ success: true as const })),
+  setRemoteControlActive: vi.fn(),
+  isRemoteInputAvailable: vi.fn(() => ({ available: true }))
+}))
 
 vi.mock('electron', () => ({
   screen: {
     getAllDisplays: () => [{ id: 1, bounds: { x: 100, y: 200, width: 800, height: 600 } }],
     getPrimaryDisplay: () => ({ id: 1, bounds: { x: 100, y: 200, width: 800, height: 600 } })
+  },
+  systemPreferences: {
+    isTrustedAccessibilityClient: () => true
   }
 }))
 
-vi.mock('../../src/main/ipc/desktop-control', () => ({
-  desktopInputClick,
-  desktopInputMove,
-  desktopInputScroll,
-  desktopInputType
+vi.mock('../../src/main/desktop-engine/engine', () => ({
+  getDesktopEngineService: () => ({
+    sendRemoteInputSync,
+    setRemoteControlActive,
+    isRemoteInputAvailable
+  })
 }))
 
 import { setRemoteControlAllowed } from '../../src/main/remote/authorization-state'
@@ -44,6 +45,12 @@ describe('remote desktop input revocation', () => {
     setRemoteControlAllowed(false)
   })
 
+  it('activates and deactivates DesktopEngineService remote mutex on session lifecycle', () => {
+    expect(setRemoteControlActive).toHaveBeenCalledWith(true)
+    setRemoteInputSession(null)
+    expect(setRemoteControlActive).toHaveBeenCalledWith(false)
+  })
+
   it('releases held keyboard and pointer inputs immediately when remote control is revoked', () => {
     expect(
       dispatchRemoteInput({
@@ -60,13 +67,20 @@ describe('remote desktop input revocation', () => {
 
     setRemoteControlAllowed(false)
 
-    expect(desktopInputType).toHaveBeenNthCalledWith(2, { key: 'A', action: 'up', modifiers: [] })
-    expect(desktopInputClick).toHaveBeenNthCalledWith(2, {
+    expect(sendRemoteInputSync).toHaveBeenCalledWith({
+      kind: 'key',
+      key: 'a',
+      pressed: false,
+      modifiers: undefined
+    })
+    expect(sendRemoteInputSync).toHaveBeenCalledWith({
+      kind: 'pointerButton',
       x: 500,
       y: 500,
       button: 'left',
-      action: 'up'
+      pressed: false
     })
+    expect(sendRemoteInputSync).toHaveBeenCalledWith({ kind: 'releaseAll' })
     expect(
       dispatchRemoteInput({
         sessionId: 'remote-session-1',
@@ -83,10 +97,11 @@ describe('remote desktop input revocation', () => {
 
     expect(clearRemoteInputSessionIfOwned('remote-session-1', 41)).toBe(true)
 
-    expect(desktopInputType).toHaveBeenNthCalledWith(2, {
-      key: 'Enter',
-      action: 'up',
-      modifiers: []
+    expect(sendRemoteInputSync).toHaveBeenCalledWith({
+      kind: 'key',
+      key: 'return',
+      pressed: false,
+      modifiers: undefined
     })
     expect(
       dispatchRemoteInput({
@@ -104,6 +119,6 @@ describe('remote desktop input revocation', () => {
         event: { type: 'pointerMove', x: 0.25, y: 0.75 }
       })
     ).toEqual({ success: true })
-    expect(desktopInputMove).toHaveBeenCalledWith(300, 650)
+    expect(sendRemoteInputSync).toHaveBeenCalledWith({ kind: 'pointerMove', x: 300, y: 650 })
   })
 })

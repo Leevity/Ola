@@ -104,6 +104,20 @@ assert.equal(
   false,
   'legacy desktop-screenshot-tool.ts must be removed'
 )
+assert.equal(
+  existsSync('src/main/ipc/desktop-control.ts'),
+  false,
+  'legacy src/main/ipc/desktop-control.ts must be removed'
+)
+
+// 5b. Zero @jitsi/robotjs references in build/package configs
+for (const cfgPath of ['package.json', 'electron-builder.yml', 'electron.vite.config.ts']) {
+  assert.equal(
+    read(cfgPath).includes('@jitsi/robotjs'),
+    false,
+    `${cfgPath} must not reference @jitsi/robotjs`
+  )
+}
 
 // 6. Bundled ola-desktop-helper signing & verification wiring
 assert.match(

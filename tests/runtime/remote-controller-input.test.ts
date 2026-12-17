@@ -72,7 +72,7 @@ describe('classifyRemoteKey', () => {
     for (const key of ['a', 'Z', '0', '9']) expect(classifyRemoteKey(key)).toBe('key')
   })
 
-  it('sends punctuation and space as text because robotjs has no key name for them', () => {
+  it('sends punctuation and space as text so Unicode input works across keyboard layouts', () => {
     for (const key of ['-', '=', '[', ';', '/', ' ', 'é', '中']) {
       expect(classifyRemoteKey(key)).toBe('text')
     }
@@ -99,7 +99,7 @@ describe('classifyRemoteKey', () => {
   })
 })
 
-const mainKeySource = collapseWhitespace(await readSource('src/main/ipc/desktop-control.ts'))
+const mainKeySource = collapseWhitespace(await readSource('src/main/remote/input-controller.ts'))
 
 describe('REMOTE_NAMED_KEYS', () => {
   // The renderer decides whether a keystroke is worth sending; Main decides

@@ -53,7 +53,7 @@ export default defineConfig({
     build: {
       minify: 'esbuild',
       rollupOptions: {
-        external: ['better-sqlite3', '@jitsi/robotjs']
+        external: ['better-sqlite3']
       }
     },
     assetsInclude: ['**/*.ico']

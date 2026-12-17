@@ -167,7 +167,6 @@ const electronBuilderCli = join(root, 'node_modules', 'electron-builder', 'cli.j
 // Vite bundles the renderer and most Main imports. These are the modules that
 // remain runtime dependencies and must stay visible to electron-builder.
 const externalDependencies = [
-  '@jitsi/robotjs',
   '@larksuiteoapi/node-sdk',
   '@modelcontextprotocol/sdk',
   '@msgpack/msgpack',

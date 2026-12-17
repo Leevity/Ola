@@ -841,6 +841,17 @@ public final class ClientSession {
             }
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
+        case EventType.remoteInput:
+            // High-frequency fire-and-forget WebRTC remote control channel (300Hz).
+            // Bypasses the agent command queue and receipts; held keys/buttons are
+            // tracked by executor and released on disconnect or halt.
+            guard !stopped else { return }
+            if let r = try? env.payload(RemoteInputPayload.self) {
+                work.async { [weak self] in
+                    guard let self, !self.stopped else { return }
+                    self.executor.postRemoteInput(r)
+                }
+            }
         case EventType.error:
             if let e = try? env.payload(ErrorEvent.self) {
                 if e.code == "insert" || e.code == "bad_event" { insertPending = false }  // that Insert will not come down

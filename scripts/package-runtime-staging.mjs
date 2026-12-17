@@ -14,7 +14,6 @@ const npmCli =
   join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')
 const electronBuilderCli = join(root, 'node_modules', 'electron-builder', 'cli.js')
 const externalDependencies = [
-  '@jitsi/robotjs',
   '@larksuiteoapi/node-sdk',
   '@modelcontextprotocol/sdk',
   '@msgpack/msgpack',

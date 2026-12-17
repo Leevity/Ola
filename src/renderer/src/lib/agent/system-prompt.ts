@@ -276,7 +276,7 @@ export function buildSystemPromptParts(options: BuildSystemPromptOptions): Syste
     `- Think before acting: understand intent, locate relevant files, plan minimal changes, then verify.`,
     `- Ask the user when requirements are unclear or multiple valid approaches exist.`,
     `- When unsure about an API/tool, confirm via codebase search or up-to-date docs before implementing.`,
-    `- For desktop-control tools, inspect the screen before clicking or typing whenever possible. Avoid blind repeated clicks.`,
+    `- For desktop automation tools (desktop_observe / desktop_act), inspect the screen before clicking or typing whenever possible. Avoid blind repeated clicks.`,
     `- Be concise. Prefer short bullets over long paragraphs.`,
     `- Refer to the USER in the second person and yourself in the first person.`,
     `- Make no ungrounded assertions; state uncertainty when stuck.`,

@@ -930,4 +930,79 @@ public final class Executor {
         }
         return names
     }
+
+    // MARK: - High-frequency WebRTC Remote Input (300Hz)
+
+    /// Direct low-latency OS event injection for WebRTC remote desktop control.
+    /// Bypasses agent command parsing/receipts while maintaining `held` state so
+    /// disconnect or emergency stop cleanly releases all pressed keys/buttons.
+    public func postRemoteInput(_ payload: RemoteInputPayload) {
+        guard mode != .dryRun, mode != .guide else { return }
+        switch payload.kind {
+        case "releaseAll":
+            _ = releaseAll()
+        case "pointerMove":
+            guard let x = payload.x, let y = payload.y, x.isFinite, y.isFinite else { return }
+            let ev: OSEvent
+            if let b = held.button {
+                ev = OSEvent(.mouseDrag, x: x, y: y, button: b, flags: held.flags)
+            } else {
+                ev = OSEvent(.mouseMove, x: x, y: y, flags: held.flags)
+            }
+            try? poster.post(ev, to: .system)
+            lastPoint = CGPoint(x: x, y: y)
+        case "pointerButton":
+            guard let x = payload.x, let y = payload.y, x.isFinite, y.isFinite else { return }
+            let button = MouseButton(rawValue: payload.button ?? "left") ?? .left
+            let pressed = payload.pressed ?? true
+            let ev = OSEvent(pressed ? .mouseDown : .mouseUp, x: x, y: y, button: button, clickState: 1, flags: held.flags)
+            try? poster.post(ev, to: .system)
+            lastPoint = CGPoint(x: x, y: y)
+            if pressed {
+                held.button = button
+                pressedAt = CGPoint(x: x, y: y)
+            } else if held.button == button {
+                held.button = nil
+                pressedAt = nil
+            }
+        case "wheel":
+            let x = (payload.x?.isFinite == true) ? payload.x : lastPoint.map { Double($0.x) }
+            let y = (payload.y?.isFinite == true) ? payload.y : lastPoint.map { Double($0.y) }
+            let dx = Int((payload.deltaX ?? 0).rounded())
+            let dy = Int((payload.deltaY ?? 0).rounded())
+            let ev = OSEvent(.scroll, x: x, y: y, flags: held.flags, dx: dx, dy: dy)
+            try? poster.post(ev, to: .system)
+        case "key":
+            guard let rawKey = payload.key, !rawKey.isEmpty else { return }
+            let key = rawKey.lowercased()
+            let pressed = payload.pressed ?? true
+            let extraFlags = Keys.flags(for: payload.modifiers ?? [])
+            if pressed {
+                if !held.keys.contains(key) { held.keys.append(key) }
+            } else {
+                held.keys.removeAll { $0 == key }
+            }
+            let ev = OSEvent(pressed ? .keyDown : .keyUp, key: key, flags: held.flags | extraFlags)
+            try? poster.post(ev, to: .system)
+        case "text":
+            guard let text = payload.text, !text.isEmpty else { return }
+            var chunk = ""
+            var units = 0
+            for ch in text {
+                let u = ch.utf16.count
+                if units + u > EventPlanner.typeChunk {
+                    try? poster.post(OSEvent(.unicode, flags: held.flags, text: chunk), to: .system)
+                    chunk = ""
+                    units = 0
+                }
+                chunk.append(ch)
+                units += u
+            }
+            if !chunk.isEmpty {
+                try? poster.post(OSEvent(.unicode, flags: held.flags, text: chunk), to: .system)
+            }
+        default:
+            break
+        }
+    }
 }

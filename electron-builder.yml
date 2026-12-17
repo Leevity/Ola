@@ -120,7 +120,6 @@ asarUnpack:
   - resources/**
   - node_modules/ssh2/**
   - node_modules/cpu-features/**
-  - node_modules/@jitsi/robotjs/**
   - node_modules/node-gyp-build/**
   # Tree-sitter loads these WASM binaries by absolute file path at runtime.
   - node_modules/web-tree-sitter/**

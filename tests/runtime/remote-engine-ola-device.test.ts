@@ -7,11 +7,12 @@ vi.mock('electron', () => ({
   }
 }))
 
-vi.mock('../../src/main/ipc/desktop-control', () => ({
-  desktopInputClick: vi.fn(() => ({ success: true as const })),
-  desktopInputMove: vi.fn(() => ({ success: true as const })),
-  desktopInputScroll: vi.fn(() => ({ success: true as const })),
-  desktopInputType: vi.fn(() => ({ success: true as const }))
+vi.mock('../../src/main/desktop-engine/engine', () => ({
+  getDesktopEngineService: () => ({
+    sendRemoteInputSync: vi.fn(() => ({ success: true as const })),
+    setRemoteControlActive: vi.fn(),
+    isRemoteInputAvailable: vi.fn(() => ({ available: true }))
+  })
 }))
 
 vi.mock('../../src/main/remote/connection-store', () => ({

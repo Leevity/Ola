@@ -1,18 +1,19 @@
 import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import {
-  DESKTOP_INPUT_CLICK,
-  DESKTOP_INPUT_SCROLL,
-  DESKTOP_INPUT_STATUS,
-  DESKTOP_INPUT_TYPE,
+  type ClickArgs,
+  type ScrollArgs,
+  type TypeArgs,
   desktopInputClick,
   desktopInputScroll,
   desktopInputType,
-  isDesktopInputAvailable,
-  type ClickArgs,
-  type ScrollArgs,
-  type TypeArgs
-} from './desktop-control'
+  isDesktopInputAvailable
+} from '../remote/input-controller'
 import { registerMessagePackHandler } from './messagepack-handler'
+
+export const DESKTOP_INPUT_CLICK = 'desktop:input:click'
+export const DESKTOP_INPUT_TYPE = 'desktop:input:type'
+export const DESKTOP_INPUT_SCROLL = 'desktop:input:scroll'
+export const DESKTOP_INPUT_STATUS = 'desktop:input:status'
 
 function isTrustedDesktopIpcSender(event: IpcMainInvokeEvent): boolean {
   const ownerWindow = BrowserWindow.fromWebContents(event.sender)
