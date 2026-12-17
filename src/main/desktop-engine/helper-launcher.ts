@@ -93,9 +93,14 @@ export interface ResolveHelperBinaryOptions {
   resourcesPath?: string
   execPath?: string
   repoRoot?: string
+  binaryPathOverride?: string
+  restartBackoffMs?: readonly number[]
 }
 
 export function resolveHelperBinaryPath(options: ResolveHelperBinaryOptions = {}): string | null {
+  if (options.binaryPathOverride && fs.existsSync(options.binaryPathOverride)) {
+    return options.binaryPathOverride
+  }
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch
   const binaryName = platform === 'win32' ? 'ola-desktop-helper.exe' : 'ola-desktop-helper'
@@ -345,7 +350,8 @@ export class DesktopHelperLauncher extends EventEmitter {
       this.emit('crash-limit', { restarts: this.restartCount })
       return
     }
-    const delayMs = RESTART_BACKOFF_MS[this.restartCount] ?? 4000
+    const backoffTable = this.binaryOptions.restartBackoffMs ?? RESTART_BACKOFF_MS
+    const delayMs = backoffTable[this.restartCount] ?? backoffTable[backoffTable.length - 1] ?? 4000
     this.restartCount += 1
     log.warn('Scheduling ola-desktop-helper backoff restart', {
       attempt: this.restartCount,
