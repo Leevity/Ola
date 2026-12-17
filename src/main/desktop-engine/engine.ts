@@ -32,6 +32,7 @@ import type {
   RemoteInputEvent
 } from '../../shared/freefall-protocol'
 import { createLogger } from '../../shared/logger'
+import { createFastModelRiskDecider } from './fast-model-risk-decider'
 import {
   DesktopHelperLauncher,
   type ResolveHelperBinaryOptions,
@@ -1040,7 +1041,9 @@ let singleton: DesktopEngineService | null = null
 
 export function getDesktopEngineService(): DesktopEngineService {
   if (!singleton) {
-    singleton = new DesktopEngineService()
+    singleton = new DesktopEngineService({
+      riskDecider: createFastModelRiskDecider()
+    })
   }
   return singleton
 }

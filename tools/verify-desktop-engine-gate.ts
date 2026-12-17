@@ -90,6 +90,11 @@ assert.match(engine, /framesHeld/, 'engine.ts must track frames_held privacy bar
 // 5. Legacy 3 systems removed
 assert.equal(existsSync('src/main/agent-desktop'), false, 'src/main/agent-desktop must be removed')
 assert.equal(
+  existsSync('resources/agent-desktop'),
+  false,
+  'resources/agent-desktop must be removed'
+)
+assert.equal(
   existsSync('src/main/runtime/desktop-ax-runtime-tools.ts'),
   false,
   'desktop-ax-runtime-tools.ts must be removed'
@@ -110,8 +115,13 @@ assert.equal(
   'legacy src/main/ipc/desktop-control.ts must be removed'
 )
 
-// 5b. Zero @jitsi/robotjs references in build/package configs
-for (const cfgPath of ['package.json', 'electron-builder.yml', 'electron.vite.config.ts']) {
+// 5b. Zero @jitsi/robotjs references in build/package configs and lockfile
+for (const cfgPath of [
+  'package.json',
+  'package-lock.json',
+  'electron-builder.yml',
+  'electron.vite.config.ts'
+]) {
   assert.equal(
     read(cfgPath).includes('@jitsi/robotjs'),
     false,

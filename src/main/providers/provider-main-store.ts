@@ -250,6 +250,28 @@ export function resolveMainProviderRuntimeHeaders(
   return Object.keys(headers).length > 0 ? headers : undefined
 }
 
+/** Resolves the configured fast model (falling back to the active main chat model). */
+export function resolveMainFastProviderModel(): {
+  provider: SharedProviderRecord
+  model: SharedProviderRecord['models'][number]
+} | null {
+  const fastProviderId =
+    typeof mirroredState.activeFastProviderId === 'string' &&
+    mirroredState.activeFastProviderId.trim()
+      ? mirroredState.activeFastProviderId
+      : typeof mirroredState.activeProviderId === 'string'
+        ? mirroredState.activeProviderId
+        : undefined
+  const fastModelId =
+    typeof mirroredState.activeFastModelId === 'string' && mirroredState.activeFastModelId.trim()
+      ? mirroredState.activeFastModelId
+      : typeof mirroredState.activeModelId === 'string'
+        ? mirroredState.activeModelId
+        : undefined
+  if (!fastProviderId || !fastModelId) return null
+  return resolveMainProviderModel(fastProviderId, fastModelId)
+}
+
 /** Resolves the separately configured image model without borrowing the chat model. */
 export function resolveMainImageProviderModel(): {
   provider: SharedProviderRecord

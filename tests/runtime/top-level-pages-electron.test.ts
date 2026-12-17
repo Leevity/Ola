@@ -990,7 +990,7 @@ describe.skipIf(!enabled)('top-level pages in Electron', () => {
         return issues;
       })()`)
       expect(issues, `${route} route smoke`).toEqual([])
-      if (route === '#/settings/execution/desktopAutomation') {
+      if (route === '#/settings/permission/desktopAutomation') {
         await command('Emulation.setDeviceMetricsOverride', {
           width: 760,
           height: 560,
@@ -998,145 +998,38 @@ describe.skipIf(!enabled)('top-level pages in Electron', () => {
           mobile: false
         })
         await new Promise((resolveWait) => setTimeout(resolveWait, 300))
-        const recordingLayout = await evaluate<{
+        const automationLayout = await evaluate<{
           viewport: { width: number; height: number }
           documentWidth: number
-          startButton: { top: number; bottom: number; width: number } | null
-          inputLabel: string | null
-          safetyNoticeVisible: boolean
+          legacyRecorderRemoved: boolean
+          hasModeControls: boolean
+          hasDryRunButton: boolean
         }>(`(() => {
-          const start = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === '开始录制')
-          const bounds = start?.getBoundingClientRect()
-          const input = document.querySelector('#desktop-flow-name')
-          const notice = [...document.querySelectorAll('p')].find((node) => node.textContent?.includes('不会保存键入文本'))
+          const text = document.body.innerText || ''
+          const buttons = [...document.querySelectorAll('button')]
+          const legacyStart = buttons.find((button) => button.textContent?.trim() === '开始录制')
+          const legacyInput = document.querySelector('#desktop-flow-name')
+          const hasDryRunButton = buttons.some((button) => /Dry-run|自检/i.test(button.textContent || ''))
+          const hasModeControls =
+            /Dry-run/i.test(text) && /Background/i.test(text) && /Drive/i.test(text) && /Guide/i.test(text)
           return {
             viewport: { width: innerWidth, height: innerHeight },
             documentWidth: document.documentElement.scrollWidth,
-            startButton: bounds ? { top: bounds.top, bottom: bounds.bottom, width: bounds.width } : null,
-            inputLabel: input?.labels?.[0]?.textContent?.trim() ?? null,
-            safetyNoticeVisible: Boolean(notice && notice.getBoundingClientRect().bottom <= innerHeight)
+            legacyRecorderRemoved: !legacyStart && !legacyInput,
+            hasModeControls,
+            hasDryRunButton
           }
         })()`)
         await writeFile(
           join(screenshots, '10-desktop-automation-compact-layout.json'),
-          JSON.stringify(recordingLayout, null, 2),
+          JSON.stringify(automationLayout, null, 2),
           'utf8'
         )
         await screenshot(join(screenshots, '10-desktop-automation-compact.png'))
-        expect(recordingLayout.documentWidth).toBeLessThanOrEqual(recordingLayout.viewport.width)
-        expect(recordingLayout.startButton?.width).toBeGreaterThanOrEqual(80)
-        expect(recordingLayout.startButton?.bottom).toBeLessThanOrEqual(
-          recordingLayout.viewport.height
-        )
-        expect(recordingLayout.inputLabel).toBe('流程名称')
-        expect(recordingLayout.safetyNoticeVisible).toBe(true)
-
-        if (!root) throw new Error('Missing isolated E2E root')
-        const unavailableDb = new DatabaseSync(join(root, 'data.db'))
-        try {
-          unavailableDb.exec(
-            'ALTER TABLE desktop_flows RENAME TO desktop_flows_e2e_temporarily_unavailable'
-          )
-        } finally {
-          unavailableDb.close()
-        }
-        try {
-          await evaluate(`window.location.hash = '#/settings/execution/system'`)
-          await waitFor(
-            `location.hash === '#/settings/execution/system'`,
-            'system settings during desktop flow failure'
-          )
-          await evaluate(`window.location.hash = '#/settings/execution/desktopAutomation'`)
-          await waitFor(
-            `Boolean([...document.querySelectorAll('[role="alert"]')].find((item) => item.textContent?.includes('读取桌面流程失败，请重试。')))`,
-            'visible desktop flow load failure'
-          )
-          await evaluate(
-            `document.querySelector('[role="alert"]')?.scrollIntoView({ block: 'center' })`
-          )
-          await screenshot(join(screenshots, '10-desktop-automation-load-failure.png'))
-        } finally {
-          const restoredDb = new DatabaseSync(join(root, 'data.db'))
-          try {
-            restoredDb.exec(
-              'ALTER TABLE desktop_flows_e2e_temporarily_unavailable RENAME TO desktop_flows'
-            )
-          } finally {
-            restoredDb.close()
-          }
-        }
-        const retried = await evaluate<boolean>(`(() => {
-          const alert = [...document.querySelectorAll('[role="alert"]')].find((item) => item.textContent?.includes('读取桌面流程失败，请重试。'))
-          const button = [...(alert?.querySelectorAll('button') ?? [])].find((item) => item.textContent?.includes('重试读取'))
-          button?.click()
-          return Boolean(button)
-        })()`)
-        expect(retried).toBe(true)
-        await waitFor(
-          `document.body.innerText.includes('空闲 · 0 个步骤') && ![...document.querySelectorAll('[role="alert"]')].some((item) => item.textContent?.includes('读取桌面流程失败'))`,
-          'desktop flow recovery after retry'
-        )
-        const started = await evaluate<boolean>(`(() => {
-          const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === '开始录制')
-          button?.click()
-          return Boolean(button)
-        })()`)
-        expect(started).toBe(true)
-        await waitFor(`document.body.innerText.includes('正在录制')`, 'desktop recording to start')
-        const rejectSaveDb = new DatabaseSync(join(root, 'data.db'))
-        try {
-          rejectSaveDb.exec(`CREATE TRIGGER desktop_flows_e2e_reject
-            BEFORE INSERT ON desktop_flows
-            BEGIN SELECT RAISE(ABORT, 'E2E_DESKTOP_FLOW_SAVE_REJECTED'); END`)
-        } finally {
-          rejectSaveDb.close()
-        }
-        try {
-          const stopped = await evaluate<boolean>(`(() => {
-            const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === '停止并保存')
-            button?.click()
-            return Boolean(button)
-          })()`)
-          expect(stopped).toBe(true)
-          await waitFor(
-            `document.body.innerText.includes('停止或保存录制失败') && document.body.innerText.includes('正在录制')`,
-            'recording retained after save failure'
-          )
-          await screenshot(join(screenshots, '10-desktop-automation-save-failure.png'))
-        } finally {
-          const restoreSaveDb = new DatabaseSync(join(root, 'data.db'))
-          try {
-            restoreSaveDb.exec('DROP TRIGGER desktop_flows_e2e_reject')
-          } finally {
-            restoreSaveDb.close()
-          }
-        }
-        const retriedStop = await evaluate<boolean>(`(() => {
-          const button = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === '停止并保存')
-          button?.click()
-          return Boolean(button)
-        })()`)
-        expect(retriedStop).toBe(true)
-        await waitFor(
-          `document.body.innerText.includes('空闲 · 0 个步骤') && document.body.innerText.includes('桌面流程 · 0 个步骤')`,
-          'desktop flow persisted after retry'
-        )
-        const savedDb = new DatabaseSync(join(root, 'data.db'), { readOnly: true })
-        try {
-          const savedCount = savedDb
-            .prepare(
-              "SELECT COUNT(*) AS count FROM desktop_flows WHERE workspace_id='local-personal'"
-            )
-            .get() as { count: number }
-          expect(savedCount.count).toBe(1)
-        } finally {
-          savedDb.close()
-        }
-        await waitFor(
-          `!document.body.innerText.includes('停止或保存录制失败')`,
-          'the transient desktop flow failure toast to expire'
-        )
-        await screenshot(join(screenshots, '10-desktop-automation-save-recovered.png'))
+        expect(automationLayout.documentWidth).toBeLessThanOrEqual(automationLayout.viewport.width)
+        expect(automationLayout.legacyRecorderRemoved).toBe(true)
+        expect(automationLayout.hasModeControls).toBe(true)
+        expect(automationLayout.hasDryRunButton).toBe(true)
         await command('Emulation.clearDeviceMetricsOverride')
       }
     }
