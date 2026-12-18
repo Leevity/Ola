@@ -157,7 +157,7 @@ mac:
   hardenedRuntime: true
   extraFiles:
     - from: build/desktop-native/darwin-arm64/ola-desktop-helper
-      to: Contents/Helpers/ola-desktop-helper
+      to: Helpers/ola-desktop-helper
   signIgnore:
     - '\.(?:pak|dat|bin|nib|icns|asar|png|ico|wasm|jpg|jpeg|gif|svg|webp|ttf|otf|woff|woff2|eot|mp3|wav|ogg|mp4|webm|pdf|zip|tar|gz|tgz|db|sqlite|DS_Store)$'
   extendInfo:
