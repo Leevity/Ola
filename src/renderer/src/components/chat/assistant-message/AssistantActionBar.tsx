@@ -3,6 +3,7 @@ import { useState, useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
+  Check,
   Copy,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -12,11 +13,13 @@ import {
   Ellipsis,
   Languages,
   Volume2,
+  Square,
   Share2,
   GitFork,
   Archive,
   BookmarkCheck
 } from 'lucide-react'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import type {
   ContentBlock,
   MessageMeta,
@@ -47,6 +50,7 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { useMessageResumePoint } from '../ResumeAction'
+import { useTtsPlayer, useVoiceTtsEnabled } from '@renderer/hooks/use-tts-player'
 import { ActionIconButton } from './MarkdownBody'
 import {
   CompletionSummaryBar,
@@ -328,10 +332,16 @@ export function AssistantActionBar({
   const setTranslateSourceText = useTranslateStore((s) => s.setSourceText)
   const forkSessionFromMessage = useChatStore((s) => s.forkSessionFromMessage)
   const [forking, setForking] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [bookmarked, setBookmarked] = useState(() =>
     isConversationBookmarked(sessionId, msgId ?? '')
   )
   const { isResumePoint, toggleResumePoint } = useMessageResumePoint(sessionId, msgId)
+  const ttsEnabled = useVoiceTtsEnabled()
+  const ttsPlayer = useTtsPlayer()
+  const ttsMessageId = msgId ?? 'assistant-message'
+  const isSpeakingThis =
+    ttsPlayer.activeId === ttsMessageId && (ttsPlayer.isPlaying || ttsPlayer.isLoading)
 
   useEffect(() => {
     setBookmarked(isConversationBookmarked(sessionId, msgId ?? ''))
@@ -339,8 +349,15 @@ export function AssistantActionBar({
 
   const handleCopy = useCallback((): void => {
     if (!plainText) return
-    navigator.clipboard.writeText(plainText)
-  }, [plainText])
+    void writeTextToClipboard(plainText).then((ok) => {
+      if (!ok) {
+        toast.error(t('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+        return
+      }
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    })
+  }, [plainText, t])
 
   const handleTranslate = useCallback((): void => {
     const text = plainText.trim()
@@ -350,31 +367,89 @@ export function AssistantActionBar({
     toast.success(t('messageActions.sentToTranslator'))
   }, [openTranslatePage, plainText, setTranslateSourceText, t])
 
-  const handleSpeak = useCallback((): void => {
+  const handleTtsToggle = useCallback(async (): Promise<void> => {
+    if (isSpeakingThis) {
+      ttsPlayer.stop()
+      return
+    }
     const text = plainText.trim()
     if (!text) return
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    const result = await ttsPlayer.speak({
+      id: ttsMessageId,
+      text,
+      source: 'chat-message'
+    })
+    if (!result.ok) {
+      if (result.errorCode === 'LOCAL_MODEL_NOT_INSTALLED') {
+        toast.error(
+          t('messageActions.ttsModelNotInstalled', {
+            defaultValue: 'Local TTS model is not installed. Please download it in Voice Settings.'
+          })
+        )
+      } else if (result.errorCode === 'LOCAL_RUNTIME_UNAVAILABLE') {
+        toast.error(
+          t('messageActions.ttsRuntimeUnavailable', {
+            defaultValue: 'Local voice runtime (sherpa-onnx) is unavailable on this machine.'
+          })
+        )
+      } else if (result.errorCode === 'TTS_DISABLED') {
+        toast.error(
+          t('messageActions.ttsDisabled', {
+            defaultValue: 'Voice read-aloud is disabled in Voice Settings.'
+          })
+        )
+      } else {
+        toast.error(
+          t('messageActions.ttsFailed', {
+            defaultValue: 'Failed to read message aloud'
+          }),
+          result.errorMessage ? { description: result.errorMessage } : undefined
+        )
+      }
+    }
+  }, [isSpeakingThis, plainText, t, ttsMessageId, ttsPlayer])
+
+  const handleSpeak = useCallback((): void => {
+    if (ttsEnabled) {
+      void handleTtsToggle()
+      return
+    }
+    const text = plainText.trim()
+    if (!text) return
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
       toast.error(t('messageActions.speechNotSupported'))
       return
     }
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-CN' : 'en-US'
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(utterance)
-  }, [plainText, t])
+    try {
+      const utterance = new SpeechSynthesisUtterance(text)
+      utterance.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-CN' : 'en-US'
+      window.speechSynthesis.cancel()
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      toast.error(t('messageActions.speechNotSupported'))
+    }
+  }, [handleTtsToggle, plainText, t, ttsEnabled])
 
   const handleShare = useCallback(async (): Promise<void> => {
     const text = plainText.trim()
     if (!text) return
-    try {
-      if (navigator.share) {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
         await navigator.share({ text })
         return
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return
+        // Fall through to clipboard share when Web Share API is unavailable/denied in Electron
       }
-      await navigator.clipboard.writeText(text)
+    }
+    const ok = await writeTextToClipboard(text)
+    if (ok) {
       toast.success(t('messageActions.copiedForShare'))
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
+    } else {
       toast.error(t('messageActions.shareFailed'))
     }
   }, [plainText, t])
@@ -419,9 +494,28 @@ export function AssistantActionBar({
     >
       {plainText && (
         <ActionIconButton
-          label={t('action.copy', { ns: 'common' })}
-          icon={<Copy className="size-3.5" />}
+          label={copied ? t('userMessage.copied') : t('action.copy', { ns: 'common' })}
+          icon={
+            copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />
+          }
           onClick={handleCopy}
+        />
+      )}
+      {plainText && ttsEnabled && (
+        <ActionIconButton
+          label={
+            isSpeakingThis
+              ? t('messageActions.stopReading', { defaultValue: 'Stop reading' })
+              : t('messageActions.readAloud', { defaultValue: 'Read aloud' })
+          }
+          icon={
+            isSpeakingThis ? (
+              <Square className="size-3.5 fill-current text-primary" />
+            ) : (
+              <Volume2 className="size-3.5" />
+            )
+          }
+          onClick={() => void handleTtsToggle()}
         />
       )}
       {isLiveMode && sessionId && msgId ? (
@@ -490,8 +584,14 @@ export function AssistantActionBar({
             {t('messageActions.translate')}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={handleSpeak} disabled={!plainText.trim()}>
-            <Volume2 className="size-4" />
-            {t('messageActions.readAloud')}
+            {isSpeakingThis ? (
+              <Square className="size-4 fill-current" />
+            ) : (
+              <Volume2 className="size-4" />
+            )}
+            {isSpeakingThis
+              ? t('messageActions.stopReading', { defaultValue: 'Stop reading' })
+              : t('messageActions.readAloud')}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => void handleShare()} disabled={!plainText.trim()}>
             <Share2 className="size-4" />

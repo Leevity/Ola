@@ -173,7 +173,94 @@ export const toolMeta: Record<
     icon: <Table className="size-4 text-red-500" />,
     label: 'Delete Bitable Records',
     risk: 'high'
+  },
+  desktop_act: {
+    icon: <ShieldAlert className="size-4 text-amber-500" />,
+    label: '桌面操作',
+    risk: 'high'
+  },
+  desktop_open: {
+    icon: <FolderOpen className="size-4 text-amber-500" />,
+    label: '打开应用或链接',
+    risk: 'medium'
+  },
+  desktop_observe: {
+    icon: <Eye className="size-4 text-muted-foreground" />,
+    label: '观测桌面',
+    risk: 'low'
+  },
+  desktop_guide: {
+    icon: <Eye className="size-4 text-muted-foreground" />,
+    label: '屏幕引导',
+    risk: 'low'
+  },
+  desktop_stop: {
+    icon: <ShieldAlert className="size-4 text-red-500" />,
+    label: '桌面急停',
+    risk: 'medium'
   }
+}
+
+const KEY_SYMBOL_MAP: Record<string, string> = {
+  CMD: '⌘',
+  COMMAND: '⌘',
+  META: '⌘',
+  SUPER: '⌘',
+  CTRL: '⌃',
+  CONTROL: '⌃',
+  ALT: '⌥',
+  OPTION: '⌥',
+  SHIFT: '⇧',
+  ENTER: '↵',
+  RETURN: '↵',
+  ESC: 'Esc',
+  ESCAPE: 'Esc',
+  TAB: 'Tab',
+  SPACE: 'Space',
+  BACKSPACE: '⌫',
+  DELETE: '⌦'
+}
+
+function formatKeyCombo(keys: unknown): string {
+  if (!Array.isArray(keys)) return ''
+  return keys
+    .filter((key): key is string => typeof key === 'string' && key.trim().length > 0)
+    .map((key) => KEY_SYMBOL_MAP[key.trim().toUpperCase()] ?? key.trim().toUpperCase())
+    .join('')
+}
+
+function formatDesktopStep(step: Record<string, unknown>): string {
+  const kind = typeof step.kind === 'string' ? step.kind : ''
+  if (kind === 'press_key') {
+    const combo = formatKeyCombo(step.keys)
+    return combo ? `按下快捷键 ${combo}` : '按下键盘快捷键'
+  }
+  if (kind === 'type_text' || kind === 'type_element') {
+    const text = typeof step.text === 'string' ? step.text : ''
+    const preview = text.length > 60 ? `${text.slice(0, 60)}…` : text
+    const target = typeof step.elementId === 'number' ? `（元素 #${step.elementId}）` : ''
+    return `输入文本${target}：${preview}`
+  }
+  if (kind === 'click_element') {
+    return typeof step.elementId === 'number' ? `点击元素 #${step.elementId}` : '点击界面元素'
+  }
+  if (kind === 'double_click_element') {
+    return typeof step.elementId === 'number' ? `双击元素 #${step.elementId}` : '双击界面元素'
+  }
+  if (kind === 'right_click_element') {
+    return typeof step.elementId === 'number' ? `右键元素 #${step.elementId}` : '右键界面元素'
+  }
+  if (kind === 'click_point') {
+    const x = typeof step.x === 'number' ? Math.round(step.x) : '?'
+    const y = typeof step.y === 'number' ? Math.round(step.y) : '?'
+    return `点击坐标 (${x}, ${y})`
+  }
+  if (kind === 'scroll') return '滚动窗口内容'
+  if (kind === 'wait') {
+    const ms = typeof step.ms === 'number' ? step.ms : undefined
+    return ms ? `等待 ${ms}ms` : '短暂等待'
+  }
+  return kind || '执行桌面动作'
 }
 
 export function formatToolSummary(name: string, input: Record<string, unknown>): string | null {
@@ -192,6 +279,18 @@ export function formatToolSummary(name: string, input: Record<string, unknown>):
     return `Update task: #${input.taskId ?? ''}${input.status ? ` → ${input.status}` : ''}`
   if (name === 'TaskList') return `List all tasks`
   if (name === 'Task') return `[${input.subagent_type ?? '?'}] ${input.description ?? ''}`
+  if (name === 'desktop_act') {
+    const steps = Array.isArray(input.steps) ? input.steps : []
+    const lines = steps
+      .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+      .map(formatDesktopStep)
+    return lines.length > 0 ? lines.join(' → ') : null
+  }
+  if (name === 'desktop_open') {
+    if (typeof input.app === 'string' && input.app.trim()) return `打开应用「${input.app.trim()}」`
+    if (typeof input.url === 'string' && input.url.trim()) return `打开链接 ${input.url.trim()}`
+    return null
+  }
   return null
 }
 

@@ -42,6 +42,7 @@ import {
   writeImageBlobToClipboard,
   writeImageDataUrlToClipboard
 } from '@renderer/lib/utils/image-clipboard'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import type {
   AIModelConfig,
   ContentBlock,
@@ -592,10 +593,16 @@ export function UserMessage({
   }, [messageId, sessionId])
 
   const handleCopy = useCallback((): void => {
-    navigator.clipboard.writeText(copyText)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }, [copyText])
+    if (!copyText) return
+    void writeTextToClipboard(copyText).then((ok) => {
+      if (!ok) {
+        toast.error(t('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+        return
+      }
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    })
+  }, [copyText, t])
 
   const handleTranslate = useCallback((): void => {
     const text = displayText.trim()
@@ -608,28 +615,39 @@ export function UserMessage({
   const handleSpeak = useCallback((): void => {
     const text = displayText.trim()
     if (!text) return
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      typeof SpeechSynthesisUtterance === 'undefined'
+    ) {
       toast.error(t('messageActions.speechNotSupported'))
       return
     }
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-CN' : 'en-US'
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(utterance)
+    try {
+      const utterance = new SpeechSynthesisUtterance(text)
+      utterance.lang = /[\u4e00-\u9fff]/.test(text) ? 'zh-CN' : 'en-US'
+      window.speechSynthesis.cancel()
+      window.speechSynthesis.speak(utterance)
+    } catch {
+      toast.error(t('messageActions.speechNotSupported'))
+    }
   }, [displayText, t])
 
   const handleShare = useCallback(async (): Promise<void> => {
     const text = displayText.trim()
     if (!text) return
-    try {
-      if (navigator.share) {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
         await navigator.share({ text })
         return
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return
       }
-      await navigator.clipboard.writeText(text)
+    }
+    const ok = await writeTextToClipboard(text)
+    if (ok) {
       toast.success(t('messageActions.copiedForShare'))
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
+    } else {
       toast.error(t('messageActions.shareFailed'))
     }
   }, [displayText, t])

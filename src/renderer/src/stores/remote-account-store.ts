@@ -7,6 +7,7 @@ import type { OlaModelResource, WorkspaceContext } from '@renderer/lib/workspace
 import {
   normalizeRemoteAccessMode,
   type RemoteAccessMode,
+  type RemoteAccessSnapshot,
   type RemoteAccessState
 } from '../../../shared/remote-control'
 
@@ -768,6 +769,22 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     })
     void useRemoteAccountStore.getState().hydrate()
   })
+
+  const ipcRenderer = (window as { electron?: { ipcRenderer?: { on?: unknown } } }).electron
+    ?.ipcRenderer
+  if (typeof ipcRenderer?.on === 'function') {
+    ipcClient.on(IPC.REMOTE_ACCESS_CHANGED, (payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const snapshot = payload as RemoteAccessSnapshot
+      const nextMode = normalizeRemoteAccessMode(snapshot.mode)
+      const current = useRemoteAccountStore.getState()
+      if (current.remoteAccessMode === nextMode && current.remoteAccessSupported) return
+      applyRemoteAccessResult({
+        remoteAccessMode: nextMode,
+        autoApprove: nextMode === 'unattended'
+      })
+    })
+  }
 }
 
 /**

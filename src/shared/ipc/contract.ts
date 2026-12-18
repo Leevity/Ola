@@ -327,6 +327,7 @@ export const IPC = {
   SKILLS_READ: 'skills:read',
   SKILLS_LIST_FILES: 'skills:list-files',
   SKILLS_SAVE: 'skills:save',
+  SKILLS_CREATE: 'skills:create',
   SKILLS_SCAN: 'skills:scan',
   SKILLS_MARKET_LIST: 'skills:market-list',
   SKILLS_DOWNLOAD_REMOTE: 'skills:download-remote',
@@ -351,6 +352,7 @@ export const IPC = {
 
   // Clipboard
   CLIPBOARD_WRITE_IMAGE: 'clipboard:write-image',
+  CLIPBOARD_WRITE_TEXT: 'clipboard:write-text',
   WINDOW_CAPTURE_REGION: 'window:capture-region',
   SSH_WINDOW_OPEN: 'ssh-window:open',
   SESSION_WINDOW_OPEN: 'session-window:open',
@@ -430,6 +432,7 @@ export const IPC = {
   REMOTE_INPUT_DISPATCH: 'remote:input:dispatch',
   REMOTE_ACCOUNT_INVOKE: 'remote:account:invoke',
   REMOTE_ACCESS_SNAPSHOT: 'remote:access:snapshot',
+  REMOTE_ACCESS_CHANGED: 'remote:access:changed',
   REMOTE_ACCESS_BIND_RUN: 'remote:access:bind-run',
   REMOTE_ACCESS_AUTO_APPROVE: 'remote:access:auto-approve',
   REMOTE_ACCESS_REVOKE: 'remote:access:revoke',
@@ -441,6 +444,13 @@ export const IPC = {
   REMOTE_CAPTURE_SOURCES: 'remote:capture:sources',
   REMOTE_CAPTURE_SELECT: 'remote:capture:select',
   REMOTE_CAPTURE_OPEN_PRIVACY_SETTINGS: 'remote:capture:open-privacy-settings',
+  REMOTE_CAPTURE_HOST_REGISTER: 'remote:capture:host-register',
+  REMOTE_CAPTURE_STATE_PUBLISH: 'remote:capture:state-publish',
+  REMOTE_CAPTURE_STATE_GET: 'remote:capture:state-get',
+  REMOTE_CAPTURE_STATE_CHANGED: 'remote:capture:state-changed',
+  REMOTE_CAPTURE_HOST_COMMAND: 'remote:capture:host-command',
+  REMOTE_CAPTURE_HOST_COMMAND_EVENT: 'remote:capture:host-command-event',
+  REMOTE_CAPTURE_HOST_COMMAND_RESULT: 'remote:capture:host-command-result',
   REMOTE_RPC_DISPATCH: 'remote:rpc:dispatch',
   REMOTE_RPC_CLOSE: 'remote:rpc:close',
   REMOTE_RPC_EVENT: 'remote:rpc:event',
@@ -533,6 +543,12 @@ export const IPC = {
   DESKTOP_AUTOMATION_STOP: 'desktop-automation:stop',
   DESKTOP_AUTOMATION_WORKSPACE_SWITCH: 'desktop-automation:workspace-switch',
   DESKTOP_AUTOMATION_STATUS_CHANGED: 'desktop-automation:status-changed',
+  DESKTOP_AUTOMATION_HUD_STATE_GET: 'desktop-automation:hud:get',
+  DESKTOP_AUTOMATION_HUD_STATE_CHANGED: 'desktop-automation:hud:changed',
+  DESKTOP_AUTOMATION_PAUSE: 'desktop-automation:pause',
+  DESKTOP_AUTOMATION_RESUME: 'desktop-automation:resume',
+  DESKTOP_AUTOMATION_HUD_RESIZE: 'desktop-automation:hud:resize',
+  DESKTOP_AUTOMATION_HUD_FOCUS_MAIN: 'desktop-automation:hud:focus-main',
   DRAW_GRAPH_ASSET_SAVE: 'draw-graph:asset-save',
   DRAW_GRAPH_ASSETS_LIST: 'draw-graph:assets-list',
   DRAW_GRAPH_LOAD: 'draw-graph:load',
@@ -627,7 +643,28 @@ export const IPC = {
   DATA_OPEN_DIRECTORY: 'data:open-directory',
   DATA_VACUUM: 'data:vacuum',
   DATA_CLEANUP_PREVIEW: 'data:cleanup-preview',
-  DATA_CLEANUP_EXECUTE: 'data:cleanup-execute'
+  DATA_CLEANUP_EXECUTE: 'data:cleanup-execute',
+
+  // Voice input & desktop steering
+  VOICE_CONFIG_GET: 'voice:config:get',
+  VOICE_CONFIG_UPDATE: 'voice:config:update',
+  VOICE_CHECK_PERMISSION: 'voice:permission:check',
+  VOICE_REQUEST_PERMISSION: 'voice:permission:request',
+  VOICE_OPEN_PERMISSION_SETTINGS: 'voice:permission:open-settings',
+  VOICE_TRANSCRIBE: 'voice:transcribe',
+  VOICE_TEST_CONNECTION: 'voice:test-connection',
+  VOICE_HUD_TRIGGER: 'voice:hud:trigger',
+  VOICE_STEER_INJECT: 'voice:steer:inject',
+  VOICE_STATE_CHANGED: 'voice:state:changed',
+  // Local voice models & TTS (sherpa-onnx)
+  VOICE_LOCAL_MODELS_LIST: 'voice:local:models:list',
+  VOICE_LOCAL_MODEL_DOWNLOAD: 'voice:local:model:download',
+  VOICE_LOCAL_MODEL_CANCEL: 'voice:local:model:cancel',
+  VOICE_LOCAL_MODEL_DELETE: 'voice:local:model:delete',
+  VOICE_LOCAL_MODEL_PROGRESS: 'voice:local:model:progress',
+  VOICE_TTS_SPEAK: 'voice:tts:speak',
+  VOICE_TTS_STOP: 'voice:tts:stop',
+  VOICE_TTS_EVENT: 'voice:tts:event'
 } as const
 
 export type IPCChannel = (typeof IPC)[keyof typeof IPC]

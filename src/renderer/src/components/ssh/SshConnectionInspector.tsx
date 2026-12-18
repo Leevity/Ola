@@ -2,20 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   ArrowUpRight,
-  Boxes,
+  ChevronDown,
   FolderOpen,
   KeyRound,
-  Link2,
   LockKeyhole,
-  Network,
   Plus,
   Save,
-  Server,
-  Settings2,
   Terminal,
   Trash2,
-  UserCircle2,
-  Wrench
+  UserCircle2
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
@@ -39,7 +34,6 @@ import {
 
 interface SshConnectionInspectorProps {
   mode: 'create' | 'edit'
-  draftKey: number
   connection: SshConnection | null
   groups: SshGroup[]
   session: SshSession | undefined
@@ -66,8 +60,6 @@ type FormState = {
   proxyJump: string
   keepAliveInterval: string
 }
-
-type InspectorPanel = 'basic' | 'auth' | 'jump' | 'proxy' | 'other' | 'init'
 
 function joinFsPath(...parts: string[]): string {
   if (parts.length === 0) return ''
@@ -118,6 +110,16 @@ function createInitialState(connection: SshConnection | null): FormState {
   }
 }
 
+function hasAdvancedValues(connection: SshConnection | null): boolean {
+  if (!connection) return false
+  return Boolean(
+    connection.proxyJump?.trim() ||
+      connection.defaultDirectory?.trim() ||
+      connection.startupCommand?.trim() ||
+      (connection.keepAliveInterval && connection.keepAliveInterval !== 60)
+  )
+}
+
 function Field({
   label,
   hint,
@@ -132,69 +134,16 @@ function Field({
   return (
     <div className={className}>
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <label className="text-[0.72rem] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-          {label}
-        </label>
-        {hint ? <span className="text-[0.68rem] text-muted-foreground">{hint}</span> : null}
+        <label className="text-xs font-medium text-muted-foreground">{label}</label>
+        {hint ? <span className="text-[11px] text-muted-foreground/80">{hint}</span> : null}
       </div>
       {children}
     </div>
   )
 }
 
-function PanelShell({
-  title,
-  description,
-  children
-}: {
-  title: string
-  description?: string
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <section className="rounded-[14px] border border-[#414141] bg-[#252525]">
-      <div className="border-b border-[#3a3a3a] px-4 py-3">
-        <div className="text-[0.98rem] font-semibold text-[#f5f5f5]">{title}</div>
-        {description ? (
-          <div className="mt-1 text-[0.74rem] text-[#9ca3af]">{description}</div>
-        ) : null}
-      </div>
-      <div className="p-4">{children}</div>
-    </section>
-  )
-}
-
-function SidebarButton({
-  active,
-  icon,
-  label,
-  onClick
-}: {
-  active: boolean
-  icon: React.ReactNode
-  label: string
-  onClick: () => void
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'flex w-full items-center gap-3 rounded-[10px] px-3 py-3 text-left text-[0.86rem] transition-colors',
-        active
-          ? 'bg-[#313131] text-[#f5f5f5]'
-          : 'text-[#b6b6b6] hover:bg-[#2b2b2b] hover:text-[#f5f5f5]'
-      )}
-    >
-      <span className="shrink-0">{icon}</span>
-      <span>{label}</span>
-    </button>
-  )
-}
-
 export function SshConnectionInspector({
   mode,
-  draftKey,
   connection,
   groups,
   session,
@@ -210,12 +159,12 @@ export function SshConnectionInspector({
   const [formState, setFormState] = useState<FormState>(() => createInitialState(connection))
   const [saving, setSaving] = useState(false)
   const [installingKey, setInstallingKey] = useState(false)
-  const [activePanel, setActivePanel] = useState<InspectorPanel>('basic')
+  const [advancedOpen, setAdvancedOpen] = useState(() => hasAdvancedValues(connection))
 
   useEffect(() => {
     setFormState(createInitialState(connection))
-    setActivePanel('basic')
-  }, [connection, draftKey])
+    setAdvancedOpen(hasAdvancedValues(connection))
+  }, [connection])
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]): void => {
     setFormState((current) => ({ ...current, [key]: value }))
@@ -446,477 +395,316 @@ export function SshConnectionInspector({
     toast.error(result.error || t('connectionFailed'))
   }
 
-  const navItems: Array<{ key: InspectorPanel; label: string; icon: React.ReactNode }> = [
-    {
-      key: 'basic',
-      label: t('workspace.basicInfo', { defaultValue: 'Basic info' }),
-      icon: <Link2 className="size-4" />
-    },
-    {
-      key: 'auth',
-      label: t('workspace.connectionSettings', { defaultValue: 'Connection' }),
-      icon: <Server className="size-4" />
-    },
-    {
-      key: 'jump',
-      label: t('workspace.jumpHost', { defaultValue: 'Jump host' }),
-      icon: <ArrowUpRight className="size-4" />
-    },
-    {
-      key: 'proxy',
-      label: t('workspace.proxySettings', { defaultValue: 'Proxy' }),
-      icon: <Network className="size-4" />
-    },
-    {
-      key: 'other',
-      label: t('workspace.otherSettings', { defaultValue: 'Notes' }),
-      icon: <Settings2 className="size-4" />
-    },
-    {
-      key: 'init',
-      label: t('workspace.initialize', { defaultValue: 'Initialize' }),
-      icon: <Wrench className="size-4" />
-    }
-  ]
-
-  const authSummary =
-    formState.authType === 'password'
-      ? t('form.authPassword')
-      : formState.authType === 'privateKey'
-        ? t('form.authPrivateKey')
-        : t('form.authAgent')
-
   return (
-    <div className="flex h-full flex-col bg-[#262626] text-[#f5f5f5]">
+    <div className="flex h-full flex-col bg-background text-foreground">
       {showHeader ? (
-        <div className="border-b border-[#3a3a3a] px-5 py-4">
+        <div className="border-b border-border px-5 py-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="truncate text-[1.1rem] font-semibold text-[#f5f5f5]">
+              <div className="truncate text-base font-semibold">
                 {isEditing && connection
                   ? connection.name
                   : t('dashboard.serverDetails', { defaultValue: 'Host Details' })}
               </div>
-              <div className="mt-1 truncate text-[0.78rem] text-[#9ca3af]">
+              <div className="mt-1 truncate text-xs text-muted-foreground">
                 {isEditing && connectionAddress
                   ? connectionAddress
                   : t('workspace.newHostHint', { defaultValue: 'Create a new SSH host profile' })}
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              {isEditing && connection ? (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="rounded-full text-[#9ca3af] hover:bg-[#313131] hover:text-[#f5f5f5]"
-                  onClick={() => onDelete(connection)}
-                  title={t('deleteConnection')}
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              ) : null}
-            </div>
+            {isEditing && connection ? (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="rounded-full text-muted-foreground hover:text-destructive"
+                onClick={() => onDelete(connection)}
+                title={t('deleteConnection')}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            ) : null}
           </div>
         </div>
       ) : null}
 
-      <div className="min-h-0 flex flex-1 overflow-hidden">
-        <aside className="w-[160px] shrink-0 border-r border-[#3a3a3a] bg-[#262626] px-4 py-4">
-          <div className="space-y-2">
-            {navItems.map((item) => (
-              <SidebarButton
-                key={item.key}
-                active={activePanel === item.key}
-                icon={item.icon}
-                label={item.label}
-                onClick={() => setActivePanel(item.key)}
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <Field label={t('form.name')}>
+              <Input
+                value={formState.name}
+                onChange={(event) => setField('name', event.target.value)}
+                placeholder={t('form.namePlaceholder')}
+                className="h-9"
               />
-            ))}
-          </div>
-        </aside>
+            </Field>
 
-        <div className="min-h-0 flex-1 overflow-y-auto bg-[#262626] px-4 py-4">
-          <div className="space-y-4">
-            {activePanel === 'basic' ? (
-              <>
-                <PanelShell title={t('workspace.basicInfo', { defaultValue: 'Basic info' })}>
-                  <div className="space-y-4">
-                    <Field label={t('form.name')}>
-                      <Input
-                        value={formState.name}
-                        onChange={(event) => setField('name', event.target.value)}
-                        placeholder={t('form.namePlaceholder')}
-                        className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                      />
-                    </Field>
-
-                    <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-                      <Field label={t('form.group')}>
-                        <Select
-                          value={formState.groupId}
-                          onValueChange={(value) => setField('groupId', value)}
-                        >
-                          <SelectTrigger className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="__none__">{t('form.groupNone')}</SelectItem>
-                            {groups.map((group) => (
-                              <SelectItem key={group.id} value={group.id}>
-                                {group.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </Field>
-                      <div className="flex items-end">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none hover:bg-[#353535]"
-                          onClick={onManageGroups}
-                        >
-                          <Plus className="size-3.5" />
-                          {t('list.addGroup')}
-                        </Button>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_96px]">
-                      <Field
-                        label={t('workspace.addressTitle', { defaultValue: 'Address' })}
-                        hint={t('workspace.addressHint', {
-                          defaultValue: 'Hostname or public IP address of the target host.'
-                        })}
-                      >
-                        <Input
-                          value={formState.host}
-                          onChange={(event) => setField('host', event.target.value)}
-                          placeholder={t('form.hostPlaceholder')}
-                          className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                        />
-                      </Field>
-                      <Field label={t('form.port')}>
-                        <Input
-                          value={formState.port}
-                          onChange={(event) => setField('port', event.target.value)}
-                          inputMode="numeric"
-                          className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none"
-                        />
-                      </Field>
-                    </div>
-                  </div>
-                </PanelShell>
-
-                <PanelShell
-                  title={t('workspace.hostMemo', { defaultValue: 'Host notes' })}
-                  description={t('workspace.hostMemoHint', {
-                    defaultValue: 'Optional note about the default directory or purpose.'
-                  })}
+            <div className="flex items-end gap-2">
+              <Field label={t('form.group')} className="w-36">
+                <Select
+                  value={formState.groupId}
+                  onValueChange={(value) => setField('groupId', value)}
                 >
-                  <textarea
+                  <SelectTrigger className="h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">{t('form.groupNone')}</SelectItem>
+                    {groups.map((group) => (
+                      <SelectItem key={group.id} value={group.id}>
+                        {group.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-9 shrink-0"
+                onClick={onManageGroups}
+                title={t('newGroup')}
+                aria-label={t('newGroup')}
+              >
+                <Plus className="size-4" />
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_96px]">
+            <Field label={t('form.host')}>
+              <Input
+                value={formState.host}
+                onChange={(event) => setField('host', event.target.value)}
+                placeholder={t('form.hostPlaceholder')}
+                className="h-9 font-mono text-xs"
+              />
+            </Field>
+            <Field label={t('form.port')}>
+              <Input
+                value={formState.port}
+                onChange={(event) => setField('port', event.target.value)}
+                inputMode="numeric"
+                className="h-9 font-mono text-xs"
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_160px]">
+            <Field label={t('form.username')}>
+              <div className="relative">
+                <UserCircle2 className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={formState.username}
+                  onChange={(event) => setField('username', event.target.value)}
+                  placeholder={t('form.usernamePlaceholder')}
+                  className="h-9 pl-9"
+                />
+              </div>
+            </Field>
+
+            <Field label={t('form.authType')}>
+              <Select
+                value={formState.authType}
+                onValueChange={(value) => setField('authType', value as SshConnection['authType'])}
+              >
+                <SelectTrigger className="h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="password">{t('form.authPassword')}</SelectItem>
+                  <SelectItem value="privateKey">{t('form.authPrivateKey')}</SelectItem>
+                  <SelectItem value="agent">{t('form.authAgent')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+
+          {formState.authType === 'password' ? (
+            <Field label={t('form.password')}>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <LockKeyhole className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={formState.password}
+                    onChange={(event) => setField('password', event.target.value)}
+                    placeholder={isEditing ? '••••••••' : t('form.passwordPlaceholder')}
+                    type="password"
+                    className="h-9 pl-9"
+                  />
+                </div>
+                {isEditing ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 shrink-0"
+                    onClick={() => void handleInstallPublicKey()}
+                    disabled={installingKey}
+                  >
+                    <KeyRound className="size-3.5" />
+                    {t('form.installPublicKey')}
+                  </Button>
+                ) : null}
+              </div>
+            </Field>
+          ) : null}
+
+          {formState.authType === 'privateKey' ? (
+            <div className="space-y-3">
+              <Field label={t('form.privateKey')}>
+                <div className="flex gap-2">
+                  <Input
+                    value={formState.privateKeyPath}
+                    onChange={(event) => setField('privateKeyPath', event.target.value)}
+                    placeholder={t('form.privateKeyPlaceholder')}
+                    className="h-9 font-mono text-xs"
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 shrink-0"
+                    onClick={() => void handleSelectKeyFile()}
+                  >
+                    <FolderOpen className="size-3.5" />
+                    {t('form.selectKeyFile')}
+                  </Button>
+                </div>
+              </Field>
+
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <Field label={t('form.passphrase')}>
+                  <Input
+                    value={formState.passphrase}
+                    onChange={(event) => setField('passphrase', event.target.value)}
+                    placeholder={t('form.passphrasePlaceholder')}
+                    type="password"
+                    className="h-9"
+                  />
+                </Field>
+                <div className="flex items-end">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9"
+                    onClick={() => void handleCopyPublicKey()}
+                  >
+                    <KeyRound className="size-3.5" />
+                    {t('form.autoLoadPublicKey')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {formState.authType === 'agent' ? (
+            <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
+              {t('workspace.agentAuthHint', {
+                defaultValue: 'This connection authenticates through the local SSH agent.'
+              })}
+            </div>
+          ) : null}
+
+          <div className="rounded-lg border border-border bg-card">
+            <button
+              type="button"
+              onClick={() => setAdvancedOpen((open) => !open)}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <span>{t('form.advanced')}</span>
+              <ChevronDown
+                className={cn('size-4 transition-transform', advancedOpen && 'rotate-180')}
+              />
+            </button>
+
+            {advancedOpen ? (
+              <div className="space-y-3 border-t border-border p-3.5">
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
+                  <Field label={t('form.proxyJump')}>
+                    <Input
+                      value={formState.proxyJump}
+                      onChange={(event) => setField('proxyJump', event.target.value)}
+                      placeholder={t('form.proxyJumpPlaceholder')}
+                      className="h-9 font-mono text-xs"
+                    />
+                  </Field>
+                  <Field label={t('form.keepAlive')}>
+                    <Input
+                      value={formState.keepAliveInterval}
+                      onChange={(event) => setField('keepAliveInterval', event.target.value)}
+                      inputMode="numeric"
+                      className="h-9 font-mono text-xs"
+                    />
+                  </Field>
+                </div>
+
+                <Field label={t('form.defaultDirectory')}>
+                  <Input
                     value={formState.defaultDirectory}
                     onChange={(event) => setField('defaultDirectory', event.target.value)}
                     placeholder="/home/ubuntu/project"
-                    className="min-h-[104px] w-full rounded-[10px] border border-[#525252] bg-[#2d2d2d] px-3 py-3 text-[14px] text-[#f5f5f5] outline-none placeholder:text-[#71717a]"
-                  />
-                </PanelShell>
-              </>
-            ) : null}
-
-            {activePanel === 'auth' ? (
-              <PanelShell
-                title={t('workspace.connectionSettings', { defaultValue: 'Connection' })}
-                description={t('workspace.credentialsHint', {
-                  defaultValue: 'Sign in with the account and auth method you choose.'
-                })}
-              >
-                <div className="space-y-4">
-                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
-                    <Field label={t('form.username')}>
-                      <div className="relative">
-                        <UserCircle2 className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8b8b8b]" />
-                        <Input
-                          value={formState.username}
-                          onChange={(event) => setField('username', event.target.value)}
-                          placeholder={t('form.usernamePlaceholder')}
-                          className="h-11 border-[#525252] bg-[#2d2d2d] pl-10 text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                        />
-                      </div>
-                    </Field>
-
-                    <Field label={t('form.authType')}>
-                      <Select
-                        value={formState.authType}
-                        onValueChange={(value) =>
-                          setField('authType', value as SshConnection['authType'])
-                        }
-                      >
-                        <SelectTrigger className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="password">{t('form.authPassword')}</SelectItem>
-                          <SelectItem value="privateKey">{t('form.authPrivateKey')}</SelectItem>
-                          <SelectItem value="agent">{t('form.authAgent')}</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </Field>
-                  </div>
-
-                  {formState.authType === 'password' ? (
-                    <Field label={t('form.password')}>
-                      <div className="flex gap-2">
-                        <div className="relative flex-1">
-                          <LockKeyhole className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8b8b8b]" />
-                          <Input
-                            value={formState.password}
-                            onChange={(event) => setField('password', event.target.value)}
-                            placeholder={isEditing ? '••••••••' : t('form.passwordPlaceholder')}
-                            type="password"
-                            className="h-11 border-[#525252] bg-[#2d2d2d] pl-10 text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                          />
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none hover:bg-[#353535]"
-                          onClick={() => void handleInstallPublicKey()}
-                          disabled={!isEditing || installingKey}
-                        >
-                          <KeyRound className="size-3.5" />
-                          {t('form.installPublicKey')}
-                        </Button>
-                      </div>
-                    </Field>
-                  ) : null}
-
-                  {formState.authType === 'privateKey' ? (
-                    <>
-                      <Field label={t('form.privateKey')}>
-                        <div className="flex gap-2">
-                          <Input
-                            value={formState.privateKeyPath}
-                            onChange={(event) => setField('privateKeyPath', event.target.value)}
-                            placeholder={t('form.privateKeyPlaceholder')}
-                            className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                          />
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none hover:bg-[#353535]"
-                            onClick={() => void handleSelectKeyFile()}
-                          >
-                            <FolderOpen className="size-3.5" />
-                            {t('form.selectKeyFile')}
-                          </Button>
-                        </div>
-                      </Field>
-
-                      <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto]">
-                        <Field label={t('form.passphrase')}>
-                          <Input
-                            value={formState.passphrase}
-                            onChange={(event) => setField('passphrase', event.target.value)}
-                            placeholder={t('form.passphrasePlaceholder')}
-                            type="password"
-                            className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                          />
-                        </Field>
-                        <div className="flex items-end">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none hover:bg-[#353535]"
-                            onClick={() => void handleCopyPublicKey()}
-                          >
-                            <KeyRound className="size-3.5" />
-                            {t('form.autoLoadPublicKey')}
-                          </Button>
-                        </div>
-                      </div>
-                    </>
-                  ) : null}
-
-                  {formState.authType === 'agent' ? (
-                    <div className="rounded-[10px] border border-[#3d3d3d] bg-[#2b2b2b] px-3 py-3 text-[13px] text-[#b6b6b6]">
-                      {t('workspace.agentAuthHint', {
-                        defaultValue: 'This connection authenticates through the local SSH agent.'
-                      })}
-                    </div>
-                  ) : null}
-
-                  <div className="rounded-[10px] border border-[#3d3d3d] bg-[#2b2b2b] px-3 py-3 text-[13px]">
-                    <div className="text-[#8b8b8b]">
-                      {t('workspace.authSummary', { defaultValue: 'Authentication summary' })}
-                    </div>
-                    <div className="mt-1 text-[#f5f5f5]">
-                      {formState.username || 'root'} / {authSummary}
-                    </div>
-                  </div>
-                </div>
-              </PanelShell>
-            ) : null}
-
-            {activePanel === 'jump' ? (
-              <PanelShell
-                title={t('workspace.jumpHost', { defaultValue: 'Jump host' })}
-                description={t('workspace.jumpHostHint', {
-                  defaultValue:
-                    'Fill in ProxyJump when the host is reached through an intermediate host.'
-                })}
-              >
-                <Field label={t('form.proxyJump')}>
-                  <Input
-                    value={formState.proxyJump}
-                    onChange={(event) => setField('proxyJump', event.target.value)}
-                    placeholder={t('form.proxyJumpPlaceholder')}
-                    className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
+                    className="h-9 font-mono text-xs"
                   />
                 </Field>
-              </PanelShell>
-            ) : null}
 
-            {activePanel === 'proxy' ? (
-              <PanelShell
-                title={t('workspace.proxySettings', { defaultValue: 'Proxy' })}
-                description={t('workspace.proxySettingsHint', {
-                  defaultValue: 'Connection-stability options live here.'
-                })}
-              >
-                <Field label={t('form.keepAlive')}>
+                <Field label={t('form.startupCommand')}>
                   <Input
-                    value={formState.keepAliveInterval}
-                    onChange={(event) => setField('keepAliveInterval', event.target.value)}
-                    inputMode="numeric"
-                    className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none"
+                    value={formState.startupCommand}
+                    onChange={(event) => setField('startupCommand', event.target.value)}
+                    placeholder={t('form.startupCommandPlaceholder')}
+                    className="h-9 font-mono text-xs"
                   />
                 </Field>
-              </PanelShell>
-            ) : null}
-
-            {activePanel === 'other' ? (
-              <>
-                <PanelShell title={t('workspace.otherSettings', { defaultValue: 'Notes' })}>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label={t('form.defaultDirectory')}>
-                      <Input
-                        value={formState.defaultDirectory}
-                        onChange={(event) => setField('defaultDirectory', event.target.value)}
-                        placeholder="~/"
-                        className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                      />
-                    </Field>
-                    <Field label={t('workspace.runtimeShell', { defaultValue: 'Init command' })}>
-                      <Input
-                        value={formState.startupCommand}
-                        onChange={(event) => setField('startupCommand', event.target.value)}
-                        placeholder="#!/bin/bash"
-                        className="h-11 border-[#525252] bg-[#2d2d2d] text-[#f5f5f5] shadow-none placeholder:text-[#71717a]"
-                      />
-                    </Field>
-                  </div>
-                </PanelShell>
-
-                <PanelShell
-                  title={t('workspace.advancedCompatibility', {
-                    defaultValue: 'Advanced compatibility'
-                  })}
-                  description={t('workspace.advancedCompatibilityHint', {
-                    defaultValue: 'X11, cipher and KEX options can be added here later.'
-                  })}
-                >
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-[10px] border border-[#3d3d3d] bg-[#2b2b2b] px-3 py-3 text-[13px] text-[#8b8b8b]">
-                      X11 Forwarding
-                    </div>
-                    <div className="rounded-[10px] border border-[#3d3d3d] bg-[#2b2b2b] px-3 py-3 text-[13px] text-[#8b8b8b]">
-                      Cipher / Kex
-                    </div>
-                  </div>
-                </PanelShell>
-              </>
-            ) : null}
-
-            {activePanel === 'init' ? (
-              <PanelShell
-                title={t('workspace.initialize', { defaultValue: 'Initialize' })}
-                description={t('workspace.initializeHint', {
-                  defaultValue: 'Save to connect right away, or test the connection first.'
-                })}
-              >
-                <div className="space-y-4">
-                  <div className="rounded-[10px] border border-[#3d3d3d] bg-[#2b2b2b] px-3 py-3 text-[13px] text-[#b6b6b6]">
-                    {formState.host.trim()
-                      ? `${formState.username || 'root'}@${formState.host}:${parseInt(formState.port, 10) || 22}`
-                      : t('workspace.hostPreview', {
-                          defaultValue: 'SSH host preview will appear here.'
-                        })}
-                  </div>
-                  <div className="rounded-[10px] border border-[#3d3d3d] bg-[#2b2b2b] px-3 py-3 text-[13px] text-[#b6b6b6]">
-                    {formState.startupCommand.trim() ||
-                      t('workspace.initCommandHint', {
-                        defaultValue: 'No init command is set; the session opens the default shell.'
-                      })}
-                  </div>
-                </div>
-              </PanelShell>
+              </div>
             ) : null}
           </div>
         </div>
       </div>
 
-      <div className="border-t border-[#3a3a3a] bg-[#262626] px-4 py-4">
-        <div className="mb-3 flex items-center gap-2 rounded-[12px] border border-[#3b3b3b] bg-[#2b2b2b] px-3 py-2 text-[0.76rem] text-[#9ca3af]">
-          <Boxes className="size-3.5 text-[#6ee787]" />
-          <span className="truncate">
-            {formState.host.trim()
-              ? `${formState.username || 'root'}@${formState.host}:${parseInt(formState.port, 10) || 22}`
-              : t('workspace.hostPreview', { defaultValue: 'SSH host preview will appear here.' })}
-          </span>
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-border bg-background px-5 py-3.5">
+        {isEditing && connection && !showHeader ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={() => onDelete(connection)}
+          >
+            <Trash2 className="size-3.5" />
+            {t('deleteConnection')}
+          </Button>
+        ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void handleTestCurrent()}
+          disabled={!canSubmit || saving}
+        >
+          {t('testConnection')}
+        </Button>
 
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2">
+          {onCancel ? (
+            <Button variant="ghost" size="sm" onClick={onCancel}>
+              {t('form.cancel')}
+            </Button>
+          ) : null}
           <Button
             variant="outline"
             size="sm"
-            className="h-11 rounded-[10px] border-[#525252] bg-[#1f1f1f] px-4 text-[0.84rem] font-medium text-[#f5f5f5] shadow-none hover:bg-[#353535]"
-            onClick={() => void handleTestCurrent()}
-            disabled={!canSubmit || saving}
-          >
-            {t('testConnection')}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="ml-auto h-11 rounded-[10px] border-[#525252] bg-[#1f1f1f] px-6 text-[0.84rem] font-medium text-[#f5f5f5] shadow-none hover:bg-[#353535]"
-            onClick={() => onCancel?.()}
-          >
-            {t('form.cancel')}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-11 rounded-[10px] border-[#2d7d48] bg-[#38b768] px-6 text-[0.84rem] font-semibold text-white shadow-none hover:bg-[#45c874]"
             onClick={() => void handleSave()}
             disabled={!canSubmit || saving || (!isDirty && isEditing)}
           >
-            <Save className="size-4" />
+            <Save className="size-3.5" />
             {isEditing ? t('form.save') : t('groupDialog.create', { defaultValue: 'Create' })}
           </Button>
           <Button
             size="sm"
-            className={cn(
-              'h-11 rounded-[10px] bg-[#38b768] px-6 text-[0.84rem] font-semibold text-white shadow-none hover:bg-[#45c874]',
-              session?.status === 'connected' && 'bg-[#2f9d58] hover:bg-[#39b564]'
-            )}
             onClick={() => void handlePrimaryAction()}
             disabled={!canSubmit || saving}
           >
             {session?.status === 'connected' ? (
-              <Terminal className="size-4" />
+              <Terminal className="size-3.5" />
             ) : (
-              <ArrowUpRight className="size-4" />
+              <ArrowUpRight className="size-3.5" />
             )}
             {session?.status === 'connected' ? t('openTerminal') : t('connect')}
           </Button>

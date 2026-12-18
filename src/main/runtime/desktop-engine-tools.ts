@@ -7,11 +7,16 @@
  *   - desktop_stop    (read): immediately abort queued actions and release all held inputs
  */
 
+import { stageRuntimeImageAsset } from '../../runtime/storage/runtime-image-assets'
 import type { ToolContext, ToolDefinition } from '../../runtime/tools/tool-executor'
 import type { DesktopActStep } from '../../shared/desktop-automation'
 import type { InkDrawData, InkDrawShape } from '../../shared/freefall-protocol'
 import { RuntimeError } from '../../shared/runtime/contracts'
-import { type DesktopEngineService, getDesktopEngineService } from '../desktop-engine/engine'
+import {
+  type DesktopEngineService,
+  formatHudActionLabel,
+  getDesktopEngineService
+} from '../desktop-engine/engine'
 
 const MAX_STEPS_PER_CALL = 20
 const MAX_TEXT_LENGTH = 4000
@@ -182,12 +187,17 @@ export function createDesktopObserveTool(
   return {
     name: 'desktop_observe',
     description:
-      'Observe the desktop: returns the latest screen frame metadata, live accessibility elements (#N), active mode, frontmost app, and frames_held status. Read-only and never injects input.',
+      'Observe the desktop: returns the latest screen frame metadata, live accessibility elements (#N), active mode, frontmost app, and frames_held status. Read-only and never injects input. When targeting a background app while Ola is in front (e.g. Notes / 备忘录, Safari, Chrome), pass its localized or English name in `app` so macOS Accessibility queries that app directly without bringing it to the foreground.',
     inputSchema: {
       type: 'object',
       properties: {
         include_frame: { type: 'boolean' },
-        app: { type: 'string', maxLength: 128 }
+        app: {
+          type: 'string',
+          maxLength: 128,
+          description:
+            'Optional target app name (localized or English, e.g. "备忘录", "Notes", "Google Chrome") to query its accessibility tree directly in the background.'
+        }
       },
       additionalProperties: false
     },
@@ -206,11 +216,25 @@ export function createDesktopObserveTool(
     execute: async (validated, context: ToolContext) => {
       if (context.signal.aborted) throw new RuntimeError('RUN_CANCELLED')
       const input = validated as { includeFrame?: boolean; app?: string }
-      const result = await engine.observe(input)
-      return JSON.stringify({
+      const stepId = engine.beginHudStep({
+        runId: context.run.runId,
+        workspaceId: context.run.workspaceId,
+        tool: 'desktop_observe',
+        targetApp: input.app ?? null,
+        label: formatHudActionLabel('desktop_observe', { targetApp: input.app ?? null })
+      })
+      let stepOk = false
+      try {
+        const result = await engine.observe(input)
+        stepOk = result.ok
+      const output = JSON.stringify({
         ok: result.ok,
         mode: result.mode,
         frontmostApp: result.frontmostApp,
+        targetApp: result.targetApp ?? null,
+        targetFrontmost: result.targetFrontmost,
+        axCoverage: result.axCoverage,
+        requiresForegroundTakeover: result.requiresForegroundTakeover,
         framesHeld: result.framesHeld,
         elementCount: result.elements.length,
         elements: result.elements.slice(0, MAX_ELEMENTS_RETURNED),
@@ -227,8 +251,33 @@ export function createDesktopObserveTool(
               }
             }
           : {}),
+        ...(result.debug ? { debug: result.debug } : {}),
         ...(result.error ? { error: result.error } : {})
       })
+      if (
+        input.includeFrame !== false &&
+        result.ok &&
+        result.framesHeld.length === 0 &&
+        result.frame?.jpegBase64
+      ) {
+        try {
+          const asset = await stageRuntimeImageAsset({
+            workspaceId: context.run.workspaceId,
+            mimeType: 'image/jpeg',
+            base64: result.frame.jpegBase64
+          })
+          return {
+            output,
+            images: [{ mimeType: 'image/jpeg', assetId: asset.assetId }]
+          }
+        } catch {
+          // Fall back to text-only AX output if staging the frame asset fails.
+        }
+      }
+      return output
+      } finally {
+        engine.finishHudStep(stepId, stepOk ? 'done' : 'failed')
+      }
     }
   }
 }
@@ -277,8 +326,20 @@ export function createDesktopGuideTool(
     validate: parseInkDrawInput,
     execute: async (validated, context: ToolContext) => {
       if (context.signal.aborted) throw new RuntimeError('RUN_CANCELLED')
-      const res = await engine.drawGuide(validated as InkDrawData)
-      return JSON.stringify(res)
+      const stepId = engine.beginHudStep({
+        runId: context.run.runId,
+        workspaceId: context.run.workspaceId,
+        tool: 'desktop_guide',
+        label: formatHudActionLabel('desktop_guide')
+      })
+      let stepOk = false
+      try {
+        const res = await engine.drawGuide(validated as InkDrawData)
+        stepOk = res.ok
+        return JSON.stringify(res)
+      } finally {
+        engine.finishHudStep(stepId, stepOk ? 'done' : 'failed')
+      }
     }
   }
 }
@@ -321,7 +382,7 @@ export function createDesktopActTool(
   return {
     name: 'desktop_act',
     description:
-      'Execute one or more structured desktop actions (element #N press/type/focus or pixel click/double_click/drag/scroll/press_key/type_text/wait) through TsSafetyGate and the ACP serial lock.',
+      'Execute one or more structured desktop actions (element #N press/type/focus or pixel click/double_click/drag/scroll/press_key/type_text/wait) through TsSafetyGate and the ACP serial lock. In Drive mode, if the target app is not frontmost call `desktop_open` first to bring it to the foreground; for web apps (e.g. Chrome/Gmail) where `press_element` often does not trigger DOM row clicks, prefer pixel `click` at the element center (x + w/2, y + h/2) or visual coordinates from `desktop_observe`. In Background mode, raw pixel click/double_click/drag are blocked — use element #N actions or call `desktop_open` first to bind the target background app before sending `press_key` or `type_text`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -376,17 +437,85 @@ export function createDesktopActTool(
     execute: async (validated, context: ToolContext) => {
       if (context.signal.aborted) throw new RuntimeError('RUN_CANCELLED')
       const { steps, context: actionContext } = validated as ReturnType<typeof parseDesktopActInput>
+      const stepId = engine.beginHudStep({
+        runId: context.run.runId,
+        workspaceId: context.run.workspaceId,
+        tool: 'desktop_act',
+        label: formatHudActionLabel('desktop_act', { steps })
+      })
+      let stepOk = false
+      try {
+      const currentMode = engine.getConfig().executionMode
+      const usesRawPixelInput = steps.some(
+        (s) => s.kind === 'click' || s.kind === 'double_click' || s.kind === 'drag'
+      )
+      const needsForegroundTakeover =
+        currentMode === 'drive' || usesRawPixelInput || engine.isLastObserveRequiringTakeover()
+
+      if (needsForegroundTakeover && !engine.hasTakeoverGrant(context.run.runId)) {
+        if (context.run.unattended || !context.requestInteraction) {
+          return JSON.stringify({
+            ok: false,
+            mode: currentMode,
+            outcomes: [],
+            requiresForegroundTakeover: true,
+            error: 'Foreground takeover requires user confirmation in chat.'
+          })
+        }
+        const targetApp = engine.getLastObserveTargetApp() ?? 'target application'
+        const takeoverReason = `Foreground takeover requested for "${targetApp}" (${steps.length} step(s)).`
+        const takeoverId = `desktop-takeover:${context.run.runId}:${Date.now()}`
+        const takeoverResp = await context.requestInteraction({
+          interactionId: takeoverId,
+          kind: 'tool-approval',
+          payload: {
+            id: takeoverId,
+            name: 'desktop_act',
+            input: {
+              desktopInteractionKind: 'takeover_confirm',
+              targetApp,
+              stepsCount: steps.length,
+              approvalReason: takeoverReason
+            },
+            reason: takeoverReason,
+            penetratesAutoApprove: false
+          },
+          version: '1'
+        })
+        const takeoverApproved =
+          Boolean(takeoverResp) &&
+          typeof takeoverResp === 'object' &&
+          (takeoverResp as Record<string, unknown>).approved === true
+        if (!takeoverApproved) {
+          return JSON.stringify({
+            ok: false,
+            mode: currentMode,
+            outcomes: [],
+            requiresForegroundTakeover: true,
+            error: 'User declined foreground takeover.'
+          })
+        }
+        engine.grantTakeover(context.run.runId)
+      }
+
+      const preApproved = engine.consumePreApprovedAction(context.run.runId)
       const result = await engine.act(steps, {
         context: actionContext,
         unattended: context.run.unattended,
+        preApproved,
         confirmPrompt: async (cmd, verdict) => {
           if (context.run.unattended || !context.requestInteraction) return false
+          const interactionId = `desktop-safety:${context.run.runId}:${Date.now()}`
           const response = await context.requestInteraction({
-            interactionId: `desktop-safety:${context.run.runId}:${Date.now()}`,
+            interactionId,
             kind: 'tool-approval',
             payload: {
+              id: interactionId,
               name: 'desktop_act',
-              command: cmd.raw,
+              input: {
+                command: cmd.raw,
+                approvalReason: verdict.reason
+              },
               reason: verdict.reason,
               penetratesAutoApprove: verdict.penetratesAutoApprove
             },
@@ -399,7 +528,61 @@ export function createDesktopActTool(
           )
         }
       })
+
+      if (
+        (result.pausedForUser || engine.isPausedForUser) &&
+        !context.run.unattended &&
+        context.requestInteraction
+      ) {
+        const pauseId = `desktop-paused:${context.run.runId}:${Date.now()}`
+        const pauseReason =
+          'Paused for user manual operation. Click approve to resume or deny to end this desktop task.'
+        const pauseResp = await context.requestInteraction({
+          interactionId: pauseId,
+          kind: 'tool-approval',
+          payload: {
+            id: pauseId,
+            name: 'desktop_act',
+            input: {
+              desktopInteractionKind: 'paused_for_user',
+              approvalReason: pauseReason
+            },
+            reason: pauseReason,
+            penetratesAutoApprove: true
+          },
+          version: '1'
+        })
+        const resumeApproved =
+          Boolean(pauseResp) &&
+          typeof pauseResp === 'object' &&
+          (pauseResp as Record<string, unknown>).approved === true
+        if (resumeApproved) {
+          engine.resumeFromUserPause()
+          const refreshed = await engine.observe({ includeFrame: true })
+          return JSON.stringify({
+            ...result,
+            pausedForUser: false,
+            resumedAfterUserPause: true,
+            refreshedFrontmostApp: refreshed.frontmostApp,
+            refreshedElementCount: refreshed.elements.length
+          })
+        }
+        engine.stopExecution('user ended desktop task after pause')
+        engine.revokeTakeover(context.run.runId)
+        return JSON.stringify({
+          ...result,
+          ok: false,
+          pausedForUser: true,
+          endedByUser: true,
+          error: 'Desktop task ended by user.'
+        })
+      }
+
+      stepOk = result.ok
       return JSON.stringify(result)
+      } finally {
+        engine.finishHudStep(stepId, stepOk ? 'done' : 'failed')
+      }
     }
   }
 }
@@ -410,7 +593,7 @@ export function createDesktopOpenTool(
   return {
     name: 'desktop_open',
     description:
-      'Open an application by name (localized names supported), folder path, or URL. Blocked in Guide mode and constrained to Private Mode target app when enabled.',
+      'Open or activate an application by name (localized names supported, e.g. "Google Chrome", "备忘录", "Notes", "终端", "Terminal"), folder path, or URL. In Drive mode, call `desktop_open` FIRST to bring the target app to the foreground before sending pixel `click` or keyboard actions. In Background mode, calling `desktop_open` on a running app binds it as the target for subsequent `desktop_act` keyboard/shortcut actions without moving the mouse or stealing focus. Blocked in Guide mode and constrained to Private Mode target app when enabled.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -434,8 +617,21 @@ export function createDesktopOpenTool(
         })
       }
       const { target } = validated as { target: string }
-      const result = await engine.openTarget(target)
-      return JSON.stringify(result)
+      const stepId = engine.beginHudStep({
+        runId: context.run.runId,
+        workspaceId: context.run.workspaceId,
+        tool: 'desktop_open',
+        targetApp: target,
+        label: formatHudActionLabel('desktop_open', { target })
+      })
+      let stepOk = false
+      try {
+        const result = await engine.openTarget(target)
+        stepOk = result.ok
+        return JSON.stringify(result)
+      } finally {
+        engine.finishHudStep(stepId, stepOk ? 'done' : 'failed')
+      }
     }
   }
 }

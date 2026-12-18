@@ -16,6 +16,7 @@ import { SkillsMarketPanel } from './SkillsMarketPanel'
 import { CredentialsPanel } from '@renderer/components/credentials/CredentialsPanel'
 import { ProjectIntelligenceDashboard } from './ProjectIntelligenceDashboard'
 import { DesktopAutomationPanel } from './DesktopAutomationPanel'
+import { VoiceSettingsPanel } from './VoiceSettingsPanel'
 import { ProfilePanel } from './ProfilePanel'
 import { OlaAccountPanel } from './OlaAccountPanel'
 import { PetPanel } from './PetPanel'
@@ -46,6 +47,7 @@ const EXTERNAL_PANEL_BINDINGS: Partial<Record<SettingsPageId, SettingsPanelCompo
   workModes: AppearanceAndPreferencesHub,
   permission: SecurityAndPermissionsHub,
   desktopAutomation: DesktopAutomationPanel,
+  voice: VoiceSettingsPanel,
   credentials: CredentialsPanel,
   plugin: IntegrationsHub,
   externalAgents: ExternalAgentsPanel,

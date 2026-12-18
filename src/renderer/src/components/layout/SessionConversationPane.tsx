@@ -68,6 +68,7 @@ import {
   exportSessionResultReportFromDb
 } from '@renderer/lib/utils/export-chat'
 import { copySessionAsImageToClipboard } from '@renderer/lib/utils/export-session-image'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import { cn } from '@renderer/lib/utils'
 import { selectSessionPendingApproval } from '@renderer/lib/agent/session-scoped-agent-state'
 import {
@@ -482,18 +483,36 @@ export function SessionConversationPane({
     if (!resolvedSessionId) return
     const session = useChatStore.getState().sessions.find((item) => item.id === resolvedSessionId)
     if (!session) return
-    await navigator.clipboard.writeText(await exportSessionMarkdownFromDb(session))
-    setCopiedAll(true)
-    window.setTimeout(() => setCopiedAll(false), 2000)
-  }, [resolvedSessionId])
+    try {
+      const ok = await writeTextToClipboard(await exportSessionMarkdownFromDb(session))
+      if (!ok) {
+        toast.error(tChat('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+        return
+      }
+      setCopiedAll(true)
+      window.setTimeout(() => setCopiedAll(false), 2000)
+    } catch (error) {
+      console.error('Copy conversation failed:', error)
+      toast.error(tChat('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+    }
+  }, [resolvedSessionId, tChat])
 
   const handleCopyResultReport = useCallback(async (): Promise<void> => {
     if (!resolvedSessionId) return
     const session = useChatStore.getState().sessions.find((item) => item.id === resolvedSessionId)
     if (!session) return
-    await navigator.clipboard.writeText(await exportSessionResultReportFromDb(session))
-    toast.success(t('layout.resultReportCopied', { defaultValue: 'Result report copied' }))
-  }, [resolvedSessionId, t])
+    try {
+      const ok = await writeTextToClipboard(await exportSessionResultReportFromDb(session))
+      if (!ok) {
+        toast.error(tChat('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+        return
+      }
+      toast.success(t('layout.resultReportCopied', { defaultValue: 'Result report copied' }))
+    } catch (error) {
+      console.error('Copy result report failed:', error)
+      toast.error(tChat('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+    }
+  }, [resolvedSessionId, t, tChat])
 
   const handleExportImage = useCallback(async (): Promise<void> => {
     if (!resolvedSessionId) return
@@ -583,12 +602,16 @@ export function SessionConversationPane({
 
   const handleCopyWorkingPath = useCallback((): void => {
     if (!sessionView.workingFolder) return
-    void navigator.clipboard.writeText(sessionView.workingFolder).then(() => {
+    void writeTextToClipboard(sessionView.workingFolder).then((ok) => {
+      if (!ok) {
+        toast.error(tChat('messageActions.copyFailed', { defaultValue: 'Failed to copy text' }))
+        return
+      }
       setPathCopied(true)
       toast.success(t('layout.pathCopied', { defaultValue: 'Path copied' }))
       setTimeout(() => setPathCopied(false), 1200)
     })
-  }, [sessionView.workingFolder, t])
+  }, [sessionView.workingFolder, t, tChat])
 
   const conversationRoot = useMemo(() => resolvedSessionId ?? 'empty', [resolvedSessionId])
   const showInlineSessionTitle = !windowHeaderOwnsTitle

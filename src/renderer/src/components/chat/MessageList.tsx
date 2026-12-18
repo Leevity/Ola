@@ -22,17 +22,17 @@ import { type EditableUserMessageDraft } from '@renderer/lib/image-attachments'
 import { isStreamingPerfEnabled, recordStreamingReactCommit } from '@renderer/lib/streaming-perf'
 import { invokeMessagePackBinary } from '@renderer/lib/ipc/messagepack-ipc-client'
 import { selectSessionScopedAgentState } from '@renderer/lib/agent/session-scoped-agent-state'
-import {
-  getCompactSummaryDisplayText,
-  resolveActiveCompactArtifacts
-} from '@renderer/lib/agent/context-compression'
+import { getCompactSummaryDisplayText } from '@renderer/lib/agent/context-compression'
 import {
   subscribeToConversationNavigation,
   type ConversationNavigationTarget
 } from '@renderer/lib/conversation-navigation-events'
 import {
   resolveChatAutoScrollState,
-  shouldCompensateTranscriptRowResize
+  resolveInitialChatAutoScrollMode,
+  shouldAllowHistoryLoadOnScroll,
+  shouldCompensateTranscriptRowResize,
+  shouldCompleteInitialScrollToBottom
 } from './chat-scroll-policy'
 import {
   getDistanceToBottom,
@@ -57,7 +57,14 @@ import {
   MessageListLoadingSkeleton,
   modeHints
 } from './message-list/MessageListEmptyState'
-import { MessageRow } from './message-list/MessageRow'
+import {
+  buildHiddenAssistantRailSummaryIds,
+  buildInlineCompactSummaryState,
+  buildMessageLocatorSources,
+  LoadOlderMessagesButton,
+  MessageListExportView,
+  VirtualMessageRow
+} from './message-list/MessageListExportView'
 import {
   StaticMessageTranscript,
   type StaticMessageTranscriptProps
@@ -86,15 +93,12 @@ import {
   hasEmptyAssistantContent,
   INITIAL_SCROLL_SETTLE_FRAMES,
   INITIAL_TAIL_RENDER_COUNT,
-  mergeHiddenToolUseIds,
   type MessageListRow,
   type MessageLocatorIndexRow,
   type MessageLocatorSource,
   MIN_RENDERABLE_HISTORY_ROWS,
   normalizeLocatorPreview,
   OLDER_MESSAGE_LOAD_SCROLL_THRESHOLD,
-  parseLocatorContent,
-  parseLocatorMeta,
   PROGRAMMATIC_SCROLL_GUARD_MS,
   selectMessageListSession,
   selectSessionScopedTeamState,
@@ -320,7 +324,9 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
   const listRef = React.useRef<HTMLDivElement | null>(null)
   const containerRef = React.useRef<HTMLDivElement | null>(null)
-  const pendingInitialScrollSessionIdRef = React.useRef<string | null>(null)
+  const pendingInitialScrollSessionIdRef = React.useRef<string | null>(activeSessionId ?? null)
+  const initialScrollStartedSessionIdRef = React.useRef<string | null>(null)
+  const pendingScrollSettledCallbackRef = React.useRef<(() => void) | null>(null)
   const autoScrollModeRef = React.useRef<AutoScrollMode>('off')
   const scheduledScrollFrameRef = React.useRef<number | null>(null)
   const scheduledExecutionResizeFrameRef = React.useRef<number | null>(null)
@@ -331,6 +337,9 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   const wasSessionOutputtingRef = React.useRef(isSessionOutputting)
   const measuredMessageHeightsRef = React.useRef(new Map<string, number>())
   const [isAtBottom, setIsAtBottom] = React.useState(true)
+  const [tailLoadSettledSessionId, setTailLoadSettledSessionId] = React.useState<string | null>(
+    null
+  )
   const [activeAssistantRailMessageIds, setActiveAssistantRailMessageIds] = React.useState<
     Set<string>
   >(() => new Set())
@@ -386,26 +395,10 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
       ),
     [continueAssistantMessageId, streamingMessageId, transcriptAnalysis]
   )
-  const inlineCompactSummaryState = React.useMemo(() => {
-    const byAssistantId = new Map<string, UnifiedMessage[]>()
-    const summaryIds = new Set<string>()
-    const activeCompact = resolveActiveCompactArtifacts(messages)
-    const activeSummaryId = activeCompact?.summaryId ?? null
-    if (!activeSummaryId) return { byAssistantId, summaryIds }
-
-    const summary = messages.find((message) => message.id === activeSummaryId)
-    const anchor = summary?.meta?.compactSummary?.displayAnchor
-    if (!summary || !anchor?.assistantMessageId) return { byAssistantId, summaryIds }
-
-    const assistantExists = messages.some(
-      (message) => message.id === anchor.assistantMessageId && message.role === 'assistant'
-    )
-    if (!assistantExists) return { byAssistantId, summaryIds }
-
-    byAssistantId.set(anchor.assistantMessageId, [summary])
-    summaryIds.add(summary.id)
-    return { byAssistantId, summaryIds }
-  }, [messages])
+  const inlineCompactSummaryState = React.useMemo(
+    () => buildInlineCompactSummaryState(messages),
+    [messages]
+  )
   const assistantChangeTargets = React.useMemo(
     () =>
       messages
@@ -425,46 +418,16 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     [assistantChangeTargets]
   )
 
-  const messageLocatorSources = React.useMemo<MessageLocatorSource[]>(() => {
-    const sourcesById = new Map<string, MessageLocatorSource>()
-    for (const row of messageLocatorRows) {
-      sourcesById.set(row.id, {
-        id: row.id,
-        role: row.role as UnifiedMessage['role'],
-        content: parseLocatorContent(row.content),
-        meta: parseLocatorMeta(row.meta),
-        createdAt: row.created_at,
-        sortOrder: row.sort_order
-      })
-    }
+  const messageLocatorSources = React.useMemo<MessageLocatorSource[]>(
+    () => buildMessageLocatorSources(messageLocatorRows, messages, loadedRangeStart),
+    [loadedRangeStart, messageLocatorRows, messages]
+  )
 
-    messages.forEach((message, messageIndex) => {
-      const existing = sourcesById.get(message.id)
-      sourcesById.set(message.id, {
-        id: message.id,
-        role: message.role,
-        content: message.content,
-        meta: message.meta,
-        createdAt: message.createdAt,
-        sortOrder: existing?.sortOrder ?? loadedRangeStart + messageIndex,
-        source: message.source
-      })
-    })
-
-    return [...sourcesById.values()].sort(
-      (left, right) => left.sortOrder - right.sortOrder || left.createdAt - right.createdAt
-    )
-  }, [loadedRangeStart, messageLocatorRows, messages])
-
-  const hiddenAssistantRailSummaryIds = React.useMemo(() => {
-    const ids = new Set(inlineCompactSummaryState.summaryIds)
-    const sourceIds = new Set(messageLocatorSources.map((source) => source.id))
-    for (const source of messageLocatorSources) {
-      const anchorId = source.meta?.compactSummary?.displayAnchor?.assistantMessageId
-      if (anchorId && sourceIds.has(anchorId)) ids.add(source.id)
-    }
-    return ids
-  }, [inlineCompactSummaryState.summaryIds, messageLocatorSources])
+  const hiddenAssistantRailSummaryIds = React.useMemo(
+    () =>
+      buildHiddenAssistantRailSummaryIds(inlineCompactSummaryState.summaryIds, messageLocatorSources),
+    [inlineCompactSummaryState.summaryIds, messageLocatorSources]
+  )
 
   const assistantRailLayout = React.useMemo<AssistantReplyRailLayout>(() => {
     void assistantRailMeasureVersion
@@ -674,9 +637,15 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
       const ref = listRef.current
       if (!ref || rows.length === 0) return
       markProgrammaticScroll()
+      if (behavior === 'auto' && virtualRowCount > 0) {
+        rowVirtualizer.scrollToIndex(virtualRowCount - 1, { align: 'end', behavior: 'auto' })
+      }
       ref.scrollTo({ top: ref.scrollHeight, behavior })
+      if (behavior === 'auto') {
+        lastScrollOffsetRef.current = ref.scrollTop
+      }
     },
-    [markProgrammaticScroll, rows.length]
+    [markProgrammaticScroll, rowVirtualizer, rows.length, virtualRowCount]
   )
 
   const syncBottomState = React.useCallback(() => {
@@ -702,6 +671,10 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
       isProgrammatic: isProgrammaticScroll,
       isOutputting: isSessionOutputting
     })
+    if (next.mode === 'off' && !isProgrammaticScroll) {
+      pendingInitialScrollSessionIdRef.current = null
+      pendingScrollSettledCallbackRef.current = null
+    }
     autoScrollModeRef.current = next.mode
     setIsAtBottom((previous) => (previous === next.isAtBottom ? previous : next.isAtBottom))
   }, [isSessionOutputting])
@@ -755,7 +728,14 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   const handleJumpToConversationTarget = React.useCallback(
     async (target: ConversationJumpTarget): Promise<boolean> => {
       const messageId = target.messageId
+      pendingInitialScrollSessionIdRef.current = null
+      initialScrollStartedSessionIdRef.current = null
+      pendingScrollSettledCallbackRef.current = null
       autoScrollModeRef.current = 'off'
+      if (scheduledScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(scheduledScrollFrameRef.current)
+        scheduledScrollFrameRef.current = null
+      }
 
       const scrollToTarget = (behavior: ScrollBehavior = 'smooth'): boolean => {
         const ref = listRef.current
@@ -996,22 +976,40 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     ({
       behavior = 'auto',
       force = false,
-      maxFrames = 1
+      maxFrames = 1,
+      onSettled
     }: {
       behavior?: ScrollBehavior
       force?: boolean
       maxFrames?: number
+      onSettled?: () => void
     } = {}) => {
+      if (onSettled) {
+        pendingScrollSettledCallbackRef.current = onSettled
+      }
       if (scheduledScrollFrameRef.current !== null) {
         window.cancelAnimationFrame(scheduledScrollFrameRef.current)
+      }
+
+      const flushSettledCallback = (): void => {
+        const callback = pendingScrollSettledCallbackRef.current
+        if (!callback) return
+        pendingScrollSettledCallbackRef.current = null
+        callback()
       }
 
       let framesLeft = Math.max(1, maxFrames)
       const run = (): void => {
         scheduledScrollFrameRef.current = null
         const ref = listRef.current
-        if (!ref) return
-        if (!force && !canAutoScroll()) return
+        if (!ref) {
+          flushSettledCallback()
+          return
+        }
+        if (!force && !canAutoScroll()) {
+          flushSettledCallback()
+          return
+        }
 
         if (force || getDistanceToBottom(ref) > AUTO_SCROLL_MIN_DELTA) {
           scrollToBottomImmediate(behavior)
@@ -1022,6 +1020,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
           return
         }
         syncBottomState()
+        flushSettledCallback()
       }
 
       scheduledScrollFrameRef.current = window.requestAnimationFrame(run)
@@ -1127,15 +1126,21 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   ])
 
   const handleListScroll = React.useCallback(() => {
+    const isProgrammatic = window.performance.now() < programmaticScrollUntilRef.current
     viewport.syncScrollMode({
-      isProgrammatic: window.performance.now() < programmaticScrollUntilRef.current,
+      isProgrammatic,
       userIntent: true
     })
     syncBottomState()
     requestAssistantRailSync()
     const ref = listRef.current
+    const allowHistoryLoad = shouldAllowHistoryLoadOnScroll({
+      isProgrammatic,
+      isInitialScrollPending: pendingInitialScrollSessionIdRef.current === activeSessionId
+    })
     if (
       ref &&
+      allowHistoryLoad &&
       !isLoadingOlderMessages &&
       loadedRangeStart > 0 &&
       ref.scrollTop <= OLDER_MESSAGE_LOAD_SCROLL_THRESHOLD
@@ -1146,6 +1151,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     }
     if (
       ref &&
+      allowHistoryLoad &&
       !isLoadingNewerMessages &&
       loadedRangeEnd < activeSessionMessageCount &&
       getDistanceToBottom(ref) <= OLDER_MESSAGE_LOAD_SCROLL_THRESHOLD
@@ -1153,6 +1159,7 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
       void loadNewerMessages()
     }
   }, [
+    activeSessionId,
     activeSessionMessageCount,
     isLoadingNewerMessages,
     loadNewerMessages,
@@ -1167,7 +1174,22 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
   React.useEffect(() => {
     if (!activeSessionId) return
-    void useChatStore.getState().loadRecentSessionMessages(activeSessionId)
+    let cancelled = false
+    const store = useChatStore.getState()
+    const currentSession = store.sessions.find((session) => session.id === activeSessionId)
+    const shouldForceTail = Boolean(
+      currentSession &&
+        currentSession.messageCount > 0 &&
+        currentSession.loadedRangeEnd < currentSession.messageCount
+    )
+    void store.loadRecentSessionMessages(activeSessionId, shouldForceTail).finally(() => {
+      if (!cancelled) {
+        setTailLoadSettledSessionId(activeSessionId)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
   }, [activeSessionId])
 
   React.useEffect(() => {
@@ -1179,8 +1201,20 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     void useChatStore.getState().loadRecentSessionMessages(activeSessionId, true)
   }, [activeSessionId, messages, streamingMessageId])
 
+  const hasPendingMessageTargetForSession = Boolean(
+    activeSessionId &&
+      pendingMessageTarget &&
+      pendingMessageTarget.sessionId === activeSessionId &&
+      pendingMessageTarget.workspaceId === currentWorkspaceId
+  )
+  const lastRowKey = rows[rows.length - 1]?.key ?? null
+
   React.useLayoutEffect(() => {
     pendingInitialScrollSessionIdRef.current = activeSessionId
+    initialScrollStartedSessionIdRef.current = null
+    pendingScrollSettledCallbackRef.current = null
+    setTailLoadSettledSessionId(null)
+    autoScrollModeRef.current = 'off'
     lastScrollOffsetRef.current = 0
     programmaticScrollUntilRef.current = 0
     measuredMessageHeightsRef.current.clear()
@@ -1191,22 +1225,58 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   React.useLayoutEffect(() => {
     if (!activeSessionId) return
     if (pendingInitialScrollSessionIdRef.current !== activeSessionId) return
-    if (!(messages.length > 0 || streamingMessageId)) return
+    if (initialScrollStartedSessionIdRef.current === activeSessionId) return
 
-    if (isSessionOutputting) {
-      autoScrollModeRef.current = 'stream'
-      requestScrollToBottom({ force: true, maxFrames: INITIAL_SCROLL_SETTLE_FRAMES })
-    } else {
-      requestScrollToBottom({ force: true, maxFrames: INITIAL_SCROLL_SETTLE_FRAMES })
+    if (hasPendingMessageTargetForSession) {
+      autoScrollModeRef.current = 'off'
+      pendingInitialScrollSessionIdRef.current = null
+      initialScrollStartedSessionIdRef.current = null
+      return
     }
 
-    pendingInitialScrollSessionIdRef.current = null
+    if (
+      !shouldCompleteInitialScrollToBottom({
+        activeSessionId,
+        pendingSessionId: pendingInitialScrollSessionIdRef.current,
+        rowCount: rows.length,
+        loadedRangeEnd,
+        totalMessageCount: activeSessionMessageCount,
+        hasExplicitTarget: false,
+        tailLoadSettled: tailLoadSettledSessionId === activeSessionId
+      })
+    ) {
+      return
+    }
+
+    if (!listRef.current) return
+
+    initialScrollStartedSessionIdRef.current = activeSessionId
+    autoScrollModeRef.current = resolveInitialChatAutoScrollMode({
+      isOutputting: isSessionOutputting,
+      hasExplicitTarget: false
+    })
+    setIsAtBottom(true)
+    scrollToBottomImmediate('auto')
+    const sessionIdForSettle = activeSessionId
+    requestScrollToBottom({
+      force: true,
+      maxFrames: INITIAL_SCROLL_SETTLE_FRAMES,
+      onSettled: () => {
+        if (pendingInitialScrollSessionIdRef.current === sessionIdForSettle) {
+          pendingInitialScrollSessionIdRef.current = null
+        }
+      }
+    })
   }, [
     activeSessionId,
+    activeSessionMessageCount,
+    hasPendingMessageTargetForSession,
     isSessionOutputting,
-    messages.length,
+    loadedRangeEnd,
     requestScrollToBottom,
-    streamingMessageId
+    rows.length,
+    scrollToBottomImmediate,
+    tailLoadSettledSessionId
   ])
 
   React.useEffect(() => {
@@ -1229,7 +1299,14 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     if (pendingAskUserQuestion) return
     if (!canAutoScroll()) return
     requestScrollToBottom({ maxFrames: FOLLOW_BOTTOM_SETTLE_FRAMES })
-  }, [canAutoScroll, pendingAskUserQuestion, requestScrollToBottom, rows.length])
+  }, [
+    canAutoScroll,
+    lastRowKey,
+    pendingAskUserQuestion,
+    requestScrollToBottom,
+    rows.length,
+    turnSpacerHeight
+  ])
 
   React.useEffect(() => {
     if (!activeSessionId || isAwaitingInitialMessages || isLoadingOlderMessages) return
@@ -1286,8 +1363,11 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   const scrollToBottom = React.useCallback(() => {
     autoScrollModeRef.current = 'user'
     setIsAtBottom(true)
+    if (activeSessionId && loadedRangeEnd < activeSessionMessageCount) {
+      void useChatStore.getState().loadRecentSessionMessages(activeSessionId, true)
+    }
     requestScrollToBottom({ behavior: 'smooth', force: true })
-  }, [requestScrollToBottom])
+  }, [activeSessionId, activeSessionMessageCount, loadedRangeEnd, requestScrollToBottom])
 
   if (isAwaitingInitialMessages) {
     return <MessageListLoadingSkeleton fullWidth={fullWidth} />
@@ -1307,50 +1387,27 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
   if (exportAll) {
     return (
-      <div ref={containerRef} className="relative flex-1" data-message-list>
-        <div data-message-content>
-          {renderableMessages.map((row) => {
-            const message = messageLookup.get(row.messageId)
-            if (!message) return null
-
-            return (
-              <MessageRow
-                key={row.messageId}
-                message={message}
-                sessionId={targetSessionId}
-                sessionAssistantMessageIds={sessionAssistantMessageIds}
-                sessionToolUseIds={sessionToolUseIds}
-                isStreaming={streamingMessageId === row.messageId}
-                isLastUserMessage={row.isLastUserMessage}
-                isLastAssistantMessage={row.isLastAssistantMessage}
-                showContinue={row.showContinue}
-                disableAnimation
-                toolResults={toolResultsLookup.get(row.messageId)}
-                inlineCompactSummaries={inlineCompactSummaryState.byAssistantId.get(row.messageId)}
-                orchestrationRun={
-                  orchestrationState.byMessageId.get(row.messageId)?.primaryRun ?? null
-                }
-                hiddenToolUseIds={mergeHiddenToolUseIds(
-                  orchestrationState.byMessageId.get(row.messageId)?.hiddenToolUseIds,
-                  duplicatePlanReviewToolUseIds
-                )}
-                anchorMessageId={null}
-                highlightMessageId={null}
-                requestRetryState={
-                  row.isLastAssistantMessage ? (sessionRequestRetryState ?? null) : null
-                }
-                fullWidth={fullWidth}
-                onRetry={onRetry}
-                onContinue={onContinue}
-                onEditUserMessage={onEditUserMessage}
-                onDeleteMessage={onDeleteMessage}
-                onRequestContextCompression={onRequestContextCompression}
-                onCancelRequestRetry={onCancelRequestRetry}
-              />
-            )
-          })}
-        </div>
-      </div>
+      <MessageListExportView
+        containerRef={containerRef}
+        renderableMessages={renderableMessages}
+        messageLookup={messageLookup}
+        targetSessionId={targetSessionId}
+        sessionAssistantMessageIds={sessionAssistantMessageIds}
+        sessionToolUseIds={sessionToolUseIds}
+        streamingMessageId={streamingMessageId}
+        toolResultsLookup={toolResultsLookup}
+        inlineCompactSummariesByAssistantId={inlineCompactSummaryState.byAssistantId}
+        orchestrationByMessageId={orchestrationState.byMessageId}
+        duplicatePlanReviewToolUseIds={duplicatePlanReviewToolUseIds}
+        sessionRequestRetryState={sessionRequestRetryState ?? null}
+        fullWidth={fullWidth}
+        onRetry={onRetry}
+        onContinue={onContinue}
+        onEditUserMessage={onEditUserMessage}
+        onDeleteMessage={onDeleteMessage}
+        onRequestContextCompression={onRequestContextCompression}
+        onCancelRequestRetry={onCancelRequestRetry}
+      />
     )
   }
 
@@ -1369,6 +1426,8 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
           {virtualItems.map((virtualRow) => {
             const isLoadOlderRow = hasLoadOlderRow && virtualRow.index === 0
             const rowIndex = virtualRow.index - (hasLoadOlderRow ? 1 : 0)
+            const row = isLoadOlderRow ? null : rows[rowIndex]
+            const message = row ? messageLookup.get(row.data.messageId) : undefined
 
             return (
               <div
@@ -1379,92 +1438,55 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
                 style={{ transform: `translateY(${virtualRow.start}px)` }}
               >
                 {isLoadOlderRow ? (
-                  <div
-                    className={`${getMessageColumnClass(fullWidth)} flex justify-center pb-3 pt-3`}
-                  >
-                    <button
-                      type="button"
-                      className="rounded-full border border-border/70 bg-background/92 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:text-foreground disabled:cursor-wait disabled:opacity-70"
-                      onClick={() => {
-                        if (
-                          viewport.requestOlderLoad('history', { hasOlder: true, loading: false })
-                        ) {
-                          void loadOlderMessages()
-                        }
-                      }}
-                      disabled={isLoadingOlderMessages}
-                    >
-                      {isLoadingOlderMessages
+                  <LoadOlderMessagesButton
+                    fullWidth={fullWidth}
+                    isLoadingOlderMessages={isLoadingOlderMessages}
+                    label={
+                      isLoadingOlderMessages
                         ? t('messageList.loadingOlder')
-                        : t('messageList.loadOlder', { count: loadedRangeStart })}
-                    </button>
-                  </div>
-                ) : (
-                  (() => {
-                    const row = rows[rowIndex]
-                    if (!row) return null
-
-                    const liveCutoffIndex = Math.max(
-                      0,
-                      lastMessageRowIndex - TAIL_LIVE_MESSAGE_COUNT
-                    )
-                    const disableAnimation =
-                      lastMessageRowIndex >= 0
-                        ? rowIndex >=
-                          Math.max(0, lastMessageRowIndex - (TAIL_STATIC_MESSAGE_COUNT - 1))
-                        : false
-
-                    const { messageId, isLastUserMessage, isLastAssistantMessage, showContinue } =
-                      row.data
-                    const message = messageLookup.get(messageId)
-                    if (!message) return null
-
-                    const isEmptyAssistantLoading =
-                      isLastAssistantMessage &&
-                      isAgentExecutionActive &&
-                      hasEmptyAssistantContent(message)
-                    const isStreaming = streamingMessageId === messageId || isEmptyAssistantLoading
-                    const rowRenderMode =
-                      !isStreaming && rowIndex < liveCutoffIndex ? 'static' : undefined
-
-                    return (
-                      <MessageRow
-                        message={message}
-                        sessionId={targetSessionId}
-                        sessionAssistantMessageIds={sessionAssistantMessageIds}
-                        sessionToolUseIds={sessionToolUseIds}
-                        isStreaming={isStreaming}
-                        isLastUserMessage={isLastUserMessage}
-                        isLastAssistantMessage={isLastAssistantMessage}
-                        showContinue={showContinue}
-                        disableAnimation={disableAnimation}
-                        toolResults={toolResultsLookup.get(messageId)}
-                        inlineCompactSummaries={inlineCompactSummaryState.byAssistantId.get(
-                          messageId
-                        )}
-                        orchestrationRun={
-                          orchestrationState.byMessageId.get(messageId)?.primaryRun ?? null
-                        }
-                        hiddenToolUseIds={mergeHiddenToolUseIds(
-                          orchestrationState.byMessageId.get(messageId)?.hiddenToolUseIds,
-                          duplicatePlanReviewToolUseIds
-                        )}
-                        anchorMessageId={null}
-                        highlightMessageId={highlightedMessageId}
-                        renderMode={rowRenderMode}
-                        requestRetryState={
-                          isLastAssistantMessage ? (sessionRequestRetryState ?? null) : null
-                        }
-                        fullWidth={fullWidth}
-                        onRetry={onRetry}
-                        onContinue={onContinue}
-                        onEditUserMessage={onEditUserMessage}
-                        onDeleteMessage={onDeleteMessage}
-                        onRequestContextCompression={onRequestContextCompression}
-                      />
-                    )
-                  })()
-                )}
+                        : t('messageList.loadOlder', { count: loadedRangeStart })
+                    }
+                    onClick={() => {
+                      if (
+                        viewport.requestOlderLoad('history', { hasOlder: true, loading: false })
+                      ) {
+                        void loadOlderMessages()
+                      }
+                    }}
+                  />
+                ) : row && message ? (
+                  <VirtualMessageRow
+                    rowIndex={rowIndex}
+                    lastMessageRowIndex={lastMessageRowIndex}
+                    messageId={row.data.messageId}
+                    isLastUserMessage={row.data.isLastUserMessage}
+                    isLastAssistantMessage={row.data.isLastAssistantMessage}
+                    showContinue={row.data.showContinue}
+                    message={message}
+                    targetSessionId={targetSessionId}
+                    sessionAssistantMessageIds={sessionAssistantMessageIds}
+                    sessionToolUseIds={sessionToolUseIds}
+                    streamingMessageId={streamingMessageId}
+                    isAgentExecutionActive={isAgentExecutionActive}
+                    hasEmptyContent={hasEmptyAssistantContent(message)}
+                    liveTailCount={TAIL_LIVE_MESSAGE_COUNT}
+                    staticTailCount={TAIL_STATIC_MESSAGE_COUNT}
+                    toolResults={toolResultsLookup.get(row.data.messageId)}
+                    inlineCompactSummaries={inlineCompactSummaryState.byAssistantId.get(
+                      row.data.messageId
+                    )}
+                    orchestrationEntry={orchestrationState.byMessageId.get(row.data.messageId)}
+                    duplicatePlanReviewToolUseIds={duplicatePlanReviewToolUseIds}
+                    highlightedMessageId={highlightedMessageId}
+                    sessionRequestRetryState={sessionRequestRetryState ?? null}
+                    fullWidth={fullWidth}
+                    onRetry={onRetry}
+                    onContinue={onContinue}
+                    onEditUserMessage={onEditUserMessage}
+                    onDeleteMessage={onDeleteMessage}
+                    onRequestContextCompression={onRequestContextCompression}
+                  />
+                ) : null}
               </div>
             )
           })}

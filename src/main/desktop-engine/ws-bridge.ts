@@ -103,6 +103,7 @@ export class DesktopWsBridge extends EventEmitter {
   private readonly frameRing: BufferedScreenFrame[] = []
   private readonly frameMetaBySeq = new Map<number, MediaFrameMeta>()
   private latestAx: AxElementsData = { elements: [] }
+  private latestAxTable: string | null = null
   private clientState: ClientStateData = {}
   private readonly pendingCommands = new Map<string, PendingCommand>()
 
@@ -174,6 +175,7 @@ export class DesktopWsBridge extends EventEmitter {
     }
     this.authenticated = false
     this.sessionId = null
+    this.latestAxTable = null
     if (this.server) {
       const srv = this.server
       this.server = null
@@ -196,6 +198,10 @@ export class DesktopWsBridge extends EventEmitter {
 
   getLatestAxElements(): AxElementsData {
     return this.latestAx
+  }
+
+  getLatestAxTable(): string | null {
+    return this.latestAxTable
   }
 
   findElementById(elementId: number): AxElement | undefined {
@@ -264,6 +270,8 @@ export class DesktopWsBridge extends EventEmitter {
         this.sessionId = `ola-desktop-${crypto.randomBytes(8).toString('hex')}`
         this.frameRing.length = 0
         this.frameMetaBySeq.clear()
+        this.latestAx = { elements: [] }
+        this.latestAxTable = null
         this.clientState = {
           mode: createData.mode,
           capture_mode: createData.capture,
@@ -347,17 +355,81 @@ export class DesktopWsBridge extends EventEmitter {
         break
       }
       case 'ax.elements': {
-        const ax = msg.data as unknown as AxElementsData
-        if (ax && Array.isArray(ax.elements)) {
+        const raw = msg.data as unknown as Record<string, unknown> | undefined
+        if (!raw || typeof raw !== 'object') break
+        if (typeof raw.table === 'string') {
+          this.latestAxTable = raw.table
+        }
+        if (raw.unchanged === true && !Array.isArray(raw.elements)) {
+          this.latestAx = {
+            ...this.latestAx,
+            ...(typeof raw.table === 'string' ? { table: raw.table } : {})
+          }
+          this.emit('ax.elements', this.latestAx)
+          break
+        }
+        if (Array.isArray(raw.elements)) {
+          const elements = raw.elements
+            .filter((item): item is Record<string, unknown> =>
+              Boolean(item && typeof item === 'object')
+            )
+            .map((item, idx) => this.normalizeAxElement(item, idx + 1))
+          const ax: AxElementsData = {
+            app:
+              typeof raw.app === 'string'
+                ? raw.app
+                : (this.clientState.target_app ?? this.clientState.frontmost_app),
+            ...(typeof raw.pid === 'number' ? { pid: raw.pid } : {}),
+            ...(typeof raw.table === 'string' ? { table: raw.table } : {}),
+            elements,
+            ...(typeof raw.truncated === 'boolean' ? { truncated: raw.truncated } : {}),
+            ts: typeof raw.ts === 'number' ? raw.ts : Date.now() / 1000
+          }
           this.latestAx = ax
           this.emit('ax.elements', ax)
         }
         break
       }
+      case 'ax.result': {
+        const raw = msg.data as unknown as Record<string, unknown> | undefined
+        if (!raw || typeof raw !== 'object' || !Array.isArray(raw.elements)) break
+        if (typeof raw.table === 'string') {
+          this.latestAxTable = raw.table
+        }
+        const elements = raw.elements
+          .filter((item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object')
+          )
+          .map((item, idx) => this.normalizeAxElement(item, idx + 1))
+        const ax: AxElementsData = {
+          app:
+            typeof raw.app === 'string'
+              ? raw.app
+              : (this.clientState.target_app ?? this.clientState.frontmost_app),
+          ...(this.latestAxTable ? { table: this.latestAxTable } : {}),
+          elements,
+          ts: Date.now() / 1000,
+          ...(typeof raw.debug === 'string' && raw.debug ? { debug: raw.debug } : {})
+        }
+        this.latestAx = ax
+        this.emit('ax.result', {
+          queryId: typeof raw.query_id === 'string' ? raw.query_id : undefined,
+          data: ax
+        })
+        this.emit('ax.elements', ax)
+        break
+      }
       case 'client.state': {
-        const state = msg.data as unknown as ClientStateData
-        if (state && typeof state === 'object') {
-          this.clientState = { ...this.clientState, ...state }
+        const raw = msg.data as unknown as Record<string, unknown> | undefined
+        if (raw && typeof raw === 'object') {
+          const nextState: ClientStateData = { ...this.clientState, ...(raw as ClientStateData) }
+          if ('frames_held' in raw) {
+            nextState.frames_held = this.normalizeFramesHeld(raw.frames_held)
+          } else if ('held' in raw || 'pointer' in raw) {
+            // Swift omits nil `frames_held` on full ClientState snapshots once cleared.
+            nextState.frames_held = []
+          }
+          this.clientState = nextState
           if (this.isFramesHeld) {
             // Fail-Closed: purge buffered frames immediately when frames_held becomes active.
             this.frameRing.length = 0
@@ -397,17 +469,77 @@ export class DesktopWsBridge extends EventEmitter {
     }
   }
 
+  private normalizeFramesHeld(raw: unknown): string[] {
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      return trimmed ? [trimmed] : []
+    }
+    if (Array.isArray(raw)) {
+      return raw.filter(
+        (item): item is string => typeof item === 'string' && item.trim().length > 0
+      )
+    }
+    return []
+  }
+
+  private normalizeAxElement(raw: Record<string, unknown>, fallbackId: number): AxElement {
+    const numericId =
+      typeof raw.n === 'number' ? raw.n : typeof raw.id === 'number' ? raw.id : fallbackId
+    const identifier =
+      typeof raw.identifier === 'string'
+        ? raw.identifier
+        : typeof raw.id === 'string'
+          ? raw.id
+          : undefined
+    const rawFrame = raw.frame as Record<string, unknown> | undefined
+    const frame =
+      rawFrame &&
+      typeof rawFrame.x === 'number' &&
+      typeof rawFrame.y === 'number' &&
+      typeof rawFrame.w === 'number' &&
+      typeof rawFrame.h === 'number'
+        ? { x: rawFrame.x, y: rawFrame.y, w: rawFrame.w, h: rawFrame.h }
+        : typeof raw.x === 'number' &&
+            typeof raw.y === 'number' &&
+            typeof raw.w === 'number' &&
+            typeof raw.h === 'number'
+          ? { x: raw.x, y: raw.y, w: raw.w, h: raw.h }
+          : undefined
+    return {
+      id: numericId,
+      role: typeof raw.role === 'string' ? raw.role : 'AXUnknown',
+      ...(typeof raw.subrole === 'string' ? { subrole: raw.subrole } : {}),
+      ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
+      ...(typeof raw.label === 'string' ? { label: raw.label } : {}),
+      ...(typeof raw.description === 'string' ? { description: raw.description } : {}),
+      ...(typeof raw.placeholder === 'string' ? { placeholder: raw.placeholder } : {}),
+      ...(typeof raw.help === 'string' ? { help: raw.help } : {}),
+      ...(typeof raw.value === 'string' ? { value: raw.value } : {}),
+      ...(identifier ? { identifier } : {}),
+      ...(typeof raw.dialog === 'string' ? { dialog: raw.dialog } : {}),
+      ...(typeof raw.dialog_text === 'string' ? { dialog_text: raw.dialog_text } : {}),
+      ...(typeof raw.enabled === 'boolean' ? { enabled: raw.enabled } : {}),
+      ...(typeof raw.focused === 'boolean' ? { focused: raw.focused } : {}),
+      ...(typeof raw.secure === 'boolean' ? { secure: raw.secure } : {}),
+      ...(frame ? { frame } : {}),
+      ...(Array.isArray(raw.actions)
+        ? { actions: raw.actions.filter((a): a is string => typeof a === 'string') }
+        : {})
+    }
+  }
+
   sendEnvelope<T>(type: string, data?: T): boolean {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       return false
     }
     const env: ProtocolEnvelope<T> = {
       v: FREEFALL_PROTOCOL_VERSION,
+      id: `evt_${crypto.randomBytes(10).toString('hex')}`,
       type,
       session: this.sessionId ?? undefined,
       seq: ++this.seqOut,
       ts: Date.now() / 1000,
-      ...(data !== undefined ? { data } : {})
+      data: (data ?? {}) as T
     }
     this.socket.send(JSON.stringify(env))
     return true
@@ -431,8 +563,25 @@ export class DesktopWsBridge extends EventEmitter {
         reject(new Error(`command ${cmd.cmd_id} timed out after ${timeoutMs}ms`))
       }, timeoutMs)
 
+      const latestFrame = this.getLatestFrame()
+      const frameSeq = cmd.frame_seq ?? latestFrame?.seq
+      const wireCmd: Record<string, unknown> = {
+        cmd_id: cmd.cmd_id,
+        line: cmd.line,
+        ...(cmd.mode ? { mode: cmd.mode } : {}),
+        ...(frameSeq !== undefined ? { frame_seq: frameSeq } : {}),
+        ...(cmd.ax_only !== undefined ? { ax_only: cmd.ax_only } : {}),
+        ...(cmd.element && this.latestAxTable
+          ? { element: { table: this.latestAxTable, n: cmd.element.id } }
+          : {})
+      }
+
       this.pendingCommands.set(cmd.cmd_id, { resolve, reject, timer })
-      const sent = this.sendEnvelope('computer.commands', { commands: [cmd] })
+      const sent = this.sendEnvelope('computer.commands', {
+        cmds: [wireCmd],
+        commands: [cmd],
+        ...(frameSeq !== undefined ? { frame_seq: frameSeq } : {})
+      })
       if (!sent) {
         clearTimeout(timer)
         this.pendingCommands.delete(cmd.cmd_id)
@@ -441,14 +590,83 @@ export class DesktopWsBridge extends EventEmitter {
     })
   }
 
-  sendAxQuery(app?: string): boolean {
-    if (!this.isConnected) return false
-    return this.sendEnvelope('ax.query', app ? { app } : {})
+  sendAxQuery(app?: string): string | null {
+    if (!this.isConnected) return null
+    const queryId = `axq_${crypto.randomBytes(6).toString('hex')}`
+    const sent = this.sendEnvelope('ax.query', {
+      query_id: queryId,
+      ...(app ? { app } : {})
+    })
+    return sent ? queryId : null
   }
 
   sendInkDraw(draw: InkDrawData): boolean {
     if (!this.isConnected) return false
-    return this.sendEnvelope('ink.draw', draw)
+    let allSent = true
+    const hasExplicitClear = draw.shapes.some((s) => s.shape === 'clear')
+    if (draw.clear && !hasExplicitClear) {
+      allSent = this.sendEnvelope('ink.draw', { shape: 'clear', params: {} }) && allSent
+    }
+    for (const s of draw.shapes) {
+      const ttlMs = s.duration_ms ?? 4000
+      if (s.shape === 'clear') {
+        allSent = this.sendEnvelope('ink.draw', { shape: 'clear', params: {} }) && allSent
+        continue
+      }
+      if (s.shape === 'box' || s.shape === 'highlight') {
+        allSent =
+          this.sendEnvelope('ink.draw', {
+            shape: 'rect',
+            params: { x: s.x ?? 0, y: s.y ?? 0, w: s.w ?? 0, h: s.h ?? 0 },
+            ...(s.color ? { color: s.color } : {}),
+            ttl_ms: ttlMs
+          }) && allSent
+      } else if (s.shape === 'circle' || s.shape === 'point') {
+        allSent =
+          this.sendEnvelope('ink.draw', {
+            shape: 'circle',
+            params: { x: s.x ?? 0, y: s.y ?? 0, r: s.radius ?? (s.shape === 'point' ? 14 : 24) },
+            ...(s.color ? { color: s.color } : {}),
+            ttl_ms: ttlMs
+          }) && allSent
+      } else if (s.shape === 'arrow') {
+        allSent =
+          this.sendEnvelope('ink.draw', {
+            shape: 'arrow',
+            params: {
+              x: s.x ?? 0,
+              y: s.y ?? 0,
+              x2: s.x2 ?? s.x ?? 0,
+              y2: s.y2 ?? s.y ?? 0
+            },
+            ...(s.color ? { color: s.color } : {}),
+            ttl_ms: ttlMs
+          }) && allSent
+      } else if (s.shape === 'label') {
+        allSent =
+          this.sendEnvelope('ink.draw', {
+            shape: 'text',
+            params: { x: s.x ?? 0, y: s.y ?? 0, text: s.text ?? '' },
+            ...(s.color ? { color: s.color } : {}),
+            ttl_ms: ttlMs
+          }) && allSent
+        continue
+      }
+      if (s.text) {
+        allSent =
+          this.sendEnvelope('ink.draw', {
+            shape: 'text',
+            params: {
+              x: s.x ?? 0,
+              y: Math.max(0, (s.y ?? 0) - 24),
+              text: s.text
+            },
+            ...(s.color ? { color: s.color } : {}),
+            ttl_ms: ttlMs
+          }) && allSent
+      }
+    }
+    return allSent
   }
 
   sendSafetyStatus(phase: 'started' | 'finished', cmdId: string, outcome?: string): boolean {
@@ -459,11 +677,19 @@ export class DesktopWsBridge extends EventEmitter {
     })
   }
 
+  sendSessionResume(): boolean {
+    if (!this.isConnected) return false
+    return this.sendEnvelope('session.resume', {})
+  }
+
   sendReleaseAll(): boolean {
     if (!this.isConnected) return false
     const cmdId = `release-${Date.now()}`
+    const mode = this.clientState.mode ?? 'background'
+    const releaseCmd = { cmd_id: cmdId, line: 'release all', mode }
     return this.sendEnvelope('computer.commands', {
-      commands: [{ cmd_id: cmdId, line: 'release all' }]
+      cmds: [releaseCmd],
+      commands: [releaseCmd]
     })
   }
 

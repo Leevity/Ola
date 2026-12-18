@@ -75,7 +75,10 @@ import {
   createChannelReadRuntimeTools,
   createChannelWriteRuntimeTools
 } from './channel-runtime-tools'
+import { DESKTOP_AUTOMATION_MUTATING_TOOLS } from '../../shared/desktop-automation'
+import { getDesktopEngineService } from '../desktop-engine/engine'
 import {
+  inspectDesktopMutationPolicy,
   isAuthorizedDesktopRuntimeTool,
   isDeniedDesktopRuntimeTool
 } from './runtime-tool-authorization'
@@ -85,9 +88,11 @@ import { RuntimeClient } from '../../runtime/host/runtime-client'
 import {
   RUNTIME_CAPABILITIES,
   RuntimeError,
+  TERMINAL_STATUSES,
   type RunEvent,
   type RunSnapshot,
   type RunSpec,
+  type RunStatus,
   type RuntimeCapability
 } from '../../shared/runtime/contracts'
 import type { ModelProtocol } from '../../shared/runtime/model'
@@ -189,6 +194,27 @@ async function loadRunSession(run: RunSpec): Promise<ScenarioSessionPolicy | nul
 async function enforceScenarioToolPolicy(run: RunSpec): Promise<ScenarioPolicy | null> {
   const session = await loadRunSession(run)
   return session?.scenario_policy ?? null
+}
+
+/**
+ * Returns true only when the user or project has at least one enabled, trusted
+ * tool-lifecycle hook configured (or when hook config is unreadable, failing closed).
+ * Having the global hooks feature flag on with zero configured tool hooks must not
+ * block read-only (chat/plan) or ACP coordinator conversations.
+ */
+async function hasActiveToolHooks(projectPath?: string): Promise<boolean> {
+  if (!hooksService.enabled || process.env.OLA_HOOKS_TOOL_EVENTS === '0') return false
+  try {
+    const hooks = await hooksService.list(projectPath)
+    return hooks.some(
+      (hook) =>
+        hook.enabled &&
+        hook.trustState === 'trusted' &&
+        (hook.event === 'preToolUse' || hook.event === 'postToolUse')
+    )
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -338,6 +364,11 @@ export class DesktopRuntime {
           call
         ) => {
           const permissionPolicy = readPermissionPolicySnapshot()
+          const isDesktopMutating = DESKTOP_AUTOMATION_MUTATING_TOOLS.has(tool.name)
+          const safeInput =
+            input && typeof input === 'object' && !Array.isArray(input)
+              ? (input as Record<string, unknown>)
+              : undefined
           if (
             isDeniedDesktopRuntimeTool({
               run,
@@ -345,8 +376,18 @@ export class DesktopRuntime {
               input,
               permissionPolicy
             })
-          )
+          ) {
+            if (isDesktopMutating) {
+              const policy = inspectDesktopMutationPolicy(run, tool.name, safeInput)
+              getDesktopEngineService().recordPolicyDenyAudit(
+                tool.name as 'desktop_act' | 'desktop_open',
+                policy.summary,
+                policy.reason,
+                'deny'
+              )
+            }
             return false
+          }
           if (
             isAuthorizedDesktopRuntimeTool({
               run,
@@ -357,18 +398,50 @@ export class DesktopRuntime {
           )
             return true
           if (run.unattended || !context.requestInteraction) return false
+          const desktopPolicy = isDesktopMutating
+            ? inspectDesktopMutationPolicy(run, tool.name, safeInput)
+            : null
+          const approvalInput =
+            desktopPolicy?.reason && safeInput
+              ? { ...safeInput, approvalReason: desktopPolicy.reason }
+              : input
           const response = await context.requestInteraction({
             interactionId: `tool-approval:${call.id}`,
             kind: 'tool-approval',
-            payload: { id: call.id, name: tool.name, input },
+            payload: {
+              id: call.id,
+              name: tool.name,
+              input: approvalInput,
+              ...(desktopPolicy?.reason ? { reason: desktopPolicy.reason } : {}),
+              ...(desktopPolicy?.penetratesAutoApprove ? { penetratesAutoApprove: true } : {})
+            },
             version: '1'
           })
-          return (
+          const approved =
             !!response &&
             typeof response === 'object' &&
             (response as Record<string, unknown>).approved === true
-          )
+          if (isDesktopMutating && desktopPolicy) {
+            if (approved) {
+              if (tool.name === 'desktop_act') {
+                getDesktopEngineService().grantPreApprovedAction(run.runId)
+              }
+            } else {
+              getDesktopEngineService().recordPolicyDenyAudit(
+                tool.name as 'desktop_act' | 'desktop_open',
+                desktopPolicy.summary,
+                `${desktopPolicy.reason} (user canceled)`,
+                'confirm'
+              )
+            }
+          }
+          return approved ? true : 'user_canceled'
         }
+        // The hook project root comes from the persisted session, never from the
+        // run spec, so a window cannot point policy hooks at another directory.
+        const hookProjectPath = session?.ssh_connection_id
+          ? undefined
+          : (session?.working_folder ?? undefined)
         if (isReadOnlyConversation(run)) {
           const root =
             scenarioPolicy !== 'materials-no-tools' && !run.sshConnectionId && run.workingDirectory
@@ -378,9 +451,8 @@ export class DesktopRuntime {
           // Hooks can execute commands and are also policy gates: neither execute nor bypass them.
           if (
             executor.catalog().length > 0 &&
-            hooksService.enabled &&
             scenarioPolicy === null &&
-            process.env.OLA_HOOKS_TOOL_EVENTS !== '0'
+            (await hasActiveToolHooks(hookProjectPath))
           )
             throw new RuntimeError('READ_ONLY_HOOKS_UNAVAILABLE')
           return executor
@@ -398,18 +470,12 @@ export class DesktopRuntime {
           })
           if (
             executor.catalog().length > 0 &&
-            hooksService.enabled &&
             scenarioPolicy === null &&
-            process.env.OLA_HOOKS_TOOL_EVENTS !== '0'
+            (await hasActiveToolHooks(hookProjectPath))
           )
             throw new RuntimeError('ACP_HOOKS_UNAVAILABLE')
           return executor
         }
-        // The hook project root comes from the persisted session, never from the
-        // run spec, so a window cannot point policy hooks at another directory.
-        const hookProjectPath = session?.ssh_connection_id
-          ? undefined
-          : (session?.working_folder ?? undefined)
         const skillTool = scenarioPolicy ? null : await createSkillRuntimeTool()
         const subAgents = scenarioPolicy ? [] : await agentCatalog.list()
         const extensionTools = scenarioPolicy
@@ -683,7 +749,31 @@ export class DesktopRuntime {
     onResync: (reason: string) => void
   }): Promise<{ subscriptionId: string; snapshot: RunSnapshot; close: () => Promise<void> }> {
     if (!this.client) throw new RuntimeError('RUNTIME_DISCONNECTED')
-    return await this.client.openRunStream(options)
+    const stream = await this.client.openRunStream({
+      ...options,
+      onEvent: (event) => {
+        const eventStatus =
+          event.type === 'run.status' &&
+          event.data &&
+          typeof event.data === 'object' &&
+          'status' in event.data
+            ? (event.data as { status?: unknown }).status
+            : undefined
+        if (
+          (typeof eventStatus === 'string' && TERMINAL_STATUSES.has(eventStatus as RunStatus)) ||
+          event.type === 'run.completed' ||
+          event.type === 'run.failed' ||
+          event.type === 'run.cancelled'
+        ) {
+          getDesktopEngineService().endHudSession(event.runId, 1200)
+        }
+        options.onEvent(event)
+      }
+    })
+    if (stream.snapshot?.run && TERMINAL_STATUSES.has(stream.snapshot.run.status)) {
+      getDesktopEngineService().endHudSession(options.runId, 1200)
+    }
+    return stream
   }
 
   /** Drops run subscriptions for workspaces the account can no longer see. */

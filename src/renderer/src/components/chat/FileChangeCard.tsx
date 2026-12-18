@@ -14,6 +14,7 @@ import {
   ChevronRight
 } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import type { ToolCallStatus } from '@renderer/lib/agent/types'
 import type { ToolResultContent } from '@renderer/lib/api/types'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
@@ -391,9 +392,11 @@ function CompactDiffCopyButton({ text }: { text: string }): React.JSX.Element {
     <button
       type="button"
       onClick={() => {
-        void navigator.clipboard.writeText(text)
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1500)
+        void writeTextToClipboard(text).then((ok) => {
+          if (!ok) return
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1500)
+        })
       }}
       className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
       title={t('action.copy', { ns: 'common' })}

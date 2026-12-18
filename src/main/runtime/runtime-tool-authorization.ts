@@ -71,39 +71,105 @@ function desktopStepToGateCommand(step: DesktopActStep): GateCommand | null {
   }
 }
 
+export interface DesktopMutationPolicyResult {
+  decision: 'deny' | 'allow' | 'confirm'
+  reason: string
+  penetratesAutoApprove: boolean
+  summary: string
+}
+
+function summarizeDesktopMutation(
+  toolName: string,
+  safeInput: Record<string, unknown> | undefined
+): string {
+  if (toolName === 'desktop_open') {
+    const target = typeof safeInput?.target === 'string' ? safeInput.target.trim() : 'target'
+    return `open ${target}`
+  }
+  const steps = Array.isArray(safeInput?.steps) ? (safeInput.steps as DesktopActStep[]) : []
+  if (steps.length === 0) return 'desktop_act'
+  const parts = steps.slice(0, 3).map((step) => {
+    switch (step.kind) {
+      case 'type_element':
+        return `type #${step.elementId} (${step.text.length} chars)`
+      case 'type_text':
+        return `type_text (${step.text.length} chars)`
+      case 'press_key':
+        return `press ${step.keys.join('+')}`
+      case 'press_element':
+        return `press #${step.elementId}`
+      case 'focus_element':
+        return `focus #${step.elementId}`
+      default:
+        return step.kind
+    }
+  })
+  return steps.length > 3 ? `${parts.join(', ')} (+${steps.length - 3})` : parts.join(', ')
+}
+
 /**
  * Evaluate whether a mutating desktop automation tool (`desktop_act` / `desktop_open`)
  * is hard-denied by the 5-ConversationMode matrix, unattended Fail-Closed policy,
  * execution mode (`guide`), or TsSafetyGate Level 1 Hard Deny.
  */
-function evaluateDesktopMutationPolicy(
+export function inspectDesktopMutationPolicy(
   run: RunSpec,
   toolName: string,
   safeInput: Record<string, unknown> | undefined
-): 'deny' | 'allow' | 'confirm' {
+): DesktopMutationPolicyResult {
+  const summary = summarizeDesktopMutation(toolName, safeInput)
+
   // 5-ConversationMode matrix (Section 5.2):
   // - chat / plan: hard-deny desktop_act & desktop_open
   // - acp main coordinator (non-subagent): hard-deny desktop_act & desktop_open
   // - execute / code / acp subagent: allowed subject to execution mode & TsSafetyGate
   if (run.conversationMode === 'chat' || run.conversationMode === 'plan') {
-    return 'deny'
+    return {
+      decision: 'deny',
+      reason: `Read-only mode (${run.conversationMode}) blocks ${toolName}.`,
+      penetratesAutoApprove: false,
+      summary
+    }
   }
   const isSubAgent = run.taskId.startsWith('subagent:')
   if (run.conversationMode === 'acp' && !isSubAgent) {
-    return 'deny'
+    return {
+      decision: 'deny',
+      reason: `ACP coordinator mode delegates ${toolName} to subagents only.`,
+      penetratesAutoApprove: false,
+      summary
+    }
   }
 
   const engine = getDesktopEngineService()
   const config = engine.getConfig()
 
   if (config.executionMode === 'guide') {
-    return 'deny'
+    return {
+      decision: 'deny',
+      reason: 'Guide mode hard-denies all desktop input injection.',
+      penetratesAutoApprove: false,
+      summary
+    }
   }
 
   // Unattended (IM / Cron): Fail-Closed on Drive mode and desktop_open
   if (run.unattended) {
-    if (config.executionMode === 'drive' || toolName === 'desktop_open') {
-      return 'deny'
+    if (config.executionMode === 'drive') {
+      return {
+        decision: 'deny',
+        reason: 'Drive mode is forbidden in unattended (IM/Cron) runs (Fail-Closed).',
+        penetratesAutoApprove: false,
+        summary
+      }
+    }
+    if (toolName === 'desktop_open') {
+      return {
+        decision: 'deny',
+        reason: 'desktop_open is forbidden in unattended (IM/Cron) runs (Fail-Closed).',
+        penetratesAutoApprove: false,
+        summary
+      }
     }
   }
 
@@ -114,42 +180,98 @@ function evaluateDesktopMutationPolicy(
       config.privateTargetApp &&
       target.toLowerCase() !== config.privateTargetApp.toLowerCase()
     ) {
-      return 'deny'
+      return {
+        decision: 'deny',
+        reason: `Private Mode only permits opening "${config.privateTargetApp}".`,
+        penetratesAutoApprove: false,
+        summary
+      }
     }
-    return 'confirm'
+    return {
+      decision: 'confirm',
+      reason: `Open application or target: ${target || 'unknown'}`,
+      penetratesAutoApprove: false,
+      summary
+    }
   }
 
   // Evaluate desktop_act steps against TsSafetyGate Level 1-4
   const rawSteps = Array.isArray(safeInput?.steps) ? (safeInput.steps as DesktopActStep[]) : []
-  if (rawSteps.length === 0) return 'confirm'
+  if (rawSteps.length === 0) {
+    return {
+      decision: 'confirm',
+      reason: 'Desktop action requires confirmation.',
+      penetratesAutoApprove: false,
+      summary
+    }
+  }
 
   const gate = engine.getGate()
   const context = typeof safeInput?.context === 'string' ? safeInput.context : ''
   let allFastOrSafe = true
+  let confirmReason = ''
+  let penetratesAutoApprove = false
 
   for (const step of rawSteps) {
     if (
       config.executionMode === 'background' &&
       (step.kind === 'click' || step.kind === 'double_click' || step.kind === 'drag')
     ) {
-      return 'deny'
+      return {
+        decision: 'deny',
+        reason: 'Background mode restricts raw pixel pointer input; use element #N or Drive mode.',
+        penetratesAutoApprove: false,
+        summary
+      }
     }
     const cmd = desktopStepToGateCommand(step)
-    if (!cmd) return 'confirm'
+    if (!cmd) {
+      allFastOrSafe = false
+      continue
+    }
     const verdict = gate.evaluateLocal(cmd, { context, autoApprove: false })
     if (verdict.action === 'deny') {
-      return 'deny'
+      return {
+        decision: 'deny',
+        reason: verdict.reason || 'Blocked by desktop safety gate (Hard Deny).',
+        penetratesAutoApprove: true,
+        summary
+      }
     }
     if (verdict.action !== 'allow') {
       allFastOrSafe = false
+      if (!confirmReason && verdict.reason) confirmReason = verdict.reason
+      if (verdict.penetratesAutoApprove) penetratesAutoApprove = true
     }
   }
 
   if (run.unattended) {
-    return allFastOrSafe ? 'allow' : 'deny'
+    return allFastOrSafe
+      ? { decision: 'allow', reason: 'allowed', penetratesAutoApprove: false, summary }
+      : {
+          decision: 'deny',
+          reason: `Unattended Fail-Closed: ${confirmReason || 'action requires confirmation'}`,
+          penetratesAutoApprove: true,
+          summary
+        }
   }
 
-  return allFastOrSafe ? 'allow' : 'confirm'
+  return allFastOrSafe
+    ? { decision: 'allow', reason: 'allowed', penetratesAutoApprove: false, summary }
+    : {
+        decision: 'confirm',
+        reason: confirmReason || 'Desktop action requires confirmation.',
+        penetratesAutoApprove,
+        summary
+      }
+}
+
+function evaluateDesktopMutationPolicy(
+  run: RunSpec,
+  toolName: string,
+  safeInput: Record<string, unknown> | undefined
+): 'deny' | 'allow' | 'confirm' {
+  return inspectDesktopMutationPolicy(run, toolName, safeInput).decision
 }
 
 /** Snapshot rules omit UI-only ids and `enabled`; every serialized rule is enabled by definition. */

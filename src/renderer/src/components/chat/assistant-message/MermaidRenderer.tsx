@@ -5,14 +5,17 @@ import { Check, Copy, ImageDown, ZoomIn } from 'lucide-react'
 import { sanitizeMermaidSvg } from '@renderer/lib/security/sanitize-svg'
 import { useMermaidThemeVersion } from '@renderer/lib/utils/mermaid-theme'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui/dialog'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 
 function CodeCopyButton({ text }: { text: string }): React.JSX.Element {
   const { t } = useTranslation('chat')
   const [copied, setCopied] = useState(false)
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    void writeTextToClipboard(text).then((ok) => {
+      if (!ok) return
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
   }, [text])
 
   return (

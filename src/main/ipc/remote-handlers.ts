@@ -49,11 +49,20 @@ import {
   beginRemoteSession,
   bindRunToSession,
   endRemoteSession,
-  requestAutoApproval
+  requestAutoApproval,
+  subscribeAccessMode
 } from '../remote/access-mode'
+import {
+  RemoteCaptureHostBridge,
+  type RemoteCaptureHostCommandResponse
+} from '../remote/capture-host-bridge'
 import { reportMeshTaskReceipt, reportRemoteAutoApproval } from '../remote/account-client'
 import type {
   RemoteAccessSnapshot,
+  RemoteCaptureHostCommandAction,
+  RemoteCaptureHostCommandRequest,
+  RemoteCaptureHostCommandResult,
+  RemoteCaptureHostState,
   RemoteMeshTask,
   RemoteTaskDecision
 } from '../../shared/remote-control'
@@ -67,7 +76,7 @@ import {
 } from '../remote/task-dispatch'
 import { listRemoteAudit, recordRemoteAudit } from '../remote/remote-audit'
 import { IPC } from '../../shared/ipc/contract'
-import { safeSendMessagePackToWindow } from '../window-ipc'
+import { safeSendMessagePackToAllWindows, safeSendMessagePackToWindow } from '../window-ipc'
 import {
   createTerminalSession,
   getTerminalSessionSnapshot,
@@ -205,6 +214,7 @@ async function createConnectionWithCredential(
 }
 
 let activeAgentGatewayBundle: DesktopAgentGatewayBundle | null = null
+let unsubscribeAccessModeBroadcast: (() => void) | null = null
 
 export function closeAllRemoteSessions(): void {
   setRemoteControlAllowed(false)
@@ -214,6 +224,10 @@ export function closeAllRemoteSessions(): void {
 }
 
 export function registerRemoteHandlers(): void {
+  unsubscribeAccessModeBroadcast?.()
+  unsubscribeAccessModeBroadcast = subscribeAccessMode(() => {
+    safeSendMessagePackToAllWindows(IPC.REMOTE_ACCESS_CHANGED, accessSnapshot())
+  })
   registerTrustedRemoteMessagePackHandler<undefined, RemoteConnectionListResult>(
     'remote:connection:list',
     () => listRemoteConnections()
@@ -696,6 +710,133 @@ export function registerRemoteHandlers(): void {
     }
   )
 
+  const captureHostBridge = new RemoteCaptureHostBridge({
+    sendCommandToHost: (hostWebContentsId, commandEvent) => {
+      const senderContents = webContents.fromId(hostWebContentsId)
+      const ownerWindow =
+        senderContents && !senderContents.isDestroyed()
+          ? BrowserWindow.fromWebContents(senderContents)
+          : null
+      if (!ownerWindow || ownerWindow.isDestroyed()) return false
+      return safeSendMessagePackToWindow(
+        ownerWindow,
+        IPC.REMOTE_CAPTURE_HOST_COMMAND_EVENT,
+        commandEvent
+      )
+    },
+    broadcastState: (state) => {
+      safeSendMessagePackToAllWindows(IPC.REMOTE_CAPTURE_STATE_CHANGED, state)
+    }
+  })
+  const captureHostDestroyBound = new Set<number>()
+  const validCaptureHostActions = new Set<RemoteCaptureHostCommandAction>([
+    'start',
+    'stop',
+    'load-sources',
+    'select-source',
+    'disconnect-inbound'
+  ])
+
+  registerTrustedRemoteMessagePackHandler<undefined, { success: true }>(
+    'remote:capture:host-register',
+    (_args, event) => {
+      const hostId = getRemoteSessionOwner(event)
+      if (!captureHostDestroyBound.has(hostId)) {
+        captureHostDestroyBound.add(hostId)
+        event.sender.once('destroyed', () => {
+          captureHostDestroyBound.delete(hostId)
+          captureHostBridge.unregisterHost(hostId)
+        })
+      }
+      captureHostBridge.registerHost(hostId)
+      return { success: true }
+    }
+  )
+
+  registerTrustedRemoteMessagePackHandler<
+    Omit<RemoteCaptureHostState, 'hostAvailable'>,
+    { success: boolean }
+  >('remote:capture:state-publish', (args, event) => {
+    const value = requireExactObject(
+      args,
+      [
+        'status',
+        'error',
+        'permissionBlocked',
+        'accessibilityGranted',
+        'isPackaged',
+        'label',
+        'width',
+        'height',
+        'startedAt',
+        'sources',
+        'selectedSourceId',
+        'displayId',
+        'inboundPeerStatus',
+        'inboundSessionId',
+        'inboundPeerDeviceName'
+      ],
+      'remote capture host state'
+    )
+    const published = captureHostBridge.publishState(
+      getRemoteSessionOwner(event),
+      value as Omit<RemoteCaptureHostState, 'hostAvailable'>
+    )
+    return { success: published }
+  })
+
+  registerTrustedRemoteMessagePackHandler<undefined, RemoteCaptureHostState>(
+    'remote:capture:state-get',
+    () => captureHostBridge.getState()
+  )
+
+  registerTrustedRemoteMessagePackHandler<
+    RemoteCaptureHostCommandRequest,
+    RemoteCaptureHostCommandResponse
+  >('remote:capture:host-command', (args, event) => {
+    const value = requireExactObject(args, ['action', 'sourceId'], 'remote capture host command')
+    const action = value.action as RemoteCaptureHostCommandAction
+    if (!validCaptureHostActions.has(action)) {
+      throw new Error('Invalid remote capture host command action')
+    }
+    if (
+      value.sourceId !== undefined &&
+      (typeof value.sourceId !== 'string' || value.sourceId.length > 256)
+    ) {
+      throw new Error('Invalid remote capture source ID')
+    }
+    return captureHostBridge.dispatchCommand(getRemoteSessionOwner(event), {
+      action,
+      ...(typeof value.sourceId === 'string' ? { sourceId: value.sourceId } : {})
+    })
+  })
+
+  registerTrustedRemoteMessagePackHandler<RemoteCaptureHostCommandResult, { success: boolean }>(
+    'remote:capture:host-command-result',
+    (args, event) => {
+      const value = requireExactObject(
+        args,
+        ['requestId', 'ok', 'error'],
+        'remote capture host command result'
+      )
+      if (typeof value.requestId !== 'string' || !value.requestId || value.requestId.length > 128) {
+        throw new Error('Invalid remote capture host command request ID')
+      }
+      if (typeof value.ok !== 'boolean') {
+        throw new Error('Invalid remote capture host command status')
+      }
+      if (value.error !== undefined && typeof value.error !== 'string') {
+        throw new Error('Invalid remote capture host command error')
+      }
+      const resolved = captureHostBridge.resolveCommandResult(getRemoteSessionOwner(event), {
+        requestId: value.requestId,
+        ok: value.ok,
+        ...(typeof value.error === 'string' ? { error: value.error } : {})
+      })
+      return { success: resolved }
+    }
+  )
+
   // Chromium's media machinery gates the renderer's getUserMedia call even
   // when the OS-level (TCC) screen-recording grant is already verified above.
   // Without an explicit handler the stream dies with a bare "Permission
@@ -706,7 +847,14 @@ export function registerRemoteHandlers(): void {
     sender: Electron.WebContents | null | undefined,
     permission: string
   ): boolean => {
-    if (permission !== 'media' && permission !== 'display-capture') return false
+    if (
+      permission !== 'media' &&
+      permission !== 'display-capture' &&
+      permission !== 'clipboard-sanitized-write' &&
+      permission !== 'clipboard-read'
+    ) {
+      return false
+    }
     if (!sender || sender.isDestroyed()) return false
     const ownerWindow = BrowserWindow.fromWebContents(sender)
     return Boolean(ownerWindow && !ownerWindow.isDestroyed() && ownerWindow.webContents === sender)

@@ -26,6 +26,7 @@ const TS_RUNTIME_READ_ONLY_TOOL_NAMES = new Set([
   'codegraph_explore',
   'WebSearch',
   'WebFetch',
+  'AskUserQuestion',
   'desktop_observe',
   'desktop_guide',
   'desktop_stop'
@@ -214,12 +215,21 @@ export function diagnoseTsRuntimeProviderOptions(provider: ProviderConfig): stri
   if (projectResponsesSessionScope(provider.responsesSessionScope) === null) {
     issues.push('responsesSessionScope')
   }
-  if (provider.responsesImageGeneration) issues.push('responsesImageGeneration')
+  if (hasUnmigratedResponsesImageGeneration(provider.responsesImageGeneration)) {
+    issues.push('responsesImageGeneration')
+  }
   if (provider.computerUseEnabled) issues.push('computerUseEnabled')
   if (provider.thinkingEnabled && !provider.thinkingConfig) {
     issues.push('thinkingEnabled (missing thinkingConfig)')
   }
   return issues
+}
+
+function hasUnmigratedResponsesImageGeneration(
+  config: ProviderConfig['responsesImageGeneration']
+): boolean {
+  if (!config || config.enabled === false) return false
+  return config.action === 'edit' || Boolean(config.inputImageMask)
 }
 
 export function assessTsRuntimeTextEligibility(input: {
@@ -238,7 +248,7 @@ export function assessTsRuntimeTextEligibility(input: {
   if (
     requestOverrideOptions === null ||
     responsesSessionScope === null ||
-    input.provider.responsesImageGeneration ||
+    hasUnmigratedResponsesImageGeneration(input.provider.responsesImageGeneration) ||
     input.provider.computerUseEnabled
   )
     return { eligible: false, reason: 'PROVIDER_OPTIONS_NOT_MIGRATED' }

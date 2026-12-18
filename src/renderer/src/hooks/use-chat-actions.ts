@@ -11,7 +11,10 @@ import { useUIStore } from '@renderer/stores/ui-store'
 import { encodeToolError } from '@renderer/lib/tools/tool-result-format'
 import { useTeamStore } from '@renderer/stores/team-store'
 import { invokeMessagePack } from '@renderer/lib/ipc/messagepack-ipc-client'
+import { IPC } from '@renderer/lib/ipc/channels'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL } from '../../../shared/messagepack/binary-ipc'
+import type { VoiceSteerInjectPayload } from '../../../shared/voice'
 import type { UnifiedMessage, ProviderConfig } from '@renderer/lib/api/types'
 import {
   cloneImageAttachments,
@@ -29,7 +32,11 @@ import {
   flushBackgroundSessionToForeground
 } from '@renderer/lib/agent/session-runtime-router'
 import { getTailToolExecutionState } from '@renderer/components/chat/transcript-utils'
-import { clearPendingSessionMessages } from '@renderer/hooks/use-pending-session-queue'
+import {
+  clearPendingSessionMessages,
+  enqueuePendingSessionMessage,
+  getQueuedSessionMessages
+} from '@renderer/hooks/use-pending-session-queue'
 import type { MessageSource, SendMessageOptions } from '@renderer/hooks/send-message-options'
 import {
   mapConversationModeToSendParams,
@@ -51,6 +58,7 @@ import {
   getSendMessageHandler,
   hasActiveSessionRun,
   normalizeContinuationErrorMessage,
+  promotePendingSessionMessageForImmediateDispatch,
   resolveSessionMessageTarget,
   scheduleDrain,
   setSendMessageHandler,
@@ -106,6 +114,56 @@ export {
   sendImplementPlanInNewSession,
   sendPlanRevision
 } from '@renderer/lib/agent/chat-plan-actions'
+
+let voiceSteerListenerRefCount = 0
+let disposeVoiceSteerListener: (() => void) | null = null
+
+function acquireVoiceSteerListener(): () => void {
+  voiceSteerListenerRefCount += 1
+  if (voiceSteerListenerRefCount === 1 && !disposeVoiceSteerListener) {
+    disposeVoiceSteerListener = ipcClient.on(IPC.VOICE_STEER_INJECT, (data: unknown) => {
+      if (!data || typeof data !== 'object') return
+      const payload = data as Partial<VoiceSteerInjectPayload>
+      const trimmed = typeof payload.text === 'string' ? payload.text.trim() : ''
+      if (!trimmed) return
+
+      const activeWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId
+      if (payload.workspaceId && activeWorkspaceId && payload.workspaceId !== activeWorkspaceId) {
+        return
+      }
+
+      const sessionId = useChatStore.getState().activeSessionId
+      if (!sessionId) return
+
+      const prefix = i18n.t('chat:voice.steerPrefix', { defaultValue: '[Voice Command]' })
+      const steerText = `${prefix} ${trimmed}`
+
+      const queuedCount = enqueuePendingSessionMessage(sessionId, {
+        text: steerText,
+        dispatchMode: 'interrupt_next'
+      })
+      if (queuedCount === null) return
+
+      const queued = getQueuedSessionMessages(sessionId)
+      const itemId = queued[queued.length - 1]?.id
+      if (itemId) {
+        promotePendingSessionMessageForImmediateDispatch(sessionId, itemId)
+      }
+    })
+  }
+
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    voiceSteerListenerRefCount = Math.max(0, voiceSteerListenerRefCount - 1)
+    if (voiceSteerListenerRefCount === 0 && disposeVoiceSteerListener) {
+      disposeVoiceSteerListener()
+      disposeVoiceSteerListener = null
+    }
+  }
+}
+
 export function useChatActions(): {
   sendMessage: (
     text: string,
@@ -185,6 +243,10 @@ export function useChatActions(): {
 
   useEffect(() => {
     return acquireGoalContinuationListener()
+  }, [])
+
+  useEffect(() => {
+    return acquireVoiceSteerListener()
   }, [])
 
   useEffect(() => {
@@ -348,115 +410,145 @@ export function useChatActions(): {
 
   const retryLastMessage = useCallback(
     async (assistantMessageId?: string) => {
-      stopStreaming()
-      const chatStore = useChatStore.getState()
-      const sessionId = chatStore.activeSessionId
-      if (!sessionId) return
+      try {
+        stopStreaming()
+        const chatStore = useChatStore.getState()
+        const sessionId = chatStore.activeSessionId
+        if (!sessionId) return
 
-      clearPendingSessionMessages(sessionId)
-      const { target } = await resolveSessionMessageTarget(chatStore, sessionId, (messages) =>
-        assistantMessageId
-          ? findRetryAssistantTarget(messages, assistantMessageId)
-          : (() => {
-              const lastEditable = findLastEditableUserMessage(messages)
-              if (!lastEditable) return null
-              const assistantIndex = messages.findLastIndex((message, index) => {
-                if (index <= lastEditable.index) return false
-                return message.role === 'assistant'
-              })
-              if (assistantIndex < 0) return null
-              return {
-                assistantIndex,
-                userIndex: lastEditable.index,
-                draft: lastEditable.draft
-              }
-            })()
-      )
-      if (!target) return
+        clearPendingSessionMessages(sessionId)
+        const { target } = await resolveSessionMessageTarget(chatStore, sessionId, (messages) =>
+          assistantMessageId
+            ? findRetryAssistantTarget(messages, assistantMessageId)
+            : (() => {
+                const lastEditable = findLastEditableUserMessage(messages)
+                if (!lastEditable) return null
+                const assistantIndex = messages.findLastIndex((message, index) => {
+                  if (index <= lastEditable.index) return false
+                  return message.role === 'assistant'
+                })
+                if (assistantIndex < 0) return null
+                return {
+                  assistantIndex,
+                  userIndex: lastEditable.index,
+                  draft: lastEditable.draft
+                }
+              })()
+        )
+        if (!target) return
 
-      chatStore.truncateMessagesFrom(sessionId, target.userIndex)
-      // The store method fires the DB truncation asynchronously.  Await the
-      // same IPC call so sendMessage's loadRecentSessionMessages reads the
-      // updated DB state instead of reloading the old (possibly empty)
-      // assistant message that was just removed from the in-memory store.
-      await invokeMessagePack(DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL, {
-        sessionId,
-        workspaceId:
-          chatStore.sessions.find((session) => session.id === sessionId)?.workspaceId ??
-          'local-personal',
-        fromSortOrder: target.userIndex
-      }).catch(() => {})
-      await sendMessage(
-        target.draft.text,
-        target.draft.images.length > 0 ? cloneImageAttachments(target.draft.images) : undefined,
-        undefined,
-        undefined,
-        target.draft.command
-      )
+        chatStore.truncateMessagesFrom(sessionId, target.userIndex)
+        // The store method fires the DB truncation asynchronously.  Await the
+        // same IPC call so sendMessage's loadRecentSessionMessages reads the
+        // updated DB state instead of reloading the old (possibly empty)
+        // assistant message that was just removed from the in-memory store.
+        await invokeMessagePack(DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL, {
+          sessionId,
+          workspaceId:
+            chatStore.sessions.find((session) => session.id === sessionId)?.workspaceId ??
+            'local-personal',
+          fromSortOrder: target.userIndex
+        }).catch(() => {})
+        await sendMessage(
+          target.draft.text,
+          target.draft.images.length > 0 ? cloneImageAttachments(target.draft.images) : undefined,
+          undefined,
+          undefined,
+          target.draft.command
+        )
+      } catch (err) {
+        console.error('[useChatActions] retryLastMessage failed:', err)
+        toast.error(
+          i18n.t('error.retryFailed', {
+            ns: 'chat',
+            defaultValue: 'Failed to retry message'
+          })
+        )
+      }
     },
     [sendMessage, stopStreaming]
   )
 
   const editAndResend = useCallback(
     async (messageId: string, draft: EditableUserMessageDraft) => {
-      stopStreaming()
-      const chatStore = useChatStore.getState()
-      const sessionId = chatStore.activeSessionId
-      if (!sessionId) return
+      try {
+        stopStreaming()
+        const chatStore = useChatStore.getState()
+        const sessionId = chatStore.activeSessionId
+        if (!sessionId) return
 
-      clearPendingSessionMessages(sessionId)
-      const { target } = await resolveSessionMessageTarget(chatStore, sessionId, (messages) =>
-        findEditableUserMessageById(messages, messageId)
-      )
-      if (!target) return
+        clearPendingSessionMessages(sessionId)
+        const { target } = await resolveSessionMessageTarget(chatStore, sessionId, (messages) =>
+          findEditableUserMessageById(messages, messageId)
+        )
+        if (!target) return
 
-      const nextDraft: EditableUserMessageDraft = {
-        text: draft.text.trim(),
-        images: cloneImageAttachments(draft.images),
-        command: draft.command
+        const nextDraft: EditableUserMessageDraft = {
+          text: draft.text.trim(),
+          images: cloneImageAttachments(draft.images),
+          command: draft.command
+        }
+        if (!hasEditableDraftContent(nextDraft)) return
+
+        chatStore.truncateMessagesFrom(sessionId, target.index)
+        await invokeMessagePack(DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL, {
+          sessionId,
+          workspaceId:
+            chatStore.sessions.find((session) => session.id === sessionId)?.workspaceId ??
+            'local-personal',
+          fromSortOrder: target.index
+        }).catch(() => {})
+        await sendMessage(
+          nextDraft.text,
+          nextDraft.images.length > 0 ? nextDraft.images : undefined,
+          undefined,
+          undefined,
+          nextDraft.command
+        )
+      } catch (err) {
+        console.error('[useChatActions] editAndResend failed:', err)
+        toast.error(
+          i18n.t('error.editResendFailed', {
+            ns: 'chat',
+            defaultValue: 'Failed to save and resend message'
+          })
+        )
       }
-      if (!hasEditableDraftContent(nextDraft)) return
-
-      chatStore.truncateMessagesFrom(sessionId, target.index)
-      await invokeMessagePack(DB_MESSAGES_TRUNCATE_FROM_MSGPACK_CHANNEL, {
-        sessionId,
-        workspaceId:
-          chatStore.sessions.find((session) => session.id === sessionId)?.workspaceId ??
-          'local-personal',
-        fromSortOrder: target.index
-      }).catch(() => {})
-      await sendMessage(
-        nextDraft.text,
-        nextDraft.images.length > 0 ? nextDraft.images : undefined,
-        undefined,
-        undefined,
-        nextDraft.command
-      )
     },
     [sendMessage, stopStreaming]
   )
 
   const deleteMessage = useCallback(
     async (messageId: string) => {
-      stopStreaming()
-      const chatStore = useChatStore.getState()
-      const sessionId = chatStore.activeSessionId
-      if (!sessionId) return
+      try {
+        stopStreaming()
+        const chatStore = useChatStore.getState()
+        const sessionId = chatStore.activeSessionId
+        if (!sessionId) return
 
-      clearPendingSessionMessages(sessionId)
-      const { messages, target: nextMessages } = await resolveSessionMessageTarget(
-        chatStore,
-        sessionId,
-        (messages) => buildDeletedMessages(messages, messageId)
-      )
-      if (!nextMessages || nextMessages.length === messages.length) return
+        clearPendingSessionMessages(sessionId)
+        const { messages, target: nextMessages } = await resolveSessionMessageTarget(
+          chatStore,
+          sessionId,
+          (messages) => buildDeletedMessages(messages, messageId)
+        )
+        if (!nextMessages || nextMessages.length === messages.length) return
 
-      if (nextMessages.length === 0) {
-        await chatStore.clearSessionMessages(sessionId)
-        return
+        if (nextMessages.length === 0) {
+          await chatStore.clearSessionMessages(sessionId)
+          return
+        }
+
+        chatStore.replaceSessionMessages(sessionId, nextMessages)
+      } catch (err) {
+        console.error('[useChatActions] deleteMessage failed:', err)
+        toast.error(
+          i18n.t('error.deleteMessageFailed', {
+            ns: 'chat',
+            defaultValue: 'Failed to delete message'
+          })
+        )
       }
-
-      chatStore.replaceSessionMessages(sessionId, nextMessages)
     },
     [stopStreaming]
   )

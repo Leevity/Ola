@@ -46,6 +46,8 @@ import { FOLD_HOLD_MS, useFoldAnchor } from './useFoldAnchor'
 import { FinalOutcomeCard } from './FinalOutcomeCard'
 import { buildChatRunPresentation } from './chat-run-view-model'
 import { SessionChangeSummaryCard } from './SessionChangeSummaryCard'
+import { DesktopExecutionReplayCard } from './DesktopExecutionReplayCard'
+import { extractDesktopExecutionTrace } from './desktop-replay-trace'
 import {
   buildExecutionOutline,
   type ToolExecutionItem,
@@ -270,6 +272,42 @@ export function AssistantMessage({
       )
       .map((block) => block.id)
   }, [normalizedContent])
+
+  const desktopReplayTrace = useMemo(() => {
+    if (isStreaming || !normalizedContent) return null
+    return extractDesktopExecutionTrace(
+      normalizedContent,
+      toolResults,
+      liveToolCallMap ?? undefined
+    )
+  }, [isStreaming, normalizedContent, toolResults, liveToolCallMap])
+  const desktopReplayUserPrompt = useChatStore((state) => {
+    if (!desktopReplayTrace || desktopReplayTrace.totalSteps === 0 || !sessionId || !msgId) {
+      return undefined
+    }
+    const sessionIndex = state.sessionsById[sessionId]
+    const session = sessionIndex !== undefined ? state.sessions[sessionIndex] : undefined
+    if (!session) return undefined
+    const msgIndex = session.messages.findIndex((m) => m.id === msgId)
+    if (msgIndex <= 0) return undefined
+    for (let i = msgIndex - 1; i >= 0; i -= 1) {
+      const candidate = session.messages[i]
+      if (candidate.role !== 'user') continue
+      if (typeof candidate.content === 'string') {
+        const trimmed = candidate.content.trim()
+        if (trimmed) return trimmed.slice(0, 200)
+      } else if (Array.isArray(candidate.content)) {
+        const text = candidate.content
+          .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
+          .map((b) => b.text.trim())
+          .filter(Boolean)
+          .join(' ')
+          .trim()
+        if (text) return text.slice(0, 200)
+      }
+    }
+    return undefined
+  })
   const runChangeSet = useAgentStore((s) => {
     if (!isLiveMode) return undefined
     const directChangeSet = resolveRunChangeSetForMessage(
@@ -1124,6 +1162,13 @@ export function AssistantMessage({
                 sessionId={sessionId}
                 messageId={msgId}
                 toolUseIds={messageToolUseIds}
+              />
+            ) : null}
+            {!isStreaming && desktopReplayTrace && desktopReplayTrace.totalSteps > 0 ? (
+              <DesktopExecutionReplayCard
+                trace={desktopReplayTrace}
+                userPrompt={desktopReplayUserPrompt}
+                assistantSummary={plainText.trim().slice(0, 200)}
               />
             ) : null}
             {!isStreaming && isLiveMode && runOutcome && !plainText.trim() ? (

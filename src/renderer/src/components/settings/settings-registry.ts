@@ -22,6 +22,7 @@ export type SettingsIcon =
   | 'shield'
   | 'terminal'
   | 'mouse'
+  | 'mic'
   | 'key'
   | 'puzzle'
   | 'blocks'
@@ -51,6 +52,7 @@ export type SettingsPageId =
   | 'permission'
   | 'system'
   | 'desktopAutomation'
+  | 'voice'
   | 'credentials'
   | 'plugin'
   | 'externalAgents'
@@ -301,6 +303,15 @@ export const SETTINGS_REGISTRY: readonly SettingsPageDefinition[] = [
     hidden: true,
     parentPageId: 'permission',
     anchorId: 'desktopAutomation'
+  },
+  {
+    id: 'voice',
+    section: 'common',
+    titleKey: 'voice.title',
+    descriptionKey: 'voice.subtitle',
+    icon: 'mic',
+    layout: 'standard',
+    component: 'voice'
   },
   {
     id: 'credentials',
@@ -835,6 +846,24 @@ export const SETTINGS_SEARCH_ROWS: readonly SettingsSearchRow[] = [
     titleKey: 'desktopAutomation.title',
     defaultTitle: 'Desktop Automation',
     keywords: ['desktop', 'mouse', 'keyboard', 'screen', 'automation', '桌面自动化', '屏幕控制']
+  },
+  {
+    page: 'voice',
+    titleKey: 'voice.title',
+    defaultTitle: 'Voice Input & Steering',
+    keywords: [
+      'voice',
+      'microphone',
+      'mic',
+      'stt',
+      'speech',
+      'whisper',
+      'steering',
+      '语音',
+      '麦克风',
+      '语音输入',
+      '语音指挥'
+    ]
   },
 
   // Usage Analytics

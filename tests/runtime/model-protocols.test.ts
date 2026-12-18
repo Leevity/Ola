@@ -131,6 +131,131 @@ describe('protocol replay and terminal integrity', () => {
     const gemini = geminiCodec.encode(screenshotInput, target)
     expect(JSON.stringify(gemini.body)).toContain('inlineData')
   })
+  it('surfaces upstream error messages from Responses SSE error and response.failed frames', async () => {
+    const target: ModelTarget = { protocol: 'openai-responses', model: 'm' }
+    await expect(
+      collect(
+        responsesCodec.decode(
+          wire([{ type: 'error', error: { message: 'image payload unsupported' } }]),
+          input(),
+          target
+        )
+      )
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_REQUEST_FAILED',
+      upstreamReason: 'image payload unsupported'
+    })
+    await expect(
+      collect(
+        responsesCodec.decode(
+          wire([
+            {
+              type: 'response.failed',
+              response: { error: { message: 'upstream model overloaded' } }
+            }
+          ]),
+          input(),
+          target
+        )
+      )
+    ).rejects.toMatchObject({
+      code: 'PROVIDER_REQUEST_FAILED',
+      upstreamReason: 'upstream model overloaded'
+    })
+  })
+  it('avoids duplicating large JSON tool outputs in Responses image captions', () => {
+    const target: ModelTarget = { protocol: 'openai-responses', model: 'm' }
+    const largeJson = JSON.stringify({ ok: true, elements: [{ n: 1, title: 'Notes' }] })
+    const encoded = responsesCodec.encode(
+      {
+        ...input(),
+        messages: [
+          {
+            role: 'tool',
+            results: [
+              {
+                id: 'obs-1',
+                name: 'desktop_observe',
+                output: largeJson,
+                images: [{ mimeType: 'image/jpeg', data: 'LzlqLw==' }]
+              }
+            ]
+          }
+        ]
+      },
+      target
+    )
+    const items = encoded.body.input as Array<Record<string, unknown>>
+    const imageMsg = items.find((item) => item.role === 'user') as {
+      content: Array<{ type: string; text?: string }>
+    }
+    expect(imageMsg.content[0].text).toBe('Image returned by desktop_observe.')
+  })
+  it('retries once without tool images when a Responses provider fails on a tool-image turn', async () => {
+    const bodies: string[] = []
+    const transport = new LocalModelTransport(
+      async () => ({
+        protocol: 'openai-responses' as ModelProtocol,
+        baseUrl: 'https://provider.test/v1',
+        model: 'm'
+      }),
+      (async (_url, init) => {
+        const body = String(init?.body ?? '')
+        bodies.push(body)
+        if (bodies.length === 1) {
+          return wire([
+            {
+              type: 'response.failed',
+              response: { error: { message: 'Our servers are currently overloaded.' } }
+            }
+          ])
+        }
+        return wire([
+          {
+            type: 'response.completed',
+            response: {
+              id: 'resp-fallback',
+              status: 'completed',
+              output: [
+                {
+                  type: 'message',
+                  role: 'assistant',
+                  content: [{ type: 'output_text', text: 'fallback ok' }]
+                }
+              ]
+            }
+          }
+        ])
+      }) as typeof fetch
+    )
+    const toolImageInput: ModelInput = {
+      ...input(),
+      messages: [
+        {
+          role: 'assistant',
+          text: '',
+          toolCalls: [{ id: 'obs-1', name: 'desktop_observe', input: {} }]
+        },
+        {
+          role: 'tool',
+          results: [
+            {
+              id: 'obs-1',
+              name: 'desktop_observe',
+              output: '{"ok":true,"elements":[{"n":1,"title":"Notes"}]}',
+              images: [{ mimeType: 'image/jpeg', data: 'LzlqLw==' }]
+            }
+          ]
+        }
+      ]
+    }
+    const events = await collect(new ProtocolAdapter(transport).stream(toolImageInput))
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]).toContain('input_image')
+    expect(bodies[1]).not.toContain('input_image')
+    expect(bodies[1]).toContain('Notes')
+    expect(events).toContainEqual({ type: 'text', text: 'fallback ok' })
+  })
   it('replays Anthropic signed thinking and tool results without exposing host credentials', async () => {
     const target: ModelTarget = { protocol: 'anthropic', model: 'm' }
     const events = await collect(anthropicCodec.decode(wire(anthropicFrames), input(), target))

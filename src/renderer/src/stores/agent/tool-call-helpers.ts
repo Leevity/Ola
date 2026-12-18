@@ -313,11 +313,12 @@ export function resolveApprovalInBuckets(
   if (idx === -1) return false
 
   const [moved] = pending.splice(idx, 1)
-  moved.status = approved ? 'running' : 'error'
+  moved.status = approved ? 'running' : 'canceled'
   if (approved) {
     delete moved.error
   } else {
-    moved.error = 'User denied permission'
+    moved.error = 'User canceled operation'
+    moved.completedAt = Date.now()
   }
   executed.push(normalizeToolCall(moved, maxOutputChars))
   trimToolCallArray(executed)

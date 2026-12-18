@@ -3,15 +3,11 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { useTranslation } from 'react-i18next'
 import {
   Activity,
-  ArrowLeftRight,
-  Braces,
   Copy,
   Download,
-  Fingerprint,
   Folder,
   FolderOpen,
   FolderSync,
-  KeyRound,
   Loader2,
   MoreHorizontal,
   PanelLeftClose,
@@ -19,12 +15,8 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  ScrollText,
   Search,
-  Server,
-  Star,
-  Terminal,
-  type LucideIcon
+  Server
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
@@ -34,8 +26,7 @@ import {
   useSshStore,
   type SshConnection,
   type SshGroup,
-  type SshSession,
-  type SshWorkspaceSection
+  type SshSession
 } from '@renderer/stores/ssh-store'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { Button } from '@renderer/components/ui/button'
@@ -69,8 +60,6 @@ interface SshConnectionListProps {
   onConnect: (connectionId: string) => void
 }
 
-type WorkspaceNavKey = Exclude<SshWorkspaceSection, 'terminal'>
-
 type QuickConnectTarget = {
   username: string
   host: string
@@ -81,18 +70,8 @@ type QuickConnectTarget = {
 
 const TEST_STATUS_TTL_MS = 15000
 
-const NAV_ITEMS: Array<{
-  key: WorkspaceNavKey
-  icon: LucideIcon
-}> = [
-  { key: 'hosts', icon: Server },
-  { key: 'sftp', icon: FolderOpen },
-  { key: 'keychain', icon: KeyRound },
-  { key: 'forwarding', icon: ArrowLeftRight },
-  { key: 'snippets', icon: Braces },
-  { key: 'knownHosts', icon: Fingerprint },
-  { key: 'logs', icon: ScrollText }
-]
+const HOST_GRID_COLS =
+  'grid-cols-[44px_76px_minmax(130px,1fr)_minmax(140px,1.1fr)_minmax(110px,180px)_148px]'
 
 function parseQuickConnect(rawValue: string): QuickConnectTarget | null {
   const value = rawValue.trim()
@@ -180,7 +159,7 @@ const SSH_OS_META: Record<SshOsKind, { label: string; bg: string; fg: string }> 
   centos: { label: 'CentOS', bg: '#6f42c1', fg: '#f5f0ff' },
   fedora: { label: 'Fedora', bg: '#294172', fg: '#edf5ff' },
   macos: { label: 'macOS', bg: '#3f3f46', fg: '#f4f4f5' },
-  linux: { label: 'Linux', bg: '#262626', fg: '#f5f5f5' }
+  linux: { label: 'Linux', bg: 'var(--ssh-surface-strong)', fg: 'var(--ssh-muted)' }
 }
 
 function inferSshOsKind(connection: SshConnection): SshOsKind {
@@ -198,7 +177,7 @@ function inferSshOsKind(connection: SshConnection): SshOsKind {
     .toLowerCase()
 
   if (/\b(win|windows|rdp)\b/.test(text)) return 'windows'
-  if (text.includes('ubuntu') || connection.authType === 'password') return 'ubuntu'
+  if (text.includes('ubuntu')) return 'ubuntu'
   if (text.includes('debian')) return 'debian'
   if (text.includes('centos') || text.includes('rocky') || text.includes('almalinux'))
     return 'centos'
@@ -212,20 +191,20 @@ function SshOsBadge({ kind }: { kind: SshOsKind }): React.JSX.Element {
 
   return (
     <div
-      className="inline-flex size-9 items-center justify-center rounded-[9px] border border-[#404040] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+      className="inline-flex size-8 items-center justify-center rounded-lg border border-[var(--ssh-border)]"
       style={{ backgroundColor: meta.bg, color: meta.fg }}
       title={meta.label}
       aria-label={meta.label}
     >
       {kind === 'windows' ? (
-        <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
+        <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
           <path
             fill="currentColor"
             d="M3 5.4 10.8 4v7.4H3V5.4Zm8.8-1.6L21 2.2v9.2h-9.2V3.8ZM3 12.6h7.8V20L3 18.6v-6Zm8.8 0H21v9.2l-9.2-1.6v-7.6Z"
           />
         </svg>
       ) : kind === 'ubuntu' ? (
-        <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
+        <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
           <circle cx="12" cy="12" r="4.1" fill="none" stroke="currentColor" strokeWidth="2.2" />
           <circle cx="18.3" cy="7.2" r="2.2" fill="currentColor" />
           <circle cx="18.3" cy="16.8" r="2.2" fill="currentColor" />
@@ -239,15 +218,17 @@ function SshOsBadge({ kind }: { kind: SshOsKind }): React.JSX.Element {
           />
         </svg>
       ) : kind === 'macos' ? (
-        <svg viewBox="0 0 24 24" className="size-5" aria-hidden="true">
+        <svg viewBox="0 0 24 24" className="size-4" aria-hidden="true">
           <path
             fill="currentColor"
             d="M16.8 2.8c.1 1.2-.4 2.3-1.1 3.1-.8.9-2 1.5-3.1 1.4-.1-1.1.4-2.3 1.1-3.1.8-.9 2.1-1.5 3.1-1.4Zm3.5 14.6c-.5 1.1-.8 1.6-1.5 2.6-1 1.4-2.4 3.1-4.1 3.1-1.5 0-1.9-1-3.9-1s-2.4 1-3.9 1c-1.7 0-3-1.5-4-2.9-2.7-3.9-3-8.5-1.3-11 1.2-1.8 3.1-2.8 4.9-2.8 1.8 0 2.9 1 4.3 1 1.4 0 2.3-1 4.4-1 1.6 0 3.3.9 4.5 2.3-3.9 2.1-3.3 7.7.6 8.7Z"
           />
         </svg>
+      ) : kind === 'linux' ? (
+        <Server className="size-4" />
       ) : (
-        <span className="text-[11px] font-bold uppercase leading-none">
-          {meta.label.slice(0, kind === 'linux' ? 3 : 2)}
+        <span className="text-[10px] font-bold uppercase leading-none">
+          {meta.label.slice(0, 2)}
         </span>
       )}
     </div>
@@ -285,7 +266,9 @@ function HostRow({
         ? 'text-[var(--ssh-warning)]'
         : testOk === false
           ? 'text-[var(--ssh-danger)]'
-          : 'text-[var(--ssh-muted)]'
+          : testOk === true
+            ? 'text-[var(--ssh-success)]'
+            : 'text-[var(--ssh-muted)]'
   const statusText =
     session?.status === 'connected'
       ? t('list.online')
@@ -295,52 +278,42 @@ function HostRow({
           ? t('testing')
           : testOk === false
             ? t('list.unreachable')
-            : t('list.offline')
+            : testOk === true
+              ? t('list.reachable')
+              : t('list.offline')
   const osKind = inferSshOsKind(connection)
   const openActionLabel = t('list.open', { defaultValue: 'Open' })
   const badges = [
-    group?.name ?? t('ungrouped'),
+    group?.name ?? null,
     t(`migration.auth.${connection.authType}`),
-    t('list.portBadge', { defaultValue: 'Port {{port}}', port: connection.port }),
-    connection.keepAliveInterval
+    connection.port !== 22
+      ? t('list.portBadge', { defaultValue: 'Port {{port}}', port: connection.port })
+      : null,
+    connection.keepAliveInterval && connection.keepAliveInterval !== 60
       ? t('list.keepAliveBadge', {
           defaultValue: '{{seconds}}s keepalive',
           seconds: connection.keepAliveInterval
         })
-      : null
+      : null,
+    connection.proxyJump?.trim() ? t('workspace.jumpHost') : null
   ].filter(Boolean) as string[]
 
   return (
     <div
       className={cn(
-        'grid min-w-[1080px] grid-cols-[44px_44px_76px_96px_minmax(170px,1fr)_220px_minmax(230px,280px)_176px] items-center border-b border-[#2c2c2c] bg-[#151515] px-2 text-[13px] text-[#e5e7eb] transition-colors hover:bg-[#1b1b1b]',
-        isSelected && 'bg-[#1f1f1f]'
+        'grid items-center gap-2 border-b border-[var(--ssh-border)] bg-[var(--ssh-surface)] px-4 py-3 text-[13px] text-[var(--ssh-text)] transition-colors hover:bg-[var(--ssh-canvas-subtle)]',
+        HOST_GRID_COLS,
+        isSelected && 'bg-[var(--ssh-accent-soft)]/50'
       )}
     >
-      <button
-        type="button"
-        className="flex h-[50px] items-center justify-center"
-        onClick={onSelect}
-      >
-        <span className="size-4 rounded-[4px] border border-[#3a3a3a]" />
-      </button>
-
-      <button
-        type="button"
-        className="flex h-[50px] items-center justify-center text-[#9ca3af] hover:text-white"
-        onClick={onSelect}
-      >
-        <Star className="size-4" />
-      </button>
-
-      <button type="button" className="flex items-center gap-2" onClick={onSelect}>
+      <button type="button" className="flex items-center" onClick={onSelect}>
         <SshOsBadge kind={osKind} />
       </button>
 
-      <button type="button" className="flex items-center gap-2" onClick={onSelect}>
-        <span className={cn('inline-flex items-center gap-1 text-[12px]', statusTone)}>
+      <button type="button" className="flex items-center" onClick={onSelect}>
+        <span className={cn('inline-flex items-center gap-1.5 text-xs', statusTone)}>
           <span className="size-2 rounded-full bg-current" />
-          {statusText}
+          <span className="truncate">{statusText}</span>
         </span>
       </button>
 
@@ -348,11 +321,11 @@ function HostRow({
         {connection.name}
       </button>
 
-      <div className="flex items-center gap-2 font-mono text-[12px] text-[#d4d4d8]">
+      <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-[var(--ssh-muted)]">
         <span className="truncate">{connection.host}</span>
         <button
           type="button"
-          className="inline-flex size-5 items-center justify-center rounded-[6px] text-[#6ee787] hover:bg-[#222]"
+          className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-accent-soft)] hover:text-[var(--ssh-text)]"
           onClick={() => {
             void navigator.clipboard.writeText(connection.host)
           }}
@@ -362,11 +335,11 @@ function HostRow({
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2 py-3">
+      <div className="flex flex-wrap gap-1.5">
         {badges.map((badge) => (
           <span
             key={badge}
-            className="rounded-[6px] border border-[#3b3b3b] bg-[#2a2a2a] px-2 py-1 text-[11px] text-[#c4c4c4]"
+            className="rounded-md border border-[var(--ssh-border)] bg-[var(--ssh-canvas-subtle)] px-2 py-0.5 text-[11px] text-[var(--ssh-muted)]"
           >
             {badge}
           </span>
@@ -379,7 +352,7 @@ function HostRow({
       >
         <Button
           size="sm"
-          className="h-8 min-w-14 rounded-[7px] bg-[#38b768] px-3 text-[12px] font-semibold text-white shadow-none hover:bg-[#45c874]"
+          className="h-8 rounded-lg bg-[var(--ssh-accent)] px-3 text-xs font-medium text-[var(--ssh-accent-contrast)] shadow-none hover:opacity-90"
           onClick={onConnect}
           title={session?.status === 'connected' ? t('openTerminal') : t('connect')}
         >
@@ -387,7 +360,7 @@ function HostRow({
         </Button>
         <button
           type="button"
-          className="inline-flex size-8 items-center justify-center rounded-[7px] border border-[#343434] bg-[#1d1d1d] text-[#b8b8b8] transition-colors hover:border-[#454545] hover:bg-[#262626] hover:text-white"
+          className="inline-flex size-8 items-center justify-center rounded-lg border border-[var(--ssh-border)] bg-[var(--ssh-surface)] text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]"
           onClick={onEdit}
           title={t('editConnection')}
           aria-label={t('editConnection')}
@@ -396,7 +369,7 @@ function HostRow({
         </button>
         <button
           type="button"
-          className="inline-flex size-8 items-center justify-center rounded-[7px] border border-[#343434] bg-[#1d1d1d] text-[#b8b8b8] transition-colors hover:border-[#454545] hover:bg-[#262626] hover:text-white"
+          className="inline-flex size-8 items-center justify-center rounded-lg border border-[var(--ssh-border)] bg-[var(--ssh-surface)] text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]"
           onClick={onTest}
           title={t('testConnection')}
           aria-label={t('testConnection')}
@@ -406,14 +379,6 @@ function HostRow({
           ) : (
             <Activity className="size-3.5" />
           )}
-        </button>
-        <button
-          type="button"
-          className="inline-flex size-8 items-center justify-center rounded-[7px] text-[#9ca3af] transition-colors hover:bg-[#222] hover:text-white"
-          title={t('workspace.more', { defaultValue: 'More' })}
-          aria-label={t('workspace.more', { defaultValue: 'More' })}
-        >
-          <MoreHorizontal className="size-4" />
         </button>
       </div>
     </div>
@@ -441,102 +406,111 @@ function GroupRail({
 
   const treeItemClass = (active: boolean): string =>
     cn(
-      'flex w-full items-center gap-2 rounded-[8px] px-3 py-2 text-left text-[13px] transition-colors',
-      active ? 'bg-[#2b2b2b] text-white' : 'text-[#d4d4d8] hover:bg-[#212121] hover:text-white'
+      'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors',
+      active
+        ? 'bg-[var(--ssh-accent-soft)] font-medium text-[var(--ssh-text)]'
+        : 'text-[var(--ssh-muted)] hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]'
     )
 
   return (
     <aside
       className={cn(
-        'shrink-0 border-r border-[#2d2d2d] bg-[#141414] text-white transition-all',
-        collapsed ? 'w-[68px]' : 'w-[285px]'
+        'shrink-0 border-r border-[var(--ssh-border)] bg-[var(--ssh-canvas)] transition-all',
+        collapsed ? 'w-14' : 'w-[220px]'
       )}
     >
       <div className="h-full overflow-y-auto px-2 py-3">
         {collapsed ? (
-          <div className="flex flex-col items-center gap-3 pt-2 text-[#9ca3af]">
-            <Folder className="size-4" />
-            {groups.slice(0, 3).map((group) => (
+          <div className="flex flex-col items-center gap-2 pt-1 text-[var(--ssh-muted)]">
+            <button
+              type="button"
+              onClick={() => onSelectGroup(null)}
+              className={cn(
+                'inline-flex size-8 items-center justify-center rounded-lg transition-colors',
+                selectedGroupId === null
+                  ? 'bg-[var(--ssh-accent-soft)] text-[var(--ssh-text)]'
+                  : 'hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]'
+              )}
+              title={t('workspace.allVaults')}
+            >
+              <Folder className="size-4" />
+            </button>
+            {groups.slice(0, 4).map((group) => (
               <button
                 key={group.id}
                 type="button"
                 onClick={() => onSelectGroup(group.id)}
                 className={cn(
-                  'inline-flex size-8 items-center justify-center rounded-[8px] transition-colors',
+                  'inline-flex size-8 items-center justify-center rounded-lg transition-colors',
                   selectedGroupId === group.id
-                    ? 'bg-[#2b2b2b] text-white'
-                    : 'hover:bg-[#212121] hover:text-white'
+                    ? 'bg-[var(--ssh-accent-soft)] text-[var(--ssh-text)]'
+                    : 'hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]'
                 )}
                 title={group.name}
               >
                 <FolderOpen className="size-4" />
               </button>
             ))}
-            {showUngrouped ? <Server className="size-4" /> : null}
           </div>
         ) : (
-          <div className="space-y-3">
-            <div className="rounded-[10px] border border-[#2a2a2a] bg-[#161616] px-2 py-2">
-              <div className="mb-2 flex items-center justify-between px-2 text-[13px] text-[#d4d4d8]">
-                <span>{t('workspace.groupRailTitle')}</span>
-                <button
-                  type="button"
-                  onClick={onCreateGroup}
-                  className="rounded-[6px] px-2 py-1 text-[#9ca3af] hover:bg-[#212121] hover:text-white"
-                  title={t('newGroup')}
-                >
-                  <Plus className="size-3.5" />
-                </button>
-              </div>
+          <div className="space-y-1">
+            <div className="mb-1 flex items-center justify-between px-2.5 text-xs font-medium text-[var(--ssh-muted)]">
+              <span>{t('workspace.groupRailTitle')}</span>
+              <button
+                type="button"
+                onClick={onCreateGroup}
+                className="rounded-md p-1 text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]"
+                title={t('newGroup')}
+              >
+                <Plus className="size-3.5" />
+              </button>
+            </div>
 
-              <div className="space-y-1">
-                <button
-                  type="button"
-                  onClick={() => onSelectGroup(null)}
-                  className={treeItemClass(selectedGroupId === null)}
-                >
-                  <Folder className="size-4" />
-                  <span className="truncate">{t('workspace.allVaults')}</span>
-                  <span className="ml-auto text-[#777]">{connections.length}</span>
-                </button>
+            <button
+              type="button"
+              onClick={() => onSelectGroup(null)}
+              className={treeItemClass(selectedGroupId === null)}
+            >
+              <Folder className="size-4 shrink-0" />
+              <span className="truncate">{t('workspace.allVaults')}</span>
+              <span className="ml-auto text-xs opacity-70">{connections.length}</span>
+            </button>
 
-                <div className="ml-4 space-y-1 border-l border-[#2a2a2a] pl-3">
-                  {groups.length === 0 ? (
-                    <div className="px-3 py-3 text-[12px] leading-5 text-[#7a7a7a]">
-                      {t('workspace.emptyGroupsDesc', {
-                        defaultValue: 'No groups yet. Create one to organize your hosts.'
-                      })}
-                    </div>
-                  ) : null}
-
-                  {groups.map((group) => (
-                    <button
-                      key={group.id}
-                      type="button"
-                      onClick={() => onSelectGroup(group.id)}
-                      className={treeItemClass(selectedGroupId === group.id)}
-                    >
-                      <FolderOpen className="size-4" />
-                      <span className="truncate">{group.name}</span>
-                      <span className="ml-auto text-[#777]">
-                        {getGroupHostCount(connections, group.id)}
-                      </span>
-                    </button>
-                  ))}
-
-                  {showUngrouped ? (
-                    <button
-                      type="button"
-                      onClick={() => onSelectGroup('__ungrouped__')}
-                      className={treeItemClass(selectedGroupId === '__ungrouped__')}
-                    >
-                      <Server className="size-4" />
-                      <span>{t('ungrouped')}</span>
-                      <span className="ml-auto text-[#777]">{ungroupedCount}</span>
-                    </button>
-                  ) : null}
+            <div className="ml-3 space-y-0.5 border-l border-[var(--ssh-border)] pl-2.5">
+              {groups.length === 0 ? (
+                <div className="px-2 py-2 text-xs leading-5 text-[var(--ssh-muted)]">
+                  {t('workspace.emptyGroupsDesc', {
+                    defaultValue: 'No groups yet. Create one to organize your hosts.'
+                  })}
                 </div>
-              </div>
+              ) : null}
+
+              {groups.map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => onSelectGroup(group.id)}
+                  className={treeItemClass(selectedGroupId === group.id)}
+                >
+                  <FolderOpen className="size-4 shrink-0" />
+                  <span className="truncate">{group.name}</span>
+                  <span className="ml-auto text-xs opacity-70">
+                    {getGroupHostCount(connections, group.id)}
+                  </span>
+                </button>
+              ))}
+
+              {showUngrouped ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectGroup('__ungrouped__')}
+                  className={treeItemClass(selectedGroupId === '__ungrouped__')}
+                >
+                  <Server className="size-4 shrink-0" />
+                  <span className="truncate">{t('ungrouped')}</span>
+                  <span className="ml-auto text-xs opacity-70">{ungroupedCount}</span>
+                </button>
+              ) : null}
             </div>
           </div>
         )}
@@ -596,7 +570,7 @@ function HostsWorkspace({
   const hostVirtualizer = useVirtualizer({
     count: visibleConnections.length,
     getScrollElement: () => hostListRef.current,
-    estimateSize: () => 76,
+    estimateSize: () => 62,
     overscan: 8,
     getItemKey: (index) => visibleConnections[index]?.id ?? index
   })
@@ -816,88 +790,81 @@ function HostsWorkspace({
 
   return (
     <>
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#141414] text-white">
-        <div className="grid h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)] border-b border-[#2d2d2d]">
-          <div className="flex items-center gap-2 px-3">
-            <button
-              type="button"
-              className="inline-flex items-center gap-1 rounded-[8px] px-2 py-1 text-[13px] text-[#d4d4d8] hover:bg-[#212121] hover:text-white"
-              onClick={() => setSidebarCollapsed((current) => !current)}
-            >
-              {sidebarCollapsed ? (
-                <PanelLeftOpen className="size-4" />
-              ) : (
-                <PanelLeftClose className="size-4" />
-              )}
-              {!sidebarCollapsed ? (
-                <span>{t('workspace.collapse', { defaultValue: 'Collapse' })}</span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              className="inline-flex size-8 items-center justify-center rounded-[8px] border border-[#3a3a3a] text-[#d4d4d8] hover:bg-[#212121] hover:text-white"
-              onClick={() => void loadAll()}
-            >
-              <RefreshCw className="size-4" />
-            </button>
-            {!sidebarCollapsed ? (
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ssh-canvas)] text-[var(--ssh-text)]">
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--ssh-border)] bg-[var(--ssh-surface)] px-3">
+          <button
+            type="button"
+            className="inline-flex size-8 items-center justify-center rounded-lg text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]"
+            onClick={() => setSidebarCollapsed((current) => !current)}
+            title={t('workspace.collapse', { defaultValue: 'Collapse' })}
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="size-4" />
+            ) : (
+              <PanelLeftClose className="size-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            className="inline-flex size-8 items-center justify-center rounded-lg border border-[var(--ssh-border)] text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]"
+            onClick={() => void loadAll()}
+            title={t('list.refresh')}
+          >
+            <RefreshCw className="size-3.5" />
+          </button>
+          <Button
+            size="sm"
+            className="h-8 rounded-lg bg-[var(--ssh-accent)] px-3 text-xs font-medium text-[var(--ssh-accent-contrast)] shadow-none hover:opacity-90"
+            onClick={startCreateConnection}
+          >
+            <Plus className="size-3.5" />
+            {t('newConnection')}
+          </Button>
+
+          <div className="relative ml-2 min-w-[200px] max-w-[460px] flex-1">
+            <Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--ssh-muted)]" />
+            <input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder={t('workspace.searchOrConnect', {
+                defaultValue: 'Search hosts or enter ssh user@host'
+              })}
+              className="h-8 w-full rounded-lg border border-[var(--ssh-border)] bg-[var(--ssh-canvas-subtle)] pl-9 pr-3 text-xs text-[var(--ssh-text)] outline-none placeholder:text-[var(--ssh-muted)] focus:border-[var(--ssh-accent)]"
+            />
+          </div>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="rounded-[8px] bg-[#38b768] px-3 py-1.5 text-[13px] font-medium text-white hover:bg-[#45c874]"
-                onClick={startCreateConnection}
+                className="ml-auto inline-flex size-8 items-center justify-center rounded-lg border border-[var(--ssh-border)] text-[var(--ssh-muted)] transition-colors hover:bg-[var(--ssh-canvas-subtle)] hover:text-[var(--ssh-text)]"
+                title={t('workspace.moreTools', { defaultValue: 'More tools' })}
               >
-                <Plus className="mr-1 inline size-3.5" />
-                {t('newConnection')}
+                <MoreHorizontal className="size-4" />
               </button>
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-3 px-4">
-            <div className="relative min-w-[260px] max-w-[560px] flex-1">
-              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#71717a]" />
-              <input
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                onKeyDown={handleSearchKeyDown}
-                placeholder={t('workspace.searchOrConnect', {
-                  defaultValue: 'Search hosts or enter ssh user@host'
-                })}
-                className="h-10 w-full rounded-[8px] border border-[#3a3a3a] bg-[#191919] pl-10 pr-4 text-[13px] text-[#f5f5f5] outline-none placeholder:text-[#71717a]"
-              />
-            </div>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="ml-auto inline-flex size-9 items-center justify-center rounded-[8px] border border-[#3a3a3a] text-[#d4d4d8] hover:bg-[#212121] hover:text-white"
-                  title={t('workspace.moreTools', { defaultValue: 'More tools' })}
-                >
-                  <MoreHorizontal className="size-4" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setEditingGroup(null)
-                    setGroupDialogOpen(true)
-                  }}
-                >
-                  <Folder className="size-4" />
-                  {t('workspace.newGroup', { defaultValue: 'New group' })}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => setImportOpen(true)}>
-                  <FolderSync className="size-4" />
-                  {t('migration.importTitle', { defaultValue: 'Import connections' })}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void handleExportAll()}>
-                  <Download className="size-4" />
-                  {t('migration.exportTitle', { defaultValue: 'Export connections' })}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem
+                onSelect={() => {
+                  setEditingGroup(null)
+                  setGroupDialogOpen(true)
+                }}
+              >
+                <Folder className="size-4" />
+                {t('workspace.newGroup', { defaultValue: 'New group' })}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setImportOpen(true)}>
+                <FolderSync className="size-4" />
+                {t('migration.importTitle', { defaultValue: 'Import connections' })}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void handleExportAll()}>
+                <Download className="size-4" />
+                {t('migration.exportTitle', { defaultValue: 'Export connections' })}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -913,11 +880,13 @@ function HostsWorkspace({
             }}
           />
 
-          <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#141414]">
-            <div className="flex items-center justify-between border-b border-[#2d2d2d] px-4 py-3">
+          <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ssh-surface)]">
+            <div className="flex items-center justify-between border-b border-[var(--ssh-border)] px-4 py-3">
               <div>
-                <div className="text-[15px] font-semibold text-white">{activeVaultLabel}</div>
-                <div className="mt-1 text-[12px] text-[#8b8b8b]">
+                <div className="text-sm font-semibold text-[var(--ssh-text)]">
+                  {activeVaultLabel}
+                </div>
+                <div className="mt-0.5 text-xs text-[var(--ssh-muted)]">
                   {t('list.hostsSummary', {
                     defaultValue: '{{hosts}} hosts / {{online}} online',
                     hosts: visibleConnections.length,
@@ -929,7 +898,7 @@ function HostsWorkspace({
               {quickConnectTarget ? (
                 <button
                   type="button"
-                  className="rounded-[8px] border border-[#2d7d48] bg-[#173620] px-3 py-1.5 text-[13px] text-[#6ee787]"
+                  className="rounded-lg border border-[var(--ssh-accent)]/30 bg-[var(--ssh-accent-soft)] px-3 py-1.5 font-mono text-xs text-[var(--ssh-text)]"
                   onClick={() => void handleQuickConnect()}
                 >
                   {quickConnectTarget.command}
@@ -939,47 +908,45 @@ function HostsWorkspace({
 
             {visibleConnections.length === 0 ? (
               <div className="flex flex-1 items-center justify-center px-8">
-                <div className="max-w-[420px] text-center">
-                  <div className="mx-auto flex size-16 items-center justify-center rounded-[18px] border border-[#3a3a3a] bg-[#1d1d1d] text-[#6ee787]">
-                    <Server className="size-7" />
+                <div className="max-w-[380px] text-center">
+                  <div className="mx-auto flex size-14 items-center justify-center rounded-2xl border border-[var(--ssh-border)] bg-[var(--ssh-canvas-subtle)] text-[var(--ssh-accent)]">
+                    <Server className="size-6" />
                   </div>
-                  <div className="mt-5 text-[18px] font-semibold text-white">
+                  <div className="mt-4 text-base font-semibold text-[var(--ssh-text)]">
                     {t('noConnections')}
                   </div>
-                  <div className="mt-2 text-[13px] leading-6 text-[#8b8b8b]">
+                  <div className="mt-1.5 text-xs leading-5 text-[var(--ssh-muted)]">
                     {searchQuery.trim() ? t('workspace.noSearchMatches') : t('noConnectionsDesc')}
                   </div>
                   <Button
                     size="sm"
-                    className="mt-6 h-10 rounded-[10px] bg-[#38b768] px-4 text-[13px] font-semibold text-white hover:bg-[#45c874]"
+                    className="mt-5 h-9 rounded-lg bg-[var(--ssh-accent)] px-4 text-xs font-medium text-[var(--ssh-accent-contrast)] hover:opacity-90"
                     onClick={startCreateConnection}
                   >
-                    <Plus className="size-4" />
+                    <Plus className="size-3.5" />
                     {t('newConnection')}
                   </Button>
                 </div>
               </div>
             ) : (
-              <div ref={hostListRef} className="min-h-0 flex-1 overflow-auto">
-                <div className="min-w-[1020px] border-b border-[#2d2d2d] bg-[#1b1b1b] px-2 py-3 text-[12px] text-[#9ca3af]">
-                  <div className="grid grid-cols-[44px_44px_76px_96px_minmax(170px,1fr)_220px_minmax(230px,280px)_176px] items-center">
-                    <div />
-                    <div />
-                    <div>{t('list.columns.os', { defaultValue: 'OS' })}</div>
-                    <div>{t('list.columns.latency', { defaultValue: 'Latency' })}</div>
-                    <div>{t('list.columns.name', { defaultValue: 'Name' })}</div>
-                    <div>{t('list.columns.address', { defaultValue: 'Address' })}</div>
-                    <div>{t('list.columns.info', { defaultValue: 'Info' })}</div>
-                    <div className="text-right">
-                      {t('list.columns.actions', { defaultValue: 'Actions' })}
-                    </div>
+              <div ref={hostListRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+                <div
+                  className={cn(
+                    'grid items-center gap-2 border-b border-[var(--ssh-border)] bg-[var(--ssh-canvas-subtle)] px-4 py-2.5 text-xs font-medium text-[var(--ssh-muted)]',
+                    HOST_GRID_COLS
+                  )}
+                >
+                  <div>{t('list.columns.os', { defaultValue: 'OS' })}</div>
+                  <div>{t('list.status', { defaultValue: 'Status' })}</div>
+                  <div>{t('list.columns.name', { defaultValue: 'Name' })}</div>
+                  <div>{t('list.columns.address', { defaultValue: 'Address' })}</div>
+                  <div>{t('list.columns.info', { defaultValue: 'Info' })}</div>
+                  <div className="text-right">
+                    {t('list.columns.actions', { defaultValue: 'Actions' })}
                   </div>
                 </div>
 
-                <div
-                  className="relative min-w-[1020px]"
-                  style={{ height: hostVirtualizer.getTotalSize() }}
-                >
+                <div className="relative" style={{ height: hostVirtualizer.getTotalSize() }}>
                   {hostVirtualizer.getVirtualItems().map((virtualRow) => {
                     const connection = visibleConnections[virtualRow.index]
                     if (!connection) return null
@@ -1024,16 +991,16 @@ function HostsWorkspace({
 
       <Dialog open={inspectorDialogOpen} onOpenChange={setInspectorDialogOpen}>
         <DialogContent
-          className="max-h-[min(860px,calc(100vh-2rem))] gap-0 overflow-hidden border-border bg-background p-0 text-foreground sm:max-w-[860px]"
+          className="max-h-[min(780px,calc(100vh-3rem))] gap-0 overflow-hidden border-border bg-background p-0 text-foreground sm:max-w-[580px]"
           showCloseButton
         >
           <DialogHeader className="border-b border-border px-5 py-4 pr-12">
-            <DialogTitle className="text-[1.05rem] text-foreground">
+            <DialogTitle className="text-base text-foreground">
               {inspectorMode === 'create' || !selectedConnection
                 ? t('newConnection')
                 : t('editConnection')}
             </DialogTitle>
-            <DialogDescription className="truncate text-[0.78rem] text-muted-foreground">
+            <DialogDescription className="truncate text-xs text-muted-foreground">
               {selectedConnection
                 ? `${selectedConnection.username}@${selectedConnection.host}:${selectedConnection.port}`
                 : t('workspace.newHostHint', {
@@ -1042,10 +1009,10 @@ function HostsWorkspace({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="h-[min(720px,calc(100vh-9rem))] min-h-[520px] overflow-hidden">
+          <div className="max-h-[calc(100vh-8rem)] overflow-hidden">
             <SshConnectionInspector
+              key={`${inspectorMode}-${selectedConnection?.id ?? 'new'}-${draftKey}`}
               mode={connections.length === 0 ? 'create' : inspectorMode}
-              draftKey={draftKey}
               connection={selectedConnection}
               groups={groups}
               session={selectedSession}
@@ -1091,17 +1058,7 @@ function HostsWorkspace({
 }
 
 export function SshConnectionList({ onConnect }: SshConnectionListProps): React.JSX.Element {
-  const { t } = useTranslation('ssh')
-  const connections = useSshStore((state) => state.connections)
-  const sessions = useSshStore((state) => state.sessions)
   const workspaceSection = useSshStore((state) => state.workspaceSection)
-  const setWorkspaceSection = useSshStore((state) => state.setWorkspaceSection)
-
-  const onlineCount = useMemo(
-    () =>
-      connections.filter((connection) => getSessionForConnection(sessions, connection.id)).length,
-    [connections, sessions]
-  )
 
   const body = useMemo(() => {
     switch (workspaceSection) {
@@ -1123,74 +1080,9 @@ export function SshConnectionList({ onConnect }: SshConnectionListProps): React.
     }
   }, [onConnect, workspaceSection])
 
-  if (workspaceSection === 'hosts') {
-    return <div className="flex h-full w-full min-w-0 overflow-hidden bg-[#141414]">{body}</div>
-  }
-
   return (
     <div className="flex h-full w-full min-w-0 overflow-hidden bg-[var(--ssh-canvas)] text-[var(--ssh-text)]">
-      <aside className="flex w-[72px] shrink-0 flex-col items-center border-r border-[var(--ssh-panel-border)] bg-[var(--ssh-panel-strong)] py-3">
-        <div className="mb-5 flex size-10 items-center justify-center rounded-[14px] bg-[var(--ssh-accent)] text-[var(--ssh-accent-contrast)] shadow-[0_12px_28px_-18px_color-mix(in_srgb,var(--ssh-accent)_70%,transparent)]">
-          <Terminal className="size-5" />
-        </div>
-
-        <nav className="flex flex-1 flex-col items-center gap-1">
-          {NAV_ITEMS.map((item) => {
-            const label = t(`workspace.nav.${item.key}`, {
-              defaultValue:
-                item.key === 'hosts'
-                  ? 'Hosts'
-                  : item.key === 'sftp'
-                    ? 'SFTP'
-                    : item.key === 'keychain'
-                      ? 'Keychain'
-                      : item.key === 'forwarding'
-                        ? 'Port Forwarding'
-                        : item.key === 'snippets'
-                          ? 'Snippets'
-                          : item.key === 'knownHosts'
-                            ? 'Known Hosts'
-                            : 'Logs'
-            })
-            const active = workspaceSection === item.key
-
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setWorkspaceSection(item.key)}
-                className={cn(
-                  'relative inline-flex size-11 items-center justify-center rounded-[13px] transition-colors',
-                  active
-                    ? 'bg-[var(--ssh-accent)] text-[var(--ssh-accent-contrast)]'
-                    : 'text-[var(--ssh-panel-muted)] hover:bg-[var(--ssh-panel-hover)] hover:text-[var(--ssh-panel-text)]'
-                )}
-                title={label}
-              >
-                <item.icon className="size-5" />
-                {active ? (
-                  <span className="absolute -right-[13px] top-1/2 h-6 w-1 -translate-y-1/2 rounded-full bg-[var(--ssh-accent)]" />
-                ) : null}
-              </button>
-            )
-          })}
-        </nav>
-
-        <div className="mt-5 space-y-2 border-t border-[var(--ssh-panel-border)] pt-3 text-center">
-          <div className="text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-[var(--ssh-panel-muted)] opacity-60">
-            {t('dashboard.totalServers')}
-          </div>
-          <div className="text-[0.9rem] font-semibold text-[var(--ssh-panel-text)]">
-            {connections.length}
-          </div>
-          <div className="text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-[var(--ssh-panel-muted)] opacity-60">
-            {t('dashboard.onlineServers')}
-          </div>
-          <div className="text-[0.9rem] font-semibold text-[var(--ssh-success)]">{onlineCount}</div>
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 overflow-hidden">{body}</div>
+      {body}
     </div>
   )
 }

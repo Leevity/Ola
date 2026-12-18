@@ -455,6 +455,11 @@
     "next": "下一步",
     "submit": "提交",
     "other": "其他",
+    "otherOption": "其他（自行填写）",
+    "skip": "暂不回答",
+    "shortcutHint": "数字键选择 · ↵ 继续 · Esc 暂不回答",
+    "skippedTitle": "已暂不回答",
+    "skippedSubtitle": "已跳过本次补充提问，助手将基于现有信息继续",
     "answerPlaceholder": "输入你的回答…",
     "answeredTitle": "问题已回答",
     "answeredSubtitle": "已记录你的选择与补充说明",
@@ -617,8 +622,20 @@
     "addRuleTitle": "添加命令允许规则",
     "rulePlaceholder": "例如 git status*",
     "saveAndAllow": "保存规则并允许",
-    "deny": "拒绝",
-    "allowSession": "本次会话允许"
+    "deny": "取消操作",
+    "allowSession": "本次会话允许",
+    "cardTitle": "需要你的确认",
+    "promptQuestion": "是否允许执行「{{tool}}」？",
+    "allowOnceDesc": "仅放行这一次操作，后续同类操作仍会询问",
+    "allowSessionDesc": "本次会话内自动放行该工具，不再重复确认",
+    "allowWhitelistDesc": "加入白名单规则，以后自动放行",
+    "cancelOption": "取消本次操作",
+    "cancelOptionDesc": "不执行此操作，告知助手你已取消",
+    "highRiskConfirmOnly": "该操作属于高风险动作，即使处于完全访问模式也必须逐次确认",
+    "shortcutHint": "数字键选择 · ↵ 确认 · Esc 取消",
+    "confirmAction": "确认执行",
+    "confirmCancel": "确认取消",
+    "cancelButton": "取消"
   },
   "toolCall": {
     "output": "输出",
@@ -784,7 +801,9 @@
       },
       "desktop_act": {
         "title": "执行桌面动作",
-        "summary": "动作：{{action}}"
+        "summary": "动作：{{action}}",
+        "takeoverConfirm": "桌面接管前需要确认",
+        "pausedForUser": "已暂停，等待用户接管"
       },
       "desktop_open": {
         "title": "打开应用或链接",
@@ -1266,6 +1285,11 @@
     "forkFailed": "分叉失败",
     "translate": "翻译",
     "readAloud": "语音朗读",
+    "stopReading": "停止朗读",
+    "ttsModelNotInstalled": "尚未安装本地 TTS 模型，请前往语音设置下载。",
+    "ttsRuntimeUnavailable": "当前设备未安装本地语音运行时 (sherpa-onnx)。",
+    "ttsDisabled": "语音播报尚未在语音设置中开启。",
+    "ttsFailed": "消息朗读失败",
     "share": "分享",
     "collapse": "收起消息",
     "expand": "展开消息",
@@ -1278,7 +1302,8 @@
     "unbookmark": "取消标记",
     "speechNotSupported": "当前环境不支持语音朗读",
     "collapsedMessage": "已收起消息",
-    "imagesCollapsed": "{{count}} 张图片"
+    "imagesCollapsed": "{{count}} 张图片",
+    "copyFailed": "复制失败"
   },
   "executionRun": {
     "title": "过程记录",
@@ -1448,7 +1473,10 @@
     "chatError": "对话请求出错",
     "cannotContinueSafely": "无法安全继续执行",
     "cannotContinueSafelyDesc": "缺少此前 {{count}} 次工具调用的结果{{tools}}。请重新发送该轮对话，避免重复执行工具。",
-    "continueExecutionFailed": "继续执行失败"
+    "continueExecutionFailed": "继续执行失败",
+    "retryFailed": "重试消息失败",
+    "editResendFailed": "编辑重发失败",
+    "deleteMessageFailed": "删除消息失败"
   },
   "extensionResult": {
     "title": "插件结果",
@@ -1645,5 +1673,58 @@
     "lockedRunning": "当前轮次运行中，暂不可切换模式",
     "lockedApproval": "请先处理待审批事项再切换模式",
     "setAsDefault": "设为新会话默认"
+  },
+  "desktopReplay": {
+    "title": "桌面操控回放",
+    "stepCount": "{{count}} 步",
+    "saveAsSkill": "沉淀为 Skill",
+    "saveReusableSkill": "沉淀为可复用流程 Skill",
+    "viewSteps": "查看步骤",
+    "collapse": "收起",
+    "details": "详情",
+    "hideDetails": "隐藏",
+    "workflowBadge": "桌面流程",
+    "saveDialogTitle": "沉淀为可复用桌面流程 Skill",
+    "skillNameLabel": "Skill 标识 (slug)",
+    "skillDescLabel": "触发描述",
+    "parametersLabel": "可替换参数",
+    "addParam": "添加",
+    "noParams": "未自动提取到参数。",
+    "stepBlueprintLabel": "步骤骨架（{{count}} 步）",
+    "viewBlueprint": "查看步骤",
+    "viewSkillMd": "编辑 SKILL.md",
+    "invalidSkillName": "Skill 名称仅允许小写字母、数字和连字符 (a-z0-9-)。",
+    "skillExistsError": "同名 Skill 已存在，请修改名称或勾选覆盖。",
+    "overwriteExisting": "同名 Skill 已存在 — 覆盖现有 Skill",
+    "saveSuccess": "已沉淀桌面流程 Skill「{{name}}」",
+    "openSkillsPage": "去 Skills 查看",
+    "cancel": "取消",
+    "saveButton": "保存为 Skill",
+    "aiRefineButton": "AI 泛化提炼",
+    "aiRefining": "正在泛化提炼…",
+    "aiRefineSuccess": "已由 AI 泛化步骤与参数",
+    "aiRefineFallback": "未能调用模型，已保留规则提取草案",
+    "aiRefineFailed": "AI 泛化提炼失败",
+    "paramKeyPlaceholder": "参数键名",
+    "paramExamplePlaceholder": "默认值 / 示例",
+    "paramDescPlaceholder": "参数说明",
+    "useInChat": "在当前对话中使用",
+    "recommendedModeLabel": "推荐模式：{{mode}}",
+    "modeDrive": "前台接管",
+    "modeBackground": "后台模式",
+    "pitfallsLabel": "关键避坑与回退策略"
+  },
+  "voice": {
+    "startTooltip": "语音输入",
+    "stopTooltip": "点击停止并转写（按 Esc 取消）",
+    "transcribingTooltip": "正在识别语音…",
+    "emptyResult": "未识别到有效语音，请重试。",
+    "audioTooShort": "录音时间过短，请多说几秒。",
+    "disabledNotice": "语音输入已在设置中关闭。",
+    "permissionDeniedTitle": "需要麦克风权限",
+    "permissionDeniedDesc": "请在系统设置中允许 Ola 访问麦克风以使用语音输入。",
+    "openMicSettings": "打开系统麦克风设置",
+    "transcribeFailed": "语音转写失败",
+    "steerPrefix": "[语音指挥] "
   }
 }

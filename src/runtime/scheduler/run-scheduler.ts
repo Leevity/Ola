@@ -49,6 +49,8 @@ export class RunScheduler {
   >()
   private listeners = new Set<(event: RunEvent) => void>()
   private pendingSynchronousNested = new Map<AbortSignal, number>()
+  private nestedParents = new Map<string, { run: RunRecord; signal: AbortSignal }>()
+  private bubbledInteractionTails = new Map<string, Promise<unknown>>()
   private commandTail: Promise<unknown> = Promise.resolve()
   private stopped = false
   private activeWorkspaceId = 'local-personal'
@@ -196,13 +198,34 @@ export class RunScheduler {
     this.interactionWaiters.delete(runId)
     for (const waiter of waiters?.values() ?? []) waiter.reject(error)
   }
-  private async requestInteraction(
+  private resolveInteractionTarget(
+    run: RunRecord,
+    signal: AbortSignal
+  ): { run: RunRecord; signal: AbortSignal; bubbled: boolean } {
+    let currentRun = run
+    let currentSignal = signal
+    let bubbled = false
+    const visited = new Set<string>([run.runId])
+    while (true) {
+      const parent = this.nestedParents.get(currentRun.runId)
+      if (!parent || visited.has(parent.run.runId)) break
+      visited.add(parent.run.runId)
+      currentRun = parent.run
+      currentSignal = parent.signal
+      bubbled = true
+    }
+    return { run: currentRun, signal: currentSignal, bubbled }
+  }
+
+  private async performInteraction(
     run: RunRecord,
     signal: AbortSignal,
+    callerSignal: AbortSignal,
     interaction: Omit<PendingRuntimeInteraction, 'runId' | 'workspaceId' | 'createdAt'>
   ): Promise<unknown> {
     if (run.unattended) throw new RuntimeError('UNATTENDED_INTERACTION_REQUIRED')
     if (signal.aborted) throw signal.reason ?? new RuntimeError('RUN_CANCELLED')
+    if (callerSignal.aborted) throw callerSignal.reason ?? new RuntimeError('RUN_CANCELLED')
     if (this.interactionWaiters.get(run.runId)?.size)
       throw new RuntimeError('INTERACTION_ALREADY_PENDING')
     let resolve!: (response: unknown) => void
@@ -219,15 +242,48 @@ export class RunScheduler {
       const event = snapshot?.events.at(-1)
       if (event?.type === 'interaction.requested') this.publish(event)
       return await new Promise<unknown>((resolveWaiter, rejectWaiter) => {
-        const abort = (): void => rejectWaiter(signal.reason ?? new RuntimeError('RUN_CANCELLED'))
-        signal.addEventListener('abort', abort, { once: true })
-        void waiting
-          .then(resolveWaiter, rejectWaiter)
-          .finally(() => signal.removeEventListener('abort', abort))
+        const onTargetAbort = (): void =>
+          rejectWaiter(signal.reason ?? new RuntimeError('RUN_CANCELLED'))
+        const onCallerAbort = (): void =>
+          rejectWaiter(callerSignal.reason ?? new RuntimeError('RUN_CANCELLED'))
+        signal.addEventListener('abort', onTargetAbort, { once: true })
+        if (callerSignal !== signal) {
+          callerSignal.addEventListener('abort', onCallerAbort, { once: true })
+        }
+        void waiting.then(resolveWaiter, rejectWaiter).finally(() => {
+          signal.removeEventListener('abort', onTargetAbort)
+          if (callerSignal !== signal) {
+            callerSignal.removeEventListener('abort', onCallerAbort)
+          }
+        })
       })
     } finally {
       if (this.interactionWaiters.get(run.runId) === waiters)
         this.interactionWaiters.delete(run.runId)
+    }
+  }
+
+  private async requestInteraction(
+    run: RunRecord,
+    signal: AbortSignal,
+    interaction: Omit<PendingRuntimeInteraction, 'runId' | 'workspaceId' | 'createdAt'>
+  ): Promise<unknown> {
+    if (run.unattended) throw new RuntimeError('UNATTENDED_INTERACTION_REQUIRED')
+    const target = this.resolveInteractionTarget(run, signal)
+    if (!target.bubbled) {
+      return await this.performInteraction(run, signal, signal, interaction)
+    }
+    const prev = this.bubbledInteractionTails.get(target.run.runId) ?? Promise.resolve()
+    const next = prev
+      .catch(() => undefined)
+      .then(() => this.performInteraction(target.run, target.signal, signal, interaction))
+    this.bubbledInteractionTails.set(target.run.runId, next)
+    try {
+      return await next
+    } finally {
+      if (this.bubbledInteractionTails.get(target.run.runId) === next) {
+        this.bubbledInteractionTails.delete(target.run.runId)
+      }
     }
   }
   switchWorkspace(
@@ -285,7 +341,7 @@ export class RunScheduler {
         },
         requestInteraction: (interaction) =>
           this.requestInteraction(run, controller.signal, interaction),
-        runNested: (input) => this.runNested(input, controller.signal),
+        runNested: (input) => this.runNested(input, run, controller.signal),
         submitNested: (input, onTerminal) => this.submitNested(input, onTerminal)
       })
       // Serialize the final transition with cancellation so only one terminal outcome wins.
@@ -339,7 +395,11 @@ export class RunScheduler {
     }
   }
 
-  private submitSynchronousNested(input: unknown, parentSignal: AbortSignal): Promise<RunRecord> {
+  private submitSynchronousNested(
+    input: unknown,
+    parentRun: RunRecord,
+    parentSignal: AbortSignal
+  ): Promise<RunRecord> {
     return this.serialize(async () => {
       parentSignal.throwIfAborted()
       if (this.stopped) throw new RuntimeError('RUNTIME_STOPPED')
@@ -362,20 +422,25 @@ export class RunScheduler {
         )
         throw error
       }
+      this.nestedParents.set(result.run.runId, { run: parentRun, signal: parentSignal })
       this.queue.push(result.run)
       this.pump()
       return result.run
     })
   }
 
-  private async runNested(input: unknown, parentSignal: AbortSignal): Promise<RunSnapshot> {
+  private async runNested(
+    input: unknown,
+    parentRun: RunRecord,
+    parentSignal: AbortSignal
+  ): Promise<RunSnapshot> {
     let child: RunRecord
     this.pendingSynchronousNested.set(
       parentSignal,
       (this.pendingSynchronousNested.get(parentSignal) ?? 0) + 1
     )
     try {
-      child = await this.submitSynchronousNested(input, parentSignal)
+      child = await this.submitSynchronousNested(input, parentRun, parentSignal)
     } catch (error) {
       if (parentSignal.aborted) throw parentSignal.reason ?? new RuntimeError('RUN_CANCELLED')
       throw error
@@ -427,6 +492,8 @@ export class RunScheduler {
         throw parentSignal.reason ?? new RuntimeError('RUN_CANCELLED')
       }
       throw error
+    } finally {
+      this.nestedParents.delete(child.runId)
     }
   }
 

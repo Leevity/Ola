@@ -25,6 +25,7 @@ import { useWorkspaceStore } from './stores/workspace-store'
 import { registerAllViewers } from './lib/preview/register-viewers'
 import { initChannelEventListener } from './stores/channel-store'
 import { usePluginAutoReply } from './hooks/use-plugin-auto-reply'
+import { useGlobalTtsListener } from './hooks/use-tts-player'
 import { toast } from 'sonner'
 import i18n from './locales'
 import { cronEvents } from './lib/tools/cron-events'
@@ -337,6 +338,8 @@ function App(): React.JSX.Element {
 
   // Initialize plugin auto-reply agent loop listener only in the main app window.
   usePluginAutoReply(!sessionWindowView && !sshWindowView)
+  // Keep desktop TTS event listener active across all views in the main app window.
+  useGlobalTtsListener(!sessionWindowView && !sshWindowView)
 
   useEffect(() => {
     if (useSettingsStore.persist.hasHydrated()) {

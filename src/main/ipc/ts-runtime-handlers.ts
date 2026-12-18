@@ -6,6 +6,7 @@ import { RunStreamRegistry } from '../runtime/run-stream-registry'
 import { registerMessagePackHandler } from './messagepack-handler'
 import {
   RUNTIME_CAPABILITIES,
+  TERMINAL_STATUSES,
   parseRunSpec,
   type RunSnapshot,
   type RunSummary
@@ -927,12 +928,15 @@ export function registerTsRuntimeHandlers(): void {
     try {
       const { workspaceId, runId, afterSeq } = parseRuntimeRunSnapshotLocator(args)
       assertWindowWorkspace(event, workspaceId)
-      const snapshot = await desktopRuntime.request('run.snapshot', {
+      const snapshot = await desktopRuntime.request<RunSnapshot>('run.snapshot', {
         workspaceId,
         runId,
         afterSeq
       })
       assertWindowWorkspace(event, workspaceId)
+      if (snapshot?.run && TERMINAL_STATUSES.has(snapshot.run.status)) {
+        getDesktopEngineService().endHudSession(runId, 1200)
+      }
       return {
         snapshot
       }
@@ -993,6 +997,7 @@ export function registerTsRuntimeHandlers(): void {
       const { workspaceId, runId } = parseRuntimeRunLocator(args)
       assertWindowWorkspace(event, workspaceId)
       await desktopRuntime.request('run.cancel', { workspaceId, runId })
+      getDesktopEngineService().endHudSession(runId, 800)
       return { cancelled: true }
     } catch (error) {
       return {
@@ -1011,6 +1016,7 @@ export function registerTsRuntimeHandlers(): void {
       const { workspaceId, runId } = parseRuntimeRunLocator(args)
       assertWindowWorkspace(event, workspaceId)
       await desktopRuntime.request('run.cancel', { workspaceId, runId })
+      getDesktopEngineService().endHudSession(runId, 800)
       return { cancelled: true, runId }
     } catch (error) {
       return {

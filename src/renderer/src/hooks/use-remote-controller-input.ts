@@ -41,6 +41,8 @@ export function classifyRemoteKey(key: string): 'key' | 'text' | null {
   return null
 }
 
+export type VideoScaleMode = 'contain' | 'fill'
+
 type VideoGeometry = {
   rect: { left: number; top: number; width: number; height: number }
   videoWidth: number
@@ -48,9 +50,10 @@ type VideoGeometry = {
 }
 
 /**
- * The video element is object-contain, so a non-16:9 remote screen leaves black
- * bars inside it. Mapping against the element rect would offset every click by
- * half a bar; map against the rendered picture instead.
+ * Maps pointer coordinates onto normalized [0, 1] remote desktop coordinates.
+ * In `contain` mode, a non-matching aspect ratio leaves black bars inside the
+ * video element so we map against the rendered picture; in `fill` mode the
+ * picture stretches across the full element rect.
  *
  * clamp is for drags that leave the picture: they should stick to the edge. A
  * hover or a click in the bars is dropped rather than clamped, because sending
@@ -60,15 +63,23 @@ export function normalizeVideoPoint(
   geometry: VideoGeometry,
   clientX: number,
   clientY: number,
-  clamp: boolean
+  clamp: boolean,
+  scaleMode: VideoScaleMode = 'contain'
 ): Point | null {
   const { rect, videoWidth, videoHeight } = geometry
   if (!videoWidth || !videoHeight || !rect.width || !rect.height) return null
-  const scale = Math.min(rect.width / videoWidth, rect.height / videoHeight)
-  const width = videoWidth * scale
-  const height = videoHeight * scale
-  const x = (clientX - rect.left - (rect.width - width) / 2) / width
-  const y = (clientY - rect.top - (rect.height - height) / 2) / height
+  let x: number
+  let y: number
+  if (scaleMode === 'fill') {
+    x = (clientX - rect.left) / rect.width
+    y = (clientY - rect.top) / rect.height
+  } else {
+    const scale = Math.min(rect.width / videoWidth, rect.height / videoHeight)
+    const width = videoWidth * scale
+    const height = videoHeight * scale
+    x = (clientX - rect.left - (rect.width - width) / 2) / width
+    y = (clientY - rect.top - (rect.height - height) / 2) / height
+  }
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null
   if (clamp) {
     return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) }
@@ -113,14 +124,17 @@ function activeModifiers(event: KeyboardEvent): string[] {
 export function useRemoteControllerInput(options: {
   videoRef: RefObject<HTMLVideoElement | null>
   enabled: boolean
+  scaleMode?: VideoScaleMode
   sendInput: (event: RemoteInputEvent) => void
   onError: (message: string) => void
 }): void {
-  const { videoRef, enabled, sendInput, onError } = options
+  const { videoRef, enabled, scaleMode = 'contain', sendInput, onError } = options
   const heldKeys = useRef(new Map<string, HeldKey>())
   const heldButtons = useRef(new Map<PointerButton, Point>())
   const pendingMove = useRef<Point | null>(null)
   const moveFrame = useRef(0)
+  const scaleModeRef = useRef<VideoScaleMode>(scaleMode)
+  scaleModeRef.current = scaleMode
   const callbacks = useRef({ sendInput, onError })
   callbacks.current = { sendInput, onError }
 
@@ -148,7 +162,13 @@ export function useRemoteControllerInput(options: {
     }
 
     const point = (event: { clientX: number; clientY: number }, clamp: boolean): Point | null =>
-      normalizeVideoPoint(readGeometry(video), event.clientX, event.clientY, clamp)
+      normalizeVideoPoint(
+        readGeometry(video),
+        event.clientX,
+        event.clientY,
+        clamp,
+        scaleModeRef.current
+      )
 
     const releaseAll = (): void => {
       cancelPendingMove()

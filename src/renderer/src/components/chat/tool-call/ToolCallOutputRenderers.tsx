@@ -9,6 +9,7 @@ import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-form
 import { MONO_FONT } from '@renderer/lib/constants'
 import { estimateTokens, formatTokens } from '@renderer/lib/format-tokens'
 import { writeSvgStringToClipboard } from '@renderer/lib/utils/image-clipboard'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useAgentStore } from '@renderer/stores/agent-store'
@@ -47,9 +48,11 @@ export function CopyBtn({ text, title }: { text: string; title?: string }): Reac
   return (
     <button
       onClick={() => {
-        navigator.clipboard.writeText(text)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
+        void writeTextToClipboard(text).then((ok) => {
+          if (!ok) return
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1500)
+        })
       }}
       className="ml-auto rounded p-0.5 text-muted-foreground hover:text-foreground transition-colors"
       title={title ?? 'Copy'}

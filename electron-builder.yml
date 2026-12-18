@@ -110,6 +110,10 @@ asarUnpack:
   - out/main/business-schema.mjs
   # The TS CodeGraph SQLite worker is loaded by a Node Worker URL from Main.
   - out/main/graph-store-worker.mjs
+  # Local voice ONNX worker and optional sherpa-onnx native runtime must be unpacked from asar.
+  - out/main/local-voice-worker.*
+  - node_modules/sherpa-onnx-node/**
+  - node_modules/sherpa-onnx-*/**
   # DesktopRuntime's service lease Worker resolves from out/main/../storage.
   - out/storage/lease-worker.mjs
   # The isolated runtime is a utilityProcess entry, and a Node Worker cannot be

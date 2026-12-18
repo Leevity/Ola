@@ -27,6 +27,8 @@ export interface ToolCallState {
   output?: ToolResultContent
   error?: string
   requiresApproval: boolean
+  approvalReason?: string
+  penetratesAutoApprove?: boolean
   extraContent?: ToolCallExtraContent
   sessionId?: string
   startedAt?: number

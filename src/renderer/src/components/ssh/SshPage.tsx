@@ -1,18 +1,26 @@
-﻿import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from 'next-themes'
 import {
+  ArrowLeftRight,
   Bell,
+  Braces,
+  ChevronDown,
   FileCode2,
+  Fingerprint,
   FolderOpen,
+  KeyRound,
   Loader2,
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  ScrollText,
   Server,
   Terminal,
   Upload,
-  X
+  Wrench,
+  X,
+  type LucideIcon
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -23,9 +31,15 @@ import {
 } from '@renderer/lib/theme-presets'
 import { cn } from '@renderer/lib/utils'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import { useSshStore, type SshTab } from '@renderer/stores/ssh-store'
+import { useSshStore, type SshTab, type SshWorkspaceSection } from '@renderer/stores/ssh-store'
 import { WindowControls } from '@renderer/components/layout/WindowControls'
 import { Button } from '@renderer/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@renderer/components/ui/dropdown-menu'
 import {
   Sheet,
   SheetContent,
@@ -38,6 +52,19 @@ import { SshConnectionList } from './SshConnectionList'
 import { SshConnectedWorkspace } from './SshConnectedWorkspace'
 
 type ShellTone = 'library' | 'connect' | 'terminal'
+type SecondaryToolSection = Exclude<SshWorkspaceSection, 'hosts' | 'sftp' | 'terminal'>
+
+const SECONDARY_TOOL_SECTIONS: Array<{
+  key: SecondaryToolSection
+  icon: LucideIcon
+  defaultLabel: string
+}> = [
+  { key: 'keychain', icon: KeyRound, defaultLabel: 'Keychain' },
+  { key: 'forwarding', icon: ArrowLeftRight, defaultLabel: 'Port Forwarding' },
+  { key: 'snippets', icon: Braces, defaultLabel: 'Snippets' },
+  { key: 'knownHosts', icon: Fingerprint, defaultLabel: 'Known Hosts' },
+  { key: 'logs', icon: ScrollText, defaultLabel: 'Logs' }
+]
 
 function getShellTone(showTerminalView: boolean, connected: boolean): ShellTone {
   if (!showTerminalView) return 'library'
@@ -603,9 +630,8 @@ export function SshPage({ embedded = false }: { embedded?: boolean } = {}): Reac
   )
   const activeChromePreset =
     embedded || shellTone !== 'library' ? sshTerminalThemePreset : themePreset
-  // The standalone SSH library follows the app's light/dark scheme. Inside RemotePage,
-  // every surface must stay on the remote workbench's dark terminal canvas so the host
-  // library cannot reintroduce a light strip between the remote titlebar and terminal.
+  // Follow the app's System Settings light/dark mode for standalone SSH while keeping
+  // embedded SSH inside the dark remote workbench visually consistent.
   const activeChromeMode = embedded ? 'dark' : resolvedThemeMode
   const activeChromeThemeTitle = tSettings(getThemePresetDefinition(activeChromePreset).labelKey)
   const activeChromeThemeScope =
@@ -746,8 +772,8 @@ export function SshPage({ embedded = false }: { embedded?: boolean } = {}): Reac
     <div className="flex h-full flex-col overflow-hidden" style={sshWorkspaceStyle}>
       <div
         className={cn(
-          'relative flex h-[52px] shrink-0 items-center gap-3 border-b px-3',
-          embedded ? 'titlebar-no-drag' : 'titlebar-drag',
+          'relative flex shrink-0 items-center gap-3 border-b px-3',
+          embedded ? 'titlebar-no-drag h-11' : 'titlebar-drag h-[52px]',
           !embedded && (isMac ? 'pl-[78px]' : 'pr-[132px]')
         )}
         style={{
@@ -793,7 +819,7 @@ export function SshPage({ embedded = false }: { embedded?: boolean } = {}): Reac
 
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           <div
-            className="titlebar-no-drag flex shrink-0 items-center gap-1 rounded-[14px] border p-1"
+            className="titlebar-no-drag flex shrink-0 items-center gap-1 rounded-[12px] border p-0.5"
             style={{
               background:
                 shellTone === 'terminal' ? shellPalette.terminalPill : shellPalette.surface,
@@ -803,8 +829,8 @@ export function SshPage({ embedded = false }: { embedded?: boolean } = {}): Reac
             <ChromePill
               tone={shellTone}
               palette={shellPalette}
-              active={!showTerminalView && workspaceSection !== 'sftp'}
-              className="h-7 rounded-[10px] px-3 text-[0.78rem]"
+              active={!showTerminalView && workspaceSection === 'hosts'}
+              className="h-7 rounded-[9px] px-3 text-xs"
               onClick={() => setWorkspaceSection('hosts')}
             >
               <Server className="size-3.5" />
@@ -815,12 +841,60 @@ export function SshPage({ embedded = false }: { embedded?: boolean } = {}): Reac
               tone={shellTone}
               palette={shellPalette}
               active={!showTerminalView && workspaceSection === 'sftp'}
-              className="h-7 rounded-[10px] px-3 text-[0.78rem]"
+              className="h-7 rounded-[9px] px-3 text-xs"
               onClick={() => setWorkspaceSection('sftp')}
             >
               <FolderOpen className="size-3.5" />
               <span>SFTP</span>
             </ChromePill>
+
+            {(() => {
+              const activeSecondary = !showTerminalView
+                ? SECONDARY_TOOL_SECTIONS.find((item) => item.key === workspaceSection)
+                : undefined
+              const ActiveIcon = activeSecondary?.icon ?? Wrench
+              const activeLabel = activeSecondary
+                ? t(`workspace.nav.${activeSecondary.key}`, {
+                    defaultValue: activeSecondary.defaultLabel
+                  })
+                : t('workspace.moreTools', { defaultValue: 'Tools' })
+
+              return (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="titlebar-no-drag inline-flex h-7 items-center gap-1.5 rounded-[9px] px-2.5 text-xs font-medium transition-all hover:opacity-90"
+                      style={getChromePillStyle(shellTone, Boolean(activeSecondary), shellPalette)}
+                    >
+                      <ActiveIcon className="size-3.5" />
+                      <span>{activeLabel}</span>
+                      <ChevronDown className="size-3 opacity-70" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-44">
+                    {SECONDARY_TOOL_SECTIONS.map((item) => {
+                      const Icon = item.icon
+                      const isActive = !showTerminalView && workspaceSection === item.key
+                      return (
+                        <DropdownMenuItem
+                          key={item.key}
+                          className={cn(isActive && 'bg-accent font-medium')}
+                          onSelect={() => setWorkspaceSection(item.key)}
+                        >
+                          <Icon className="size-4" />
+                          <span>
+                            {t(`workspace.nav.${item.key}`, {
+                              defaultValue: item.defaultLabel
+                            })}
+                          </span>
+                        </DropdownMenuItem>
+                      )
+                    })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )
+            })()}
           </div>
 
           {!embedded && openTabs.length > 0 ? (

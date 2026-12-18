@@ -2090,14 +2090,67 @@
       "passwordMaskingDesc": "Automatically hold frames and block input whenever a password manager or secure text field is focused.",
       "doubleEscStop": "Double-Esc Physical Emergency Stop",
       "doubleEscStopDesc": "Pressing Esc twice within 1 second immediately halts execution and releases all held keys.",
-      "excludedApps": "Excluded Applications (one per line)"
+      "excludedApps": "Excluded Applications (one per line)",
+      "fastModelRiskEval": "Fast-Model Risk Evaluation",
+      "fastModelRiskEvalDesc": "Use the configured fast model to score pixel-level clicks and ambiguous actions (falls back locally if unavailable or >2.5s)."
     },
     "audit": {
       "title": "Recent Audit Log",
       "description": "Latest 20 redacted desktop automation decisions and actions.",
       "refresh": "Refresh",
       "empty": "No desktop automation actions recorded yet."
-    }
+    },
+    "localModels": {
+      "title": "Local Offline Models (sherpa-onnx)",
+      "description": "Download quantized CPU models for private offline speech recognition and text-to-speech across macOS, Windows, and Linux.",
+      "runtimeReady": "Runtime Ready",
+      "runtimeUnavailable": "Runtime Not Installed",
+      "refresh": "Refresh",
+      "mirrorLabel": "Download Mirror",
+      "mirrors": {
+        "auto": "Auto",
+        "cn-mirror": "China Mirror",
+        "official": "Official"
+      },
+      "recommended": "Recommended",
+      "download": "Download",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "downloadingPercent": "Downloading {{percent}}%",
+      "downloadFailed": "Failed to download local voice model",
+      "deletedToast": "Local voice model deleted",
+      "deleteFailed": "Failed to delete local voice model",
+      "states": {
+        "not-installed": "Not Installed",
+        "downloading": "Downloading",
+        "verifying": "Verifying SHA-256",
+        "extracting": "Extracting",
+        "installed": "Installed",
+        "error": "Error"
+      }
+    },
+    "tts": {
+      "title": "Voice Read-Aloud (TTS)",
+      "description": "Read assistant messages aloud and optionally announce key desktop takeover events using offline or cloud TTS.",
+      "enableLabel": "Enable voice read-aloud",
+      "providerLabel": "TTS Engine",
+      "providers": {
+        "local-sherpa": "Local Offline (sherpa-onnx)",
+        "openai": "OpenAI TTS",
+        "openai-compatible": "OpenAI-Compatible",
+        "disabled": "Disabled"
+      },
+      "localModelLabel": "Local TTS Model",
+      "speakerLabel": "Voice / Speaker",
+      "speedLabel": "Speech Speed",
+      "announceDesktopLabel": "Announce desktop takeover events",
+      "announceDesktopDesc": "Play brief voice status updates when desktop automation pauses, finishes, or needs approval without stealing focus.",
+      "previewButton": "Preview Voice",
+      "stopPreview": "Stop Preview",
+      "previewSentence": "你好，我是 Ola 本地语音助手。Hello, offline speech synthesis is ready.",
+      "previewFailed": "Voice preview failed"
+    },
+    "voiceSteeringShortcut": "Voice Steering Shortcut"
   },
   "permission": {
     "title": "Permissions",
@@ -2626,5 +2679,141 @@
     "empty": "No run traces recorded in this session yet.",
     "spansSummary": "{{count}} spans • {{duration}}ms",
     "runHeader": "Run {{runId}} ({{status}}) — {{duration}}ms"
+  },
+  "voice": {
+    "title": "Voice Input & Steering",
+    "subtitle": "Configure speech-to-text providers, microphone access, and focus-safe voice steering during desktop takeover.",
+    "general": {
+      "title": "Voice Status & Microphone",
+      "description": "Enable voice input and verify system microphone access.",
+      "enableLabel": "Enable voice input"
+    },
+    "permission": {
+      "label": "Microphone Permission",
+      "check": "Check",
+      "request": "Request Access",
+      "openSettings": "Open System Settings",
+      "status": {
+        "granted": "Granted",
+        "denied": "Denied",
+        "restricted": "Restricted",
+        "not-determined": "Not Determined",
+        "unknown": "Unknown"
+      }
+    },
+    "provider": {
+      "title": "Speech-to-Text Provider",
+      "description": "Choose a speech recognition service. API keys remain in the main process and are never exposed to the renderer.",
+      "selectLabel": "STT Provider",
+      "linkedProviderLabel": "Link Existing Ola Provider",
+      "useCustomCredentials": "Use custom API key / URL",
+      "baseUrlLabel": "Custom Base URL",
+      "apiKeyLabel": "API Key",
+      "apiKeyConfiguredPlaceholder": "•••••••• (configured, enter to replace)",
+      "apiKeyPlaceholder": "sk-...",
+      "modelLabel": "Model Name",
+      "options": {
+        "local-sherpa": "Local Offline (sherpa-onnx)",
+        "openai": "OpenAI (Whisper)",
+        "groq": "Groq (Whisper)",
+        "openai-compatible": "OpenAI-Compatible",
+        "gemini": "Google Gemini",
+        "whisper-local": "Local Whisper (Loopback)"
+      },
+      "localAsrMissingTitle": "Offline speech recognition model not installed",
+      "localAsrMissingDesc": "Download SenseVoiceSmall (int8, ~228MB) once to use offline recognition with zero API keys.",
+      "downloadSenseVoiceButton": "Download SenseVoiceSmall (~228MB)"
+    },
+    "connection": {
+      "testButton": "Test Connection",
+      "successToast": "Connection succeeded ({{latency}}ms)",
+      "failedToast": "Connection test failed",
+      "okDetail": "Connected successfully ({{latency}}ms)"
+    },
+    "recognition": {
+      "title": "Recognition & Microphone",
+      "description": "Configure language preference, chat behavior, and test your microphone.",
+      "languageLabel": "Recognition Language",
+      "languages": {
+        "auto": "Auto-detect",
+        "zh": "Chinese",
+        "en": "English"
+      },
+      "deviceLabel": "Microphone Device",
+      "systemDefault": "System Default",
+      "chatAutoSendLabel": "Auto-send after chat transcription",
+      "chatAutoSendDesc": "When off, transcribed text is inserted into the input box so you can review or edit before sending."
+    },
+    "testVoice": {
+      "button": "Test Voice",
+      "stop": "Stop & Transcribe",
+      "transcribing": "Transcribing...",
+      "failedToast": "Voice test failed"
+    },
+    "desktopSteering": {
+      "title": "Desktop Takeover Voice Steering",
+      "description": "Steer active desktop automation tasks hands-free without stealing focus from the controlled application.",
+      "shortcutLabel": "Global Steering Shortcut",
+      "shortcutHint": "Active only while desktop takeover is running or paused (Electron Accelerator format, e.g. Alt+Shift+V).",
+      "shortcutConflict": "Shortcut registration conflicted with another app. Try a different key combination.",
+      "silenceTimeoutLabel": "Silence Auto-Stop (ms)",
+      "silenceTimeoutHint": "Automatically stop recording after silence (0 disables auto-stop)."
+    },
+    "localModels": {
+      "title": "Local Offline Models (sherpa-onnx)",
+      "description": "Download quantized CPU models for private offline speech recognition and text-to-speech across macOS, Windows, and Linux.",
+      "runtimeReady": "Runtime Ready",
+      "runtimeUnavailable": "Runtime Not Installed",
+      "refresh": "Refresh",
+      "mirrorLabel": "Download Mirror",
+      "mirrors": {
+        "auto": "Auto",
+        "cn-mirror": "China Mirror",
+        "official": "Official"
+      },
+      "recommended": "Recommended",
+      "download": "Download",
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "downloadingPercent": "Downloading {{percent}}%",
+      "downloadFailed": "Failed to download local voice model",
+      "deletedToast": "Local voice model deleted",
+      "deleteFailed": "Failed to delete local voice model",
+      "states": {
+        "not-installed": "Not Installed",
+        "downloading": "Downloading",
+        "verifying": "Verifying SHA-256",
+        "extracting": "Extracting",
+        "installed": "Installed",
+        "error": "Error"
+      }
+    },
+    "tts": {
+      "title": "Voice Read-Aloud (TTS)",
+      "description": "Read assistant messages aloud and optionally announce key desktop takeover events using offline or cloud TTS.",
+      "enableLabel": "Enable voice read-aloud",
+      "providerLabel": "TTS Engine",
+      "providers": {
+        "local-sherpa": "Local Offline (sherpa-onnx)",
+        "openai": "OpenAI TTS",
+        "openai-compatible": "OpenAI-Compatible",
+        "disabled": "Disabled"
+      },
+      "localModelLabel": "Local TTS Model",
+      "speakerLabel": "Voice / Speaker",
+      "speedLabel": "Speech Speed",
+      "announceDesktopLabel": "Announce desktop takeover events",
+      "announceDesktopDesc": "Play brief voice status updates when desktop automation pauses, finishes, or needs approval without stealing focus.",
+      "previewButton": "Preview Voice",
+      "stopPreview": "Stop Preview",
+      "previewSentence": "你好，我是 Ola 本地语音助手。Hello, offline speech synthesis is ready.",
+      "previewFailed": "Voice preview failed"
+    },
+    "errors": {
+      "loadFailed": "Failed to load voice settings",
+      "saveFailed": "Failed to save voice settings",
+      "permissionRequestFailed": "Could not request microphone permission",
+      "openSettingsFailed": "Could not open System Settings"
+    }
   }
 }

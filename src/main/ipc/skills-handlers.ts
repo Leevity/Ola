@@ -98,10 +98,10 @@ export function registerSkillsHandlers(): void {
     { content: string; workingDirectory: string } | { error: string }
   >('skills:load', async (args) => await catalog.load(args.name))
 
-  registerMessagePackHandler<{ name: string }, { content: string } | { error: string }>(
-    'skills:read',
-    async (args) => await catalog.read(args.name)
-  )
+  registerMessagePackHandler<
+    { name: string },
+    { content: string; workflowJson?: string } | { error: string }
+  >('skills:read', async (args) => await catalog.read(args.name))
 
   registerMessagePackHandler<{ name: string }, { files: ScanFileInfo[] } | { error: string }>(
     'skills:list-files',
@@ -135,6 +135,23 @@ export function registerSkillsHandlers(): void {
   registerMessagePackHandler<{ name: string; content: string }, MutationResult>(
     'skills:save',
     async (args) => await catalog.save(args.name, args.content)
+  )
+
+  registerMessagePackHandler<
+    {
+      name: string
+      content: string
+      extraFiles?: Record<string, string>
+      overwrite?: boolean
+    },
+    MutationResult & { name?: string; path?: string }
+  >(
+    'skills:create',
+    async (args) =>
+      await catalog.create(args.name, args.content, {
+        extraFiles: args.extraFiles,
+        overwrite: args.overwrite
+      })
   )
 
   registerMessagePackHandler<{ sourcePath: string }, ScanResult | { error: string }>(

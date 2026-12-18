@@ -6,6 +6,7 @@ import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { Sheet, SheetContent } from '@renderer/components/ui/sheet'
 import { MONO_FONT } from '@renderer/lib/constants'
 import { cn } from '@renderer/lib/utils'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import type { AgentRunChangeSet } from '@renderer/stores/agent-store'
 import { useAgentStore } from '@renderer/stores/agent-store'
 import { CodeDiffViewer } from './CodeDiffViewer'
@@ -91,9 +92,11 @@ function CopyIconButton({ text }: { text: string }): React.JSX.Element {
       size="icon-xs"
       className="rounded-full text-muted-foreground hover:bg-muted hover:text-foreground dark:text-zinc-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
       onClick={() => {
-        void navigator.clipboard.writeText(text)
-        setCopied(true)
-        window.setTimeout(() => setCopied(false), 1500)
+        void writeTextToClipboard(text).then((ok) => {
+          if (!ok) return
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 1500)
+        })
       }}
       title={t('action.copy', { ns: 'common' })}
       aria-label={t('action.copy', { ns: 'common' })}

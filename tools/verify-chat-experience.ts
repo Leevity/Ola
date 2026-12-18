@@ -1,4 +1,4 @@
-﻿import { readdir } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import {
   preserveViewportOffsetAfterPrepend,
   resolveChatAutoScrollState,
@@ -269,7 +269,7 @@ assertMatch(
 )
 assertMatch(
   planReviewCard,
-  /navigator\s*\.\s*clipboard\s*\.\s*writeText/,
+  /writeTextToClipboard|navigator\s*\.\s*clipboard\s*\.\s*writeText/,
   'plan markdown copy action is missing'
 )
 assertMatch(

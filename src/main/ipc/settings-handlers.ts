@@ -8,6 +8,7 @@ import {
   type PermissionPolicySnapshot
 } from '../../shared/permission-policy'
 import { createLogger } from '../../shared/logger'
+import { updateAppTrayLanguage } from '../bootstrap/tray-and-lifecycle'
 
 const log = createLogger('SettingsHandlers')
 
@@ -309,6 +310,8 @@ export function registerSettingsHandlers(): void {
       try {
         await writeSettingsValue(root)
         broadcastSettingsChanged(null)
+        const nextLang = readPersistedSettingsState().language
+        if (typeof nextLang === 'string') updateAppTrayLanguage(nextLang)
         return { success: true }
       } catch (error) {
         return { success: false, error: error instanceof Error ? error.message : String(error) }
@@ -360,6 +363,11 @@ export function registerSettingsHandlers(): void {
           args.patch.remove.includes('systemProxyBypassRules'))
       if (patchTouchedProxy || nextProxyUrl !== prevProxyUrl || nextBypass !== prevBypass) {
         await applySystemProxy(nextProxyUrl, nextBypass)
+      }
+      if (nextState.language !== prevState.language) {
+        updateAppTrayLanguage(
+          typeof nextState.language === 'string' ? nextState.language : undefined
+        )
       }
     }
 

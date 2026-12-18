@@ -1200,6 +1200,53 @@ export function InputArea({
     clearPendingSessionMessages(activeSessionId)
   }, [activeSessionId, clearSessionMessages])
 
+  const handleVoiceTranscript = React.useCallback(
+    (transcript: string, autoSend: boolean) => {
+      const cleaned = transcript.trim()
+      if (!cleaned) return
+      if (autoSend && !isStreaming && !disabled && inputDraftHydrated && !needsWorkingFolder) {
+        const liveState = getLiveEditorState()
+        const existing = liveState.promptText.trim()
+        const combined = existing
+          ? /\s$/.test(existing)
+            ? `${existing}${cleaned}`
+            : `${existing} ${cleaned}`
+          : cleaned
+        onSend(combined, undefined, {
+          clearCompletedTasksOnTurnStart: true,
+          enablePlanMode: planMode || undefined,
+          conversationMode: resolvedConversationMode.mode
+        })
+        if (existing) {
+          resetComposer()
+        }
+        return
+      }
+      const current = textRef.current
+      const separator = current.length > 0 && !/\s$/.test(current) ? ' ' : ''
+      applyEditorStateFromSerializedText(
+        `${current}${separator}${cleaned}`,
+        selectedFilesRef.current
+      )
+      requestAnimationFrame(() => {
+        focusInputAtEnd()
+      })
+    },
+    [
+      applyEditorStateFromSerializedText,
+      disabled,
+      focusInputAtEnd,
+      getLiveEditorState,
+      inputDraftHydrated,
+      isStreaming,
+      needsWorkingFolder,
+      onSend,
+      planMode,
+      resetComposer,
+      resolvedConversationMode.mode
+    ]
+  )
+
   return (
     <div
       ref={rootRef}
@@ -1539,6 +1586,7 @@ export function InputArea({
             canSend={canSend}
             onSend={handleSend}
             onStop={onStop}
+            onVoiceTranscript={handleVoiceTranscript}
           />
         </div>
       </div>

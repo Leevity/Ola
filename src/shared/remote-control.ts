@@ -293,3 +293,67 @@ export type RemoteTaskRejection =
 export type RemoteTaskDecision =
   | { accepted: true; taskId: string; sessionId: string; automatic: boolean }
   | { accepted: false; taskId: string; reason: RemoteTaskRejection }
+
+export type RemoteCaptureProbeStatus = 'idle' | 'requesting' | 'capturing' | 'error'
+
+export type RemoteCaptureSource = {
+  id: string
+  name: string
+  displayId: string
+  primary: boolean
+}
+
+export type RemoteHostPeerStatus =
+  | 'idle'
+  | 'listening'
+  | 'connecting'
+  | 'connected'
+  | 'error'
+  | 'closed'
+
+/**
+ * Serializable mirror of the single-host screen capture stream and inbound
+ * peer status owned by `RemoteControlHost` in the main window.
+ */
+export type RemoteCaptureHostState = {
+  hostAvailable: boolean
+  status: RemoteCaptureProbeStatus
+  error: string | null
+  permissionBlocked: 'screen' | 'accessibility' | null
+  accessibilityGranted: boolean
+  isPackaged: boolean
+  label: string | null
+  width: number | null
+  height: number | null
+  startedAt: number | null
+  sources: RemoteCaptureSource[]
+  selectedSourceId: string | null
+  displayId: string | null
+  inboundPeerStatus: RemoteHostPeerStatus
+  inboundSessionId: string | null
+  inboundPeerDeviceName: string | null
+}
+
+export type RemoteCaptureHostCommandAction =
+  | 'start'
+  | 'stop'
+  | 'load-sources'
+  | 'select-source'
+  | 'disconnect-inbound'
+
+export type RemoteCaptureHostCommandRequest = {
+  action: RemoteCaptureHostCommandAction
+  sourceId?: string
+}
+
+export type RemoteCaptureHostCommandEvent = {
+  requestId: string
+  action: RemoteCaptureHostCommandAction
+  sourceId?: string
+}
+
+export type RemoteCaptureHostCommandResult = {
+  requestId: string
+  ok: boolean
+  error?: string
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Copy, KeyRound, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Copy, KeyRound, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Badge } from '@renderer/components/ui/badge'
@@ -19,6 +19,7 @@ export function RemoteE2ePeersCard(): React.JSX.Element {
   const [peers, setPeers] = useState<PairedPeerRecord[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [expanded, setExpanded] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
@@ -28,8 +29,10 @@ export function RemoteE2ePeersCard(): React.JSX.Element {
         ipcClient.invoke(IPC.E2E_IDENTITY_GET) as Promise<E2eIdentityInfo>,
         ipcClient.invoke(IPC.E2E_PEERS_LIST) as Promise<PairedPeerRecord[]>
       ])
+      const nextPeers = Array.isArray(peerList) ? peerList : []
       setIdentity(idInfo)
-      setPeers(Array.isArray(peerList) ? peerList : [])
+      setPeers(nextPeers)
+      if (nextPeers.length > 0) setExpanded(true)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -55,20 +58,31 @@ export function RemoteE2ePeersCard(): React.JSX.Element {
   }
 
   return (
-    <div className="space-y-3 rounded-xl border p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <KeyRound className="size-4 text-muted-foreground" />
-          <span>{t('remoteE2e.title', { defaultValue: 'End-to-End Device Security' })}</span>
+    <div className="rounded-xl border">
+      <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium"
+        >
+          {expanded ? (
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+          <span className="truncate">
+            {t('remoteE2e.title', { defaultValue: 'End-to-End Device Security' })}
+          </span>
           <Badge variant="outline" className="text-[10px]">
-            P-256
+            P-256 · {peers.length}
           </Badge>
-        </div>
+        </button>
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          className="size-7"
+          className="size-7 shrink-0"
           disabled={loading}
           aria-label={t('remoteE2e.refresh', { defaultValue: 'Refresh E2E peers' })}
           onClick={() => void load()}
@@ -77,70 +91,74 @@ export function RemoteE2ePeersCard(): React.JSX.Element {
         </Button>
       </div>
 
-      {identity ? (
-        <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs">
-          <div className="min-w-0">
-            <div className="text-[11px] text-muted-foreground">
-              {t('remoteE2e.deviceId', { defaultValue: 'Local P-256 Device ID' })}
-            </div>
-            <div className="truncate font-mono font-medium">{identity.deviceId}</div>
-          </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 shrink-0"
-            aria-label={t('remoteE2e.copyDeviceId', { defaultValue: 'Copy device ID' })}
-            onClick={() => {
-              void navigator.clipboard.writeText(identity.deviceId)
-              toast.success(t('remoteE2e.copied', { defaultValue: 'Device ID copied' }))
-            }}
-          >
-            <Copy className="size-3.5" />
-          </Button>
-        </div>
-      ) : null}
-
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
-
-      <div className="space-y-1.5">
-        <div className="text-xs font-medium text-muted-foreground">
-          {t('remoteE2e.pairedPeers', {
-            count: peers.length,
-            defaultValue: 'Paired Devices ({{count}})'
-          })}
-        </div>
-        {peers.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {t('remoteE2e.empty', { defaultValue: 'No E2E paired devices yet.' })}
-          </p>
-        ) : (
-          peers.map((peer) => (
-            <div
-              key={peer.deviceId}
-              className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
-            >
+      {expanded ? (
+        <div className="space-y-3 border-t px-4 py-3">
+          {identity ? (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs">
               <div className="min-w-0">
-                <div className="truncate font-medium">{peer.name}</div>
-                <div className="truncate font-mono text-[11px] text-muted-foreground">
-                  {peer.deviceId}
+                <div className="text-[11px] text-muted-foreground">
+                  {t('remoteE2e.deviceId', { defaultValue: 'Local P-256 Device ID' })}
                 </div>
+                <div className="truncate font-mono font-medium">{identity.deviceId}</div>
               </div>
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="h-7 shrink-0 px-2 text-destructive hover:text-destructive"
-                disabled={loading}
-                onClick={() => void handleRevoke(peer.deviceId)}
+                size="icon"
+                className="size-7 shrink-0"
+                aria-label={t('remoteE2e.copyDeviceId', { defaultValue: 'Copy device ID' })}
+                onClick={() => {
+                  void navigator.clipboard.writeText(identity.deviceId)
+                  toast.success(t('remoteE2e.copied', { defaultValue: 'Device ID copied' }))
+                }}
               >
-                <Trash2 className="mr-1 size-3.5" />
-                {t('remoteE2e.revoke', { defaultValue: 'Revoke' })}
+                <Copy className="size-3.5" />
               </Button>
             </div>
-          ))
-        )}
-      </div>
+          ) : null}
+
+          {error ? <p className="text-xs text-destructive">{error}</p> : null}
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-muted-foreground">
+              {t('remoteE2e.pairedPeers', {
+                count: peers.length,
+                defaultValue: 'Paired Devices ({{count}})'
+              })}
+            </div>
+            {peers.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {t('remoteE2e.empty', { defaultValue: 'No E2E paired devices yet.' })}
+              </p>
+            ) : (
+              peers.map((peer) => (
+                <div
+                  key={peer.deviceId}
+                  className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{peer.name}</div>
+                    <div className="truncate font-mono text-[11px] text-muted-foreground">
+                      {peer.deviceId}
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 shrink-0 px-2 text-destructive hover:text-destructive"
+                    disabled={loading}
+                    onClick={() => void handleRevoke(peer.deviceId)}
+                  >
+                    <Trash2 className="mr-1 size-3.5" />
+                    {t('remoteE2e.revoke', { defaultValue: 'Revoke' })}
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -13,6 +13,7 @@ import { registerAskUserTools } from './ask-user-tool'
 import { registerPlanTools } from './plan-tool'
 import { registerCronTools } from './cron-tool'
 import { registerNotifyTool } from './notify-tool'
+import { registerDesktopAutomationTools } from './desktop-automation-tool'
 import { registerGoalTools } from './goal-tool'
 import { registerMemoryTools } from './memory-tool'
 import { refreshDynamicToolCatalog } from './dynamic-tool-catalog'
@@ -42,6 +43,7 @@ export function registerAllTools(): Promise<void> {
     registerPlanTools()
     registerCronTools()
     registerNotifyTool()
+    registerDesktopAutomationTools()
     registerGoalTools()
     registerMemoryTools()
     updateCanvasToolRegistration(useSettingsStore.getState().advancedDrawEnabled)

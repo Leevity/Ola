@@ -923,7 +923,9 @@ export async function sendChatMessage(
         ? scenarioToolDefs
         : []
     const chatModeToolDefs = filterChatModeToolDefinitions(baseChatModeToolDefs).filter(
-      (definition) => toolRegistry.getRegistration(definition.name)?.capability.readOnly === true
+      (definition) =>
+        definition.name === 'AskUserQuestion' ||
+        toolRegistry.getRegistration(definition.name)?.capability.readOnly === true
     )
     const sessionScope: SessionMemoryScope = session?.pluginId ? 'channel' : 'main'
     const sessionWorkingFolder = resolveSessionWorkingFolder(session)

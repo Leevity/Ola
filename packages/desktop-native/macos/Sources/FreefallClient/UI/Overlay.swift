@@ -57,7 +57,7 @@ struct OverlayRootView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
+            if model.showBuddy && !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
                     for d in pose.trail {
                         let p = local(d.point)
@@ -67,7 +67,7 @@ struct OverlayRootView: View {
                 }
                 .allowsHitTesting(false)
             }
-            if let r = model.ripple {
+            if model.showBuddy, let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
                 Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
                     .frame(width: 26, height: 26)
@@ -76,7 +76,7 @@ struct OverlayRootView: View {
                     .position(local(r.point))
                     .allowsHitTesting(false)
             }
-            if model.visible && onThisScreen {
+            if model.showBuddy && model.visible && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
                           burst: model.burstStart.map { pose.time - $0 })
                     .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
@@ -210,7 +210,9 @@ public final class OverlayController {
     var timer: Timer?
     var observer: NSObjectProtocol?
 
-    public init(model: BuddyModel = BuddyModel()) {
+    public init(model: BuddyModel = BuddyModel(), showBuddy: Bool = true) {
+        model.showBuddy = showBuddy
+        if !showBuddy { model.followPointer = false }
         self.model = model
     }
 

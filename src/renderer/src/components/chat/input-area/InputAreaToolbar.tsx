@@ -25,6 +25,7 @@ import { ModelSwitcher } from '../ModelSwitcher'
 import { ContextRing } from './ContextRing'
 import { ReadOnlyModelBadge } from './input-area-helpers'
 import { PermissionModeDropdown, type ComposerPermissionMode } from './PermissionModeDropdown'
+import { VoiceInputButton } from './VoiceInputButton'
 
 export function InputAreaToolbar({
   bottomToolbarRef,
@@ -75,7 +76,8 @@ export function InputAreaToolbar({
   onOptimizePrompt,
   canSend,
   onSend,
-  onStop
+  onStop,
+  onVoiceTranscript
 }: {
   bottomToolbarRef: React.RefObject<HTMLDivElement | null>
   composerVariant: 'session' | 'project'
@@ -130,6 +132,7 @@ export function InputAreaToolbar({
   canSend: boolean
   onSend: () => void
   onStop?: () => void
+  onVoiceTranscript?: (text: string, autoSend: boolean) => void
 }): React.JSX.Element {
   const { t } = useTranslation('chat')
   const composerIconControlClass = 'composer-control size-7 rounded-full'
@@ -299,6 +302,14 @@ export function InputAreaToolbar({
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
+          )}
+
+          {onVoiceTranscript && (
+            <VoiceInputButton
+              disabled={disabled || isOptimizing || !inputDraftHydrated}
+              onTranscript={onVoiceTranscript}
+              sessionId={draftSessionId}
+            />
           )}
 
           <Tooltip>

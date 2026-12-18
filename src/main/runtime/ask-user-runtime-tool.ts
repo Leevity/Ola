@@ -28,8 +28,16 @@ function validateQuestions(value: unknown): Array<Record<string, unknown>> {
       question: text(question.question),
       header: text(question.header),
       options: options.map((option) => {
-        const value = record(option)
-        return { label: text(value.label), description: text(value.description) }
+        const optionRecord = record(option)
+        const preview =
+          typeof optionRecord.preview === 'string' && optionRecord.preview.trim()
+            ? optionRecord.preview.trim().slice(0, MAX_TEXT)
+            : undefined
+        return {
+          label: text(optionRecord.label),
+          description: text(optionRecord.description),
+          ...(preview ? { preview } : {})
+        }
       }),
       multiSelect: question.multiSelect === true
     }
@@ -57,10 +65,14 @@ export function createAskUserRuntimeTool(): ToolDefinition {
     execute: async (value, context) => {
       if (context.run.unattended || !context.requestInteraction)
         throw new RuntimeError('QUESTION_INTERACTION_UNAVAILABLE')
+      const basePayload = record(value)
+      const toolUseId = context.toolCallId?.trim()
       return await context.requestInteraction({
-        interactionId: `question:${context.run.runId}`,
+        interactionId: toolUseId
+          ? `question:${context.run.runId}:${toolUseId}`
+          : `question:${context.run.runId}`,
         kind: 'question',
-        payload: value,
+        payload: toolUseId ? { ...basePayload, toolUseId } : basePayload,
         version: '1'
       })
     }

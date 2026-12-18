@@ -2,16 +2,24 @@ import { create } from 'zustand'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useRemotePeerStore } from '@renderer/stores/remote-peer-store'
+import type {
+  RemoteCaptureHostCommandRequest,
+  RemoteCaptureHostState,
+  RemoteCaptureProbeStatus,
+  RemoteCaptureSource,
+  RemoteHostPeerStatus
+} from '../../../shared/remote-control'
 
-export type RemoteCaptureProbeStatus = 'idle' | 'requesting' | 'capturing' | 'error'
-export type RemoteCaptureSource = {
-  id: string
-  name: string
-  displayId: string
-  primary: boolean
+export type { RemoteCaptureProbeStatus, RemoteCaptureSource }
+
+type HostCommandResponse = {
+  delegated: boolean
+  ok: boolean
+  error?: string
 }
 
 type RemoteCaptureStore = {
+  hostAvailable: boolean
   status: RemoteCaptureProbeStatus
   error: string | null
   permissionBlocked: 'screen' | 'accessibility' | null
@@ -24,14 +32,26 @@ type RemoteCaptureStore = {
   sources: RemoteCaptureSource[]
   selectedSourceId: string | null
   displayId: string | null
+  inboundPeerStatus: RemoteHostPeerStatus
+  inboundSessionId: string | null
+  inboundPeerDeviceName: string | null
+  hydrateFromHost: () => Promise<void>
   loadSources: () => Promise<void>
   selectSource: (sourceId: string) => void
   stop: () => void
   startProbe: () => Promise<void>
+  disconnectInboundSession: () => Promise<void>
   openPrivacySettings: (pane: 'screen' | 'accessibility') => Promise<void>
 }
 
 let captureStream: MediaStream | null = null
+/**
+ * True only in the renderer hosting `RemoteControlHost` (main window).
+ * Secondary windows (such as the detached remote-control window) proxy capture
+ * commands to the host so the real Chromium `MediaStream` always lives in the
+ * same renderer as the inbound WebRTC peer connection.
+ */
+let isCaptureHost = false
 /**
  * An in-flight startProbe, so concurrent callers share one attempt. Unattended
  * access starts capture on its own AND the inbound offer starts one; without
@@ -40,12 +60,84 @@ let captureStream: MediaStream | null = null
  */
 let probeInFlight: Promise<void> | null = null
 
+export function setRemoteCaptureHostMode(enabled: boolean): void {
+  isCaptureHost = enabled
+  useRemoteCaptureStore.setState({ hostAvailable: enabled })
+}
+
+export function isRemoteCaptureHostMode(): boolean {
+  return isCaptureHost
+}
+
 export function getRemoteCaptureStream(): MediaStream | null {
   return captureStream
 }
 
 export function getRemoteCaptureDisplayId(): string | null {
   return useRemoteCaptureStore.getState().displayId
+}
+
+export function buildRemoteCaptureHostStatePayload(): Omit<
+  RemoteCaptureHostState,
+  'hostAvailable'
+> {
+  const capture = useRemoteCaptureStore.getState()
+  const peer = useRemotePeerStore.getState()
+  const isControlled = peer.role === 'controlled'
+  return {
+    status: capture.status,
+    error: capture.error,
+    permissionBlocked: capture.permissionBlocked,
+    accessibilityGranted: capture.accessibilityGranted,
+    isPackaged: capture.isPackaged,
+    label: capture.label,
+    width: capture.width,
+    height: capture.height,
+    startedAt: capture.startedAt,
+    sources: capture.sources,
+    selectedSourceId: capture.selectedSourceId,
+    displayId: capture.displayId,
+    inboundPeerStatus: isControlled ? peer.status : 'idle',
+    inboundSessionId: isControlled ? peer.sessionId : null,
+    inboundPeerDeviceName: isControlled ? peer.peerDeviceName : null
+  }
+}
+
+function applyMirroredHostState(snapshot: RemoteCaptureHostState): void {
+  if (isCaptureHost) return
+  useRemoteCaptureStore.setState({
+    hostAvailable: snapshot.hostAvailable,
+    status: snapshot.status,
+    error: snapshot.error,
+    permissionBlocked: snapshot.permissionBlocked,
+    accessibilityGranted: snapshot.accessibilityGranted,
+    isPackaged: snapshot.isPackaged,
+    label: snapshot.label,
+    width: snapshot.width,
+    height: snapshot.height,
+    startedAt: snapshot.startedAt,
+    sources: Array.isArray(snapshot.sources) ? snapshot.sources : [],
+    selectedSourceId: snapshot.selectedSourceId,
+    displayId: snapshot.displayId,
+    inboundPeerStatus: snapshot.inboundPeerStatus,
+    inboundSessionId: snapshot.inboundSessionId,
+    inboundPeerDeviceName: snapshot.inboundPeerDeviceName
+  })
+}
+
+async function sendHostCommand(
+  request: RemoteCaptureHostCommandRequest
+): Promise<HostCommandResponse> {
+  try {
+    const result = (await ipcClient.invoke(
+      IPC.REMOTE_CAPTURE_HOST_COMMAND,
+      request
+    )) as HostCommandResponse | null
+    if (result && typeof result.delegated === 'boolean') return result
+  } catch {
+    // Fall back to local execution when the host bridge is unavailable (e.g. unit tests).
+  }
+  return { delegated: false, ok: false }
 }
 
 async function fetchCaptureSources(): Promise<RemoteCaptureSource[]> {
@@ -60,7 +152,22 @@ function stopStream(): void {
   captureStream = null
 }
 
+function stopLocalCapture(set: (patch: Partial<RemoteCaptureStore>) => void): void {
+  stopStream()
+  set({
+    status: 'idle',
+    error: null,
+    permissionBlocked: null,
+    label: null,
+    width: null,
+    height: null,
+    startedAt: null,
+    displayId: null
+  })
+}
+
 export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
+  hostAvailable: false,
   status: 'idle',
   error: null,
   permissionBlocked: null,
@@ -73,7 +180,33 @@ export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
   sources: [],
   selectedSourceId: null,
   displayId: null,
+  inboundPeerStatus: 'idle',
+  inboundSessionId: null,
+  inboundPeerDeviceName: null,
+  hydrateFromHost: async () => {
+    if (isCaptureHost) return
+    try {
+      const snapshot = (await ipcClient.invoke(
+        IPC.REMOTE_CAPTURE_STATE_GET
+      )) as RemoteCaptureHostState | null
+      if (snapshot && typeof snapshot === 'object') {
+        applyMirroredHostState(snapshot)
+      }
+    } catch {
+      // Ignore when main host bridge is unavailable.
+    }
+  },
   loadSources: async () => {
+    if (!isCaptureHost) {
+      const delegated = await sendHostCommand({ action: 'load-sources' })
+      if (delegated.delegated) {
+        await useRemoteCaptureStore.getState().hydrateFromHost()
+        if (!delegated.ok) {
+          throw new Error(delegated.error || 'Failed to load capture sources')
+        }
+        return
+      }
+    }
     const sources = await fetchCaptureSources()
     const current = useRemoteCaptureStore.getState().selectedSourceId
     const selected =
@@ -84,6 +217,15 @@ export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
     set({ sources, selectedSourceId: selected?.id ?? null })
   },
   selectSource: (sourceId) => {
+    if (!isCaptureHost) {
+      void sendHostCommand({ action: 'select-source', sourceId }).then((delegated) => {
+        if (delegated.delegated) return
+        const state = useRemoteCaptureStore.getState()
+        const source = state.sources.find((item) => item.id === sourceId)
+        if (source) set({ selectedSourceId: source.id, displayId: source.displayId })
+      })
+      return
+    }
     const state = useRemoteCaptureStore.getState()
     const source = state.sources.find((item) => item.id === sourceId)
     if (!source) return
@@ -100,30 +242,61 @@ export const useRemoteCaptureStore = create<RemoteCaptureStore>((set) => ({
     }
   },
   stop: () => {
-    stopStream()
-    set({
-      status: 'idle',
-      error: null,
-      permissionBlocked: null,
-      label: null,
-      width: null,
-      height: null,
-      startedAt: null,
-      displayId: null
-    })
+    if (!isCaptureHost) {
+      void sendHostCommand({ action: 'stop' }).then((delegated) => {
+        if (!delegated.delegated) stopLocalCapture(set)
+      })
+      return
+    }
+    stopLocalCapture(set)
   },
   startProbe: () => {
     if (probeInFlight) return probeInFlight
-    const attempt = runProbe()
+    const attempt = (async () => {
+      if (!isCaptureHost) {
+        const delegated = await sendHostCommand({ action: 'start' })
+        if (delegated.delegated) {
+          await useRemoteCaptureStore.getState().hydrateFromHost()
+          if (!delegated.ok) {
+            throw new Error(delegated.error || 'Failed to start screen capture')
+          }
+          return
+        }
+      }
+      await runProbe()
+    })()
     probeInFlight = attempt.finally(() => {
       if (probeInFlight === attempt) probeInFlight = null
     })
     return probeInFlight
   },
+  disconnectInboundSession: async () => {
+    if (!isCaptureHost) {
+      const delegated = await sendHostCommand({ action: 'disconnect-inbound' })
+      if (delegated.delegated) {
+        await useRemoteCaptureStore.getState().hydrateFromHost()
+        return
+      }
+    }
+    if (useRemotePeerStore.getState().role === 'controlled') {
+      useRemotePeerStore.getState().closeSession()
+    }
+  },
   openPrivacySettings: async (pane) => {
     await ipcClient.invoke(IPC.REMOTE_CAPTURE_OPEN_PRIVACY_SETTINGS, { pane })
   }
 }))
+
+if (
+  typeof window !== 'undefined' &&
+  typeof (window as { electron?: { ipcRenderer?: { on?: unknown } } }).electron?.ipcRenderer?.on ===
+    'function'
+) {
+  ipcClient.on(IPC.REMOTE_CAPTURE_STATE_CHANGED, (payload) => {
+    if (!payload || typeof payload !== 'object') return
+    applyMirroredHostState(payload as RemoteCaptureHostState)
+  })
+}
 
 /**
  * getDisplayMedia is the supported path. Main answers it with the display named

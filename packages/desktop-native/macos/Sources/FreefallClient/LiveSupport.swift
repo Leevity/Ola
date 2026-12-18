@@ -45,10 +45,19 @@ public enum AXSearch {
     /// The walk behind `elements` and the element table (`ElementReader`):
     /// each listed element with its AX handle.
     static func collect(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int) -> (String?, [(AXNode, AXElementInfo)]) {
-        guard let a, let m = mapping else { return (nil, []) }
+        let (name, found, _) = collectWithStats(of: a, mapping: mapping, limit: limit, maxNodes: maxNodes)
+        return (name, found)
+    }
+
+    static func collectWithStats(of a: NSRunningApplication?, mapping: Mapping?, limit: Int, maxNodes: Int)
+        -> (String?, [(AXNode, AXElementInfo)], String)
+    {
+        guard let a else { return (nil, [], "app_not_found") }
+        guard let m = mapping else { return (a.localizedName, [], "no_frame_mapping pid=\(a.processIdentifier)") }
         let root = AXNode.application(pid: a.processIdentifier)
         var out: [(AXNode, AXElementInfo)] = []
         let windows = root.allWindows
+        let displayRect = CGRect(x: m.display.x, y: m.display.y, width: m.display.widthPt, height: m.display.heightPt)
         // Open menus, popovers, sheets and dialogs are walked first, so the
         // node and element caps never cut them for controls behind them.
         // Only this app's tree: the same root, the same secure-field rule.
@@ -63,6 +72,7 @@ public enum AXSearch {
         // have had walked from its window: the gate reads it.
         stack += transient.reversed().map { ($0.node, "", ElementContext.inheritedDialogText($0.node), $0.layer, true) }
         var seen = 0
+        var clipped = 0
         while let (n, ancestor, dialog, inherited, isRoot) = stack.popLast(), seen < maxNodes, out.count < limit {
             seen += 1
             // An open container is walked once, from its own entry: not again
@@ -73,22 +83,30 @@ public enum AXSearch {
             if isSecure(role: role, subrole: subrole) { continue }  // and nothing under it
             let layer = ElementContext.layer(role: role, subrole: subrole) ?? inherited
             let title = n.title, label = n.label
-            if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1,
-               let p0 = m.toShot(f.minX, f.minY), let p1 = m.toShot(min(f.maxX, m.display.x + m.display.widthPt - 0.5),
-                                                                     min(f.maxY, m.display.y + m.display.heightPt - 0.5))
-            {
-                let id = n.identifier
-                let placeholder = n.string("AXPlaceholderValue") ?? ""
-                let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
-                let value = String((n.value ?? "").prefix(120))
-                let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
-                if named || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
-                    let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
-                    out.append((n, AXElementInfo(role: role, title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
-                                                 id: id.nilIfEmpty, value: value.nilIfEmpty,
-                                                 x: p0.x, y: p0.y, w: max(1, p1.x - p0.x), h: max(1, p1.y - p0.y),
-                                                 help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
-                                                 dialog: dialog.nilIfEmpty, layer: layer)))
+            if roles.contains(role), let f = n.frame, f.width > 1, f.height > 1 {
+                // Intersect with display bounds so scrolled text areas (minY < display.y)
+                // or slightly off-edge controls are clamped rather than dropped.
+                let vis = f.intersection(displayRect)
+                if !vis.isNull, vis.width > 1, vis.height > 1,
+                   let p0 = m.toShot(vis.minX, vis.minY),
+                   let p1 = m.toShot(min(vis.maxX, m.display.x + m.display.widthPt - 0.5),
+                                     min(vis.maxY, m.display.y + m.display.heightPt - 0.5))
+                {
+                    let id = n.identifier
+                    let placeholder = n.string("AXPlaceholderValue") ?? ""
+                    let help = String((n.string(kAXHelpAttribute) ?? "").prefix(ElementContext.nameLimit))
+                    let value = String((n.value ?? "").prefix(120))
+                    let named = !(title.isEmpty && label.isEmpty && id.isEmpty && placeholder.isEmpty && value.isEmpty)
+                    if named || AXNode.textRoles.contains(role) || ElementContext.listsUnnamed(pressable: AXNode.pressRoles.contains(role), help: help, ancestor: ancestor) {
+                        let unnamed = title.isEmpty && label.isEmpty && placeholder.isEmpty && help.isEmpty && id.isEmpty
+                        out.append((n, AXElementInfo(role: role, title: title.nilIfEmpty, label: label.nilIfEmpty, placeholder: placeholder.nilIfEmpty,
+                                                     id: id.nilIfEmpty, value: value.nilIfEmpty,
+                                                     x: p0.x, y: p0.y, w: max(1, p1.x - p0.x), h: max(1, p1.y - p0.y),
+                                                     help: help.nilIfEmpty, ancestor: unnamed ? ancestor.nilIfEmpty : nil,
+                                                     dialog: dialog.nilIfEmpty, layer: layer)))
+                    }
+                } else {
+                    clipped += 1
                 }
             }
             // Text fields and buttons rarely hold more actionable children.
@@ -99,7 +117,8 @@ public enum AXSearch {
                 stack.append(contentsOf: n.children.reversed().map { ($0, childAncestor, childDialog, layer, false) })
             }
         }
-        return (a.localizedName, out)
+        let stats = "pid=\(a.processIdentifier) trusted=\(AXIsProcessTrusted()) hidden=\(a.isHidden) windows=\(windows.count) visited=\(seen) clipped=\(clipped) display=(\(Int(m.display.x)),\(Int(m.display.y)),\(Int(m.display.widthPt)),\(Int(m.display.heightPt)))"
+        return (a.localizedName, out, stats)
     }
 
     /// The app's open menus, popovers, sheets and dialogs, found cheaply

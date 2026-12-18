@@ -1,3 +1,4 @@
+import { nanoid } from 'nanoid'
 import { toast } from 'sonner'
 import i18n from '@renderer/locales'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
@@ -24,6 +25,7 @@ import { recordUsageEvent } from '@renderer/lib/usage-analytics'
 import { resolveCompressionContextLength } from '@renderer/lib/agent/context-compression'
 import { applyRecentVisualContext } from '@renderer/lib/agent/visual-context'
 import {
+  addRuntimeMessage,
   appendRuntimeContentBlock,
   appendRuntimeTextDelta,
   appendRuntimeToolUse,
@@ -211,6 +213,26 @@ export async function runSimpleChat(
     let thinkingDone = false
     let hasThinkingDelta = false
     let lastRequestDebugInfo: RequestDebugInfo | undefined
+    const persistedTsToolResults = new Map<
+      string,
+      { toolUseId: string; content: string; isError?: boolean }
+    >()
+    const flushPersistedChatToolResults = (): void => {
+      if (persistedTsToolResults.size === 0) return
+      const entries = [...persistedTsToolResults.values()]
+      persistedTsToolResults.clear()
+      addRuntimeMessage(sessionId, {
+        id: nanoid(),
+        role: 'user',
+        content: entries.map((tr) => ({
+          type: 'tool_result' as const,
+          toolUseId: tr.toolUseId,
+          content: tr.content,
+          ...(tr.isError ? { isError: true } : {})
+        })),
+        createdAt: Date.now()
+      })
+    }
     for await (const event of stream) {
       if (signal.aborted) break
 
@@ -328,7 +350,7 @@ export async function runSimpleChat(
             )
           }
           break
-        case 'tool_call_result':
+        case 'tool_call_result': {
           refreshTsRuntimePlan(sessionId, event.toolCall.name, event.toolCall.status)
           if (isSessionForeground(sessionId)) {
             useAgentStore.getState().updateToolCall(
@@ -342,12 +364,29 @@ export async function runSimpleChat(
               sessionId
             )
           }
+          if (event.toolCall.status === 'completed' || event.toolCall.status === 'error') {
+            const serializedOutput =
+              typeof event.toolCall.output === 'string'
+                ? event.toolCall.output
+                : event.toolCall.output !== undefined
+                  ? JSON.stringify(event.toolCall.output)
+                  : (event.toolCall.error ?? '')
+            persistedTsToolResults.set(event.toolCall.id, {
+              toolUseId: event.toolCall.id,
+              content: serializedOutput,
+              ...(event.toolCall.status === 'error' ? { isError: true } : {})
+            })
+            thinkingDone = false
+            hasThinkingDelta = false
+          }
           break
+        }
         case 'runtime_interaction_requested':
           await resolveRuntimeInteraction(event, { sessionId })
           break
         case 'message_end': {
           streamDeltaBuffer.flushNow()
+          flushPersistedChatToolResults()
           if (!thinkingDone) {
             thinkingDone = true
             completeRuntimeThinking(sessionId, assistantMsgId)

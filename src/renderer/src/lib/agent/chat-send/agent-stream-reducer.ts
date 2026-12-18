@@ -563,6 +563,45 @@ export async function runAgentStreamLoop(
     streamDeltaBuffer.flushNow()
     flushPersistedTsToolResults(toolCtx, toolState)
 
+    // Settle any tool calls that were denied or canceled before execution (e.g. policy/permission
+    // denial or user cancellation where runtime intentionally does not emit tool.started/tool.result)
+    // so live tool cards and RunStatusLine never remain stuck in "executing".
+    const settledAt = Date.now()
+    const agentSnapshot = useAgentStore.getState()
+    const executedBucket = [
+      ...agentSnapshot.executedToolCalls,
+      ...(agentSnapshot.sessionToolCallsCache[sessionId]?.executed ?? [])
+    ]
+    for (const [id, tc] of toolState.runToolCalls) {
+      if (tc.status === 'running' || tc.status === 'streaming') {
+        const existing = executedBucket.find((item) => item.id === id)
+        if (existing?.status === 'canceled') {
+          const settled = {
+            ...tc,
+            status: 'canceled' as const,
+            error: existing.error ?? 'User canceled operation',
+            completedAt: existing.completedAt ?? settledAt
+          }
+          toolState.runToolCalls.set(id, settled)
+          continue
+        }
+        const settled = {
+          ...tc,
+          status: 'error' as const,
+          error: tc.error ?? 'PERMISSION_DENIED',
+          completedAt: settledAt
+        }
+        toolState.runToolCalls.set(id, settled)
+        useAgentStore
+          .getState()
+          .updateToolCall(
+            id,
+            { status: 'error', error: settled.error, completedAt: settledAt },
+            sessionId
+          )
+      }
+    }
+
     if (toolState.runUsedTools) {
       const resolvedLoopEndReason: LoopEndReason =
         loopEndReason ?? (abortController.signal.aborted ? 'aborted' : 'error')

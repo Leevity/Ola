@@ -18,6 +18,7 @@ import { Button } from '@renderer/components/ui/button'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { explainUserFacingError } from '@renderer/lib/user-facing-error'
 import { cn } from '@renderer/lib/utils'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 
 interface AgentErrorCardProps {
   code: AgentErrorCode
@@ -207,12 +208,10 @@ export function AgentErrorCard({
     ]
       .filter(Boolean)
       .join('\n\n')
-    try {
-      await navigator.clipboard.writeText(payload)
+    const ok = await writeTextToClipboard(payload)
+    if (ok) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // ignore
     }
   }
 

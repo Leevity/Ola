@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ListChecks } from 'lucide-react'
+import { ListChecks, X } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
 import { useRemoteMeshTasks } from '@renderer/hooks/use-remote-mesh-tasks'
@@ -25,6 +25,12 @@ export function RemoteMeshTaskInbox(): React.JSX.Element | null {
     null
   )
 
+  useEffect(() => {
+    if (!refusal) return undefined
+    const timer = window.setTimeout(() => setRefusal(null), 8_000)
+    return () => window.clearTimeout(timer)
+  }, [refusal])
+
   const pending = tasks.filter((task) => task.status === 'pending')
   const running = tasks.filter((task) => task.status === 'running' || task.status === 'admitted')
   if (pending.length === 0 && running.length === 0 && !refusal) return null
@@ -41,9 +47,17 @@ export function RemoteMeshTaskInbox(): React.JSX.Element | null {
   return (
     <div className="pointer-events-auto fixed bottom-24 right-4 z-50 flex w-80 flex-col gap-2">
       {refusal ? (
-        <p className="rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          {t(`remote.meshTaskReason.${refusal.reason}`)}
-        </p>
+        <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          <p className="min-w-0 flex-1">{t(`remote.meshTaskReason.${refusal.reason}`)}</p>
+          <button
+            type="button"
+            onClick={() => setRefusal(null)}
+            className="shrink-0 rounded p-0.5 text-destructive/80 hover:bg-destructive/15 hover:text-destructive"
+            aria-label={t('action.close', { ns: 'common' })}
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
       ) : null}
       {running.length > 0 ? (
         <p className="rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground shadow-lg">

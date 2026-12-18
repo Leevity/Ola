@@ -1,10 +1,12 @@
 import { create } from 'zustand'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { refreshDynamicToolCatalog } from '@renderer/lib/tools/dynamic-tool-catalog'
+import type { DesktopWorkflowBlueprint } from '../../../shared/desktop-workflow-skill'
 
 export interface SkillInfo {
   name: string
   description: string
+  hasWorkflow?: boolean
 }
 
 export interface ScanFileInfo {
@@ -90,6 +92,7 @@ interface SkillsStore {
   loadError: string | null
   selectedSkill: string | null
   skillContent: string | null
+  skillWorkflow: DesktopWorkflowBlueprint | null
   skillFiles: ScanFileInfo[]
   searchQuery: string
   activeTab: SkillsTab
@@ -141,6 +144,12 @@ interface SkillsStore {
   setEditing: (editing: boolean) => void
   setEditContent: (content: string | null) => void
   saveSkill: (name: string, content: string) => Promise<boolean>
+  createSkill: (params: {
+    name: string
+    content: string
+    extraFiles?: Record<string, string>
+    overwrite?: boolean
+  }) => Promise<{ success: boolean; name?: string; path?: string; error?: string }>
 
   // Install dialog actions
   openInstallDialog: (sourcePath: string) => void
@@ -156,6 +165,7 @@ export const useSkillsStore = create<SkillsStore>((set, get) => ({
   loadError: null,
   selectedSkill: null,
   skillContent: null,
+  skillWorkflow: null,
   skillFiles: [],
   searchQuery: '',
   activeTab: 'market',
@@ -204,6 +214,7 @@ export const useSkillsStore = create<SkillsStore>((set, get) => ({
       activeTab: tab,
       selectedSkill: null,
       skillContent: null,
+      skillWorkflow: null,
       skillFiles: [],
       editing: false,
       editContent: null
@@ -213,6 +224,7 @@ export const useSkillsStore = create<SkillsStore>((set, get) => ({
     set({
       selectedSkill: name,
       skillContent: null,
+      skillWorkflow: null,
       skillFiles: [],
       editing: false,
       editContent: null
@@ -227,11 +239,26 @@ export const useSkillsStore = create<SkillsStore>((set, get) => ({
     try {
       const result = (await ipcClient.invoke('skills:read', { name })) as {
         content?: string
+        workflowJson?: string
         error?: string
       }
-      if (result.content) set({ skillContent: result.content })
+      let parsedWorkflow: DesktopWorkflowBlueprint | null = null
+      if (result.workflowJson) {
+        try {
+          const parsed = JSON.parse(result.workflowJson) as Partial<DesktopWorkflowBlueprint>
+          if (parsed && parsed.kind === 'desktop-workflow' && Array.isArray(parsed.steps)) {
+            parsedWorkflow = parsed as DesktopWorkflowBlueprint
+          }
+        } catch {
+          parsedWorkflow = null
+        }
+      }
+      set({
+        ...(result.content ? { skillContent: result.content } : {}),
+        skillWorkflow: parsedWorkflow
+      })
     } catch {
-      set({ skillContent: null })
+      set({ skillContent: null, skillWorkflow: null })
     }
   },
 
@@ -256,6 +283,7 @@ export const useSkillsStore = create<SkillsStore>((set, get) => ({
           skills: state.skills.filter((s) => s.name !== name),
           selectedSkill: state.selectedSkill === name ? null : state.selectedSkill,
           skillContent: state.selectedSkill === name ? null : state.skillContent,
+          skillWorkflow: state.selectedSkill === name ? null : state.skillWorkflow,
           skillFiles: state.selectedSkill === name ? [] : state.skillFiles
         })
         await refreshDynamicToolCatalog()
@@ -484,6 +512,27 @@ export const useSkillsStore = create<SkillsStore>((set, get) => ({
       return false
     } catch {
       return false
+    }
+  },
+
+  createSkill: async (params) => {
+    try {
+      const result = (await ipcClient.invoke('skills:create', params)) as {
+        success: boolean
+        name?: string
+        path?: string
+        error?: string
+      }
+      if (result.success) {
+        await get().loadSkills()
+        await refreshDynamicToolCatalog()
+      }
+      return result
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error)
+      }
     }
   },
 

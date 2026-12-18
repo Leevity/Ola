@@ -106,14 +106,17 @@ export function resolveHelperBinaryPath(options: ResolveHelperBinaryOptions = {}
   const binaryName = platform === 'win32' ? 'ola-desktop-helper.exe' : 'ola-desktop-helper'
   const candidates: string[] = []
 
-  if (options.isPackaged) {
-    if (platform === 'darwin' && options.execPath) {
+  const resourcesPath =
+    options.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const execPath = options.execPath ?? process.execPath
+  if (options.isPackaged ?? Boolean(resourcesPath)) {
+    if (platform === 'darwin' && execPath) {
       // Ola.app/Contents/MacOS/Ola -> Ola.app/Contents/Helpers/ola-desktop-helper
-      candidates.push(path.resolve(path.dirname(options.execPath), '..', 'Helpers', binaryName))
+      candidates.push(path.resolve(path.dirname(execPath), '..', 'Helpers', binaryName))
     }
-    if (options.resourcesPath) {
-      candidates.push(path.join(options.resourcesPath, 'bin', binaryName))
-      candidates.push(path.resolve(options.resourcesPath, '..', 'Helpers', binaryName))
+    if (resourcesPath) {
+      candidates.push(path.join(resourcesPath, 'bin', binaryName))
+      candidates.push(path.resolve(resourcesPath, '..', 'Helpers', binaryName))
     }
   }
 
@@ -148,6 +151,7 @@ export interface HelperLaunchParams {
   targetApp?: string | null
   fps?: number
   overlay?: boolean
+  inkOnly?: boolean
 }
 
 export class DesktopHelperLauncher extends EventEmitter {
@@ -296,7 +300,9 @@ export class DesktopHelperLauncher extends EventEmitter {
     if (params.captureMode === 'app' && params.targetApp) {
       args.push('--target-app', params.targetApp)
     }
-    if (params.overlay) {
+    if (params.inkOnly) {
+      args.push('--ink-only')
+    } else if (params.overlay) {
       args.push('--overlay')
     }
 

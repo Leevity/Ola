@@ -455,6 +455,11 @@
     "next": "Next",
     "submit": "Submit",
     "other": "Other",
+    "otherOption": "Other (type your own)",
+    "skip": "Skip",
+    "shortcutHint": "Number keys to select · ↵ Continue · Esc Skip",
+    "skippedTitle": "Questions skipped",
+    "skippedSubtitle": "Skipped follow-up questions; the assistant will proceed with current context.",
     "answerPlaceholder": "Type your answer…",
     "answeredTitle": "Questions answered",
     "answeredSubtitle": "Your selections and notes have been recorded",
@@ -617,8 +622,20 @@
     "addRuleTitle": "Add command allow rule",
     "rulePlaceholder": "e.g. git status*",
     "saveAndAllow": "Save rule & Allow",
-    "deny": "Deny",
-    "allowSession": "Allow for session"
+    "deny": "Cancel",
+    "allowSession": "Allow for session",
+    "cardTitle": "Confirmation required",
+    "promptQuestion": "Allow \"{{tool}}\" to run?",
+    "allowOnceDesc": "Run this action once and ask again next time",
+    "allowSessionDesc": "Allow this tool for the rest of this session",
+    "allowWhitelistDesc": "Save to whitelist and allow automatically",
+    "cancelOption": "Cancel this action",
+    "cancelOptionDesc": "Skip this action and let the assistant know you canceled",
+    "highRiskConfirmOnly": "This is a high-risk action and requires explicit confirmation even in Full Access mode",
+    "shortcutHint": "Number keys to select · ↵ Confirm · Esc Cancel",
+    "confirmAction": "Confirm",
+    "confirmCancel": "Confirm cancel",
+    "cancelButton": "Cancel"
   },
   "toolCall": {
     "output": "Output",
@@ -784,7 +801,9 @@
       },
       "desktop_act": {
         "title": "Desktop Action",
-        "summary": "Action: {{action}}"
+        "summary": "Action: {{action}}",
+        "takeoverConfirm": "Requires confirmation before desktop takeover",
+        "pausedForUser": "Paused for user control"
       },
       "desktop_open": {
         "title": "Open App / URL",
@@ -1266,6 +1285,11 @@
     "forkFailed": "Fork failed",
     "translate": "Translate",
     "readAloud": "Read aloud",
+    "stopReading": "Stop reading",
+    "ttsModelNotInstalled": "Local TTS model is not installed. Please download it in Voice Settings.",
+    "ttsRuntimeUnavailable": "Local voice runtime (sherpa-onnx) is unavailable on this machine.",
+    "ttsDisabled": "Voice read-aloud is disabled in Voice Settings.",
+    "ttsFailed": "Failed to read message aloud",
     "share": "Share",
     "collapse": "Collapse message",
     "expand": "Expand message",
@@ -1278,7 +1302,8 @@
     "unbookmark": "Remove bookmark",
     "speechNotSupported": "Speech synthesis is not supported in this environment",
     "collapsedMessage": "Message collapsed",
-    "imagesCollapsed": "{{count}} images"
+    "imagesCollapsed": "{{count}} images",
+    "copyFailed": "Failed to copy"
   },
   "executionRun": {
     "title": "Process log",
@@ -1448,7 +1473,10 @@
     "imageEditSourceRequired": "Select an image to edit first.",
     "agentError": "The agent encountered an error.",
     "agentFailed": "The agent failed to complete the request.",
-    "chatError": "Something went wrong in this conversation."
+    "chatError": "Something went wrong in this conversation.",
+    "retryFailed": "Failed to retry message",
+    "editResendFailed": "Failed to resend edited message",
+    "deleteMessageFailed": "Failed to delete message"
   },
   "extensionResult": {
     "title": "Extension result",
@@ -1645,5 +1673,58 @@
     "lockedRunning": "Mode is locked while the current turn is running",
     "lockedApproval": "Resolve the pending approval before switching mode",
     "setAsDefault": "Set as default for new conversations"
+  },
+  "desktopReplay": {
+    "title": "Desktop Control Replay",
+    "stepCount": "{{count}} steps",
+    "saveAsSkill": "Save as Skill",
+    "saveReusableSkill": "Save as Reusable Workflow Skill",
+    "viewSteps": "View Steps",
+    "collapse": "Collapse",
+    "details": "Details",
+    "hideDetails": "Hide",
+    "workflowBadge": "Desktop Workflow",
+    "saveDialogTitle": "Save as Reusable Desktop Workflow Skill",
+    "skillNameLabel": "Skill ID (slug)",
+    "skillDescLabel": "Trigger Description",
+    "parametersLabel": "Reusable Parameters",
+    "addParam": "Add",
+    "noParams": "No parameters extracted.",
+    "stepBlueprintLabel": "Step Blueprint ({{count}} steps)",
+    "viewBlueprint": "View Steps",
+    "viewSkillMd": "Edit SKILL.md",
+    "invalidSkillName": "Skill name must use lowercase letters, digits, and hyphens only (a-z0-9-).",
+    "skillExistsError": "A skill with this name already exists. Rename it or enable overwrite.",
+    "overwriteExisting": "Skill already exists — overwrite existing skill",
+    "saveSuccess": "Saved desktop workflow skill \"{{name}}\"",
+    "openSkillsPage": "View Skills",
+    "cancel": "Cancel",
+    "saveButton": "Save as Skill",
+    "aiRefineButton": "AI Generalize",
+    "aiRefining": "AI Generalizing...",
+    "aiRefineSuccess": "AI generalized the workflow steps and parameters",
+    "aiRefineFallback": "AI generalization unavailable; kept deterministic draft",
+    "aiRefineFailed": "AI generalization failed",
+    "paramKeyPlaceholder": "param_key",
+    "paramExamplePlaceholder": "Default / Example",
+    "paramDescPlaceholder": "Parameter description",
+    "useInChat": "Use in Chat",
+    "recommendedModeLabel": "Recommended mode: {{mode}}",
+    "modeDrive": "Foreground Takeover",
+    "modeBackground": "Background",
+    "pitfallsLabel": "Guardrails & Fallbacks"
+  },
+  "voice": {
+    "startTooltip": "Voice input",
+    "stopTooltip": "Click to stop & transcribe (Esc to cancel)",
+    "transcribingTooltip": "Transcribing voice...",
+    "emptyResult": "No speech was recognized. Please try again.",
+    "audioTooShort": "Recording was too short. Speak a bit longer.",
+    "disabledNotice": "Voice input is disabled in Settings.",
+    "permissionDeniedTitle": "Microphone permission is required",
+    "permissionDeniedDesc": "Allow microphone access in System Settings to use voice input.",
+    "openMicSettings": "Open Microphone Settings",
+    "transcribeFailed": "Voice transcription failed",
+    "steerPrefix": "[Voice steer] "
   }
 }

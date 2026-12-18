@@ -75,25 +75,51 @@ const RUNTIME_TOOL_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif'
 
 function parseRuntimeToolImageOutput(value: unknown): {
   text: string
-  images: Array<{ mimeType: string; assetId: string }>
+  images: Array<{ mimeType: string; data?: string; url?: string; assetId?: string }>
 } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   const image = record.__runtimeToolImage
-  if (!image || typeof image !== 'object' || Array.isArray(image)) return null
-  const asset = image as Record<string, unknown>
-  if (
-    typeof record.text !== 'string' ||
-    typeof asset.mimeType !== 'string' ||
-    !RUNTIME_TOOL_IMAGE_MIMES.has(asset.mimeType) ||
-    typeof asset.assetId !== 'string' ||
-    !/^[a-f0-9-]{36}$/i.test(asset.assetId)
-  )
-    throw new RuntimeError('INVALID_RUNTIME_TOOL_IMAGE')
-  return {
-    text: record.text.slice(0, 16_384),
-    images: [{ mimeType: asset.mimeType, assetId: asset.assetId }]
+  if (image && typeof image === 'object' && !Array.isArray(image)) {
+    const asset = image as Record<string, unknown>
+    if (
+      typeof record.text !== 'string' ||
+      typeof asset.mimeType !== 'string' ||
+      !RUNTIME_TOOL_IMAGE_MIMES.has(asset.mimeType) ||
+      typeof asset.assetId !== 'string' ||
+      !/^[a-f0-9-]{36}$/i.test(asset.assetId)
+    )
+      throw new RuntimeError('INVALID_RUNTIME_TOOL_IMAGE')
+    return {
+      text: record.text.slice(0, 16_384),
+      images: [{ mimeType: asset.mimeType, assetId: asset.assetId }]
+    }
   }
+  if (typeof record.output === 'string' && Array.isArray(record.images)) {
+    const images: Array<{ mimeType: string; data?: string; url?: string; assetId?: string }> = []
+    for (const item of record.images) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const img = item as Record<string, unknown>
+      if (typeof img.mimeType !== 'string' || !RUNTIME_TOOL_IMAGE_MIMES.has(img.mimeType)) continue
+      const data = typeof img.data === 'string' && img.data.length > 0 ? img.data : undefined
+      const url = typeof img.url === 'string' && img.url.length > 0 ? img.url : undefined
+      const assetId =
+        typeof img.assetId === 'string' && /^[a-f0-9-]{36}$/i.test(img.assetId)
+          ? img.assetId
+          : undefined
+      if (!data && !url && !assetId) continue
+      images.push({
+        mimeType: img.mimeType,
+        ...(data ? { data } : {}),
+        ...(url ? { url } : {}),
+        ...(assetId ? { assetId } : {})
+      })
+    }
+    if (images.length > 0) {
+      return { text: record.output, images }
+    }
+  }
+  return null
 }
 
 async function confirmedFileArtifacts(
@@ -370,7 +396,7 @@ export class ToolExecutor implements AgentToolExecutor {
       input: unknown,
       context: ToolContext,
       call: ToolCall
-    ) => Promise<boolean>,
+    ) => Promise<boolean | 'user_canceled'>,
     private readonly locks = new ResourceLocks()
   ) {
     this.definitions = new Map(definitions.map((tool) => [tool.name, tool]))
@@ -456,6 +482,14 @@ export class ToolExecutor implements AgentToolExecutor {
     }
     const authorized = await this.authorize(tool, input, context, call)
     context.signal.throwIfAborted()
+    if (authorized === 'user_canceled')
+      return {
+        id: call.id,
+        name: call.name,
+        output:
+          'USER_CANCELED: The user declined the confirmation prompt and canceled this action. Do not retry it unless the user asks again; concisely acknowledge that the user canceled the operation.',
+        isError: false
+      }
     if (!authorized)
       return { id: call.id, name: call.name, output: 'PERMISSION_DENIED', isError: true }
     let resources: string[]

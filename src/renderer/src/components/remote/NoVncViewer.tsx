@@ -1,7 +1,8 @@
-﻿import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import RFB from '@novnc/novnc'
 import { useTranslation } from 'react-i18next'
-import { Maximize2, Minimize2, Monitor } from 'lucide-react'
+import { Maximize2, Minimize2, Monitor, Power, RefreshCw } from 'lucide-react'
+import { Button } from '@renderer/components/ui/button'
 import type { RemoteConnection, RemoteViewerCredential } from '@renderer/lib/remote/remote-types'
 import { useRemoteStore } from '@renderer/stores/remote-store'
 
@@ -10,13 +11,21 @@ type ScaleMode = 'contain' | 'fill' | 'original'
 export function NoVncViewer({
   sessionId,
   viewerUrl,
+  viewerDestination,
   connection,
-  onStatusChange
+  onStatusChange,
+  onDisconnect,
+  onReconnect,
+  reconnecting = false
 }: {
   sessionId: string
   viewerUrl: string
+  viewerDestination?: string | null
   connection?: RemoteConnection
   onStatusChange?: (status: 'connecting' | 'connected' | 'disconnected' | 'error') => void
+  onDisconnect?: () => void
+  onReconnect?: () => void
+  reconnecting?: boolean
 }): React.JSX.Element {
   const { t } = useTranslation('layout')
   const targetRef = useRef<HTMLDivElement | null>(null)
@@ -24,8 +33,8 @@ export function NoVncViewer({
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>(
     'connecting'
   )
+  const [authenticating, setAuthenticating] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [phase, setPhase] = useState('connecting')
   const [scaleMode, setScaleMode] = useState<ScaleMode>('contain')
   const [framebufferSize, setFramebufferSize] = useState<{ width: number; height: number } | null>(
     null
@@ -55,7 +64,7 @@ export function NoVncViewer({
       if (disposed) return
       terminalError = true
       if (handshakeTimer !== null) window.clearTimeout(handshakeTimer)
-      setPhase('security failure')
+      setAuthenticating(false)
       setStatus('error')
       onStatusChange?.('error')
       const detail =
@@ -68,7 +77,7 @@ export function NoVncViewer({
       const credential = await credentialPromiseRef.current
       if (disposed) return
 
-      setPhase('waiting for VNC authentication')
+      setAuthenticating(true)
       target.style.display = 'flex'
       target.style.flexDirection = 'column'
       target.style.position = 'relative'
@@ -80,9 +89,6 @@ export function NoVncViewer({
       // the ExtendedDesktopSize resize request used by noVNC.
       rfb.resizeSession = false
       rfb.background = '#000000'
-      // Apply the per-connection quality/compression tuning. These drive Tight
-      // encoding on the server side; a balanced default keeps the picture sharp
-      // without saturating the link, which is what causes the mosaic fallback.
       const cfg = connectionRef.current?.vnc
       const rawQ = cfg?.quality ?? 6
       rfb.qualityLevel = Math.min(9, Math.max(0, rawQ))
@@ -93,14 +99,14 @@ export function NoVncViewer({
         if (!credential?.password) {
           terminalError = true
           if (handshakeTimer !== null) window.clearTimeout(handshakeTimer)
-          setPhase('credential unavailable')
+          setAuthenticating(false)
           setStatus('error')
           onStatusChange?.('error')
           setError(t('remote.noVncCredentialsRequired'))
           rfb?.disconnect()
           return
         }
-        setPhase('sending VNC password')
+        setAuthenticating(true)
         rfb?.sendCredentials({
           username: credential.username || undefined,
           password: credential.password
@@ -110,10 +116,6 @@ export function NoVncViewer({
         const screen = target.firstElementChild as HTMLElement | null
         const canvas = screen?.querySelector('canvas') as HTMLCanvasElement | null
         if (!screen || !canvas) return
-        // Keep noVNC's screen as a normal flex child so _screenSize() (which
-        // reads screen.getBoundingClientRect()) sees the real container size.
-        // Absolute positioning detaches it from the layout and collapses it to
-        // a tiny width, which then scales a 16:9 framebuffer into a narrow strip.
         screen.style.position = 'static'
         screen.style.width = '100%'
         screen.style.height = '100%'
@@ -124,8 +126,6 @@ export function NoVncViewer({
         screen.style.justifyContent = 'center'
         const mode = scaleModeRef.current
         if (mode === 'fill') {
-          // Stretch to fill the viewport; ignores aspect ratio. Useful when the
-          // framebuffer and window differ and the user wants full coverage.
           canvas.style.width = '100%'
           canvas.style.height = '100%'
           canvas.style.maxWidth = 'none'
@@ -134,7 +134,6 @@ export function NoVncViewer({
           canvas.style.minHeight = '0'
           canvas.style.objectFit = 'fill'
         } else if (mode === 'original') {
-          // Render at the framebuffer's native pixel size, no scaling.
           canvas.style.width = 'auto'
           canvas.style.height = 'auto'
           canvas.style.maxWidth = 'none'
@@ -143,7 +142,6 @@ export function NoVncViewer({
           canvas.style.minHeight = '0'
           canvas.style.objectFit = 'none'
         } else {
-          // Default: scale down proportionally to fit, preserving aspect ratio.
           canvas.style.width = 'auto'
           canvas.style.height = 'auto'
           canvas.style.maxWidth = '100%'
@@ -159,9 +157,6 @@ export function NoVncViewer({
         applyCanvasLayout()
         window.requestAnimationFrame(() => {
           if (disposed) return
-          // noVNC has already calculated its viewport. Re-apply only our CSS
-          // layout once; toggling scaleViewport here causes an unnecessary
-          // canvas/backbuffer rescale on every connection.
           applyCanvasLayout()
         })
         const screen = target.firstElementChild as HTMLElement | null
@@ -169,16 +164,14 @@ export function NoVncViewer({
         if (canvas?.width && canvas?.height) {
           setFramebufferSize({ width: canvas.width, height: canvas.height })
         }
-        setPhase(
-          `framebuffer ready ${canvas?.width ?? 0}x${canvas?.height ?? 0} / ${canvas?.clientWidth ?? 0}x${canvas?.clientHeight ?? 0}`
-        )
+        setAuthenticating(false)
         setStatus('connected')
         onStatusChange?.('connected')
       }
       const disconnected = (): void => {
         if (handshakeTimer !== null) window.clearTimeout(handshakeTimer)
         if (terminalError) return
-        setPhase('disconnected before framebuffer')
+        setAuthenticating(false)
         setStatus('disconnected')
         onStatusChange?.('disconnected')
       }
@@ -191,18 +184,10 @@ export function NoVncViewer({
         if (canvas?.width && canvas?.height) {
           setFramebufferSize({ width: canvas.width, height: canvas.height })
         }
-        setPhase(
-          `server init ${canvas?.width ?? 0}x${canvas?.height ?? 0} / ${canvas?.clientWidth ?? 0}x${canvas?.clientHeight ?? 0}`
-        )
       }
       rfb.addEventListener('desktopname', serverInit)
       rfb.addEventListener('securityfailure', showFailure)
       rfb.addEventListener('error', showFailure)
-      // macOS Screen Sharing only honours the explicit CapsLock modifier event.
-      // noVNC only emits XK_Caps_Lock when the CapsLock key itself is pressed;
-      // macOS toggles the OS state via a release-only event so the remote end
-      // never sees the modifier flip. Bridge the OS state into explicit RFB
-      // modifier events whenever caps lock toggles.
       const XK_CAPS_LOCK = 0xffe5
       const syncCapsLock = (event: KeyboardEvent): void => {
         if (!rfb) return
@@ -220,14 +205,12 @@ export function NoVncViewer({
       }
       target.addEventListener('keydown', handleCapsLockEvent, true)
       target.addEventListener('keyup', handleCapsLockEvent, true)
-      // Focus once after noVNC has installed its canvas. A DOM observer is not
-      // needed for framebuffer updates and would run on the rendering path.
       target.focus({ preventScroll: true })
       target.querySelector('canvas')?.focus({ preventScroll: true })
       handshakeTimer = window.setTimeout(() => {
         if (disposed || terminalError) return
         terminalError = true
-        setPhase('handshake timeout')
+        setAuthenticating(false)
         setStatus('error')
         onStatusChange?.('error')
         setError(t('remote.noVncConnectionTimeout'))
@@ -259,16 +242,14 @@ export function NoVncViewer({
     }
   }, [onStatusChange, sessionId, t, viewerUrl])
 
-  // Re-apply the canvas layout whenever the user changes the scale mode. The
-  // layout closure is registered by the connect effect above.
-  useEffect(() => {
-    applyLayoutRef.current?.()
-  }, [scaleMode])
-
   const cycleScaleMode = (): void => {
-    setScaleMode((current) =>
-      current === 'contain' ? 'fill' : current === 'fill' ? 'original' : 'contain'
-    )
+    setScaleMode((current) => {
+      const next: ScaleMode =
+        current === 'contain' ? 'fill' : current === 'fill' ? 'original' : 'contain'
+      scaleModeRef.current = next
+      applyLayoutRef.current?.()
+      return next
+    })
   }
 
   const scaleLabel =
@@ -278,20 +259,46 @@ export function NoVncViewer({
         ? t('remote.scaleOriginal')
         : t('remote.scaleFit')
 
+  const canReconnect = Boolean(onReconnect) && (status === 'disconnected' || status === 'error')
+  const statusLabel =
+    status === 'connecting' && authenticating
+      ? t('remote.vncAuthenticating')
+      : t(`remote.status${status.charAt(0).toUpperCase()}${status.slice(1)}`)
+
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[color:var(--remote-border)] bg-[color:var(--remote-surface)] shadow-sm">
-      <div className="flex items-center justify-between border-b border-[color:var(--border)] bg-[color:var(--remote-panel)] px-4 py-2 text-xs text-[color:var(--muted-foreground)]">
-        <span>{t('remote.embeddedNoVnc')}</span>
-        <span className="flex items-center gap-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[color:var(--remote-surface)]">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color:var(--border)] bg-[color:var(--remote-panel)] px-4 py-2 text-xs text-[color:var(--foreground)]">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`size-2 shrink-0 rounded-full ${
+              status === 'connected'
+                ? 'bg-emerald-400'
+                : status === 'error'
+                  ? 'bg-red-400'
+                  : status === 'disconnected'
+                    ? 'bg-muted-foreground/50'
+                    : 'animate-pulse bg-amber-400'
+            }`}
+          />
+          <span className="truncate text-sm font-medium">
+            {connection?.name ?? viewerDestination ?? t('remote.embeddedNoVnc')}
+          </span>
+          {connection?.name && viewerDestination ? (
+            <span className="hidden truncate font-mono text-[11px] text-[color:var(--muted-foreground)] md:inline">
+              {viewerDestination}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
           {framebufferSize ? (
-            <span className="font-mono text-[color:var(--muted-foreground)]">
-              {framebufferSize.width}×{framebufferSize.height}
+            <span className="hidden font-mono text-[11px] text-[color:var(--muted-foreground)] sm:inline">
+              {framebufferSize.width} × {framebufferSize.height}
             </span>
           ) : null}
           <button
             type="button"
             onClick={cycleScaleMode}
-            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[color:var(--foreground)] transition-colors hover:bg-[color:var(--accent)]"
+            className="flex items-center gap-1 rounded border border-[color:var(--remote-border)] bg-[color:var(--secondary)] px-2 py-1 text-[11px] text-[color:var(--foreground)] transition-colors hover:bg-[color:var(--accent)]"
             title={t('remote.cycleScaleMode')}
           >
             {scaleMode === 'original' ? (
@@ -303,15 +310,47 @@ export function NoVncViewer({
             )}
             <span>{scaleLabel}</span>
           </button>
-          <span>
-            {t(`remote.status${status.charAt(0).toUpperCase()}${status.slice(1)}`)}{' '}
-            <span className="text-[color:var(--muted-foreground)]">({phase})</span>
-          </span>
-        </span>
+          <span className="text-[color:var(--muted-foreground)]">{statusLabel}</span>
+          {canReconnect ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              disabled={reconnecting}
+              onClick={onReconnect}
+            >
+              <RefreshCw className={`mr-1.5 size-3 ${reconnecting ? 'animate-spin' : ''}`} />
+              {reconnecting ? t('remote.connecting') : t('remote.reconnect')}
+            </Button>
+          ) : null}
+          {onDisconnect ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2.5 text-xs"
+              onClick={onDisconnect}
+            >
+              <Power className="mr-1.5 size-3" />
+              {t('remote.disconnectSignaling')}
+            </Button>
+          ) : null}
+        </div>
       </div>
       {error ? (
-        <div className="bg-destructive/15 px-4 py-3 text-xs text-[color:var(--foreground)]">
-          {error}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-destructive/15 px-4 py-2.5 text-xs text-[color:var(--foreground)]">
+          <span>{error}</span>
+          {onReconnect ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              disabled={reconnecting}
+              onClick={onReconnect}
+            >
+              <RefreshCw className={`mr-1.5 size-3 ${reconnecting ? 'animate-spin' : ''}`} />
+              {reconnecting ? t('remote.connecting') : t('remote.reconnect')}
+            </Button>
+          ) : null}
         </div>
       ) : null}
       <div ref={targetRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden" />

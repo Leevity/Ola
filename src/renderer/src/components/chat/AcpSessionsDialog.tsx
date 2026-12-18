@@ -19,6 +19,7 @@ import type { AgentCatalogEntry, AgentScanResult } from '../../../../shared/agen
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useAcpStore } from '@renderer/stores/acp-store'
@@ -311,12 +312,14 @@ export function AcpSessionsDialog(): React.JSX.Element {
                                 type="button"
                                 className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground"
                                 onClick={() => {
-                                  void navigator.clipboard.writeText(installCmd)
-                                  toast.success(
-                                    t('acp.installCopied', {
-                                      defaultValue: 'Install command copied'
-                                    })
-                                  )
+                                  void writeTextToClipboard(installCmd).then((ok) => {
+                                    if (!ok) return
+                                    toast.success(
+                                      t('acp.installCopied', {
+                                        defaultValue: 'Install command copied'
+                                      })
+                                    )
+                                  })
                                 }}
                               >
                                 <span className="truncate">{installCmd}</span>

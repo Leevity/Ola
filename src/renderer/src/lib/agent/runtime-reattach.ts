@@ -143,9 +143,11 @@ async function resolveTsReattachInteraction(
   }
   useRuntimeProjectionStore.getState().setPhase(sessionId, 'waiting_user')
   const agentStore = useAgentStore.getState()
+  const penetratesAutoApprove = request.penetratesAutoApprove === true
   const autoApprove =
-    useSettingsStore.getState().autoApprove ||
-    isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames)
+    !penetratesAutoApprove &&
+    (useSettingsStore.getState().autoApprove ||
+      isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames))
   if (!autoApprove) agentStore.addToolCall(request.toolCall, sessionId)
   const approved = autoApprove ? true : await agentStore.requestApproval(request.toolCall.id)
   await respondTsRuntimeInteraction({

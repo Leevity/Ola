@@ -38,15 +38,17 @@ enum Connect {
         cfg.capture.cropToTarget = !args.flags.contains("full-display")
         cfg.captureEnabled = !args.flags.contains("no-capture")
         if let c = args.options["confirm"] { cfg.autoConfirm = (c == "yes") }
-        cfg.flyToTargets = args.flags.contains("overlay")
+        let inkOnly = args.flags.contains("ink-only")
+        let hasOverlay = args.flags.contains("overlay") || inkOnly
+        cfg.flyToTargets = args.flags.contains("overlay") && !inkOnly
         if let i = args.options["interrupt-on-input"] { cfg.interruptOnUserInput = (i == "yes") }
         if let t = args.options["pointer-tolerance"] {
             guard let tol = PointerTolerance(rawValue: t) else { fail("--pointer-tolerance takes sensitive, standard or assistive") }
             cfg.pointerTolerance = tol
         }
         cfg.speakLive = args.flags.contains("speak")
-        if args.flags.contains("overlay") {
-            let o = OverlayController()
+        if hasOverlay {
+            let o = OverlayController(showBuddy: !inkOnly)
             o.show()
             overlay = o
         }

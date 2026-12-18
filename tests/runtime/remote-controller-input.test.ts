@@ -53,6 +53,22 @@ describe('normalizeVideoPoint', () => {
     expect(normalizeVideoPoint(geometry(1920, 1080), 1600, 900, false)).toEqual({ x: 1, y: 1 })
   })
 
+  it('maps against the full element bounds in fill mode even when aspect ratios differ', () => {
+    expect(normalizeVideoPoint(geometry(2560, 1080), 800, 450, false, 'fill')).toEqual({
+      x: 0.5,
+      y: 0.5
+    })
+    expect(normalizeVideoPoint(geometry(2560, 1080), 800, 45, false, 'fill')).toEqual({
+      x: 0.5,
+      y: 0.05
+    })
+    expect(normalizeVideoPoint(geometry(2560, 1080), 0, 0, false, 'fill')).toEqual({ x: 0, y: 0 })
+    expect(normalizeVideoPoint(geometry(2560, 1080), 1600, 900, false, 'fill')).toEqual({
+      x: 1,
+      y: 1
+    })
+  })
+
   it('refuses to map before the stream reports its dimensions', () => {
     expect(normalizeVideoPoint(geometry(0, 0), 800, 450, false)).toBeNull()
     expect(normalizeVideoPoint(geometry(0, 0), 800, 450, true)).toBeNull()

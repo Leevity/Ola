@@ -1,4 +1,4 @@
-﻿import * as React from 'react'
+import * as React from 'react'
 import Markdown from 'react-markdown'
 import {
   CheckCircle2,
@@ -27,6 +27,7 @@ import {
 } from '@renderer/lib/tools/tool-result-format'
 import { sendImplementPlan, sendImplementPlanInNewSession } from '@renderer/hooks/use-chat-actions'
 import { cn } from '@renderer/lib/utils'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import { ModelSwitcher } from './ModelSwitcher'
 import {
   MARKDOWN_REHYPE_PLUGINS,
@@ -182,7 +183,7 @@ export function PlanReviewCard({
   const planFilePath = payload?.filePath
 
   const handleCopyPlan = React.useCallback((): void => {
-    if (planContent.trim()) void navigator.clipboard.writeText(planContent)
+    if (planContent.trim()) void writeTextToClipboard(planContent)
   }, [planContent])
 
   const handleDownloadPlan = React.useCallback((): void => {

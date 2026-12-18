@@ -1711,7 +1711,7 @@
     "rdpDescription": "Ola 内置 Windows RDP 画面、键盘和鼠标控制。",
     "vncDescription": "Ola 内置 macOS VNC 画面、键盘和鼠标控制。",
     "olaAccountTitle": "Ola 账号",
-    "olaAccountDescription": "登录后可注册设备并创建一次性配对码。",
+    "olaAccountDescription": "登录后可注册设备、管理本机远控许可，并与同账户设备免密互联。",
     "logout": "退出登录",
     "accountLoggedIn": "已登录：{{email}}",
     "emailPlaceholder": "邮箱",
@@ -1735,6 +1735,7 @@
     "signalingTitle": "信令通道",
     "signalingHint": "WebRTC 协商前，请先将已注册设备连接到信令服务。",
     "disconnectSignaling": "断开",
+    "reconnect": "重新连接",
     "connectSignaling": "连接信令",
     "sendSignalTest": "发送测试",
     "webrtcProbeTitle": "WebRTC 本地检测",
@@ -1978,6 +1979,19 @@
     "connectWithoutPassword": "免密连接",
     "disconnectSession": "断开连接",
     "serviceEndpoint": "API 服务地址",
+    "advancedServerConfig": "高级配置：服务端地址",
+    "serviceEndpointWarning": "修改服务端地址会退出当前登录状态，仅在接入自托管控制面时需要调整。",
+    "resetDefaultEndpoint": "恢复默认",
+    "serviceEndpointSaved": "服务端地址已更新。",
+    "backToDeviceList": "返回设备列表",
+    "returnToRemoteSession": "回到远控画面",
+    "liveSessionBanner": "正在远程控制 {{name}}",
+    "noSameAccountDevices": "暂无其他同账户设备",
+    "noSameAccountDevicesHint": "在另一台电脑上登录同一个 Ola 账号并开启远控许可后，即可在这里一键免密连接。",
+    "goToLogin": "前往登录 Ola 账号",
+    "vncAuthenticating": "正在验证 VNC",
+    "mobileTaskHistory": "最近发送的任务",
+    "openWorkspaceMenu": "工作区",
     "cancel": "取消",
     "noVncConnectionTimeout": "远程桌面未在规定时间内完成 noVNC 握手，请检查主机、桥接端口与网络后重试。",
     "noVncMacFailure": "无法打开 macOS VNC 会话。请开启屏幕共享并核对主机端口后重试。",
@@ -2313,5 +2327,8 @@
     "results": "成果",
     "wiki": "Wiki",
     "codegraph": "代码图谱"
+  },
+  "skills": {
+    "desktopWorkflowBadge": "桌面工作流"
   }
 }

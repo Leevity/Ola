@@ -180,10 +180,10 @@ public final class SecureFieldMask: @unchecked Sendable {
             let focus: AXRead<AXUIElement>
             switch scope {
             case .screen(let front):
-                if let front { enableElectronAccessibility(pid: front) }
+                if let front { enableWebAccessibilityIfNeeded(pid: front) }
                 focus = element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute)
             case .app(let pid):
-                enableElectronAccessibility(pid: pid)
+                enableWebAccessibilityIfNeeded(pid: pid)
                 let app = AXUIElementCreateApplication(pid)
                 AXUIElementSetMessagingTimeout(app, messagingTimeout)
                 focus = element(app, kAXFocusedUIElementAttribute)
@@ -237,7 +237,7 @@ public final class SecureFieldMask: @unchecked Sendable {
     }
 
     static func scanSecure(pid: pid_t, maxNodes: Int = 1500, deadline: Double = 0.3) -> Scan {
-        enableElectronAccessibility(pid: pid)
+        enableWebAccessibilityIfNeeded(pid: pid)
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
         let end = ProcessInfo.processInfo.systemUptime + deadline
@@ -285,18 +285,40 @@ public final class SecureFieldMask: @unchecked Sendable {
     /// (it was off): set back to off when capture stops and when the app quits.
     nonisolated(unsafe) private(set) static var electronFlipped: [ProcessIdentity] = []
 
-    /// Electron apps build their accessibility tree only when asked, through
-    /// AXManualAccessibility. That costs the app some memory and CPU while on,
-    /// so the value is read first, set only when off, and set back afterwards
-    /// (`restoreElectronAccessibility`). Once per process. (Chrome's
-    /// AXEnhancedUserInterface is never set: it changes window behaviour.)
-    static func enableElectronAccessibility(pid: pid_t) {
+    private static let webAccessibilityFrameworks = [
+        "Contents/Frameworks/Electron Framework.framework",
+        "Contents/Frameworks/Google Chrome Framework.framework",
+        "Contents/Frameworks/Chromium Framework.framework",
+        "Contents/Frameworks/Microsoft Edge Framework.framework",
+        "Contents/Frameworks/Brave Browser Framework.framework",
+        "Contents/Frameworks/Arc Framework.framework",
+    ]
+
+    private static let webAccessibilityBundlePrefixes = [
+        "com.google.Chrome",
+        "org.chromium.Chromium",
+        "com.microsoft.edgemac",
+        "com.brave.Browser",
+        "company.thebrowser.Browser",
+    ]
+
+    /// Electron and Chromium-based browsers build their web accessibility tree
+    /// only when asked, through AXManualAccessibility. That costs some memory
+    /// and CPU while on, so the value is read first, set only when off, and
+    /// restored afterwards (`restoreElectronAccessibility`). Once per process.
+    /// (Chrome's AXEnhancedUserInterface is NEVER set: it changes window behaviour.)
+    public static func enableWebAccessibilityIfNeeded(pid: pid_t) {
         electronLock.lock()
         defer { electronLock.unlock() }
         guard let id = ProcessIdentity.of(pid), electronAsked.insert(id).inserted,
-              let bundle = NSRunningApplication(processIdentifier: pid)?.bundleURL else { return }
-        let framework = bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
-        guard FileManager.default.fileExists(atPath: framework.path) else { return }
+              let running = NSRunningApplication(processIdentifier: pid),
+              let bundle = running.bundleURL else { return }
+        let bundleId = running.bundleIdentifier ?? ""
+        let matchesFramework = webAccessibilityFrameworks.contains {
+            FileManager.default.fileExists(atPath: bundle.appendingPathComponent($0).path)
+        }
+        let matchesBundleId = webAccessibilityBundlePrefixes.contains { bundleId.hasPrefix($0) }
+        guard matchesFramework || matchesBundleId else { return }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, messagingTimeout)
         var current: CFTypeRef?
@@ -305,6 +327,10 @@ public final class SecureFieldMask: @unchecked Sendable {
         }
         guard AXUIElementSetAttributeValue(app, manualAccessibility, kCFBooleanTrue) == .success else { return }
         electronFlipped.append(id)
+    }
+
+    static func enableElectronAccessibility(pid: pid_t) {
+        enableWebAccessibilityIfNeeded(pid: pid)
     }
 
     /// Turn AXManualAccessibility back off in every process this app turned

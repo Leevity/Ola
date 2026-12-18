@@ -198,11 +198,31 @@ public enum AXPermission {
 /// Finding running apps by name or bundle id.
 public enum Apps {
     public static func find(_ nameOrBundle: String) -> NSRunningApplication? {
-        let q = nameOrBundle.lowercased()
+        let raw = nameOrBundle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !raw.isEmpty else { return nil }
         let apps = NSWorkspace.shared.runningApplications
-        return apps.first { $0.bundleIdentifier?.lowercased() == q }
-            ?? apps.first { $0.localizedName?.lowercased() == q }
-            ?? apps.first { $0.executableURL?.lastPathComponent.lowercased() == q }
+        if let exact = apps.first(where: { $0.bundleIdentifier?.lowercased() == raw })
+            ?? apps.first(where: { $0.localizedName?.lowercased() == raw })
+            ?? apps.first(where: { $0.executableURL?.lastPathComponent.lowercased() == raw })
+        {
+            return exact
+        }
+        // Normalized fallback restricted to regular GUI apps (avoids matching XPC helpers).
+        var q = raw
+        if q.hasSuffix(".app") { q = String(q.dropLast(4)) }
+        let withoutApple = q.hasPrefix("apple ") ? String(q.dropFirst(6)) : q
+        let candidates = [q, withoutApple]
+        let regular = apps.filter { $0.activationPolicy == .regular }
+        for cand in candidates where !cand.isEmpty {
+            if let hit = regular.first(where: {
+                $0.localizedName?.lowercased() == cand
+                    || $0.executableURL?.lastPathComponent.lowercased() == cand
+                    || $0.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == cand
+            }) {
+                return hit
+            }
+        }
+        return nil
     }
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }

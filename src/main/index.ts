@@ -42,6 +42,7 @@ import { registerImageGenerationHandlers } from './ipc/image-generation-handlers
 import {
   flushSettingsSync,
   initializeSettingsCache,
+  readPersistedSettingsState,
   registerSettingsHandlers
 } from './ipc/settings-handlers'
 import { killAllManagedProcesses } from './ipc/process-manager'
@@ -70,9 +71,11 @@ import {
 } from './ipc/pet-handlers'
 import { registerScreenshotHandlers } from './ipc/screenshot-handlers'
 import {
+  hydrateDesktopAutomationConfig,
   registerDesktopAutomationHandlers,
   shutdownDesktopEngineOnQuit
 } from './ipc/desktop-automation-handlers'
+import { hydrateVoiceConfig, registerVoiceHandlers, shutdownVoiceOnQuit } from './ipc/voice-handlers'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'
@@ -653,6 +656,7 @@ app.on('before-quit', (event) => {
       log.error('[Pet] Failed to mark desktop pet closed before quit:', error)
     })
     flushBuiltInBrowserStorage()
+    shutdownVoiceOnQuit()
     await shutdownDesktopEngineOnQuit()
     await desktopRuntime.stop().catch((error) => {
       log.error('[TsRuntime] Failed to stop desktop runtime before quit:', error)
@@ -744,6 +748,11 @@ if (gotSingleInstanceLock) {
         category: 'peripheral',
         register: registerDesktopAutomationHandlers
       })
+      .register({
+        id: 'voice',
+        category: 'peripheral',
+        register: registerVoiceHandlers
+      })
       .register({ id: 'hooks', category: 'peripheral', register: registerHooksHandlers })
       .register({
         id: 'code-graph',
@@ -815,6 +824,8 @@ if (gotSingleInstanceLock) {
 
     await runLoggedStartupStepAsync('sync_macos_shell_environment', syncMacOSShellEnvironment)
     await runLoggedStartupStepAsync('ts_settings_startup', initializeSettingsCache)
+    runLoggedStartupStep('hydrate_desktop_automation_config', hydrateDesktopAutomationConfig)
+    runLoggedStartupStep('hydrate_voice_config', hydrateVoiceConfig)
     log.info('[TS] settings startup ready')
     await runLoggedStartupStepAsync('reset_pet_desktop_state', markPetClosedForAppQuit)
     await runLoggedStartupStepAsync('configure_system_proxy', configureSystemProxy)
@@ -867,10 +878,12 @@ if (gotSingleInstanceLock) {
     setMacDockIcon(icon_mac)
     scheduleUsageEventsStartupCleanup(() => isQuiting)
     if (!tray) {
+      const persistedLanguage = readPersistedSettingsState().language
       tray = createAppTray({
         iconPath: icon,
         trayTemplatePath: trayTemplate,
         trayTemplateRetinaPath: trayTemplateRetina,
+        language: typeof persistedLanguage === 'string' ? persistedLanguage : undefined,
         onShowMainWindow: showMainWindow,
         onShowSshWindow: showSshWindow,
         onQuit: () => {

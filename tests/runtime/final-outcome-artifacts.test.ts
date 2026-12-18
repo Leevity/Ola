@@ -61,8 +61,14 @@ describe('final outcome artifact evidence', () => {
       ...call('Shell', 'error', {}),
       error: 'request failed with sk-12345678901234567890'
     }
+    const canceledCall = {
+      ...call('desktop_act', 'canceled', {}),
+      error: 'User canceled operation'
+    }
     expect(resolveFinalOutcomeStatus('completed', [successfulCall])).toBe('completed')
+    expect(resolveFinalOutcomeStatus('completed', [successfulCall, canceledCall])).toBe('canceled')
     expect(resolveFinalOutcomeStatus('completed', [successfulCall, failedCall])).toBe('failed')
+    expect(resolveFinalOutcomeStatus('completed', [canceledCall, failedCall])).toBe('failed')
     expect(resolveFinalOutcomeStatus('max_iterations', [successfulCall])).toBe('partial')
     expect(resolveFinalOutcomeStatus('aborted', [successfulCall])).toBe('canceled')
     expect(resolveFinalOutcomeStatus('error', [])).toBe('failed')

@@ -20,6 +20,7 @@ export type NativeCaptureMode = 'screen' | 'app'
 
 export interface ProtocolEnvelope<T = Record<string, unknown>> {
   v: number
+  id?: string
   type: string
   session?: string
   seq?: number
@@ -88,9 +89,11 @@ export interface AxElement {
 export interface AxElementsData {
   app?: string
   pid?: number
+  table?: string
   elements: AxElement[]
   truncated?: boolean
   ts?: number
+  debug?: string
 }
 
 export interface ClientStateData {

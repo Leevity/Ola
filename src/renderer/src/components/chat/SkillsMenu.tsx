@@ -410,7 +410,14 @@ function SkillsMenuContent({
                     }}
                     className="flex flex-col items-start gap-1 py-2"
                   >
-                    <span className="font-medium">{skill.name}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-medium">{skill.name}</span>
+                      {skill.hasWorkflow && (
+                        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                          {t('desktopReplay.workflowBadge', { defaultValue: 'Desktop Workflow' })}
+                        </span>
+                      )}
+                    </div>
                     <span className="line-clamp-2 text-xs text-muted-foreground">
                       {skill.description}
                     </span>

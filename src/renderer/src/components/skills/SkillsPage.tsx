@@ -15,7 +15,9 @@ import {
   CheckCircle2,
   Loader2,
   Settings2,
-  KeyRound
+  KeyRound,
+  Play,
+  Sparkles
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@renderer/lib/utils'
@@ -241,10 +243,12 @@ function MarketProviderConfig(): React.JSX.Element {
 
 export function SkillsPage(): React.JSX.Element {
   const { t } = useTranslation('layout')
+  const { t: tChat } = useTranslation('chat')
   const skills = useSkillsStore((s) => s.skills)
   const loading = useSkillsStore((s) => s.loading)
   const selectedSkill = useSkillsStore((s) => s.selectedSkill)
   const skillContent = useSkillsStore((s) => s.skillContent)
+  const skillWorkflow = useSkillsStore((s) => s.skillWorkflow)
   const skillFiles = useSkillsStore((s) => s.skillFiles)
   const activeTab = useSkillsStore((s) => s.activeTab)
   const editing = useSkillsStore((s) => s.editing)
@@ -315,6 +319,11 @@ export function SkillsPage(): React.JSX.Element {
   }
 
   const handleBack = (): void => useUIStore.getState().closeSkillsPage()
+
+  const handleUseInChat = (name: string): void => {
+    useUIStore.getState().setPendingInsertText(`/${name} `)
+    useUIStore.getState().closeSkillsPage()
+  }
 
   // ── Shared top bar ──────────────────────────────────────────────────────────
   const TopBar = (
@@ -531,7 +540,14 @@ export function SkillsPage(): React.JSX.Element {
                         : 'text-foreground hover:bg-muted'
                     )}
                   >
-                    <span className="text-xs font-medium truncate">{skill.name}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium truncate">{skill.name}</span>
+                      {skill.hasWorkflow && (
+                        <span className="shrink-0 rounded bg-primary/10 px-1 py-0.5 text-[9px] font-medium text-primary">
+                          {t('skills.desktopWorkflowBadge', { defaultValue: 'Desktop Workflow' })}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-[10px] text-muted-foreground line-clamp-2">
                       {skill.description}
                     </span>
@@ -550,6 +566,15 @@ export function SkillsPage(): React.JSX.Element {
                 <Wand2 className="size-4 shrink-0 text-primary" />
                 <h2 className="flex-1 text-sm font-semibold truncate">{selectedSkill}</h2>
                 <div className="flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mr-1 h-7 gap-1 px-2.5 text-xs"
+                    onClick={() => handleUseInChat(selectedSkill)}
+                  >
+                    <Play className="size-3" />
+                    {tChat('desktopReplay.useInChat', { defaultValue: 'Use in Chat' })}
+                  </Button>
                   {editing ? (
                     <>
                       <Tooltip>
@@ -635,6 +660,107 @@ export function SkillsPage(): React.JSX.Element {
                   />
                 ) : skillContent ? (
                   <div className="p-4 space-y-4">
+                    {skillWorkflow && (
+                      <div className="rounded-xl border border-primary/20 bg-primary/[0.03] p-3.5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className="size-3.5 text-primary" />
+                            <span className="text-xs font-semibold text-foreground">
+                              {skillWorkflow.title || selectedSkill}
+                            </span>
+                            <Badge variant="secondary" className="text-[10px] font-normal">
+                              {tChat('desktopReplay.workflowBadge', {
+                                defaultValue: 'Desktop Workflow'
+                              })}
+                            </Badge>
+                          </div>
+                          <span className="text-[11px] text-muted-foreground">
+                            {tChat('desktopReplay.recommendedModeLabel', {
+                              mode:
+                                skillWorkflow.recommendedMode === 'drive'
+                                  ? tChat('desktopReplay.modeDrive', {
+                                      defaultValue: 'Foreground Takeover'
+                                    })
+                                  : tChat('desktopReplay.modeBackground', {
+                                      defaultValue: 'Background'
+                                    }),
+                              defaultValue: 'Recommended mode: {{mode}}'
+                            })}
+                          </span>
+                        </div>
+
+                        {skillWorkflow.parameters.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-medium text-muted-foreground">
+                              {tChat('desktopReplay.parametersLabel', {
+                                defaultValue: 'Reusable Parameters'
+                              })}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {skillWorkflow.parameters.map((param) => (
+                                <div
+                                  key={param.key}
+                                  className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px]"
+                                >
+                                  <span className="font-mono font-medium text-foreground">
+                                    {`{{${param.key}}}`}
+                                  </span>
+                                  {param.example ? (
+                                    <span className="text-muted-foreground">
+                                      = {param.example}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {skillWorkflow.steps.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-medium text-muted-foreground">
+                              {tChat('desktopReplay.stepBlueprintLabel', {
+                                count: skillWorkflow.steps.length,
+                                defaultValue: 'Step Blueprint ({{count}} steps)'
+                              })}
+                            </div>
+                            <ol className="space-y-1">
+                              {skillWorkflow.steps.map((step) => (
+                                <li
+                                  key={step.index}
+                                  className="flex items-start gap-2 text-[11px]"
+                                >
+                                  <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/10 font-mono text-[10px] text-primary">
+                                    {step.index}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <span className="text-foreground">{step.intent}</span>
+                                    <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
+                                      [{step.tool}]
+                                    </span>
+                                  </div>
+                                </li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+
+                        {skillWorkflow.pitfalls.length > 0 && (
+                          <div className="space-y-1 border-t pt-2">
+                            <div className="text-[11px] font-medium text-muted-foreground">
+                              {tChat('desktopReplay.pitfallsLabel', {
+                                defaultValue: 'Guardrails & Fallbacks'
+                              })}
+                            </div>
+                            <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground">
+                              {skillWorkflow.pitfalls.map((pitfall, idx) => (
+                                <li key={idx}>{pitfall}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <pre className="whitespace-pre-wrap text-xs leading-relaxed text-foreground/90 font-mono">
                       {skillContent}
                     </pre>

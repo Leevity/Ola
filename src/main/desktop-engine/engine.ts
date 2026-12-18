@@ -20,9 +20,13 @@ import {
   type DesktopActStepOutcome,
   type DesktopAuditEntry,
   type DesktopAutomationConfig,
+  type DesktopAutomationToolName,
   type DesktopDryRunResult,
   type DesktopEngineState,
   type DesktopEngineStatusSnapshot,
+  type DesktopHudRunStatus,
+  type DesktopHudSnapshot,
+  type DesktopHudStepItem,
   type DesktopObserveResult,
   type DesktopPermissionsStatus
 } from '../../shared/desktop-automation'
@@ -46,11 +50,26 @@ import {
   TsSafetyGate
 } from './safety-gate'
 import { DesktopWsBridge } from './ws-bridge'
+import {
+  AsyncSerialMutex,
+  classifyAxCoverage,
+  formatHudActionLabel,
+  isBrowserAppName,
+  redactStepSummary,
+  stepToGateCommand,
+  stepToWireLine
+} from './engine-helpers'
+
+export { formatHudActionLabel }
 
 const log = createLogger('desktop-engine')
 
 const MAX_AUDIT_ENTRIES = 20
+const MAX_HUD_RING_STEPS = 8
+const MAX_HUD_EXPOSED_STEPS = 5
 const DEFAULT_IDLE_SLEEP_MS = 10 * 60 * 1000
+const USER_INTERVENTION_WINDOW_MS = 30_000
+const USER_INTERVENTION_PAUSE_THRESHOLD = 2
 
 export type ConfirmPromptFn = (cmd: GateCommand, verdict: GateVerdict) => Promise<boolean>
 
@@ -59,43 +78,6 @@ export interface DesktopEngineOptions {
   idleSleepMs?: number
   riskDecider?: RiskDeciderFn
   initialConfig?: Partial<DesktopAutomationConfig>
-}
-
-class AsyncSerialMutex {
-  private queue: Array<() => void> = []
-  private locked = false
-
-  get pendingCount(): number {
-    return this.queue.length + (this.locked ? 1 : 0)
-  }
-
-  async runExclusive<T>(fn: () => Promise<T>): Promise<T> {
-    await this.acquire()
-    try {
-      return await fn()
-    } finally {
-      this.release()
-    }
-  }
-
-  private acquire(): Promise<void> {
-    if (!this.locked) {
-      this.locked = true
-      return Promise.resolve()
-    }
-    return new Promise<void>((resolve) => {
-      this.queue.push(resolve)
-    })
-  }
-
-  private release(): void {
-    const next = this.queue.shift()
-    if (next) {
-      next()
-    } else {
-      this.locked = false
-    }
-  }
 }
 
 export class DesktopEngineService extends EventEmitter {
@@ -117,8 +99,29 @@ export class DesktopEngineService extends EventEmitter {
     inputMonitoring: false
   }
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingSleep: Promise<void> | null = null
+  private escapeSleepTimer: ReturnType<typeof setTimeout> | null = null
   private remoteControlActive = false
   private emergencyStopped = false
+  private pausedForUser = false
+  private userInterventionTimestamps: number[] = []
+  private readonly takeoverApprovedRuns = new Set<string>()
+  private readonly consecutiveIncompleteObserve = new Map<string, number>()
+  private lastObserveRequiredTakeover = false
+  private lastObserveTargetApp: string | null = null
+  private readonly preApprovedActionCounts = new Map<string, number>()
+  private hudVisible = false
+  private hudStatus: DesktopHudRunStatus = 'idle'
+  private hudActiveRunId: string | null = null
+  private hudActiveWorkspaceId: string | null = null
+  private hudTargetApp: string | null = null
+  private hudCurrentAction = ''
+  private hudStepCount = 0
+  private hudStartedAt: number | null = null
+  private hudPauseReason: string | null = null
+  private hudRecentSteps: DesktopHudStepItem[] = []
+  private hudHideTimer: ReturnType<typeof setTimeout> | null = null
+  private hudShouldRestoreMainWindow = false
   private readonly binaryOptions: ResolveHelperBinaryOptions
 
   constructor(options: DesktopEngineOptions = {}) {
@@ -158,6 +161,27 @@ export class DesktopEngineService extends EventEmitter {
     })
 
     this.bridge.on('input.nack', (nack: ComputerInputNackData) => {
+      if (nack?.scope === 'user-input') {
+        const now = Date.now()
+        this.userInterventionTimestamps = this.userInterventionTimestamps.filter(
+          (ts) => now - ts <= USER_INTERVENTION_WINDOW_MS
+        )
+        this.userInterventionTimestamps.push(now)
+        if (this.userInterventionTimestamps.length >= USER_INTERVENTION_PAUSE_THRESHOLD) {
+          this.pauseForUser('User manually intervened multiple times within 30s')
+        } else {
+          this.recordAudit({
+            tool: 'desktop_stop',
+            actionSummary: 'user intervention detected (1/2)',
+            decision: 'allow',
+            reason: nack?.reason ?? 'user touched input during takeover',
+            durationMs: 0,
+            ok: true
+          })
+        }
+        this.emit('emergency-stop', nack)
+        return
+      }
       this.emergencyStopped = true
       this.gate.resetSessionState()
       this.bridge.sendReleaseAll()
@@ -170,6 +194,20 @@ export class DesktopEngineService extends EventEmitter {
         ok: true
       })
       this.emit('emergency-stop', nack)
+      if (this.hudVisible) {
+        this.hudStatus = 'stopping'
+        this.hudCurrentAction = '已停止'
+        this.hudPauseReason = null
+        this.emitHudState()
+        this.scheduleHudHide(1200)
+      }
+      if (nack?.scope === 'escape') {
+        if (this.escapeSleepTimer) clearTimeout(this.escapeSleepTimer)
+        this.escapeSleepTimer = setTimeout(() => {
+          this.escapeSleepTimer = null
+          void this.sleep()
+        }, 150)
+      }
     })
 
     this.launcher.on('crash-limit', () => {
@@ -267,6 +305,9 @@ export class DesktopEngineService extends EventEmitter {
   }
 
   async ensureStarted(timeoutMs = 8000): Promise<void> {
+    if (this.pendingSleep) {
+      await this.pendingSleep
+    }
     const cap = resolvePlatformCapability(this.binaryOptions.platform, this.binaryOptions.arch)
     if (cap.supportTier === 'unsupported') {
       this.state = 'unsupported'
@@ -292,7 +333,9 @@ export class DesktopEngineService extends EventEmitter {
         mode: this.config.executionMode,
         driveConsent: this.config.driveConsentGranted,
         captureMode: this.config.captureMode,
-        targetApp: this.config.privateTargetApp
+        targetApp: this.config.privateTargetApp,
+        inkOnly: true,
+        overlay: false
       })
     }
 
@@ -321,8 +364,20 @@ export class DesktopEngineService extends EventEmitter {
     const started = performance.now()
     try {
       await this.ensureStarted()
-      this.bridge.sendAxQuery(this.config.privateTargetApp ?? undefined)
-      await new Promise((r) => setTimeout(r, 250))
+      if (!this.bridge.getLatestFrame() && !this.bridge.isFramesHeld) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            this.bridge.off('frame', onFrame)
+            resolve()
+          }, 1500)
+          const onFrame = (): void => {
+            clearTimeout(timer)
+            resolve()
+          }
+          this.bridge.once('frame', onFrame)
+        })
+      }
+      await this.queryAxAndWait(this.config.privateTargetApp ?? undefined, 2000)
       const frame = this.bridge.getLatestFrame()
       const ax = this.bridge.getLatestAxElements()
       const durationMs = Math.round(performance.now() - started)
@@ -382,6 +437,10 @@ export class DesktopEngineService extends EventEmitter {
         ok: false,
         mode: this.config.executionMode,
         frontmostApp: this.bridge.currentClientState.frontmost_app ?? null,
+        targetApp: options.app,
+        targetFrontmost: false,
+        axCoverage: 'empty',
+        requiresForegroundTakeover: false,
         framesHeld: [...this.bridge.framesHeld],
         elements: [],
         error: `Private Mode restricts observation to "${this.config.privateTargetApp}".`
@@ -393,13 +452,31 @@ export class DesktopEngineService extends EventEmitter {
         ok: false,
         mode: this.config.executionMode,
         frontmostApp: this.bridge.currentClientState.frontmost_app ?? null,
+        targetApp: options.app ?? this.config.privateTargetApp ?? null,
+        targetFrontmost: false,
+        axCoverage: 'empty',
+        requiresForegroundTakeover: false,
         framesHeld: [...this.bridge.framesHeld],
         elements: [],
         error: `Fail-Closed: frames_held (${this.bridge.framesHeld.join(', ')})`
       }
     }
 
-    this.bridge.sendAxQuery(options.app ?? this.config.privateTargetApp ?? undefined)
+    // Wait for at least one frame first so the helper has a screen Mapping before answering ax.query.
+    if (!this.bridge.getLatestFrame() && !this.bridge.isFramesHeld) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          this.bridge.off('frame', onFrame)
+          resolve()
+        }, 1500)
+        const onFrame = (): void => {
+          clearTimeout(timer)
+          resolve()
+        }
+        this.bridge.once('frame', onFrame)
+      })
+    }
+    await this.queryAxAndWait(options.app ?? this.config.privateTargetApp ?? undefined, 2000)
     const frame = options.includeFrame !== false ? this.bridge.getLatestFrame() : null
     const ax = this.bridge.getLatestAxElements()
     const frontmost = this.bridge.currentClientState.frontmost_app ?? ax.app ?? null
@@ -410,17 +487,49 @@ export class DesktopEngineService extends EventEmitter {
         ok: false,
         mode: this.config.executionMode,
         frontmostApp: frontmost,
+        targetApp: options.app ?? frontmost,
+        targetFrontmost: true,
+        axCoverage: 'empty',
+        requiresForegroundTakeover: false,
         framesHeld: ['excluded_app'],
         elements: [],
         error: `Application "${frontmost}" is in the excluded privacy list.`
       }
     }
 
+    const targetApp = options.app ?? this.config.privateTargetApp ?? frontmost ?? null
+    const targetFrontmost =
+      !options.app && !this.config.privateTargetApp
+        ? Boolean(frontmost)
+        : Boolean(
+            targetApp &&
+              frontmost &&
+              (frontmost.toLowerCase() === targetApp.toLowerCase() ||
+                frontmost.toLowerCase().includes(targetApp.toLowerCase()) ||
+                targetApp.toLowerCase().includes(frontmost.toLowerCase()))
+          )
+    const axCoverage = classifyAxCoverage(ax.elements, targetApp)
+    const breakerKey = (targetApp ?? 'desktop').toLowerCase()
+    let consecutiveCount = 0
+    if (axCoverage !== 'full' && !targetFrontmost) {
+      consecutiveCount = (this.consecutiveIncompleteObserve.get(breakerKey) ?? 0) + 1
+      this.consecutiveIncompleteObserve.set(breakerKey, consecutiveCount)
+    } else {
+      this.consecutiveIncompleteObserve.set(breakerKey, 0)
+    }
+    const circuitBroken = consecutiveCount >= 2
+    const requiresForegroundTakeover =
+      circuitBroken || (axCoverage !== 'full' && !targetFrontmost && isBrowserAppName(targetApp))
+    this.lastObserveRequiredTakeover = requiresForegroundTakeover
+    this.lastObserveTargetApp = targetApp
+
     this.recordAudit({
       tool: 'desktop_observe',
-      actionSummary: `observe ${frontmost ?? 'desktop'} (${ax.elements.length} elements)`,
+      actionSummary: `observe ${targetApp ?? frontmost ?? 'desktop'} (${ax.elements.length} elements, ${axCoverage})`,
       decision: 'allow',
-      reason: 'read-only observation',
+      reason: circuitBroken
+        ? 'background observe circuit breaker triggered'
+        : 'read-only observation',
       durationMs: Math.round(performance.now() - started),
       ok: true
     })
@@ -429,6 +538,10 @@ export class DesktopEngineService extends EventEmitter {
       ok: true,
       mode: this.config.executionMode,
       frontmostApp: frontmost,
+      targetApp,
+      targetFrontmost,
+      axCoverage,
+      requiresForegroundTakeover,
       framesHeld: [],
       ...(frame
         ? {
@@ -443,7 +556,13 @@ export class DesktopEngineService extends EventEmitter {
           }
         : {}),
       elements: ax.elements,
-      truncated: ax.truncated
+      truncated: ax.truncated,
+      ...(ax.elements.length === 0 && ax.debug ? { debug: ax.debug } : {}),
+      ...(circuitBroken
+        ? {
+            error: `Background observation circuit breaker: "${targetApp ?? 'target app'}" returned ${axCoverage} AX coverage twice while not frontmost. Request foreground takeover confirmation from the user before retrying.`
+          }
+        : {})
     }
   }
 
@@ -451,18 +570,283 @@ export class DesktopEngineService extends EventEmitter {
    * Execute structured desktop actions under ACP serial lock, WebRTC mutual exclusion,
    * execution mode restrictions, and four-tier TsSafetyGate.
    */
+  grantTakeover(runId: string): void {
+    this.takeoverApprovedRuns.add(runId)
+  }
+
+  hasTakeoverGrant(runId: string): boolean {
+    return this.takeoverApprovedRuns.has(runId)
+  }
+
+  revokeTakeover(runId: string): void {
+    this.takeoverApprovedRuns.delete(runId)
+  }
+
+  isLastObserveRequiringTakeover(): boolean {
+    return this.lastObserveRequiredTakeover
+  }
+
+  getLastObserveTargetApp(): string | null {
+    return this.lastObserveTargetApp
+  }
+
+  get isPausedForUser(): boolean {
+    return this.pausedForUser
+  }
+
+  pauseForUser(reason = 'manual pause'): void {
+    this.pausedForUser = true
+    this.emergencyStopped = true
+    this.gate.resetSessionState()
+    this.bridge.sendReleaseAll()
+    if (this.state !== 'unsupported') {
+      this.state = 'paused_for_user'
+    }
+    this.hudStatus = 'paused'
+    this.hudPauseReason = reason
+    for (const step of this.hudRecentSteps) {
+      if (step.status === 'running') step.status = 'paused'
+    }
+    this.recordAudit({
+      tool: 'desktop_stop',
+      actionSummary: `paused_for_user (${reason})`,
+      decision: 'deny',
+      reason,
+      durationMs: 0,
+      ok: true
+    })
+    this.emit('paused-for-user', { reason })
+    this.emit('status-changed', this.getStatus())
+    this.emitHudState()
+  }
+
+  resumeFromUserPause(): void {
+    this.pausedForUser = false
+    this.emergencyStopped = false
+    this.userInterventionTimestamps = []
+    if (this.bridge.isConnected) {
+      this.bridge.sendSessionResume()
+      this.state = 'ready'
+    }
+    if (this.hudVisible) {
+      this.hudStatus = 'running'
+      this.hudPauseReason = null
+    }
+    this.emit('status-changed', this.getStatus())
+    this.emitHudState()
+  }
+
+  beginHudStep(params: {
+    runId?: string
+    workspaceId?: string
+    tool: DesktopAutomationToolName
+    targetApp?: string | null
+    label: string
+  }): string {
+    this.clearHudHideTimer()
+    const isNewRun = Boolean(params.runId && params.runId !== this.hudActiveRunId)
+    if (!this.hudVisible || isNewRun) {
+      this.hudStartedAt = Date.now()
+      this.hudStepCount = 0
+      this.hudRecentSteps = []
+      this.hudPauseReason = null
+      this.hudShouldRestoreMainWindow = false
+    }
+    if (
+      this.config.executionMode === 'drive' ||
+      params.tool === 'desktop_open' ||
+      params.tool === 'desktop_act'
+    ) {
+      this.hudShouldRestoreMainWindow = true
+    }
+    this.hudVisible = true
+    this.hudStatus = this.pausedForUser ? 'paused' : 'running'
+    if (params.runId) this.hudActiveRunId = params.runId
+    if (params.workspaceId) this.hudActiveWorkspaceId = params.workspaceId
+    if (params.targetApp !== undefined) this.hudTargetApp = params.targetApp
+    this.hudStepCount += 1
+    this.hudCurrentAction = params.label
+    const stepId = `hud-step-${crypto.randomBytes(4).toString('hex')}`
+    this.hudRecentSteps.push({
+      id: stepId,
+      index: this.hudStepCount,
+      label: params.label,
+      tool: params.tool,
+      status: this.pausedForUser ? 'paused' : 'running',
+      timestamp: Date.now()
+    })
+    while (this.hudRecentSteps.length > MAX_HUD_RING_STEPS) {
+      this.hudRecentSteps.shift()
+    }
+    this.emitHudState()
+    return stepId
+  }
+
+  finishHudStep(stepId: string, status: 'done' | 'failed'): void {
+    const step = this.hudRecentSteps.find((s) => s.id === stepId)
+    if (step) {
+      step.status = status
+    }
+    this.emitHudState()
+  }
+
+  endHudSession(runId?: string, delayMs = 0): void {
+    if (runId && this.hudActiveRunId && runId !== this.hudActiveRunId) {
+      return
+    }
+    const shouldRestoreMainWindow = this.hudVisible && this.hudShouldRestoreMainWindow
+    const finishedRunId = this.hudActiveRunId
+    if (shouldRestoreMainWindow) {
+      this.hudShouldRestoreMainWindow = false
+      this.emit('hud-session-ended', {
+        runId: finishedRunId,
+        restoreMainWindow: true
+      })
+    }
+    if (delayMs > 0) {
+      this.scheduleHudHide(delayMs)
+      return
+    }
+    this.resetHudState()
+  }
+
+  getHudSnapshot(): DesktopHudSnapshot {
+    return {
+      visible: this.hudVisible,
+      status: this.hudStatus,
+      mode: this.config.executionMode,
+      activeRunId: this.hudActiveRunId,
+      activeWorkspaceId: this.hudActiveWorkspaceId,
+      targetApp: this.hudTargetApp ?? this.lastObserveTargetApp ?? this.bridge.currentClientState.frontmost_app ?? null,
+      currentAction: this.hudCurrentAction,
+      stepCount: this.hudStepCount,
+      startedAt: this.hudStartedAt,
+      pauseReason: this.hudPauseReason,
+      recentSteps: this.hudRecentSteps.slice(-MAX_HUD_EXPOSED_STEPS).map((s) => ({ ...s }))
+    }
+  }
+
+  private emitHudState(): void {
+    this.emit('hud-state-changed', this.getHudSnapshot())
+  }
+
+  private scheduleHudHide(delayMs: number): void {
+    this.clearHudHideTimer()
+    this.hudHideTimer = setTimeout(() => {
+      this.hudHideTimer = null
+      this.resetHudState()
+    }, delayMs)
+  }
+
+  private clearHudHideTimer(): void {
+    if (this.hudHideTimer) {
+      clearTimeout(this.hudHideTimer)
+      this.hudHideTimer = null
+    }
+  }
+
+  private resetHudState(): void {
+    this.clearHudHideTimer()
+    const wasVisible = this.hudVisible || this.hudStatus !== 'idle'
+    this.hudVisible = false
+    this.hudStatus = 'idle'
+    this.hudActiveRunId = null
+    this.hudActiveWorkspaceId = null
+    this.hudTargetApp = null
+    this.hudCurrentAction = ''
+    this.hudStepCount = 0
+    this.hudStartedAt = null
+    this.hudPauseReason = null
+    this.hudRecentSteps = []
+    this.hudShouldRestoreMainWindow = false
+    if (wasVisible) {
+      this.emitHudState()
+    }
+  }
+
+  private async queryAxAndWait(app: string | undefined, timeoutMs = 2000): Promise<void> {
+    let expectedQueryId: string | null = null
+    const waitPromise = new Promise<void>((resolve) => {
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        this.bridge.off('ax.result', onResult)
+        this.bridge.off('ax.elements', onElements)
+      }
+      const timer = setTimeout(() => {
+        cleanup()
+        resolve()
+      }, timeoutMs)
+      const onResult = (evt: { queryId?: string }): void => {
+        if (expectedQueryId && evt.queryId && evt.queryId !== expectedQueryId) return
+        cleanup()
+        resolve()
+      }
+      const onElements = (): void => {
+        // Fallback for mock/legacy helpers that respond with ax.elements without ax.result.
+        if (app) return
+        cleanup()
+        resolve()
+      }
+      this.bridge.on('ax.result', onResult)
+      this.bridge.on('ax.elements', onElements)
+    })
+    expectedQueryId = this.bridge.sendAxQuery(app)
+    if (!expectedQueryId) return
+    await waitPromise
+  }
+
+
+  grantPreApprovedAction(runId: string): void {
+    this.preApprovedActionCounts.set(runId, (this.preApprovedActionCounts.get(runId) ?? 0) + 1)
+  }
+
+  consumePreApprovedAction(runId: string): boolean {
+    const count = this.preApprovedActionCounts.get(runId) ?? 0
+    if (count <= 0) return false
+    if (count === 1) this.preApprovedActionCounts.delete(runId)
+    else this.preApprovedActionCounts.set(runId, count - 1)
+    return true
+  }
+
+  recordPolicyDenyAudit(
+    tool: DesktopAuditEntry['tool'],
+    actionSummary: string,
+    reason: string,
+    decision: DesktopAuditEntry['decision'] = 'deny'
+  ): void {
+    this.recordAudit({
+      tool,
+      actionSummary,
+      decision,
+      reason,
+      durationMs: 0,
+      ok: false
+    })
+  }
+
   async act(
     steps: DesktopActStep[],
     options: {
       context?: string
       autoApprove?: boolean
       unattended?: boolean
+      preApproved?: boolean
       confirmPrompt?: ConfirmPromptFn
     } = {}
   ): Promise<DesktopActResult> {
     return await this.acpMutex.runExclusive(async () => {
       this.touchActivity()
       const mode = this.config.executionMode
+
+      if (this.pausedForUser) {
+        return {
+          ok: false,
+          mode,
+          outcomes: [],
+          pausedForUser: true,
+          error: 'Desktop automation is paused for user manual operation.'
+        }
+      }
 
       if (this.remoteControlActive) {
         return {
@@ -493,6 +877,8 @@ export class DesktopEngineService extends EventEmitter {
 
       if (!this.bridge.isConnected) {
         await this.ensureStarted()
+      } else if (this.emergencyStopped) {
+        this.bridge.sendSessionResume()
       }
 
       if (this.bridge.isFramesHeld) {
@@ -508,6 +894,15 @@ export class DesktopEngineService extends EventEmitter {
       const outcomes: DesktopActStepOutcome[] = []
 
       for (let i = 0; i < steps.length; i++) {
+        if (this.pausedForUser) {
+          return {
+            ok: false,
+            mode,
+            outcomes,
+            pausedForUser: true,
+            error: 'Paused for user manual operation.'
+          }
+        }
         if (this.emergencyStopped) {
           return {
             ok: false,
@@ -544,7 +939,7 @@ export class DesktopEngineService extends EventEmitter {
             'Background mode restricts raw pixel pointer input; use element #N or Drive mode.'
           outcomes.push({
             index: i,
-            line: this.stepToWireLine(step),
+            line: stepToWireLine(step),
             ok: false,
             decision: 'deny',
             reason,
@@ -554,7 +949,7 @@ export class DesktopEngineService extends EventEmitter {
           return { ok: false, mode, outcomes, error: reason }
         }
 
-        const cmd = this.stepToGateCommand(step)
+        const cmd = stepToGateCommand(step, (id) => this.bridge.findElementById(id))
         let verdict = await this.gate.evaluate(cmd, {
           context: options.context,
           autoApprove: options.autoApprove
@@ -565,7 +960,7 @@ export class DesktopEngineService extends EventEmitter {
           const reason = `Unattended Fail-Closed: ${verdict.reason}`
           this.recordAudit({
             tool: 'desktop_act',
-            actionSummary: this.redactStepSummary(step),
+            actionSummary: redactStepSummary(step),
             decision: 'deny',
             reason,
             durationMs: Math.round(performance.now() - started),
@@ -586,7 +981,7 @@ export class DesktopEngineService extends EventEmitter {
         if (verdict.action === 'deny') {
           this.recordAudit({
             tool: 'desktop_act',
-            actionSummary: this.redactStepSummary(step),
+            actionSummary: redactStepSummary(step),
             decision: 'deny',
             reason: verdict.reason,
             durationMs: Math.round(performance.now() - started),
@@ -604,13 +999,13 @@ export class DesktopEngineService extends EventEmitter {
           return { ok: false, mode, outcomes, error: verdict.reason }
         }
 
-        if (verdict.action === 'confirm' && mode !== 'dry-run') {
+        if (verdict.action === 'confirm' && mode !== 'dry-run' && !options.preApproved) {
           const approved = options.confirmPrompt ? await options.confirmPrompt(cmd, verdict) : false
           if (!approved) {
             const reason = `${verdict.reason} (not confirmed)`
             this.recordAudit({
               tool: 'desktop_act',
-              actionSummary: this.redactStepSummary(step),
+              actionSummary: redactStepSummary(step),
               decision: 'confirm',
               reason,
               durationMs: Math.round(performance.now() - started),
@@ -706,7 +1101,7 @@ export class DesktopEngineService extends EventEmitter {
         const durationMs = Math.round(performance.now() - started)
         this.recordAudit({
           tool: 'desktop_act',
-          actionSummary: this.redactStepSummary(step),
+          actionSummary: redactStepSummary(step),
           decision: verdict.action,
           reason: verdict.reason || 'allowed',
           durationMs,
@@ -778,6 +1173,19 @@ export class DesktopEngineService extends EventEmitter {
     if (!this.bridge.isConnected) {
       await this.ensureStarted()
     }
+    if (!this.bridge.getLatestFrame() && !this.bridge.isFramesHeld) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          this.bridge.off('frame', onFrame)
+          resolve()
+        }, 800)
+        const onFrame = (): void => {
+          clearTimeout(timer)
+          resolve()
+        }
+        this.bridge.once('frame', onFrame)
+      })
+    }
     const sent = this.bridge.sendInkDraw(draw)
     this.recordAudit({
       tool: 'desktop_guide',
@@ -792,8 +1200,16 @@ export class DesktopEngineService extends EventEmitter {
 
   stopExecution(reason = 'manual stop'): { ok: boolean } {
     this.emergencyStopped = true
+    this.pausedForUser = false
     this.gate.resetSessionState()
     this.bridge.sendReleaseAll()
+    if (this.hudVisible) {
+      this.hudStatus = 'stopping'
+      this.hudCurrentAction = '已停止'
+      this.hudPauseReason = null
+      this.emitHudState()
+      this.scheduleHudHide(1200)
+    }
     this.recordAudit({
       tool: 'desktop_stop',
       actionSummary: `stop & release_all (${reason})`,
@@ -814,6 +1230,13 @@ export class DesktopEngineService extends EventEmitter {
       this.bridge.sendReleaseAll()
     } else {
       this.touchActivity()
+      if (!this.bridge.isConnected && this.isRemoteInputAvailable().available) {
+        void this.ensureStarted().catch((err) => {
+          log.warn('Failed to pre-warm ola-desktop-helper for remote session', {
+            error: err instanceof Error ? err.message : String(err)
+          })
+        })
+      }
     }
     this.emit('status-changed', this.getStatus())
   }
@@ -886,8 +1309,23 @@ export class DesktopEngineService extends EventEmitter {
     this.stopExecution('workspace switch')
   }
 
-  async sleep(): Promise<void> {
+  sleep(): Promise<void> {
+    if (this.pendingSleep) return this.pendingSleep
+    const p = this.doSleep().finally(() => {
+      if (this.pendingSleep === p) {
+        this.pendingSleep = null
+      }
+    })
+    this.pendingSleep = p
+    return p
+  }
+
+  private async doSleep(): Promise<void> {
     this.clearIdleTimer()
+    if (this.escapeSleepTimer) {
+      clearTimeout(this.escapeSleepTimer)
+      this.escapeSleepTimer = null
+    }
     if (this.remoteControlActive) return
     this.bridge.sendReleaseAll()
     await this.launcher.stop()
@@ -895,11 +1333,16 @@ export class DesktopEngineService extends EventEmitter {
     if (this.state !== 'unsupported') {
       this.state = 'sleeping'
     }
+    this.resetHudState()
     this.emit('status-changed', this.getStatus())
   }
 
   async shutdown(): Promise<void> {
     this.clearIdleTimer()
+    if (this.escapeSleepTimer) {
+      clearTimeout(this.escapeSleepTimer)
+      this.escapeSleepTimer = null
+    }
     this.remoteControlActive = false
     this.bridge.sendReleaseAll()
     await this.launcher.stop()
@@ -907,6 +1350,7 @@ export class DesktopEngineService extends EventEmitter {
     if (this.state !== 'unsupported') {
       this.state = 'stopped'
     }
+    this.resetHudState()
     this.emit('status-changed', this.getStatus())
   }
 
@@ -933,96 +1377,6 @@ export class DesktopEngineService extends EventEmitter {
     return this.config.excludedApps.some((ex) => ex.toLowerCase() === lower)
   }
 
-  private stepToWireLine(step: DesktopActStep): string {
-    switch (step.kind) {
-      case 'press_element':
-        return `press #${step.elementId}`
-      case 'type_element':
-        return `type #${step.elementId} ${JSON.stringify(step.text)}`
-      case 'focus_element':
-        return `focus #${step.elementId}`
-      case 'click':
-        return step.button === 'right'
-          ? `rightclick ${step.x} ${step.y}`
-          : `click ${step.x} ${step.y}`
-      case 'double_click':
-        return `double ${step.x} ${step.y}`
-      case 'drag':
-        return `drag ${step.fromX} ${step.fromY} ${step.toX} ${step.toY}`
-      case 'scroll':
-        return `scroll ${step.x} ${step.y} ${step.deltaY}`
-      case 'press_key':
-        return `press ${step.keys.join('+')}`
-      case 'type_text':
-        return `type ${JSON.stringify(step.text)}`
-      case 'wait':
-        return `wait ${step.ms}`
-    }
-  }
-
-  private stepToGateCommand(step: DesktopActStep): GateCommand {
-    const raw = this.stepToWireLine(step)
-    switch (step.kind) {
-      case 'press_element':
-        return {
-          verb: 'el_press',
-          raw,
-          element: this.bridge.findElementById(step.elementId)
-        }
-      case 'type_element':
-        return {
-          verb: 'el_type',
-          raw,
-          text: step.text,
-          element: this.bridge.findElementById(step.elementId)
-        }
-      case 'focus_element':
-        return {
-          verb: 'el_focus',
-          raw,
-          element: this.bridge.findElementById(step.elementId)
-        }
-      case 'click':
-        return { verb: 'click', raw }
-      case 'double_click':
-        return { verb: 'double', raw }
-      case 'drag':
-        return { verb: 'drag', raw }
-      case 'scroll':
-        return { verb: 'scroll', raw }
-      case 'press_key':
-        return { verb: 'press', raw, keys: step.keys }
-      case 'type_text':
-        return { verb: 'type', raw, text: step.text }
-      case 'wait':
-        return { verb: 'wait', raw }
-    }
-  }
-
-  private redactStepSummary(step: DesktopActStep): string {
-    switch (step.kind) {
-      case 'type_element':
-        return `type #${step.elementId} (${step.text.length} chars)`
-      case 'type_text':
-        return `type_text (${step.text.length} chars)`
-      case 'press_element':
-        return `press #${step.elementId}`
-      case 'focus_element':
-        return `focus #${step.elementId}`
-      case 'press_key':
-        return `press ${step.keys.join('+')}`
-      case 'click':
-        return `click (${step.x}, ${step.y})`
-      case 'double_click':
-        return `double_click (${step.x}, ${step.y})`
-      case 'drag':
-        return `drag (${step.fromX},${step.fromY}) -> (${step.toX},${step.toY})`
-      case 'scroll':
-        return `scroll (${step.x}, ${step.y}) dy=${step.deltaY}`
-      case 'wait':
-        return `wait ${step.ms}ms`
-    }
-  }
 
   private recordAudit(entry: Omit<DesktopAuditEntry, 'id' | 'timestamp' | 'mode'>): void {
     this.auditLog.unshift({

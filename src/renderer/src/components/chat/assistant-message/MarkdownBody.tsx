@@ -17,6 +17,7 @@ import {
   resolveLocalFilePath,
   openLocalFilePath
 } from '@renderer/lib/preview/viewers/markdown-components'
+import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 
 export interface ModelThinkingIndicatorProps {
   modelName: string
@@ -27,9 +28,11 @@ export function CopyButton({ text }: { text: string }): React.JSX.Element {
   const { t } = useTranslation('chat')
   const [copied, setCopied] = useState(false)
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+    void writeTextToClipboard(text).then((ok) => {
+      if (!ok) return
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    })
   }, [text])
 
   return (

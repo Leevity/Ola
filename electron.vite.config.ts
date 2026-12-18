@@ -53,7 +53,11 @@ export default defineConfig({
     build: {
       minify: 'esbuild',
       rollupOptions: {
-        external: ['better-sqlite3']
+        input: {
+          index: resolve('src/main/index.ts'),
+          'local-voice-worker': resolve('src/main/voice/local-voice-worker.ts')
+        },
+        external: ['better-sqlite3', 'sherpa-onnx-node']
       }
     },
     assetsInclude: ['**/*.ico']
@@ -69,7 +73,13 @@ export default defineConfig({
     // electron-vite defaults minify to false for all three targets, so the
     // shipped app was paying parse cost for unminified source.
     build: {
-      minify: 'esbuild'
+      minify: 'esbuild',
+      rollupOptions: {
+        input: {
+          index: resolve('src/renderer/index.html'),
+          'desktop-hud': resolve('src/renderer/desktop-hud.html')
+        }
+      }
     },
     server: {
       port: 5173,

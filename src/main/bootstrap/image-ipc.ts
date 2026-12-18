@@ -23,6 +23,7 @@ import {
 import { assertTrustedRendererIpcEvent } from '../renderer-security'
 
 export type ClipboardWriteImageArgs = { data: string }
+export type ClipboardWriteTextArgs = { text: string }
 export type ImagePersistGeneratedArgs = {
   workspaceId: string
   data?: string
@@ -133,6 +134,21 @@ export function handleClipboardWriteImage(args: ClipboardWriteImageArgs): {
   }
 }
 
+export function handleClipboardWriteText(args: ClipboardWriteTextArgs): {
+  success?: boolean
+  error?: string
+} {
+  try {
+    if (typeof args?.text !== 'string') {
+      return { error: 'Invalid clipboard text' }
+    }
+    clipboard.writeText(args.text)
+    return { success: true }
+  } catch (err) {
+    return { error: String(err) }
+  }
+}
+
 export async function downloadRemoteImage(url: string): Promise<Buffer> {
   const { FeishuApi } = await import('../channels/providers/feishu/feishu-api')
   return await FeishuApi.downloadUrl(url)
@@ -190,6 +206,11 @@ export function registerImageAndClipboardHandlers(): void {
   registerBinaryInvokeHandler<ClipboardWriteImageArgs>(
     'clipboard:write-image',
     handleClipboardWriteImage
+  )
+
+  registerMessagePackHandler<ClipboardWriteTextArgs>(
+    'clipboard:write-text',
+    handleClipboardWriteText
   )
 
   registerMessagePackHandler<{

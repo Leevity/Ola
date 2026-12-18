@@ -37,6 +37,36 @@ describe('Main TS AskUserQuestion tool', () => {
     await expect(tool.execute(input, context)).resolves.toMatchObject({ answers: { q1: 'yes' } })
   })
 
+  it('propagates toolCallId into interaction payload and interactionId', async () => {
+    const tool = createAskUserRuntimeTool()
+    const input = tool.validate({
+      questions: [
+        {
+          question: 'Pick layout?',
+          header: 'Layout',
+          options: [
+            { label: 'Compact', description: 'Dense layout', preview: '```\ncompact\n```' },
+            { label: 'Spacious', description: 'Airy layout' }
+          ]
+        }
+      ]
+    })
+    const result = (await tool.execute(input, {
+      ...context,
+      toolCallId: 'call_ask_123'
+    })) as { interaction: { interactionId: string; payload: Record<string, unknown> } }
+
+    expect(result.interaction.interactionId).toBe('question:run-a:call_ask_123')
+    expect(result.interaction.payload.toolUseId).toBe('call_ask_123')
+    expect(
+      (
+        result.interaction.payload.questions as Array<{
+          options: Array<{ preview?: string }>
+        }>
+      )[0].options[0].preview
+    ).toBe('```\ncompact\n```')
+  })
+
   it('rejects malformed or unattended questions', async () => {
     const tool = createAskUserRuntimeTool()
     expect(() => tool.validate({ questions: [] })).toThrow('INVALID_TOOL_INPUT')

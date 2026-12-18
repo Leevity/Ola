@@ -43,6 +43,8 @@ public enum EventType {
     public static let error = "error"
     /// High-frequency fire-and-forget WebRTC remote control input (300Hz).
     public static let remoteInput = "remote.input"
+    /// Resume input after a physical emergency stop (Esc twice).
+    public static let sessionResume = "session.resume"
 }
 
 /// `{"type", "id", "session", "ts", "data"}`.
@@ -302,12 +304,19 @@ public struct AXResult: Codable, Equatable, Sendable {
     public var windows: [[Int]]?
     /// [width, height] of the frame these pixel coordinates belong to.
     public var frame: [Int]?
-    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil) {
+    /// Registered element table ID so `#N` element commands can reference these elements.
+    public var table: String? = nil
+    /// Diagnostic summary when `elements` is empty (e.g. window count, hidden state, clipping).
+    public var debug: String? = nil
+    public init(queryID: String, app: String?, elements: [AXElementInfo], windows: [[Int]]? = nil, frame: [Int]? = nil,
+                table: String? = nil, debug: String? = nil) {
         query_id = queryID
         self.app = app
         self.elements = elements
         self.windows = windows
         self.frame = frame
+        self.table = table
+        self.debug = debug
     }
 }
 
@@ -337,13 +346,16 @@ public struct CommandResult: Codable, Equatable, Sendable {
     public var at: Double
     public var error: String?
     public var observed: JSONValue?
+    public var via: String? = nil
 
-    public init(cmdID: String, ok: Bool, at: Double, error: String? = nil, observed: JSONValue? = nil) {
+    public init(cmdID: String, ok: Bool, at: Double, error: String? = nil, observed: JSONValue? = nil,
+                via: String? = nil) {
         self.cmd_id = cmdID
         self.ok = ok
         self.at = at
         self.error = error
         self.observed = observed
+        self.via = via
     }
 }
 

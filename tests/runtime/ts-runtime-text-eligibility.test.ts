@@ -209,6 +209,38 @@ describe('TS runtime text eligibility', () => {
     ).toEqual(['computerUseEnabled', 'thinkingEnabled (missing thinkingConfig)'])
   })
 
+  it('allows default openai-responses image generation metadata while rejecting inline image edits', () => {
+    const defaultResponsesProvider: ProviderConfig = {
+      ...provider,
+      type: 'openai-responses',
+      responsesImageGeneration: { enabled: true, partialImages: 3 }
+    }
+    expect(
+      assessTsRuntimeTextEligibility({
+        messages,
+        provider: defaultResponsesProvider,
+        modelSource: { kind: 'local', providerId: 'provider', modelId: 'model' }
+      })
+    ).toMatchObject({ eligible: true, prompt: 'Current question' })
+    expect(diagnoseTsRuntimeProviderOptions(defaultResponsesProvider)).toEqual([])
+
+    const inlineEditProvider: ProviderConfig = {
+      ...provider,
+      type: 'openai-responses',
+      responsesImageGeneration: { enabled: true, action: 'edit', partialImages: 3 }
+    }
+    expect(
+      assessTsRuntimeTextEligibility({
+        messages,
+        provider: inlineEditProvider,
+        modelSource: { kind: 'local', providerId: 'provider', modelId: 'model' }
+      })
+    ).toEqual({ eligible: false, reason: 'PROVIDER_OPTIONS_NOT_MIGRATED' })
+    expect(diagnoseTsRuntimeProviderOptions(inlineEditProvider)).toEqual([
+      'responsesImageGeneration'
+    ])
+  })
+
   it('rejects thinking when the provider has no typed thinking configuration', () => {
     expect(
       assessTsRuntimeTextEligibility({

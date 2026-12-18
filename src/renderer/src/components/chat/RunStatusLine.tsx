@@ -73,6 +73,12 @@ export function RunStatusLine({
   const phase = useMemo<RunStatusPhase | null>(() => {
     if (pendingApprovalCount > 0 || projection?.status === 'waiting_user') return 'waiting_user'
     if (retryState) return 'retrying'
+    const isTerminalProjection =
+      projection?.status === 'completed' ||
+      projection?.status === 'partial' ||
+      projection?.status === 'failed' ||
+      projection?.status === 'canceled'
+    if (isTerminalProjection && !isSessionRunning && !hasStreamingMessage) return null
     if (projection?.status === 'executing' || hasActiveToolCallOutput) return 'executing'
     if (
       projection?.status === 'thinking' ||

@@ -13,8 +13,14 @@ import {
   ListChecks
 } from 'lucide-react'
 import { cn } from '@renderer/lib/utils'
-import { Button } from '@renderer/components/ui/button'
-import { Badge } from '@renderer/components/ui/badge'
+import {
+  ChatDecisionButton,
+  ChatDecisionCard,
+  ChatDecisionFooter,
+  ChatDecisionHeader,
+  ChatDecisionOptionRow,
+  ChatDecisionPill
+} from '@renderer/components/chat/ChatDecisionCard'
 import { Textarea } from '@renderer/components/ui/textarea'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { coerceAskUserQuestions, resolveAskUserAnswers } from '@renderer/lib/tools/ask-user-tool'
@@ -50,7 +56,7 @@ interface AnsweredPair {
   annotation?: AskUserAnnotation
 }
 
-const RECOMMENDED_OPTION_RE = /(?:\(|（)\s*(recommended)\s*(?:\)|）)/i
+const RECOMMENDED_OPTION_RE = /(?:\(|（)\s*(recommended|推荐)\s*(?:\)|）)/i
 
 function getOptionLabel(label: string | undefined | null): string {
   return typeof label === 'string' ? label : ''
@@ -91,6 +97,12 @@ function parseStructuredAnsweredResult(
   for (const [key, value] of Object.entries(answers)) {
     if (typeof value === 'string') {
       normalizedAnswers[key] = value
+    } else if (Array.isArray(value)) {
+      const joined = value
+        .map((item) => String(item).trim())
+        .filter(Boolean)
+        .join(', ')
+      if (joined) normalizedAnswers[key] = joined
     }
   }
 
@@ -181,23 +193,37 @@ function parseLegacyAnsweredPairs(output: ToolResultContent | undefined): Answer
   return pairs
 }
 
-function parseAnsweredPairs(output: ToolResultContent | undefined): {
+function parseAnsweredPairs(
+  output: ToolResultContent | undefined,
+  fallbackQuestions: AskUserQuestionItem[]
+): {
   pairs: AnsweredPair[]
   structured: AskUserStructuredResult | null
+  isSkipped: boolean
 } {
   const structured = parseStructuredAnsweredResult(output)
   if (structured) {
-    const pairs = Object.entries(structured.answers).map(([question, answer]) => ({
-      question,
-      answer,
-      annotation: structured.annotations?.[question]
-    }))
-    return { pairs, structured }
+    const sourceQuestions =
+      structured.questions.length > 0 ? structured.questions : fallbackQuestions
+    const pairs = Object.entries(structured.answers).map(([key, answer]) => {
+      const numericIndex = /^\d+$/.test(key) ? Number(key) : -1
+      const resolvedQuestion =
+        numericIndex >= 0 && sourceQuestions[numericIndex]?.question
+          ? sourceQuestions[numericIndex].question
+          : key
+      return {
+        question: resolvedQuestion,
+        answer,
+        annotation: structured.annotations?.[key] ?? structured.annotations?.[resolvedQuestion]
+      }
+    })
+    return { pairs, structured, isSkipped: pairs.length === 0 }
   }
 
   return {
     pairs: parseLegacyAnsweredPairs(output),
-    structured: null
+    structured: null,
+    isSkipped: false
   }
 }
 
@@ -278,23 +304,25 @@ function PreviewPane({ preview }: { preview: string }): React.JSX.Element {
   const isHtml = looksLikeHtmlPreview(preview)
 
   return (
-    <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+    <div className="rounded-xl border border-[var(--desk-line)] bg-[var(--desk-shell)] p-3">
       <div className="mb-2 flex items-center gap-2">
-        <PanelRight className="size-3.5 text-primary/80" />
-        <div className="text-xs font-medium text-foreground">{t('askUser.previewTitle')}</div>
-        <Badge variant="outline" className="ml-auto text-[10px]">
+        <PanelRight className="size-3.5 text-[var(--desk-action)]" />
+        <div className="text-xs font-medium text-[var(--desk-ink)]">
+          {t('askUser.previewTitle')}
+        </div>
+        <ChatDecisionPill className="ml-auto h-5 px-2 text-[10px]">
           {isHtml ? 'HTML' : 'Markdown'}
-        </Badge>
+        </ChatDecisionPill>
       </div>
       {isHtml ? (
         <iframe
           title="Ask user question preview"
           sandbox=""
           srcDoc={buildPreviewDocument(preview)}
-          className="h-56 w-full rounded-lg border border-border/60 bg-background"
+          className="h-56 w-full rounded-lg border border-[var(--desk-line)] bg-[var(--desk-raised)]"
         />
       ) : (
-        <div className="max-h-56 overflow-auto rounded-lg border border-border/60 bg-background px-3 py-2 font-mono text-[12px] leading-relaxed text-foreground">
+        <div className="max-h-56 overflow-auto rounded-lg border border-[var(--desk-line)] bg-[var(--desk-raised)] px-3 py-2 font-mono text-[12px] leading-relaxed text-[var(--desk-ink)]">
           <div className="prose prose-sm dark:prose-invert max-w-none prose-p:my-1 prose-pre:my-2 prose-pre:bg-muted prose-pre:px-3 prose-pre:py-2 prose-code:before:content-none prose-code:after:content-none prose-code:bg-muted prose-code:px-1 prose-code:py-0.5 prose-code:rounded-sm prose-code:font-mono prose-pre:font-mono">
             <Markdown
               remarkPlugins={MARKDOWN_REMARK_PLUGINS}
@@ -337,16 +365,17 @@ function QuestionBlock({
   const { t } = useTranslation('chat')
   const isOtherSelected = selected.has('__other__')
   const selectedLabels = [...selected].filter((value) => value !== '__other__')
+  const validOptions = (item.options ?? []).filter((opt) => Boolean(getOptionLabel(opt.label)))
   const selectedOption =
     !item.multiSelect && selectedLabels.length === 1
-      ? item.options?.find((option) => option.label === selectedLabels[0])
+      ? validOptions.find((option) => option.label === selectedLabels[0])
       : undefined
   const hoveredPreviewOption =
     !item.multiSelect && hoveredOption
-      ? item.options?.find((option) => option.label === hoveredOption)
+      ? validOptions.find((option) => option.label === hoveredOption)
       : undefined
   const selectedPreview = hoveredPreviewOption?.preview ?? selectedOption?.preview
-  const showNotes = !!item.options?.length && selectedLabels.length > 0 && !isOtherSelected
+  const showNotes = validOptions.length > 0 && selectedLabels.length > 0 && !isOtherSelected
 
   return (
     <div
@@ -357,120 +386,70 @@ function QuestionBlock({
     >
       <div className="space-y-3">
         <div className="space-y-1.5">
-          {item.header && (
-            <Badge variant="secondary" className="px-2 py-0.5 text-[10px] font-medium">
-              {item.header}
-            </Badge>
-          )}
-          <p className="text-[13px] font-semibold leading-tight text-foreground">{item.question}</p>
+          {item.header ? (
+            <ChatDecisionPill className="h-5 px-2 text-[10.5px]">{item.header}</ChatDecisionPill>
+          ) : null}
+          <p className="text-[14px] font-medium leading-snug text-[var(--desk-ink)]">
+            {item.question}
+          </p>
         </div>
 
-        {item.options && item.options.length > 0 && (
-          <div className="space-y-1.5">
-            {item.options.map((opt, oi) => {
+        {validOptions.length > 0 && (
+          <div
+            className="space-y-1.5"
+            role={item.multiSelect ? 'group' : 'radiogroup'}
+            aria-label={item.question}
+          >
+            {validOptions.map((opt, oi) => {
               const value = getOptionLabel(opt.label)
-              if (!value) return null
-
               const isSelected = selected.has(value)
               const isRecommended = isRecommendedOptionLabel(value)
               return (
-                <button
-                  key={oi}
+                <ChatDecisionOptionRow
+                  key={`${value}-${oi}`}
+                  indexLabel={oi + 1}
+                  multiSelect={item.multiSelect}
                   disabled={disabled}
+                  selected={isSelected}
+                  title={stripRecommendedMarker(opt.label)}
+                  description={opt.description}
+                  badges={
+                    <>
+                      {isRecommended ? (
+                        <ChatDecisionPill tone="accent" className="h-5 px-2 text-[10px]">
+                          <Sparkles className="size-2.5" />
+                          {t('askUser.recommended')}
+                        </ChatDecisionPill>
+                      ) : null}
+                      {opt.preview && !item.multiSelect ? (
+                        <ChatDecisionPill className="h-5 px-2 text-[10px]">
+                          <PanelRight className="size-2.5" />
+                          {t('askUser.previewBadge')}
+                        </ChatDecisionPill>
+                      ) : null}
+                    </>
+                  }
                   onClick={() => onToggle(index, value)}
                   onMouseEnter={() => onHoverOption(index, value)}
                   onFocus={() => onHoverOption(index, value)}
                   onMouseLeave={() => onHoverOption(index, null)}
                   onBlur={() => onHoverOption(index, null)}
-                  className={cn(
-                    'flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-[13px] leading-tight transition-all',
-                    isSelected
-                      ? 'border-primary bg-primary/10 text-foreground shadow-sm'
-                      : 'border-border/80 bg-background/80 hover:border-primary/50 hover:bg-muted/40 hover:shadow-sm',
-                    disabled && 'cursor-not-allowed opacity-50'
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'mt-0.5 flex size-4 shrink-0 items-center justify-center border transition-all',
-                      item.multiSelect ? 'rounded-md' : 'rounded-full',
-                      isSelected
-                        ? 'scale-105 border-primary bg-primary text-primary-foreground'
-                        : 'border-muted-foreground/40 bg-background'
-                    )}
-                  >
-                    {isSelected && <Check className="size-3 stroke-[2.5]" />}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <div
-                        className={cn(
-                          'font-medium transition-colors',
-                          isSelected ? 'text-foreground' : 'text-muted-foreground'
-                        )}
-                      >
-                        {stripRecommendedMarker(opt.label)}
-                      </div>
-                      {isRecommended && (
-                        <Badge
-                          variant="outline"
-                          className="border-primary/30 text-[10px] text-primary"
-                        >
-                          <Sparkles className="size-3" />
-                          {t('askUser.recommended')}
-                        </Badge>
-                      )}
-                      {opt.preview && !item.multiSelect && (
-                        <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                          <PanelRight className="size-3" />
-                          {t('askUser.previewBadge')}
-                        </Badge>
-                      )}
-                    </div>
-                    {opt.description && (
-                      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground/80">
-                        {opt.description}
-                      </p>
-                    )}
-                  </div>
-                </button>
+                />
               )
             })}
-            <button
+
+            <ChatDecisionOptionRow
+              indexLabel={validOptions.length + 1}
+              multiSelect={item.multiSelect}
               disabled={disabled}
+              selected={isOtherSelected}
+              title={t('askUser.otherOption', { defaultValue: '其他（自行填写）' })}
               onClick={() => onToggle(index, '__other__')}
-              className={cn(
-                'flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left text-[13px] leading-tight transition-all',
-                isOtherSelected
-                  ? 'border-primary bg-primary/10 text-foreground shadow-sm'
-                  : 'border-border/80 bg-background/80 hover:border-primary/50 hover:bg-muted/40 hover:shadow-sm',
-                disabled && 'cursor-not-allowed opacity-50'
-              )}
-            >
-              <span
-                className={cn(
-                  'mt-0.5 flex size-4 shrink-0 items-center justify-center border transition-all',
-                  item.multiSelect ? 'rounded-md' : 'rounded-full',
-                  isOtherSelected
-                    ? 'scale-105 border-primary bg-primary text-primary-foreground'
-                    : 'border-muted-foreground/40 bg-background'
-                )}
-              >
-                {isOtherSelected && <Check className="size-3 stroke-[2.5]" />}
-              </span>
-              <span
-                className={cn(
-                  'font-medium transition-colors',
-                  isOtherSelected ? 'text-foreground' : 'text-muted-foreground'
-                )}
-              >
-                {t('askUser.other')}
-              </span>
-            </button>
+            />
           </div>
         )}
 
-        {(!item.options || item.options.length === 0 || isOtherSelected) && (
+        {(validOptions.length === 0 || isOtherSelected) && (
           <Textarea
             disabled={disabled}
             value={customText}
@@ -478,17 +457,17 @@ function QuestionBlock({
             placeholder={t('askUser.answerPlaceholder')}
             rows={3}
             className={cn(
-              'min-h-[84px] rounded-xl border bg-background/70 text-sm shadow-none',
-              'placeholder:text-muted-foreground/50',
-              'focus-visible:ring-2 focus-visible:ring-primary/25',
-              disabled && 'cursor-not-allowed bg-muted/20 opacity-50'
+              'min-h-[84px] rounded-xl border-[var(--desk-line)] bg-[var(--desk-shell)] text-[13px] text-[var(--desk-ink)] shadow-none',
+              'placeholder:text-[var(--desk-muted)]',
+              'focus-visible:border-[var(--desk-action)] focus-visible:ring-1 focus-visible:ring-[var(--desk-action)]',
+              disabled && 'cursor-not-allowed opacity-50'
             )}
           />
         )}
 
         {showNotes && (
-          <div className="space-y-1.5 rounded-xl border border-dashed border-border/70 bg-muted/10 p-3">
-            <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+          <div className="space-y-1.5 rounded-xl border border-dashed border-[var(--desk-line)] bg-[var(--desk-shell)] p-3">
+            <div className="flex items-center gap-2 text-[11.5px] font-medium text-[var(--desk-muted)]">
               <ListChecks className="size-3.5" />
               {t('askUser.notesTitle')}
             </div>
@@ -497,12 +476,12 @@ function QuestionBlock({
               value={notes}
               onChange={(e) => onNotesChange(index, e.target.value)}
               placeholder={t('askUser.notesPlaceholder')}
-              rows={3}
+              rows={2}
               className={cn(
-                'min-h-[76px] rounded-lg border bg-background/80 text-sm shadow-none',
-                'placeholder:text-muted-foreground/50',
-                'focus-visible:ring-2 focus-visible:ring-primary/25',
-                disabled && 'cursor-not-allowed bg-muted/20 opacity-50'
+                'min-h-[68px] rounded-lg border-[var(--desk-line)] bg-[var(--desk-raised)] text-[13px] text-[var(--desk-ink)] shadow-none',
+                'placeholder:text-[var(--desk-muted)]',
+                'focus-visible:border-[var(--desk-action)] focus-visible:ring-1 focus-visible:ring-[var(--desk-action)]',
+                disabled && 'cursor-not-allowed opacity-50'
               )}
             />
           </div>
@@ -582,9 +561,13 @@ export function AskUserQuestionCard({
   const { t } = useTranslation('chat')
   const questions = React.useMemo(() => coerceAskUserQuestions(input.questions), [input.questions])
   const clarifyAutoAcceptRecommended = useSettingsStore((s) => s.clarifyAutoAcceptRecommended)
-  const parsedAnswers = React.useMemo(() => parseAnsweredPairs(output), [output])
+  const parsedAnswers = React.useMemo(
+    () => parseAnsweredPairs(output, questions),
+    [output, questions]
+  )
   const answeredPairs = parsedAnswers.pairs
   const answeredStructured = parsedAnswers.structured
+  const isSkipped = status === 'completed' && parsedAnswers.isSkipped
   const answeredText = React.useMemo(() => outputAsText(output), [output])
   const outputErrorMessage = React.useMemo(() => {
     const text = outputAsText(output)
@@ -596,9 +579,10 @@ export function AskUserQuestionCard({
   const isError = status === 'error' || !!outputErrorMessage
   const isCanceled = status === 'canceled'
   const isAnswered = status === 'completed' && answeredPairs.length > 0
-  const isPending = !isAnswered && !isError && !isCanceled && (status === 'running' || isLive)
+  const isPending =
+    !isAnswered && !isSkipped && !isError && !isCanceled && (status === 'running' || isLive)
   const isCompletedWithoutAnswers =
-    status === 'completed' && !isAnswered && !isError && !isCanceled && !!answeredText
+    status === 'completed' && !isAnswered && !isSkipped && !isError && !isCanceled && !!answeredText
 
   const [selections, setSelections] = useState<Map<number, Set<string>>>(() => new Map())
   const [customTexts, setCustomTexts] = useState<Map<number, string>>(() => new Map())
@@ -709,6 +693,10 @@ export function AskUserQuestionCard({
     )
   }, [toolUseId, questions, selections, customTexts, notesByQuestion])
 
+  const handleSkip = useCallback(() => {
+    resolveAskUserAnswers(toolUseId, { answers: {} })
+  }, [toolUseId])
+
   const hasCurrentAnswer = React.useMemo(() => {
     const sel = selections.get(currentQuestionIndex) ?? new Set()
     const custom = customTexts.get(currentQuestionIndex) ?? ''
@@ -731,12 +719,30 @@ export function AskUserQuestionCard({
     if (!isPending) return
 
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || event.isComposing) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       const target = event.target
       if (target instanceof HTMLElement) {
         const tagName = target.tagName.toLowerCase()
-        const editable = target.getAttribute('contenteditable')
-        if (tagName === 'textarea' || tagName === 'input' || editable === 'true') return
+        if (tagName === 'textarea' || tagName === 'input' || target.isContentEditable) return
+      }
+
+      const activeQuestion = questions[currentQuestionIndex]
+      const validOptions = (activeQuestion?.options ?? []).filter((opt) =>
+        Boolean(getOptionLabel(opt.label))
+      )
+
+      if (event.key >= '1' && event.key <= '9' && validOptions.length > 0) {
+        const optionIndex = Number(event.key) - 1
+        if (optionIndex >= 0 && optionIndex < validOptions.length) {
+          event.preventDefault()
+          handleToggle(currentQuestionIndex, getOptionLabel(validOptions[optionIndex].label))
+          return
+        }
+        if (optionIndex === validOptions.length) {
+          event.preventDefault()
+          handleToggle(currentQuestionIndex, '__other__')
+          return
+        }
       }
 
       if (event.key === 'ArrowLeft' && questions.length > 1 && !isFirstQuestion) {
@@ -756,22 +762,38 @@ export function AskUserQuestionCard({
         return
       }
 
-      if (event.key === 'Enter' && !event.shiftKey && isLastQuestion && hasAllAnswers) {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        if (!isLastQuestion && hasCurrentAnswer) {
+          event.preventDefault()
+          setCurrentQuestionIndex((value) => Math.min(questions.length - 1, value + 1))
+          return
+        }
+        if (isLastQuestion && hasAllAnswers) {
+          event.preventDefault()
+          handleSubmit()
+          return
+        }
+      }
+
+      if (event.key === 'Escape') {
         event.preventDefault()
-        handleSubmit()
+        handleSkip()
       }
     }
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    currentQuestionIndex,
+    handleSkip,
     handleSubmit,
+    handleToggle,
     hasAllAnswers,
     hasCurrentAnswer,
     isFirstQuestion,
     isLastQuestion,
     isPending,
-    questions.length
+    questions
   ])
 
   const handleNext = useCallback(() => {
@@ -791,144 +813,131 @@ export function AskUserQuestionCard({
     const subtitle = isCanceled ? t('askUser.canceledSubtitle') : t('askUser.errorSubtitle')
 
     return (
-      <div
-        className={cn(
-          'my-2.5 rounded-lg p-4 shadow-sm',
-          isCanceled
-            ? 'border border-border/70 bg-muted/20'
-            : 'border border-destructive/40 bg-destructive/5'
-        )}
-      >
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <span
-            className={cn(
-              'flex size-7 items-center justify-center rounded-full border',
-              isCanceled
-                ? 'border-border/60 bg-background/70'
-                : 'border-destructive/30 bg-destructive/10'
-            )}
-          >
+      <ChatDecisionCard tone={isCanceled ? 'default' : 'danger'} className="my-2.5">
+        <ChatDecisionHeader
+          leading={
             <MessageSquare
-              className={cn('size-3.5', isCanceled ? 'text-muted-foreground' : 'text-destructive')}
+              className={cn(
+                'size-4',
+                isCanceled ? 'text-[var(--desk-muted)]' : 'text-[var(--desk-danger)]'
+              )}
             />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div>{title}</div>
-            <div className="text-[11px] text-muted-foreground">{subtitle}</div>
+          }
+          title={title}
+          subtitle={subtitle}
+        />
+        {(outputErrorMessage ?? answeredText) ? (
+          <div className="px-4 py-3">
+            <div className="rounded-xl border border-[var(--desk-line)] bg-[var(--desk-shell)] px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--desk-muted)]">
+              {outputErrorMessage ?? answeredText}
+            </div>
           </div>
-        </div>
+        ) : null}
+      </ChatDecisionCard>
+    )
+  }
 
-        {(outputErrorMessage ?? answeredText) && (
-          <div
-            className={cn(
-              'mt-3 rounded-lg border px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap',
-              isCanceled
-                ? 'border-border/60 bg-background/60 text-muted-foreground'
-                : 'border-destructive/30 bg-background/60 text-muted-foreground'
-            )}
-          >
-            {outputErrorMessage ?? answeredText}
-          </div>
-        )}
-      </div>
+  if (isSkipped) {
+    return (
+      <ChatDecisionCard className="my-2.5">
+        <ChatDecisionHeader
+          leading={<MessageSquare className="size-4 text-[var(--desk-muted)]" />}
+          title={t('askUser.skippedTitle', { defaultValue: '已暂不回答' })}
+          subtitle={t('askUser.skippedSubtitle', {
+            defaultValue: '已跳过本次补充提问，助手将基于现有信息继续'
+          })}
+        />
+      </ChatDecisionCard>
     )
   }
 
   if (isAnswered) {
     return (
-      <div className="my-2.5 rounded-lg border border-border/70 bg-background/70 p-4 shadow-sm">
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <span className="flex size-7 items-center justify-center rounded-full border border-border/60 bg-muted/40">
-            <CheckCircle2 className="size-3.5 text-primary" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span>{t('askUser.answeredTitle')}</span>
-              {answeredStructured?.autoAnswered && (
-                <Badge variant="outline" className="text-[10px] text-primary">
-                  <Sparkles className="size-3" />
+      <ChatDecisionCard className="my-2.5">
+        <ChatDecisionHeader
+          leading={<CheckCircle2 className="size-4 text-[var(--desk-action)]" />}
+          title={t('askUser.answeredTitle')}
+          subtitle={t('askUser.answeredSubtitle')}
+          badge={
+            <>
+              {answeredStructured?.autoAnswered ? (
+                <ChatDecisionPill tone="accent" className="h-5 px-2 text-[10px]">
+                  <Sparkles className="size-2.5" />
                   {t('askUser.autoAnswered')}
-                </Badge>
-              )}
-              {answeredStructured?.source && (
-                <Badge variant="secondary" className="text-[10px]">
+                </ChatDecisionPill>
+              ) : null}
+              {answeredStructured?.source ? (
+                <ChatDecisionPill className="h-5 px-2 text-[10px]">
                   {t('askUser.sourceLabel')}: {answeredStructured.source}
-                </Badge>
-              )}
-            </div>
-            <div className="text-[11px] text-muted-foreground">{t('askUser.answeredSubtitle')}</div>
-          </div>
-        </div>
+                </ChatDecisionPill>
+              ) : null}
+            </>
+          }
+        />
 
-        {answeredStructured?.summary &&
-          !isRedundantSummary(answeredStructured.summary, answeredPairs) && (
-            <div className="mt-3 rounded-xl border border-border/60 bg-muted/15 px-3 py-2 text-[12px] leading-relaxed text-muted-foreground">
-              {answeredStructured.summary}
-            </div>
-          )}
+        <div className="space-y-2.5 px-4 py-3.5">
+          {answeredStructured?.summary &&
+            !isRedundantSummary(answeredStructured.summary, answeredPairs) && (
+              <div className="rounded-xl border border-[var(--desk-line)] bg-[var(--desk-shell)] px-3.5 py-2.5 text-[12px] leading-relaxed text-[var(--desk-muted)]">
+                {answeredStructured.summary}
+              </div>
+            )}
 
-        <div className="mt-3 space-y-2.5">
           {answeredPairs.map((pair, index) => (
             <div
               key={`${pair.question}-${index}`}
-              className="rounded-xl border border-border/60 bg-muted/20 px-3 py-3"
+              className="rounded-xl border border-[var(--desk-line)] bg-[var(--desk-shell)] px-3.5 py-3"
             >
-              <div className="flex items-start gap-2 text-xs leading-5">
-                <span className="mt-0.5 rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <div className="flex items-start gap-2 text-[12.5px] leading-5">
+                <span className="mt-0.5 rounded-md border border-[var(--desk-line)] bg-[var(--desk-raised)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--desk-muted)]">
                   Q
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-foreground/90">{pair.question}</div>
-                </div>
+                <div className="min-w-0 flex-1 text-[var(--desk-ink)]">{pair.question}</div>
               </div>
-              <div className="mt-1.5 flex items-start gap-2 text-xs leading-5">
-                <span className="mt-0.5 rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+              <div className="mt-1.5 flex items-start gap-2 text-[12.5px] leading-5">
+                <span className="mt-0.5 rounded-md bg-[var(--desk-selected)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--desk-on-selected)]">
                   A
                 </span>
                 <div className="min-w-0 flex-1 space-y-2">
-                  <div className="whitespace-pre-wrap break-words text-muted-foreground">
+                  <div className="whitespace-pre-wrap break-words text-[var(--desk-muted)]">
                     {pair.answer}
                   </div>
-                  {pair.annotation?.notes && (
-                    <div className="rounded-lg border border-border/50 bg-background/70 px-2.5 py-2 text-[11px] text-muted-foreground">
-                      <div className="mb-1 font-medium text-foreground/80">
+                  {pair.annotation?.notes ? (
+                    <div className="rounded-lg border border-[var(--desk-line)] bg-[var(--desk-raised)] px-2.5 py-2 text-[11.5px] text-[var(--desk-muted)]">
+                      <div className="mb-1 font-medium text-[var(--desk-ink)]">
                         {t('askUser.notesTitle')}
                       </div>
                       <div className="whitespace-pre-wrap break-words">{pair.annotation.notes}</div>
                     </div>
-                  )}
-                  {pair.annotation?.preview && (
-                    <div className="rounded-lg border border-border/50 bg-background/70 p-2.5">
+                  ) : null}
+                  {pair.annotation?.preview ? (
+                    <div className="rounded-lg border border-[var(--desk-line)] bg-[var(--desk-raised)] p-2.5">
                       <PreviewPane preview={pair.annotation.preview} />
                     </div>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </div>
           ))}
         </div>
-      </div>
+      </ChatDecisionCard>
     )
   }
 
   if (isCompletedWithoutAnswers) {
     return (
-      <div className="my-2.5 rounded-lg border border-border/70 bg-background/70 p-4 shadow-sm">
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          <span className="flex size-7 items-center justify-center rounded-full border border-border/60 bg-muted/40">
-            <MessageSquare className="size-3.5 text-primary" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div>{t('askUser.completedTitle')}</div>
-            <div className="text-[11px] text-muted-foreground">
-              {t('askUser.completedSubtitle')}
-            </div>
+      <ChatDecisionCard className="my-2.5">
+        <ChatDecisionHeader
+          leading={<MessageSquare className="size-4 text-[var(--desk-action)]" />}
+          title={t('askUser.completedTitle')}
+          subtitle={t('askUser.completedSubtitle')}
+        />
+        <div className="px-4 py-3">
+          <div className="rounded-xl border border-[var(--desk-line)] bg-[var(--desk-shell)] px-3.5 py-2.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-[var(--desk-muted)]">
+            {answeredText}
           </div>
         </div>
-        <div className="mt-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
-          {answeredText}
-        </div>
-      </div>
+      </ChatDecisionCard>
     )
   }
 
@@ -936,67 +945,62 @@ export function AskUserQuestionCard({
   if (!currentQuestion) return <></>
 
   return (
-    <div className="my-2.5 rounded-lg border border-border/70 bg-background/70 p-4 shadow-sm">
-      <div className="flex items-center gap-2">
-        <span className="flex size-7 items-center justify-center rounded-full border border-border/60 bg-muted/40">
-          <MessageSquare className="size-3.5 text-primary" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium text-foreground">{t('askUser.title')}</div>
-          <div className="text-[11px] text-muted-foreground">{t('askUser.subtitle')}</div>
-        </div>
-        <div className="flex items-center gap-2 text-[11px] text-muted-foreground/80">
-          {questions.length > 1 && (
-            <span className="font-mono text-xs">
-              {currentQuestionIndex + 1}/{questions.length}
-            </span>
-          )}
-          {isPending && (
-            <span className="flex items-center gap-1 text-primary/80">
-              <span className="size-1.5 rounded-full bg-primary animate-pulse" />
-              {t('askUser.waiting')}
-            </span>
-          )}
-        </div>
-      </div>
+    <ChatDecisionCard className="my-2.5">
+      <ChatDecisionHeader
+        title={t('askUser.title')}
+        subtitle={questions.length === 1 ? t('askUser.subtitle') : undefined}
+        right={
+          <>
+            {questions.length > 1 ? (
+              <ChatDecisionPill className="font-mono">
+                {currentQuestionIndex + 1}/{questions.length}
+              </ChatDecisionPill>
+            ) : null}
+            {isPending ? (
+              <ChatDecisionPill tone="accent">
+                <span className="size-1.5 rounded-full bg-[var(--desk-action)] animate-pulse" />
+                {t('askUser.waiting')}
+              </ChatDecisionPill>
+            ) : null}
+          </>
+        }
+      />
 
       {questions.length > 1 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {questions.map((question, index) => {
-            const isActive = index === currentQuestionIndex
-            const isDone = (() => {
-              const sel = selections.get(index) ?? new Set()
-              const custom = customTexts.get(index) ?? ''
-              return questionHasAnswer(question, sel, custom)
-            })()
+        <div className="border-b border-[var(--desk-line)] bg-[var(--desk-shell)] px-4 pb-2.5 pt-2">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-[var(--desk-line)] bg-[var(--desk-raised)] p-1">
+            {questions.map((question, index) => {
+              const isActive = index === currentQuestionIndex
+              const isDone = (() => {
+                const sel = selections.get(index) ?? new Set()
+                const custom = customTexts.get(index) ?? ''
+                return questionHasAnswer(question, sel, custom)
+              })()
 
-            return (
-              <button
-                key={`${question.header ?? question.question}-${index}`}
-                type="button"
-                onClick={() => setCurrentQuestionIndex(index)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors',
-                  isActive
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : isDone
-                      ? 'border-border/70 bg-muted/30 text-foreground'
-                      : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-muted/30'
-                )}
-              >
-                {isDone ? (
-                  <Check className="size-3" />
-                ) : (
-                  <span className="size-3 rounded-full border" />
-                )}
-                <span>{question.header || `${index + 1}`}</span>
-              </button>
-            )
-          })}
+              return (
+                <button
+                  key={`${question.header ?? question.question}-${index}`}
+                  type="button"
+                  onClick={() => setCurrentQuestionIndex(index)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition-colors',
+                    isActive
+                      ? 'bg-[var(--desk-selected)] text-[var(--desk-on-selected)]'
+                      : isDone
+                        ? 'text-[var(--desk-ink)] hover:bg-[var(--desk-hover)]'
+                        : 'text-[var(--desk-muted)] hover:bg-[var(--desk-hover)] hover:text-[var(--desk-ink)]'
+                  )}
+                >
+                  {isDone ? <Check className="size-3 text-[var(--desk-action)]" /> : null}
+                  <span>{question.header || `${index + 1}`}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       )}
 
-      <div className="mt-3">
+      <div className="px-4 py-3.5">
         <QuestionBlock
           index={currentQuestionIndex}
           item={currentQuestion}
@@ -1013,46 +1017,44 @@ export function AskUserQuestionCard({
       </div>
 
       {isPending && (
-        <div className="mt-3 flex items-center gap-1.5 border-t border-border/50 pt-3">
-          {questions.length > 1 && !isFirstQuestion && (
-            <Button
-              onClick={handlePrevious}
-              variant="outline"
-              size="xs"
-              className="gap-1 text-[12px]"
-            >
-              <ChevronLeft className="size-3.5" />
-              {t('askUser.previous')}
-            </Button>
-          )}
+        <ChatDecisionFooter
+          hint={t('askUser.shortcutHint', { defaultValue: '数字键选择 · ↵ 继续 · Esc 暂不回答' })}
+          actions={
+            <>
+              {questions.length > 1 && !isFirstQuestion ? (
+                <ChatDecisionButton variant="ghost" onClick={handlePrevious} className="px-3">
+                  <ChevronLeft className="size-3.5" />
+                  {t('askUser.previous')}
+                </ChatDecisionButton>
+              ) : null}
 
-          <div className="flex-1" />
+              <ChatDecisionButton variant="secondary" onClick={handleSkip}>
+                {t('askUser.skip', { defaultValue: '暂不回答' })}
+              </ChatDecisionButton>
 
-          {questions.length > 1 && !isLastQuestion && (
-            <Button
-              onClick={handleNext}
-              disabled={!hasCurrentAnswer}
-              size="xs"
-              className="gap-1 text-[12px]"
-            >
-              {t('askUser.next')}
-              <ChevronRight className="size-3.5" />
-            </Button>
-          )}
-
-          {isLastQuestion && (
-            <Button
-              onClick={handleSubmit}
-              disabled={!hasAllAnswers}
-              size="xs"
-              className="gap-1 text-[12px]"
-            >
-              {t('askUser.submit')}
-              <ChevronRight className="size-3.5" />
-            </Button>
-          )}
-        </div>
+              {questions.length > 1 && !isLastQuestion ? (
+                <ChatDecisionButton
+                  variant="primary"
+                  onClick={handleNext}
+                  disabled={!hasCurrentAnswer}
+                >
+                  {t('askUser.next')}
+                  <ChevronRight className="size-3.5" />
+                </ChatDecisionButton>
+              ) : (
+                <ChatDecisionButton
+                  variant="primary"
+                  onClick={handleSubmit}
+                  disabled={!hasAllAnswers}
+                >
+                  {t('askUser.submit')}
+                  <ChevronRight className="size-3.5" />
+                </ChatDecisionButton>
+              )}
+            </>
+          }
+        />
       )}
-    </div>
+    </ChatDecisionCard>
   )
 }

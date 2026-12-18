@@ -125,10 +125,19 @@ const TS_CRON_WORKSPACE_TOOL_NAMES = new Set([
   'Bash'
 ])
 
+const TS_CRON_DESKTOP_TOOL_NAMES = [
+  'desktop_observe',
+  'desktop_act',
+  'desktop_guide',
+  'desktop_stop'
+] as const
+
 function toolNames(options: CronAgentRunOptions, definition: AgentDefinition): string[] {
   const allowed = new Set(definition.allowedTools)
   if (options.trialRun) {
-    return ['Read', 'LS', 'Glob', 'Grep'].filter((name) => allowed.has(name))
+    const trialBase = ['Read', 'LS', 'Glob', 'Grep']
+    if (!options.sshConnectionId) trialBase.push('desktop_observe')
+    return trialBase.filter((name) => allowed.has(name))
   }
   const names =
     options.deliveryMode !== 'session' &&
@@ -143,6 +152,11 @@ function toolNames(options: CronAgentRunOptions, definition: AgentDefinition): s
         : allowed.has('Notify')
           ? ['Notify']
           : []
+  if (!options.sshConnectionId) {
+    for (const name of TS_CRON_DESKTOP_TOOL_NAMES) {
+      if (allowed.has(name) && !names.includes(name)) names.push(name)
+    }
+  }
   if (options.workingFolder || options.sshConnectionId) {
     for (const name of definition.allowedTools) {
       if (TS_CRON_WORKSPACE_TOOL_NAMES.has(name) && !names.includes(name)) names.push(name)

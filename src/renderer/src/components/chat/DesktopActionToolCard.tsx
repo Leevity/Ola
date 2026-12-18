@@ -99,11 +99,15 @@ export function DesktopActionToolCard({
   const summary = (() => {
     if (name === 'desktop_observe') {
       const app =
-        typeof jsonOutput?.app === 'string'
-          ? jsonOutput.app
-          : typeof input.target === 'string'
-            ? input.target
-            : ''
+        typeof jsonOutput?.frontmostApp === 'string'
+          ? jsonOutput.frontmostApp
+          : typeof jsonOutput?.app === 'string'
+            ? jsonOutput.app
+            : typeof input.app === 'string'
+              ? input.app
+              : typeof input.target === 'string'
+                ? input.target
+                : ''
       return app
         ? t('toolCall.desktop.desktop_observe.summaryApp', {
             app,
@@ -112,7 +116,30 @@ export function DesktopActionToolCard({
         : t('toolCall.desktop.desktop_observe.summary', { defaultValue: 'Inspect screen' })
     }
     if (name === 'desktop_act') {
-      const action = typeof input.action === 'string' ? input.action : 'act'
+      if (input.desktopInteractionKind === 'takeover_confirm') {
+        const target = typeof input.targetApp === 'string' ? input.targetApp : 'target app'
+        return t('toolCall.desktop.desktop_act.takeoverConfirm', {
+          target,
+          defaultValue: 'Foreground takeover: {{target}}'
+        })
+      }
+      if (input.desktopInteractionKind === 'paused_for_user') {
+        return t('toolCall.desktop.desktop_act.pausedForUser', {
+          defaultValue: 'Paused for your manual operation'
+        })
+      }
+      const steps = Array.isArray(input.steps) ? input.steps : []
+      const firstKind =
+        steps.length > 0 &&
+        steps[0] &&
+        typeof steps[0] === 'object' &&
+        typeof (steps[0] as Record<string, unknown>).kind === 'string'
+          ? String((steps[0] as Record<string, unknown>).kind)
+          : ''
+      const action =
+        steps.length > 1 && firstKind
+          ? `${firstKind} (+${steps.length - 1})`
+          : firstKind || (typeof input.action === 'string' ? input.action : 'act')
       return t('toolCall.desktop.desktop_act.summary', {
         action,
         defaultValue: 'Action: {{action}}'
@@ -120,14 +147,24 @@ export function DesktopActionToolCard({
     }
     if (name === 'desktop_open') {
       const target =
-        typeof input.app === 'string' ? input.app : typeof input.url === 'string' ? input.url : ''
+        typeof input.target === 'string'
+          ? input.target
+          : typeof input.app === 'string'
+            ? input.app
+            : typeof input.url === 'string'
+              ? input.url
+              : ''
       return t('toolCall.desktop.desktop_open.summary', {
         target: target || 'target',
         defaultValue: 'Open {{target}}'
       })
     }
     if (name === 'desktop_guide') {
-      const count = Array.isArray(input.markers) ? input.markers.length : 1
+      const count = Array.isArray(input.shapes)
+        ? input.shapes.length
+        : Array.isArray(input.markers)
+          ? input.markers.length
+          : 1
       return t('toolCall.desktop.desktop_guide.summary', {
         count,
         defaultValue: 'Guide ({{count}})'

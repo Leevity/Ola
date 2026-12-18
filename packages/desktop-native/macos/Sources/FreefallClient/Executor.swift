@@ -789,8 +789,18 @@ public final class Executor {
             ExecOutcome(ok: false, error: why, via: "none", observed: detail.map { ["detail": $0] } ?? [:])
         }
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
-        guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
-        guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
+        let pid: pid_t
+        if let name = targetApp {
+            guard let targetPid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
+            guard expected.pid == targetPid, node.pid == targetPid else { return fail("off_target_element") }
+            pid = targetPid
+        } else {
+            guard expected.pid != ownPID, node.pid == expected.pid,
+                  NSRunningApplication(processIdentifier: expected.pid) != nil else {
+                return fail("off_target_element")
+            }
+            pid = expected.pid
+        }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
         guard let now else { return fail("stale_target", "element gone") }
@@ -848,7 +858,12 @@ public final class Executor {
                 return out
             }
             var out = typeIntoElement(text, pid: pid, mapping: mapping, focus: focus, axOnly: axOnly,
-                                      axInsert: { self.axType(text, app: app, planned: []) },
+                                      axInsert: {
+                                          if node.isText, let direct = self.axType(text, field: AXTextField(node), planned: []) {
+                                              return direct
+                                          }
+                                          return self.axType(text, app: app, planned: [])
+                                      },
                                       clickCenter: { atCenter(.click(x: 0, y: 0, button: .left, count: 1)) })
             if out.ok { out.cursor = center }
             return out
@@ -873,13 +888,17 @@ public final class Executor {
     func typeIntoElement(_ text: String, pid: pid_t, mapping: Mapping?, focus: () -> Bool, axOnly: Bool = false,
                          axInsert: () -> ExecOutcome?, clickCenter: () -> ExecOutcome) -> ExecOutcome {
         var clicked = false
-        if !focus() {
+        let focused = focus()
+        // Try direct AX text insertion first (works on background AXTextArea/AXTextField
+        // even when kAXFocusedAttribute is not settable while the app is inactive).
+        if let out = axInsert() { return out }
+        if !focused {
             if axOnly { return Self.axFocusFailed }
             let c = clickCenter()
             guard c.ok else { return c }
             clicked = true
+            if let out = axInsert() { return out }
         }
-        if let out = axInsert() { return out }
         if mode == .drive && frontmostPID() != pid {
             if !clicked {
                 if axOnly { return Self.axFocusFailed }

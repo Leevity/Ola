@@ -13,9 +13,12 @@ export type DesktopEngineState =
   | 'stopped'
   | 'starting'
   | 'ready'
+  | 'paused_for_user'
   | 'sleeping'
   | 'error'
   | 'unsupported'
+
+export type DesktopAxCoverage = 'full' | 'chrome_shell_only' | 'empty'
 
 export type DesktopNativeBackend = 'macos-swift' | 'windows-rust' | 'linux-rust' | 'unsupported'
 
@@ -109,6 +112,10 @@ export interface DesktopObserveResult {
   ok: boolean
   mode: DesktopExecutionMode
   frontmostApp: string | null
+  targetApp?: string | null
+  targetFrontmost: boolean
+  axCoverage: DesktopAxCoverage
+  requiresForegroundTakeover: boolean
   framesHeld: string[]
   frame?: {
     seq: number
@@ -120,6 +127,7 @@ export interface DesktopObserveResult {
   }
   elements: AxElement[]
   truncated?: boolean
+  debug?: string
   error?: string
 }
 
@@ -152,7 +160,48 @@ export interface DesktopActResult {
   mode: DesktopExecutionMode
   outcomes: DesktopActStepOutcome[]
   abortedByEmergencyStop?: boolean
+  pausedForUser?: boolean
+  requiresForegroundTakeover?: boolean
   error?: string
+}
+
+export type DesktopHudRunStatus = 'idle' | 'running' | 'paused' | 'stopping'
+
+export interface DesktopHudStepItem {
+  id: string
+  index: number
+  label: string
+  tool: DesktopAutomationToolName
+  status: 'running' | 'done' | 'failed' | 'paused'
+  timestamp: number
+}
+
+export interface DesktopHudSnapshot {
+  visible: boolean
+  status: DesktopHudRunStatus
+  mode: DesktopExecutionMode
+  activeRunId: string | null
+  activeWorkspaceId: string | null
+  targetApp: string | null
+  currentAction: string
+  stepCount: number
+  startedAt: number | null
+  pauseReason: string | null
+  recentSteps: DesktopHudStepItem[]
+}
+
+export const DEFAULT_DESKTOP_HUD_SNAPSHOT: DesktopHudSnapshot = {
+  visible: false,
+  status: 'idle',
+  mode: 'background',
+  activeRunId: null,
+  activeWorkspaceId: null,
+  targetApp: null,
+  currentAction: '',
+  stepCount: 0,
+  startedAt: null,
+  pauseReason: null,
+  recentSteps: []
 }
 
 export const DESKTOP_AUTOMATION_TOOL_NAMES = [

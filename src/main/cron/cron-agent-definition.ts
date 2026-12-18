@@ -18,7 +18,11 @@ const FALLBACK_CRON_AGENT: AgentDefinition = {
     'Notify',
     'PluginSendMessage',
     'PluginReplyMessage',
-    'SubmitReport'
+    'SubmitReport',
+    'desktop_observe',
+    'desktop_act',
+    'desktop_guide',
+    'desktop_stop'
   ],
   maxIterations: 15,
   systemPrompt:

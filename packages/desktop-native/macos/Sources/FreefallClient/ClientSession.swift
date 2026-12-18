@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import FreefallCore
+import SwiftUI
 
 public struct SessionConfig {
     public var brainURL = URL(string: Freefall.defaultBrainURL)!
@@ -145,9 +146,14 @@ public final class ClientSession {
     private let generationLock = NSLock()
 
     func backend(for command: WireCommand) -> Executor? {
+        // Always allow `release all` to release stuck keys/buttons even when stopped or mode is omitted.
+        if command.line.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "release all" {
+            return executor
+        }
         guard !stopped else { return nil }
         if command.mode == InputMode.dryRun.rawValue { return simulation }
-        guard command.mode == config.mode.rawValue,
+        let effectiveMode = command.mode ?? config.mode.rawValue
+        guard effectiveMode == config.mode.rawValue,
               config.mode != .drive || config.driveConsent else { return nil }
         return executor
     }
@@ -310,9 +316,9 @@ public final class ClientSession {
         appObservers.removeAll()
         capturing = true  // no more retries
         capturer?.stop()
-        // Electron apps asked for their accessibility tree go back as they
+        // Electron/Chromium apps asked for their accessibility tree go back as they
         // were: here, not on a capture restart inside the session.
-        if capturer != nil { SecureFieldMask.restoreElectronAccessibility() }
+        SecureFieldMask.restoreElectronAccessibility()
         tap?.stop()
         stateTimer?.invalidate()
         blankTimer?.invalidate()
@@ -568,13 +574,30 @@ public final class ClientSession {
         let t0 = Date()
         axWork.async { [weak self] in
             let app = AXSearch.app(target: target, bound: bound)
-            let (name, els) = AXSearch.elements(of: app, mapping: mapping)
+            if let pid = app?.processIdentifier {
+                SecureFieldMask.enableWebAccessibilityIfNeeded(pid: pid)
+            }
             let wins = AXSearch.windowRects(of: app, mapping: mapping)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
-                                                          frame: mapping.map { [$0.shotW, $0.shotH] }))
-                self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+            if let mapping {
+                let (entries, _, stats) = ElementReader.tableWithStats(of: app, mapping: mapping)
+                let name = app?.localizedName ?? target
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let tableId = self.tables.add(entries)
+                    let els = entries.map(\.info)
+                    self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
+                                                              frame: [mapping.shotW, mapping.shotH], table: tableId,
+                                                              debug: els.isEmpty ? stats : nil))
+                    self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+                }
+            } else {
+                let (name, els) = AXSearch.elements(of: app, mapping: nil)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.send(EventType.axResult, AXResult(queryID: q.query_id, app: name, elements: els, windows: wins,
+                                                              frame: nil, debug: "no_frame_mapping"))
+                    self.events.axQuery(q, els.count, Date().timeIntervalSince(t0) * 1000)
+                }
             }
         }
     }
@@ -713,7 +736,9 @@ public final class ClientSession {
 
     func publishState(force: Bool = false) {
         guard mayTalk else { return }
-        let front = Apps.frontmost
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let rawFront = Apps.frontmost
+        let front = (rawFront?.processIdentifier == ownPID) ? nil : rawFront
         let p = Displays.pointer
         guard !busy || force else { return }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
@@ -841,6 +866,8 @@ public final class ClientSession {
             }
         case EventType.clockReport:
             if let c = try? env.payload(ClockReport.self) { events.clock(c) }
+        case EventType.sessionResume:
+            resumeInput()
         case EventType.remoteInput:
             // High-frequency fire-and-forget WebRTC remote control channel (300Hz).
             // Bypasses the agent command queue and receipts; held keys/buttons are
@@ -902,16 +929,84 @@ public final class ClientSession {
         }
     }
 
+    static func parseColor(_ raw: String?) -> Color? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty { return nil }
+        if trimmed.hasPrefix("#") {
+            let hex = String(trimmed.dropFirst())
+            var value: UInt64 = 0
+            guard Scanner(string: hex).scanHexInt64(&value) else { return nil }
+            if hex.count == 6 {
+                let r = Double((value >> 16) & 0xFF) / 255.0
+                let g = Double((value >> 8) & 0xFF) / 255.0
+                let b = Double(value & 0xFF) / 255.0
+                return Color(red: r, green: g, blue: b)
+            } else if hex.count == 8 {
+                let r = Double((value >> 24) & 0xFF) / 255.0
+                let g = Double((value >> 16) & 0xFF) / 255.0
+                let b = Double((value >> 8) & 0xFF) / 255.0
+                let a = Double(value & 0xFF) / 255.0
+                return Color(red: r, green: g, blue: b, opacity: a)
+            }
+            return nil
+        }
+        switch trimmed {
+        case "red": return .red
+        case "green": return .green
+        case "blue": return .blue
+        case "orange": return .orange
+        case "yellow": return .yellow
+        case "purple": return .purple
+        case "cyan": return .cyan
+        case "pink": return .pink
+        case "teal": return .teal
+        case "indigo": return .indigo
+        case "mint": return .mint
+        case "white": return .white
+        case "black": return .black
+        case "gray", "grey": return .gray
+        default: return nil
+        }
+    }
+
     func ink(_ i: InkDraw) {
-        guard let o = overlay, let m = latest else { return }
+        guard let o = overlay else { return }
+        if i.shape == "clear" {
+            o.model.clearInk()
+            o.drawing.store.clear(byUser: false)
+            return
+        }
+        guard let m = latest else { return }
         let x = i.params["x"]?.double ?? 0, y = i.params["y"]?.double ?? 0
+        let color = Self.parseColor(i.color) ?? Theme.Palette.canopy
+        let until = BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000
+        let clip = inkClip(m)
+
+        if i.shape == "arrow" {
+            let x2 = i.params["x2"]?.double ?? x
+            let y2 = i.params["y2"]?.double ?? y
+            let a = m.toGlobal(x, y)
+            let b = m.toGlobal(x2, y2)
+            o.model.draw(.init(shape: "arrow", rect: CGRect(x: a.x, y: a.y, width: 0, height: 0), color: color,
+                               until: until, text: i.params["text"]?.string,
+                               end: CGPoint(x: b.x, y: b.y), clip: clip))
+            return
+        }
+        if i.shape == "circle" {
+            let r = i.params["r"]?.double ?? 24
+            let a = m.toGlobal(x - r, y - r)
+            let b = m.toGlobal(x + r, y + r)
+            o.model.draw(.init(shape: "circle", rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y),
+                               color: color, until: until, text: i.params["text"]?.string, clip: clip))
+            return
+        }
+
         let w = i.params["w"]?.double ?? i.params["r"].map { ($0.double ?? 10) * 2 } ?? 40
         let h = i.params["h"]?.double ?? w
         let a = m.toGlobal(x, y), b = m.toGlobal(x + w, y + h)
-        let color = Theme.Palette.canopy
         o.model.draw(.init(shape: i.shape, rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y), color: color,
-                           until: BuddyModel.now + Double(i.ttl_ms ?? 1200) / 1000, text: i.params["text"]?.string,
-                           clip: inkClip(m)))
+                           until: until, text: i.params["text"]?.string, clip: clip))
     }
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
@@ -1196,7 +1291,7 @@ public final class ClientSession {
             o["planned"] = .array(out.planned.prefix(12).map { .string($0.describe) })
             obs = .object(o)
         }
-        return CommandResult(cmdID: cmd.cmd_id, ok: out.ok, at: out.postedAt ?? clock.now(), error: out.error, observed: obs)
+        return CommandResult(cmdID: cmd.cmd_id, ok: out.ok, at: out.postedAt ?? clock.now(), error: out.error, observed: obs, via: out.via)
     }
 
     func finish(_ cmd: WireCommand, _ out: ExecOutcome) {

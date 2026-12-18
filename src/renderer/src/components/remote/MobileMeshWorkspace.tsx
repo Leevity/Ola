@@ -6,10 +6,41 @@ import { Button } from '@renderer/components/ui/button'
 import { Textarea } from '@renderer/components/ui/textarea'
 import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
 
-export function MobileMeshWorkspace(): React.JSX.Element {
+type TaskReceiptEntry = {
+  eventId: string
+  taskId: string
+  sessionId: string
+  targetNodeId: string
+  targetName: string
+  taskText: string
+  dispatchedAt: number
+  receipt: { type: string; resultText?: string } | null
+}
+
+const TERMINAL_RECEIPT_TYPES = new Set([
+  'task.completed',
+  'task.failed',
+  'task.rejected',
+  'task.cancelled',
+  'task.expired'
+])
+
+function formatDispatchTime(timestamp: number): string {
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).format(timestamp)
+}
+
+export function MobileMeshWorkspace({
+  onOpenManagedAccount
+}: {
+  onOpenManagedAccount?: () => void
+} = {}): React.JSX.Element {
   const { t } = useTranslation('layout')
   const token = useRemoteAccountStore((state) => state.token)
-  const account = useRemoteAccountStore((state) => state.account)
+  const accountId = useRemoteAccountStore((state) => state.account?.id)
   const device = useRemoteAccountStore((state) => state.device)
   const devices = useRemoteAccountStore((state) => state.devices)
   const meshNodes = useRemoteAccountStore((state) => state.meshNodes)
@@ -21,14 +52,8 @@ export function MobileMeshWorkspace(): React.JSX.Element {
   const [taskText, setTaskText] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [sending, setSending] = useState(false)
-  const [receipt, setReceipt] = useState<{ type: string; resultText?: string } | null>(null)
+  const [taskHistory, setTaskHistory] = useState<TaskReceiptEntry[]>([])
   const receiptCursor = useRef(0)
-  const [lastDispatch, setLastDispatch] = useState<{
-    eventId: string
-    taskId: string
-    sessionId: string
-    targetNodeId: string
-  } | null>(null)
 
   const mobileNodes = useMemo(
     () =>
@@ -47,7 +72,7 @@ export function MobileMeshWorkspace(): React.JSX.Element {
   )
 
   const refresh = useCallback(async (): Promise<void> => {
-    if (!token) return
+    if (!token || !accountId) return
     setRefreshing(true)
     try {
       await Promise.all([loadDevices(), loadMeshNodes()])
@@ -56,11 +81,11 @@ export function MobileMeshWorkspace(): React.JSX.Element {
     } finally {
       setRefreshing(false)
     }
-  }, [loadDevices, loadMeshNodes, t, token])
+  }, [accountId, loadDevices, loadMeshNodes, t, token])
 
   useEffect(() => {
     void refresh()
-  }, [account?.id, refresh])
+  }, [refresh])
 
   useEffect(() => {
     if (!mobileNodes.some((node) => node.nodeId === targetNodeId)) {
@@ -80,12 +105,19 @@ export function MobileMeshWorkspace(): React.JSX.Element {
     event.preventDefault()
     if (!selectedNode || !canSend) return
     setSending(true)
-    setLastDispatch(null)
     try {
-      const result = await sendMeshTask(selectedNode.nodeId, taskText)
-      setLastDispatch(result)
-      setReceipt(null)
-      receiptCursor.current = 0
+      const prompt = taskText.trim()
+      const mobileDevice = devices.find((item) => item.id === selectedNode.deviceId)
+      const result = await sendMeshTask(selectedNode.nodeId, prompt)
+      const entry: TaskReceiptEntry = {
+        ...result,
+        targetName: mobileDevice?.deviceName ?? selectedNode.platform,
+        taskText: prompt,
+        dispatchedAt: Date.now(),
+        receipt: null
+      }
+      setTaskHistory((current) => [entry, ...current].slice(0, 10))
+      setTaskText('')
       toast.success(t('remote.mobileTaskSent'))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('remote.mobileTaskSendFailed'))
@@ -94,38 +126,37 @@ export function MobileMeshWorkspace(): React.JSX.Element {
     }
   }
 
+  const hasPendingTasks = taskHistory.some(
+    (entry) => !entry.receipt || !TERMINAL_RECEIPT_TYPES.has(entry.receipt.type)
+  )
+
   useEffect(() => {
-    if (!lastDispatch || !token || !device) return
+    if (!hasPendingTasks || !token || !device) return
     let disposed = false
     const poll = async (): Promise<void> => {
       try {
         const result = await loadMeshTaskEvents(receiptCursor.current)
         if (disposed) return
         receiptCursor.current = Math.max(receiptCursor.current, result.nextCursor)
-        const matching = result.events
-          .filter(
-            (event) =>
-              event.sessionId === lastDispatch.sessionId &&
-              event.payload.task_id === lastDispatch.taskId
-          )
-          .sort((left, right) => right.sequence - left.sequence)[0]
-        if (matching) {
-          setReceipt({
-            type: matching.type,
-            resultText: matching.payload.result_text
+        if (result.events.length === 0) return
+        setTaskHistory((current) =>
+          current.map((entry) => {
+            const matching = result.events
+              .filter(
+                (event) =>
+                  event.sessionId === entry.sessionId && event.payload.task_id === entry.taskId
+              )
+              .sort((left, right) => right.sequence - left.sequence)[0]
+            if (!matching) return entry
+            return {
+              ...entry,
+              receipt: {
+                type: matching.type,
+                resultText: matching.payload.result_text
+              }
+            }
           })
-          if (
-            [
-              'task.completed',
-              'task.failed',
-              'task.rejected',
-              'task.cancelled',
-              'task.expired'
-            ].includes(matching.type)
-          ) {
-            window.clearInterval(timer)
-          }
-        }
+        )
       } catch {
         // Keep the current receipt state; the next bounded poll can recover.
       }
@@ -136,7 +167,7 @@ export function MobileMeshWorkspace(): React.JSX.Element {
       disposed = true
       window.clearInterval(timer)
     }
-  }, [device, lastDispatch, loadMeshTaskEvents, token])
+  }, [device, hasPendingTasks, loadMeshTaskEvents, token])
 
   return (
     <section className="mx-auto flex h-full w-full max-w-4xl flex-col gap-6 overflow-y-auto p-6 md:p-10">
@@ -168,8 +199,13 @@ export function MobileMeshWorkspace(): React.JSX.Element {
       </header>
 
       {!token ? (
-        <div className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
-          {t('remote.mobileLoginRequired')}
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-5">
+          <p className="text-sm text-muted-foreground">{t('remote.mobileLoginRequired')}</p>
+          {onOpenManagedAccount ? (
+            <Button type="button" size="sm" onClick={onOpenManagedAccount}>
+              {t('remote.goToLogin')}
+            </Button>
+          ) : null}
         </div>
       ) : mobileNodes.length === 0 ? (
         <div className="rounded-xl border bg-card p-5">
@@ -231,28 +267,63 @@ export function MobileMeshWorkspace(): React.JSX.Element {
             </Button>
           </div>
 
-          {lastDispatch ? (
-            <div className="rounded-lg border border-emerald-600/30 bg-emerald-600/5 p-4 text-sm">
-              <p className="font-medium text-emerald-700 dark:text-emerald-400">
-                {receipt
-                  ? t(`remote.mobileReceipt.${receipt.type}`, { defaultValue: receipt.type })
-                  : t('remote.mobileTaskQueued')}
-              </p>
-              {receipt?.resultText ? (
-                <p className="mt-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                  {receipt.resultText}
-                </p>
-              ) : null}
-              <dl className="mt-3 grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
-                <div>
-                  <dt className="font-medium">Task ID</dt>
-                  <dd className="break-all font-mono">{lastDispatch.taskId}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium">Event ID</dt>
-                  <dd className="break-all font-mono">{lastDispatch.eventId}</dd>
-                </div>
-              </dl>
+          {taskHistory.length > 0 ? (
+            <div className="space-y-2.5 border-t pt-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                {t('remote.mobileTaskHistory')}
+              </h2>
+              <div className="space-y-2.5">
+                {taskHistory.map((entry) => {
+                  const statusTone =
+                    entry.receipt?.type === 'task.failed' ||
+                    entry.receipt?.type === 'task.rejected' ||
+                    entry.receipt?.type === 'task.expired'
+                      ? 'border-destructive/30 bg-destructive/5 text-destructive'
+                      : 'border-emerald-600/30 bg-emerald-600/5 text-emerald-700 dark:text-emerald-400'
+                  return (
+                    <div
+                      key={entry.taskId}
+                      className={`rounded-lg border p-3.5 text-sm ${statusTone}`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium">
+                          {entry.receipt
+                            ? t(`remote.mobileReceipt.${entry.receipt.type}`, {
+                                defaultValue: entry.receipt.type
+                              })
+                            : t('remote.mobileTaskQueued')}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {entry.targetName} · {formatDispatchTime(entry.dispatchedAt)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 line-clamp-2 text-xs text-foreground/85">
+                        {entry.taskText}
+                      </p>
+                      {entry.receipt?.resultText ? (
+                        <p className="mt-2 whitespace-pre-wrap break-words rounded-md bg-background/60 p-2.5 text-xs text-muted-foreground">
+                          {entry.receipt.resultText}
+                        </p>
+                      ) : null}
+                      <details className="mt-2 text-[11px] text-muted-foreground">
+                        <summary className="cursor-pointer select-none">
+                          {t('remote.technicalDetails')}
+                        </summary>
+                        <dl className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                          <div>
+                            <dt className="font-medium">Task ID</dt>
+                            <dd className="break-all font-mono">{entry.taskId}</dd>
+                          </div>
+                          <div>
+                            <dt className="font-medium">Event ID</dt>
+                            <dd className="break-all font-mono">{entry.eventId}</dd>
+                          </div>
+                        </dl>
+                      </details>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           ) : null}
         </form>

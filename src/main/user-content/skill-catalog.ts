@@ -6,6 +6,8 @@ const SKILL_FILE = 'SKILL.md'
 const BUILTIN_MARKER = '.ola-builtin.json'
 const MAX_INSTRUCTION_LINES = 500
 const SKILL_NAME = /^[a-z0-9-]+$/
+const ALLOWED_EXTRA_FILE_EXTENSIONS = new Set(['.json', '.md', '.txt'])
+const MAX_EXTRA_FILE_BYTES = 128 * 1024
 
 export interface SkillCatalogOptions {
   homeDirectory: string
@@ -15,6 +17,7 @@ export interface SkillCatalogOptions {
 export interface SkillInfo {
   name: string
   description: string
+  hasWorkflow?: boolean
 }
 
 export interface SkillFileInfo {
@@ -75,10 +78,15 @@ export class SkillCatalog {
         entries
           .filter((entry) => entry.isDirectory())
           .map(async (entry) => {
-            const content = await readOptional(join(this.root, entry.name, SKILL_FILE))
-            return content
-              ? { name: entry.name, description: extractSkillDescription(content, entry.name) }
-              : null
+            const dir = join(this.root, entry.name)
+            const content = await readOptional(join(dir, SKILL_FILE))
+            if (!content) return null
+            const workflowRaw = await readOptional(join(dir, 'workflow.json'))
+            return {
+              name: entry.name,
+              description: extractSkillDescription(content, entry.name),
+              ...(workflowRaw ? { hasWorkflow: true } : {})
+            }
           })
       )
       return skills.filter((skill): skill is SkillInfo => skill !== null).sort(byName)
@@ -101,10 +109,15 @@ export class SkillCatalog {
     }
   }
 
-  async read(name: string): Promise<{ content: string } | { error: string }> {
+  async read(
+    name: string
+  ): Promise<{ content: string; workflowJson?: string } | { error: string }> {
     try {
-      const content = await readOptional(join(this.pathFor(name), SKILL_FILE))
-      return content ? { content } : { error: `Skill "${name}" not found` }
+      const directory = this.pathFor(name)
+      const content = await readOptional(join(directory, SKILL_FILE))
+      if (!content) return { error: `Skill "${name}" not found` }
+      const workflowJson = await readOptional(join(directory, 'workflow.json'))
+      return workflowJson ? { content, workflowJson } : { content }
     } catch (error) {
       return { error: errorMessage(error) }
     }
@@ -184,6 +197,67 @@ export class SkillCatalog {
     }
   }
 
+  async create(
+    name: string,
+    content: string,
+    options?: { extraFiles?: Record<string, string>; overwrite?: boolean }
+  ): Promise<{ success: boolean; name?: string; path?: string; error?: string }> {
+    if (!SKILL_NAME.test(name)) {
+      return { success: false, error: 'Skill name must use lowercase letters, digits, and hyphens' }
+    }
+    const manifestError = validateSkillManifest(content, name)
+    if (manifestError) return { success: false, error: manifestError }
+
+    const extraFiles = options?.extraFiles ?? {}
+    for (const [relPath, fileContent] of Object.entries(extraFiles)) {
+      const extraError = validateExtraFile(relPath, fileContent)
+      if (extraError) return { success: false, error: extraError }
+    }
+
+    try {
+      const target = this.pathFor(name)
+      const exists = await isDirectory(target)
+      if (exists && options?.overwrite !== true) {
+        return { success: false, error: 'Skill already exists' }
+      }
+
+      await mkdir(this.root, { recursive: true })
+      const staging = join(this.root, `.${name}.tmp-${randomUUID()}`)
+      const previous = exists ? join(this.root, `.${name}.prev-${randomUUID()}`) : null
+      try {
+        await mkdir(staging, { recursive: true })
+        await writeFile(join(staging, SKILL_FILE), content, 'utf8')
+        for (const [relPath, fileContent] of Object.entries(extraFiles)) {
+          const dest = resolve(staging, relPath)
+          if (!dest.startsWith(`${staging}${sep}`)) {
+            throw new Error(`Extra file path escapes skill directory: ${relPath}`)
+          }
+          await mkdir(resolve(dest, '..'), { recursive: true })
+          await writeFile(dest, fileContent, 'utf8')
+        }
+
+        if (previous) {
+          await rename(target, previous)
+          try {
+            await rename(staging, target)
+          } catch (renameError) {
+            await rename(previous, target).catch(() => {})
+            throw renameError
+          }
+          await rm(previous, { recursive: true, force: true }).catch(() => {})
+        } else {
+          await rename(staging, target)
+        }
+        return { success: true, name, path: target }
+      } catch (error) {
+        await rm(staging, { recursive: true, force: true }).catch(() => {})
+        throw error
+      }
+    } catch (error) {
+      return failure(error)
+    }
+  }
+
   private pathFor(name: string): string {
     if (!isSafeSkillName(name)) throw new Error('Invalid skill name')
     const target = resolve(this.root, name)
@@ -225,6 +299,40 @@ function isSafeSkillName(name: string): boolean {
     name !== '.' &&
     name !== '..'
   )
+}
+
+function validateExtraFile(relPath: string, content: unknown): string | undefined {
+  if (typeof relPath !== 'string' || !relPath.trim()) {
+    return 'Extra file path must be a non-empty string'
+  }
+  if (typeof content !== 'string') {
+    return `Extra file "${relPath}" content must be a string`
+  }
+  if (
+    relPath.startsWith('/') ||
+    relPath.startsWith('\\') ||
+    relPath.includes('\\') ||
+    relPath.includes('\0') ||
+    /^[a-zA-Z]:/.test(relPath)
+  ) {
+    return `Invalid extra file path: ${relPath}`
+  }
+  const segments = relPath.split('/')
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    return `Extra file path must not contain traversal segments: ${relPath}`
+  }
+  if (relPath === SKILL_FILE) {
+    return `Extra file cannot overwrite ${SKILL_FILE}`
+  }
+  const dotIdx = relPath.lastIndexOf('.')
+  const ext = dotIdx >= 0 ? relPath.slice(dotIdx).toLowerCase() : ''
+  if (!ALLOWED_EXTRA_FILE_EXTENSIONS.has(ext)) {
+    return `Unsupported extra file extension "${ext || '(none)'}" for ${relPath}`
+  }
+  if (Buffer.byteLength(content, 'utf8') > MAX_EXTRA_FILE_BYTES) {
+    return `Extra file "${relPath}" exceeds 128 KB size limit`
+  }
+  return undefined
 }
 
 function byName(left: SkillInfo, right: SkillInfo): number {

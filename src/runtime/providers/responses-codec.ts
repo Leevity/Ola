@@ -1,4 +1,4 @@
-import { RuntimeError } from '../../shared/runtime/contracts'
+import { RuntimeError, sanitizeUpstreamReason } from '../../shared/runtime/contracts'
 import type { ModelDelta } from '../../shared/runtime/model'
 import type { ModelCodec } from './codec'
 import { applyBodyOptions } from './transport'
@@ -27,18 +27,24 @@ export const responsesCodec: ModelCodec = {
               ? result.output
               : (JSON.stringify(result.output) ?? 'null')
         }))
-        const images = message.results.flatMap((result) =>
-          (result.images ?? []).map((image) => ({
+        const images = message.results.flatMap((result) => {
+          const summary =
+            typeof result.output === 'string' &&
+            result.output.length <= 240 &&
+            !/^\s*[\[{]/.test(result.output)
+              ? `Image returned by ${result.name}: ${result.output}`
+              : `Image returned by ${result.name}.`
+          return (result.images ?? []).map((image) => ({
             role: 'user',
             content: [
               {
                 type: 'input_text',
-                text: `Image returned by ${result.name}: ${String(result.output)}`
+                text: summary
               },
               { type: 'input_image', image_url: runtimeImageSource(image, input.run.workspaceId) }
             ]
           }))
-        )
+        })
         return [...outputs, ...images]
       }
       if (message.role === 'assistant') {
@@ -143,8 +149,18 @@ export const responsesCodec: ModelCodec = {
         const item = items.get(position)
         if (!item) throw new RuntimeError('INVALID_TOOL_CALL')
         item.arguments = text(frame.arguments)
-      } else if (kind === 'error' || kind === 'response.failed')
-        throw new RuntimeError('PROVIDER_REQUEST_FAILED')
+      } else if (kind === 'error' || kind === 'response.failed') {
+        const responseError = optionalObject(optionalObject(frame.response).error)
+        const frameError = frame.error
+        const rawReason =
+          typeof frameError === 'string'
+            ? frameError
+            : text(optionalObject(frameError).message) ||
+              text(responseError.message) ||
+              text(frame.message)
+        const reason = sanitizeUpstreamReason(rawReason)
+        throw new RuntimeError('PROVIDER_REQUEST_FAILED', undefined, undefined, reason)
+      }
       else if (kind === 'response.incomplete') throw new RuntimeError('MODEL_OUTPUT_INCOMPLETE')
       else if (kind === 'response.completed' || kind === 'response.done') {
         completed = object(frame.response)

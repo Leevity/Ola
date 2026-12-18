@@ -12,7 +12,7 @@ import {
 const fallbackTranslate = (_key: string, defaultValue?: string): string => defaultValue ?? ''
 
 describe('settings navigation registry', () => {
-  it('registers the 10 visible top-level settings pages with distinct icons across all entries', () => {
+  it('registers the 11 visible top-level settings pages with distinct icons across all entries', () => {
     const visiblePages = SETTINGS_REGISTRY.filter((page) => !page.hidden)
     expect(visiblePages.map((page) => page.id)).toEqual([
       'general',
@@ -20,6 +20,7 @@ describe('settings navigation registry', () => {
       'provider',
       'plugin',
       'permission',
+      'voice',
       'usage',
       'data',
       'pet',

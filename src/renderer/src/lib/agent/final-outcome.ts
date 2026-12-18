@@ -67,7 +67,9 @@ export function resolveFinalOutcomeStatus(
   if (reason === 'aborted') return 'canceled'
   if (reason === 'error') return 'failed'
   if (reason === 'max_iterations') return 'partial'
-  return toolCalls.some((toolCall) => toolCall.status === 'error') ? 'failed' : 'completed'
+  if (toolCalls.some((toolCall) => toolCall.status === 'error')) return 'failed'
+  if (toolCalls.some((toolCall) => toolCall.status === 'canceled')) return 'canceled'
+  return 'completed'
 }
 
 function collectArtifacts(toolCalls: ToolCallState[]): FinalOutcomeArtifact[] {

@@ -4,7 +4,7 @@ import { Button } from '@renderer/components/ui/button'
 import { useRemoteAgentStore } from '@renderer/stores/remote-agent-store'
 
 export interface AgentAccessPanelProps {
-  onToggleWritePaused: (connectionId: string, nextPaused: boolean) => Promise<void>
+  onToggleWritePaused?: (connectionId: string, nextPaused: boolean) => Promise<void>
   onRevokeConnection: (connectionId: string) => Promise<void>
 }
 
@@ -71,22 +71,24 @@ export function AgentAccessPanel({
           })}
         </span>
         <div className="flex items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 px-2 text-[11px]"
-            disabled={revoking}
-            onClick={() => void onToggleWritePaused(connectionId, !writeDisabled)}
-          >
-            {writeDisabled ? (
-              <PlayCircle className="mr-1 size-3" />
-            ) : (
-              <PauseCircle className="mr-1 size-3" />
-            )}
-            {writeDisabled
-              ? t('remote.agentResumeWrite', { defaultValue: 'Resume write' })
-              : t('remote.agentPauseWrite', { defaultValue: 'Pause write' })}
-          </Button>
+          {onToggleWritePaused ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-[11px]"
+              disabled={revoking}
+              onClick={() => void onToggleWritePaused(connectionId, !writeDisabled)}
+            >
+              {writeDisabled ? (
+                <PlayCircle className="mr-1 size-3" />
+              ) : (
+                <PauseCircle className="mr-1 size-3" />
+              )}
+              {writeDisabled
+                ? t('remote.agentResumeWrite', { defaultValue: 'Resume write' })
+                : t('remote.agentPauseWrite', { defaultValue: 'Pause write' })}
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="destructive"

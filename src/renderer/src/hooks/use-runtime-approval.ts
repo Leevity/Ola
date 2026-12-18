@@ -57,9 +57,14 @@ export async function resolveTsRuntimeQuestion(
   event: TsRuntimeInteractionEvent,
   sessionId: string
 ): Promise<void> {
+  const payload = interactionPayload(event)
+  const toolUseId =
+    typeof payload.toolUseId === 'string' && payload.toolUseId.trim()
+      ? payload.toolUseId.trim()
+      : event.interaction.interactionId
   const resolved = await handleNativeAskUserRequest({
-    questions: interactionPayload(event).questions,
-    toolUseId: event.interaction.interactionId,
+    questions: payload.questions,
+    toolUseId,
     sessionId
   })
   await respondTsRuntimeInteraction({
@@ -121,12 +126,18 @@ export async function resolveRuntimeInteraction(
     return
   }
 
+  // High-risk desktop rules (Level 2) penetrate autoApprove and remote auto-approval.
+  const penetratesAutoApprove = request.penetratesAutoApprove === true
+
   // A live unattended session may answer this approval on behalf of the absent
   // user. The main process refuses unless the run was submitted while that
   // session was already open, so a local run in the same window is never
   // auto-approved. Nothing is added to the local allowlist: when the session
   // ends the next approval asks a human again.
-  if (await requestRemoteAutoApproval(event.interaction.runId, request.toolCall.name)) {
+  if (
+    !penetratesAutoApprove &&
+    (await requestRemoteAutoApproval(event.interaction.runId, request.toolCall.name))
+  ) {
     await respondTsRuntimeInteraction({
       workspaceId: event.interaction.workspaceId,
       runId: event.interaction.runId,
@@ -139,8 +150,9 @@ export async function resolveRuntimeInteraction(
   context.onApprovalPending?.(request.toolCall)
   const agentStore = useAgentStore.getState()
   const autoApprove =
-    useSettingsStore.getState().autoApprove ||
-    isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames)
+    !penetratesAutoApprove &&
+    (useSettingsStore.getState().autoApprove ||
+      isToolCallRememberedApproved(request.toolCall, agentStore.approvedToolNames))
   // Always enqueue the pending tool call into the session bucket (foreground or background)
   // so background sessions never deadlock on an invisible approval request.
   if (!autoApprove) {

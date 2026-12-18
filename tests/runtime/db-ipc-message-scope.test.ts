@@ -88,7 +88,10 @@ vi.mock('electron', () => ({
     fromWebContents: () => state.window
   }
 }))
-vi.mock('../../src/main/db/database', () => ({ initializeDatabase: async () => undefined }))
+vi.mock('../../src/main/db/database', () => ({
+  initializeDatabase: async () => undefined,
+  getDataDir: () => '/tmp/ola-db-ipc-test'
+}))
 vi.mock('../../src/main/remote/account-client', () => ({
   loadOfflineWorkspaceIds: async () => state.available
 }))

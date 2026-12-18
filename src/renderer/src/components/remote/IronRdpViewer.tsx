@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import initIronRdp, {
   DesktopSize,
   DeviceEvent,
@@ -12,7 +12,9 @@ import initIronRdp, {
   type Session
 } from 'ironrdp-wasm'
 import ironRdpWasmUrl from '../../../../../node_modules/ironrdp-wasm/pkg/rdp_client_bg.wasm?url'
+import { Power, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Button } from '@renderer/components/ui/button'
 import type { RemoteSession, RemoteViewerCredential } from '@renderer/lib/remote/remote-types'
 import { useRemoteStore } from '@renderer/stores/remote-store'
 
@@ -118,6 +120,36 @@ function applyEvent(session: Session, event: DeviceEvent): void {
   session.applyInputs(transaction)
 }
 
+function mapPointerToCanvas(
+  event: React.PointerEvent<HTMLCanvasElement>,
+  canvas: HTMLCanvasElement
+): { x: number; y: number } | null {
+  const bounds = canvas.getBoundingClientRect()
+  if (bounds.width <= 0 || bounds.height <= 0 || canvas.width <= 0 || canvas.height <= 0) {
+    return null
+  }
+  // Account for `object-contain` letterboxing / pillarboxing so pointer coordinates
+  // map to the rendered framebuffer rectangle instead of the full element bounds.
+  const canvasAspect = canvas.width / canvas.height
+  const boxAspect = bounds.width / bounds.height
+  let renderedWidth = bounds.width
+  let renderedHeight = bounds.height
+  let offsetX = 0
+  let offsetY = 0
+  if (boxAspect > canvasAspect) {
+    renderedWidth = bounds.height * canvasAspect
+    offsetX = (bounds.width - renderedWidth) / 2
+  } else if (boxAspect < canvasAspect) {
+    renderedHeight = bounds.width / canvasAspect
+    offsetY = (bounds.height - renderedHeight) / 2
+  }
+  const normalizedX = (event.clientX - bounds.left - offsetX) / renderedWidth
+  const normalizedY = (event.clientY - bounds.top - offsetY) / renderedHeight
+  const x = Math.max(0, Math.min(canvas.width - 1, Math.round(normalizedX * canvas.width)))
+  const y = Math.max(0, Math.min(canvas.height - 1, Math.round(normalizedY * canvas.height)))
+  return { x, y }
+}
+
 type RdpStage = 'credential' | 'engine' | 'bridge' | 'authentication' | 'desktop'
 
 function stringifyRdpFailure(reason: unknown): string {
@@ -209,10 +241,18 @@ function classifyRdpFailure(
 
 export function IronRdpViewer({
   remoteSession,
-  onStatusChange
+  connectionName,
+  onStatusChange,
+  onDisconnect,
+  onReconnect,
+  reconnecting = false
 }: {
   remoteSession: RemoteSession
+  connectionName?: string
   onStatusChange?: (status: 'connecting' | 'connected' | 'disconnected' | 'error') => void
+  onDisconnect?: () => void
+  onReconnect?: () => void
+  reconnecting?: boolean
 }): React.JSX.Element {
   const { t } = useTranslation('layout')
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -230,7 +270,7 @@ export function IronRdpViewer({
   const [desktopSize, setDesktopSize] = useState<{ width: number; height: number } | null>(null)
   const [resolutionMode, setResolutionMode] = useState('adaptive')
 
-  const resizeDesktop = (session: Session, width: number, height: number): void => {
+  const resizeDesktop = useCallback((session: Session, width: number, height: number): void => {
     const physicalWidth = Math.max(1, Math.round((width * 25.4) / 96))
     const physicalHeight = Math.max(1, Math.round((height * 25.4) / 96))
     const canvas = canvasRef.current
@@ -240,7 +280,7 @@ export function IronRdpViewer({
     }
     session.resize(width, height, 100, physicalWidth, physicalHeight)
     setDesktopSize({ width, height })
-  }
+  }, [])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -374,19 +414,63 @@ export function IronRdpViewer({
     remoteSession.id,
     remoteSession.viewerDestination,
     remoteSession.viewerUrl,
+    resizeDesktop,
     t
   ])
+
+  const releaseSessionInputs = useCallback((): void => {
+    try {
+      sessionRef.current?.releaseAllInputs()
+    } catch {
+      // Ignore transient release errors when the session is tearing down.
+    }
+  }, [])
+
+  useEffect(() => {
+    const onWindowBlur = (): void => releaseSessionInputs()
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') releaseSessionInputs()
+    }
+    window.addEventListener('blur', onWindowBlur)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('blur', onWindowBlur)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [releaseSessionInputs])
 
   const withSession = (callback: (session: Session) => void): void => {
     const session = sessionRef.current
     if (session) callback(session)
   }
 
+  const canReconnect = Boolean(onReconnect) && (status === 'disconnected' || status === 'error')
+
   return (
-    <div className="relative flex h-full min-h-[520px] flex-col overflow-hidden bg-[color:var(--remote-surface)]">
-      <div className="flex items-center justify-between border-b border-[color:var(--border)] bg-[color:var(--remote-panel)] px-4 py-2 text-xs text-[color:var(--muted-foreground)]">
-        <span>{remoteSession.viewerDestination}</span>
-        <span className="flex items-center gap-3">
+    <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[color:var(--remote-surface)]">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[color:var(--border)] bg-[color:var(--remote-panel)] px-4 py-2 text-xs text-[color:var(--foreground)]">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`size-2 shrink-0 rounded-full ${
+              status === 'connected'
+                ? 'bg-emerald-400'
+                : status === 'error'
+                  ? 'bg-red-400'
+                  : status === 'disconnected'
+                    ? 'bg-muted-foreground/50'
+                    : 'animate-pulse bg-amber-400'
+            }`}
+          />
+          <span className="truncate text-sm font-medium">
+            {connectionName ?? remoteSession.viewerDestination}
+          </span>
+          {connectionName && remoteSession.viewerDestination ? (
+            <span className="hidden truncate font-mono text-[11px] text-[color:var(--muted-foreground)] md:inline">
+              {remoteSession.viewerDestination}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-2.5">
           <select
             value={resolutionMode}
             onChange={(event) => {
@@ -425,16 +509,39 @@ export function IronRdpViewer({
             ))}
           </select>
           {desktopSize ? (
-            <span className="font-mono text-[color:var(--muted-foreground)]">
+            <span className="hidden font-mono text-[11px] text-[color:var(--muted-foreground)] sm:inline">
               {desktopSize.width} × {desktopSize.height}
             </span>
           ) : null}
-          <span>
+          <span className="text-[color:var(--muted-foreground)]">
             {status === 'connecting'
               ? t('remote.rdpConnectingStage', { stage: t(`remote.rdpStage.${stage}`) })
               : t(`remote.status${status.charAt(0).toUpperCase()}${status.slice(1)}`)}
           </span>
-        </span>
+          {canReconnect ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 px-2 text-xs"
+              disabled={reconnecting}
+              onClick={onReconnect}
+            >
+              <RefreshCw className={`mr-1.5 size-3 ${reconnecting ? 'animate-spin' : ''}`} />
+              {reconnecting ? t('remote.connecting') : t('remote.reconnect')}
+            </Button>
+          ) : null}
+          {onDisconnect ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-7 px-2.5 text-xs"
+              onClick={onDisconnect}
+            >
+              <Power className="mr-1.5 size-3" />
+              {t('remote.disconnectSignaling')}
+            </Button>
+          ) : null}
+        </div>
       </div>
       {error ? (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-[color:var(--remote-panel)] px-8 text-[color:var(--foreground)]">
@@ -442,6 +549,18 @@ export function IronRdpViewer({
             <div className="text-sm font-semibold text-red-400">{t('remote.connectionFailed')}</div>
             <h3 className="mt-3 text-lg font-semibold">{errorTitle}</h3>
             <p className="mt-2 text-sm leading-6 text-[color:var(--muted-foreground)]">{error}</p>
+            {onReconnect ? (
+              <div className="mt-5">
+                <button
+                  type="button"
+                  disabled={reconnecting}
+                  onClick={onReconnect}
+                  className="inline-flex items-center rounded-md border border-[color:var(--remote-border)] bg-[color:var(--secondary)] px-3 py-1.5 text-xs font-medium text-[color:var(--foreground)] transition-colors hover:bg-[color:var(--accent)] disabled:opacity-50"
+                >
+                  {reconnecting ? t('remote.connecting') : t('remote.reconnect')}
+                </button>
+              </div>
+            ) : null}
             {errorDetail ? (
               <details className="mt-5 rounded-lg border border-[color:var(--remote-border)] bg-[color:var(--secondary)] px-4 py-3">
                 <summary className="cursor-pointer text-xs text-[color:var(--muted-foreground)]">
@@ -464,6 +583,7 @@ export function IronRdpViewer({
           tabIndex={0}
           className="block h-full w-full bg-black object-contain outline-none"
           onContextMenu={(event) => event.preventDefault()}
+          onBlur={releaseSessionInputs}
           onKeyDown={(event) => {
             event.preventDefault()
             const scancode = SCANCODES[event.code]
@@ -479,20 +599,38 @@ export function IronRdpViewer({
           onPointerMove={(event) => {
             const canvas = canvasRef.current
             if (!canvas) return
-            const bounds = canvas.getBoundingClientRect()
-            const x = Math.round(((event.clientX - bounds.left) / bounds.width) * canvas.width)
-            const y = Math.round(((event.clientY - bounds.top) / bounds.height) * canvas.height)
-            withSession((session) => applyEvent(session, DeviceEvent.mouseMove(x, y)))
+            const coords = mapPointerToCanvas(event, canvas)
+            if (!coords) return
+            withSession((session) => applyEvent(session, DeviceEvent.mouseMove(coords.x, coords.y)))
           }}
           onPointerDown={(event) => {
             event.preventDefault()
             event.currentTarget.focus()
-            withSession((session) =>
+            try {
+              event.currentTarget.setPointerCapture(event.pointerId)
+            } catch {
+              // Ignore synthetic or unsupported pointer capture failures.
+            }
+            const canvas = canvasRef.current
+            const coords = canvas ? mapPointerToCanvas(event, canvas) : null
+            withSession((session) => {
+              if (coords) applyEvent(session, DeviceEvent.mouseMove(coords.x, coords.y))
               applyEvent(session, DeviceEvent.mouseButtonPressed(event.button))
-            )
+            })
           }}
           onPointerUp={(event) => {
             event.preventDefault()
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            }
+            withSession((session) =>
+              applyEvent(session, DeviceEvent.mouseButtonReleased(event.button))
+            )
+          }}
+          onPointerCancel={(event) => {
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId)
+            }
             withSession((session) =>
               applyEvent(session, DeviceEvent.mouseButtonReleased(event.button))
             )
@@ -504,6 +642,14 @@ export function IronRdpViewer({
                 applyEvent(
                   session,
                   DeviceEvent.wheelRotations(true, event.deltaY > 0 ? -1 : 1, RotationUnit.Line)
+                )
+              )
+            }
+            if (event.deltaX !== 0) {
+              withSession((session) =>
+                applyEvent(
+                  session,
+                  DeviceEvent.wheelRotations(false, event.deltaX > 0 ? -1 : 1, RotationUnit.Line)
                 )
               )
             }

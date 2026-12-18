@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from 'next-themes'
 import {
@@ -11,7 +11,6 @@ import {
   Monitor,
   Maximize2,
   Minimize2,
-  MoreHorizontal,
   Pencil,
   Plus,
   Power,
@@ -34,14 +33,7 @@ import type {
   RemoteSession
 } from '@renderer/lib/remote/remote-types'
 import { useRemoteStore } from '@renderer/stores/remote-store'
-import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
-import type { RemoteAccessMode } from '../../../../shared/remote-control'
-import { useRemoteSignalingStore } from '@renderer/stores/remote-signaling-store'
-import { useRemotePeerStore } from '@renderer/stores/remote-peer-store'
-import { useRemoteControllerInput } from '@renderer/hooks/use-remote-controller-input'
-import { useRemoteCaptureStore } from '@renderer/stores/remote-capture-store'
-import { RemoteCaptureBanner } from './RemoteCaptureBanner'
-import { RemoteE2ePeersCard } from './RemoteE2ePeersCard'
+import { ManagedAccountWorkspace } from './ManagedAccountWorkspace'
 import { useSshStore } from '@renderer/stores/ssh-store'
 import {
   createRemoteWorkspaceStyle,
@@ -59,6 +51,14 @@ import { MobileMeshWorkspace } from './MobileMeshWorkspace'
 type DirectKind = Extract<RemoteConnectionKind, 'rdp' | 'vnc'>
 type WorkspaceKind = 'ssh' | 'direct' | 'managed' | 'mobile'
 type WorkspaceTab = { id: string; kind: WorkspaceKind; title: string }
+type ViewerStatus = 'connecting' | 'connected' | 'disconnected' | 'error'
+
+function viewerStatusDotClass(status: ViewerStatus): string {
+  if (status === 'connected') return 'bg-emerald-500'
+  if (status === 'error') return 'bg-red-500'
+  if (status === 'disconnected') return 'bg-muted-foreground/50'
+  return 'animate-pulse bg-amber-500'
+}
 
 type EditorState = {
   id: string | null
@@ -135,12 +135,14 @@ export function RemotePage({
   const section = useUIStore((state) => state.remoteWorkspaceSection)
   const setSection = useUIStore((state) => state.setRemoteWorkspaceSection)
   const workspaceRef = useRef<HTMLDivElement | null>(null)
+  const launcherMenuRef = useRef<HTMLDivElement | null>(null)
   const [query, setQuery] = useState('')
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<RemoteConnection | null>(null)
   const [saving, setSaving] = useState(false)
   const [connectAfterSave, setConnectAfterSave] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const [viewerStatuses, setViewerStatuses] = useState<Record<string, ViewerStatus>>({})
   const [fullscreen, setFullscreen] = useState(false)
   const [launcherOpen, setLauncherOpen] = useState(false)
   const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>(() => [
@@ -167,6 +169,12 @@ export function RemotePage({
   const connect = useRemoteStore((state) => state.connect)
   const disconnect = useRemoteStore((state) => state.disconnect)
 
+  const handleViewerStatusChange = useCallback((sessionId: string, status: ViewerStatus): void => {
+    setViewerStatuses((prev) =>
+      prev[sessionId] === status ? prev : { ...prev, [sessionId]: status }
+    )
+  }, [])
+
   const selectSshSession = (tabId: string): void => {
     useSshStore.getState().setActiveTab(tabId)
     setSection('ssh')
@@ -190,6 +198,21 @@ export function RemotePage({
     setSection(kind)
     setActiveSurface(`workspace:${id}`)
     setLauncherOpen(false)
+  }
+
+  const closeWorkspaceTab = (tabId: string): void => {
+    if (workspaceTabs.length <= 1) return
+    const closedIndex = workspaceTabs.findIndex((item) => item.id === tabId)
+    if (closedIndex === -1) return
+    const nextTabs = workspaceTabs.filter((item) => item.id !== tabId)
+    setWorkspaceTabs(nextTabs)
+    if (activeSurface === `workspace:${tabId}`) {
+      const fallback = nextTabs[Math.min(closedIndex, nextTabs.length - 1)]
+      if (fallback) {
+        setSection(fallback.kind)
+        setActiveSurface(`workspace:${fallback.id}`)
+      }
+    }
   }
 
   useEffect(() => {
@@ -244,10 +267,57 @@ export function RemotePage({
   }, [activeSession, activeSessionId])
 
   useEffect(() => {
+    const fallback = workspaceTabs[0]
+    if (!fallback) return
+    const isMissingWorkspace =
+      activeSurface.startsWith('workspace:') &&
+      !workspaceTabs.some((tab) => `workspace:${tab.id}` === activeSurface)
+    const isMissingRemote =
+      activeSurface.startsWith('remote:') &&
+      !viewerSessions.some((session) => `remote:${session.id}` === activeSurface)
+    const isMissingSsh =
+      activeSurface.startsWith('ssh:') && !sshTabs.some((tab) => `ssh:${tab.id}` === activeSurface)
+    if (!activeSurface || isMissingWorkspace || isMissingRemote || isMissingSsh) {
+      setSection(fallback.kind)
+      setActiveSurface(`workspace:${fallback.id}`)
+    }
+  }, [activeSurface, setSection, sshTabs, viewerSessions, workspaceTabs])
+
+  useEffect(() => {
     const onFullscreenChange = (): void => setFullscreen(document.fullscreenElement != null)
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
   }, [])
+
+  useEffect(() => {
+    if (!launcherOpen) return undefined
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!launcherMenuRef.current?.contains(event.target as Node)) setLauncherOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setLauncherOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [launcherOpen])
+
+  useEffect(() => {
+    if (!deleteTarget && !editor) return undefined
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (deleteTarget) {
+        setDeleteTarget(null)
+      } else if (editor) {
+        setEditor(null)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [deleteTarget, editor])
 
   const toggleFullscreen = async (): Promise<void> => {
     if (document.fullscreenElement) await document.exitFullscreen()
@@ -390,6 +460,25 @@ export function RemotePage({
     }
   }
 
+  const runReconnect = async (session: RemoteSession): Promise<void> => {
+    const connection = connections.find((item) => item.id === session.connectionId)
+    if (!connection) return
+    try {
+      await disconnect(session.id)
+      const nextSession = await connect(connection.id)
+      setActiveSessionId(nextSession.id)
+      setActiveSurface(`remote:${nextSession.id}`)
+      toast.success(t('remote.sessionStarted'))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (connection.kind === 'vnc' && isMac) {
+        toast.error(t('remote.noVncMacFailure'), { description: message })
+      } else {
+        toast.error(message)
+      }
+    }
+  }
+
   const confirmDelete = async (): Promise<void> => {
     if (!deleteTarget) return
     try {
@@ -411,11 +500,11 @@ export function RemotePage({
     >
       <header
         onPointerDown={onWindowDragStart}
-        className={`${standalone ? 'titlebar-drag cursor-move' : ''} relative flex h-12 shrink-0 items-end border-b pr-4 ${fullscreen ? 'hidden' : ''} ${
+        className={`${standalone ? 'titlebar-drag' : ''} relative flex h-12 shrink-0 items-end border-b pr-4 ${fullscreen ? 'hidden' : ''} ${
           standalone && isMac ? 'pl-[78px]' : 'pl-3'
         }`}
       >
-        <div className="titlebar-no-drag flex min-w-0 flex-1 items-end gap-1 overflow-x-auto">
+        <div className="flex min-w-0 items-end gap-1 overflow-x-auto">
           {workspaceTabs.map((tab) => {
             const active = activeSurface === `workspace:${tab.id}`
             return (
@@ -426,7 +515,7 @@ export function RemotePage({
                   setSection(tab.kind)
                   setActiveSurface(`workspace:${tab.id}`)
                 }}
-                className={`group flex h-10 min-w-[150px] max-w-[220px] items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors ${
+                className={`titlebar-no-drag group flex h-10 min-w-[150px] max-w-[220px] items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors ${
                   active
                     ? 'bg-background text-foreground'
                     : 'border-transparent bg-muted/35 text-muted-foreground hover:bg-muted/65'
@@ -439,18 +528,25 @@ export function RemotePage({
                 <span className="min-w-0 flex-1 truncate">
                   {tab.title || workspaceTitle(tab.kind)}
                 </span>
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="rounded p-0.5 opacity-0 hover:bg-muted group-hover:opacity-100"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setWorkspaceTabs((tabs) => tabs.filter((item) => item.id !== tab.id))
-                    if (active) setActiveSurface('')
-                  }}
-                >
-                  <X className="size-3" />
-                </span>
+                {workspaceTabs.length > 1 ? (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className="rounded p-0.5 opacity-0 hover:bg-muted group-hover:opacity-100"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      closeWorkspaceTab(tab.id)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.stopPropagation()
+                        closeWorkspaceTab(tab.id)
+                      }
+                    }}
+                  >
+                    <X className="size-3" />
+                  </span>
+                ) : null}
               </button>
             )
           })}
@@ -462,7 +558,7 @@ export function RemotePage({
                 key={`ssh-${tab.id}`}
                 type="button"
                 onClick={() => selectSshSession(tab.id)}
-                className={`group flex h-9 min-w-[150px] max-w-[240px] items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors ${
+                className={`titlebar-no-drag group flex h-9 min-w-[150px] max-w-[240px] items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors ${
                   active
                     ? 'bg-background text-foreground'
                     : 'border-transparent bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground'
@@ -510,7 +606,7 @@ export function RemotePage({
                   setSection('direct')
                   setActiveSurface(`remote:${session.id}`)
                 }}
-                className={`group flex h-9 min-w-[150px] max-w-[240px] items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors ${
+                className={`titlebar-no-drag group flex h-9 min-w-[150px] max-w-[240px] items-center gap-2 rounded-t-lg border border-b-0 px-3 text-xs transition-colors ${
                   active
                     ? 'bg-background text-foreground'
                     : 'border-transparent bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground'
@@ -524,7 +620,12 @@ export function RemotePage({
                 <span className="min-w-0 flex-1 truncate">
                   {connection?.name ?? session.viewerDestination}
                 </span>
-                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                <span
+                  className={`size-1.5 shrink-0 rounded-full ${viewerStatusDotClass(
+                    viewerStatuses[session.id] ??
+                      (session.status === 'connected' ? 'connected' : 'connecting')
+                  )}`}
+                />
                 <span
                   role="button"
                   tabIndex={0}
@@ -544,21 +645,31 @@ export function RemotePage({
           })}
         </div>
         <div
+          aria-hidden="true"
+          className={standalone ? 'titlebar-drag h-full min-w-12 flex-1' : 'flex-1'}
+        />
+        <div
+          ref={launcherMenuRef}
           className="titlebar-no-drag relative mb-1 ml-1 flex items-center gap-1"
           onPointerDown={(event) => event.stopPropagation()}
         >
           <button
             type="button"
             onClick={() => setLauncherOpen((open) => !open)}
-            className="titlebar-no-drag inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="titlebar-no-drag inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
             title={t('remote.newSession')}
+            aria-label={t('remote.newSession')}
+            aria-expanded={launcherOpen}
           >
-            <Plus className="size-4" />
+            <Plus className="size-3.5" />
+            <span className="hidden sm:inline">{t('remote.openWorkspaceMenu')}</span>
           </button>
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
             className="titlebar-no-drag inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            title={fullscreen ? t('remote.exitFullscreen') : t('remote.enterFullscreen')}
+            aria-label={fullscreen ? t('remote.exitFullscreen') : t('remote.enterFullscreen')}
           >
             <Maximize2 className="size-4" />
           </button>
@@ -624,7 +735,7 @@ export function RemotePage({
         className={
           section === 'ssh' &&
           (activeSurface.startsWith('workspace:') || activeSurface.startsWith('ssh:'))
-            ? 'min-h-0 flex-1'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
             : 'hidden'
         }
       >
@@ -689,7 +800,12 @@ export function RemotePage({
                           <div className="flex items-center gap-2">
                             <span className="truncate text-sm font-medium">{connection.name}</span>
                             {session ? (
-                              <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                              <span
+                                className={`size-1.5 shrink-0 rounded-full ${viewerStatusDotClass(
+                                  viewerStatuses[session.id] ??
+                                    (session.status === 'connected' ? 'connected' : 'connecting')
+                                )}`}
+                              />
                             ) : null}
                           </div>
                           <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
@@ -754,8 +870,10 @@ export function RemotePage({
               sessions={viewerSessions}
               activeSessionId={activeSession.id}
               connections={connections}
-              onSelect={setActiveSessionId}
+              connectingConnectionId={connectingConnectionId}
+              onStatusChange={handleViewerStatusChange}
               onDisconnect={(sessionId) => void disconnect(sessionId)}
+              onReconnect={(session) => void runReconnect(session)}
             />
           ) : (
             <DirectOverview
@@ -770,7 +888,7 @@ export function RemotePage({
       <div
         className={
           section === 'managed' && activeSurface.startsWith('workspace:')
-            ? 'min-h-0 flex-1'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
             : 'hidden'
         }
       >
@@ -779,11 +897,21 @@ export function RemotePage({
       <div
         className={
           section === 'mobile' && activeSurface.startsWith('workspace:')
-            ? 'min-h-0 flex-1'
+            ? 'flex min-h-0 flex-1 flex-col overflow-hidden'
             : 'hidden'
         }
       >
-        <MobileMeshWorkspace />
+        <MobileMeshWorkspace
+          onOpenManagedAccount={() => {
+            const existing = workspaceTabs.find((tab) => tab.kind === 'managed')
+            if (existing) {
+              setSection('managed')
+              setActiveSurface(`workspace:${existing.id}`)
+              return
+            }
+            addWorkspace('managed')
+          }}
+        />
       </div>
 
       {editor ? (
@@ -852,70 +980,72 @@ function DirectOverview({
 }): React.JSX.Element {
   const { t } = useTranslation('layout')
   return (
-    <div className="mx-auto max-w-4xl px-10 py-12">
-      <div className="max-w-2xl">
-        <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <Globe2 className="size-5" />
-        </div>
-        <h2 className="mt-5 text-lg font-semibold">{t('remote.directTitle')}</h2>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
-          {t('remote.directDescription')}
-        </p>
-      </div>
-
-      <div className="mt-10 grid grid-cols-2 divide-x overflow-hidden rounded-xl border">
-        <button
-          type="button"
-          onClick={() => onAdd('rdp')}
-          className="group p-6 text-left transition-colors hover:bg-muted/40"
-        >
-          <div className="flex items-center justify-between">
-            <Monitor className="size-5 text-primary" />
-            <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mx-auto max-w-4xl px-10 py-12">
+        <div className="max-w-2xl">
+          <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Globe2 className="size-5" />
           </div>
-          <h3 className="mt-7 text-sm font-semibold">{t('remote.windowsRdp')}</h3>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            {t('remote.windowsRdpHint')}
+          <h2 className="mt-5 text-lg font-semibold">{t('remote.directTitle')}</h2>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">
+            {t('remote.directDescription')}
           </p>
-        </button>
-        <button
-          type="button"
-          onClick={() => onAdd('vnc')}
-          className="group p-6 text-left transition-colors hover:bg-muted/40"
-        >
-          <div className="flex items-center justify-between">
-            <Laptop className="size-5 text-primary" />
-            <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
-          </div>
-          <h3 className="mt-7 text-sm font-semibold">{t('remote.macVnc')}</h3>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('remote.macVncHint')}</p>
-        </button>
-      </div>
+        </div>
 
-      {recent.length > 0 ? (
-        <section className="mt-10">
-          <h3 className="text-sm font-semibold text-muted-foreground">
-            {t('remote.recentDevices')}
-          </h3>
-          <div className="mt-3 divide-y border-y">
-            {recent.map((connection) => (
-              <button
-                key={connection.id}
-                type="button"
-                onClick={() => onConnect(connection)}
-                className="flex w-full items-center gap-3 py-3 text-left transition-colors hover:bg-muted/30"
-              >
-                <span className="text-muted-foreground">{connectionIcon(connection.kind)}</span>
-                <span className="min-w-0 flex-1 truncate text-sm">{connection.name}</span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {connection.host}:{connection.port}
-                </span>
-                <ChevronRight className="size-4 text-muted-foreground" />
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : null}
+        <div className="mt-10 grid grid-cols-2 divide-x overflow-hidden rounded-xl border">
+          <button
+            type="button"
+            onClick={() => onAdd('rdp')}
+            className="group p-6 text-left transition-colors hover:bg-muted/40"
+          >
+            <div className="flex items-center justify-between">
+              <Monitor className="size-5 text-primary" />
+              <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
+            </div>
+            <h3 className="mt-7 text-sm font-semibold">{t('remote.windowsRdp')}</h3>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">
+              {t('remote.windowsRdpHint')}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onAdd('vnc')}
+            className="group p-6 text-left transition-colors hover:bg-muted/40"
+          >
+            <div className="flex items-center justify-between">
+              <Laptop className="size-5 text-primary" />
+              <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-1" />
+            </div>
+            <h3 className="mt-7 text-sm font-semibold">{t('remote.macVnc')}</h3>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">{t('remote.macVncHint')}</p>
+          </button>
+        </div>
+
+        {recent.length > 0 ? (
+          <section className="mt-10">
+            <h3 className="text-sm font-semibold text-muted-foreground">
+              {t('remote.recentDevices')}
+            </h3>
+            <div className="mt-3 divide-y border-y">
+              {recent.map((connection) => (
+                <button
+                  key={connection.id}
+                  type="button"
+                  onClick={() => onConnect(connection)}
+                  className="flex w-full items-center gap-3 py-3 text-left transition-colors hover:bg-muted/30"
+                >
+                  <span className="text-muted-foreground">{connectionIcon(connection.kind)}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm">{connection.name}</span>
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {connection.host}:{connection.port}
+                  </span>
+                  <ChevronRight className="size-4 text-muted-foreground" />
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -924,60 +1054,21 @@ function DirectSessionWorkspace({
   sessions,
   activeSessionId,
   connections,
-  onSelect,
-  onDisconnect
+  connectingConnectionId,
+  onStatusChange,
+  onDisconnect,
+  onReconnect
 }: {
   sessions: RemoteSession[]
   activeSessionId: string
   connections: RemoteConnection[]
-  onSelect: (sessionId: string) => void
+  connectingConnectionId: string | null
+  onStatusChange: (sessionId: string, status: ViewerStatus) => void
   onDisconnect: (sessionId: string) => void
+  onReconnect: (session: RemoteSession) => void
 }): React.JSX.Element {
-  const { t } = useTranslation('layout')
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-[color:var(--remote-canvas)]">
-      <div className="hidden">
-        {sessions.map((session) => {
-          const connection = connections.find((item) => item.id === session.connectionId)
-          const active = session.id === activeSessionId
-          return (
-            <button
-              key={session.id}
-              type="button"
-              onClick={() => onSelect(session.id)}
-              className={`group flex h-8 min-w-[150px] max-w-[240px] items-center gap-2 rounded-md px-3 text-left text-xs transition-colors ${
-                active
-                  ? 'bg-white/12 text-white'
-                  : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
-              }`}
-            >
-              {session.viewerType === 'rdp' ? (
-                <Monitor className="size-3.5 shrink-0" />
-              ) : (
-                <Laptop className="size-3.5 shrink-0" />
-              )}
-              <span className="min-w-0 flex-1 truncate">
-                {connection?.name ?? session.viewerDestination}
-              </span>
-              <span
-                role="button"
-                tabIndex={0}
-                title={t('remote.disconnectSignaling')}
-                className="rounded p-0.5 opacity-0 hover:bg-white/10 group-hover:opacity-100"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  onDisconnect(session.id)
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') onDisconnect(session.id)
-                }}
-              >
-                <Power className="size-3" />
-              </span>
-            </button>
-          )
-        })}
-      </div>
       <div className="relative min-h-0 flex-1">
         {sessions.map((session) => (
           <div
@@ -991,7 +1082,10 @@ function DirectSessionWorkspace({
             <ActiveViewer
               session={session}
               connection={connections.find((item) => item.id === session.connectionId)}
+              reconnecting={connectingConnectionId === session.connectionId}
+              onStatusChange={onStatusChange}
               onDisconnect={() => onDisconnect(session.id)}
+              onReconnect={() => onReconnect(session)}
             />
           </div>
         ))}
@@ -1003,59 +1097,46 @@ function DirectSessionWorkspace({
 function ActiveViewer({
   session,
   connection,
-  onDisconnect
+  reconnecting,
+  onStatusChange,
+  onDisconnect,
+  onReconnect
 }: {
   session: RemoteSession
   connection?: RemoteConnection
+  reconnecting: boolean
+  onStatusChange: (sessionId: string, status: ViewerStatus) => void
   onDisconnect: () => void
+  onReconnect: () => void
 }): React.JSX.Element {
-  const { t } = useTranslation('layout')
-  const [viewerStatus, setViewerStatus] = useState<
-    'connecting' | 'connected' | 'disconnected' | 'error'
-  >('connecting')
-  const updateViewerStatus = useCallback(
-    (status: 'connecting' | 'connected' | 'disconnected' | 'error') => {
-      setViewerStatus(status)
-    },
-    []
+  const handleStatusChange = useCallback(
+    (status: ViewerStatus) => onStatusChange(session.id, status),
+    [onStatusChange, session.id]
   )
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[color:var(--remote-canvas)]">
-      <div className="flex items-center justify-between border-b border-[color:var(--border)] bg-[color:var(--remote-panel)] px-4 py-2 text-[color:var(--foreground)]">
-        <div className="flex min-w-0 items-center gap-3">
-          <span
-            className={`size-2 rounded-full ${
-              viewerStatus === 'connected'
-                ? 'bg-emerald-400'
-                : viewerStatus === 'error'
-                  ? 'bg-red-400'
-                  : 'animate-pulse bg-amber-400'
-            }`}
-          />
-          <span className="truncate text-sm font-medium">
-            {connection?.name ?? session.viewerDestination}
-          </span>
-          <span className="hidden font-mono text-xs text-[color:var(--muted-foreground)] md:inline">
-            {session.viewerDestination}
-          </span>
-        </div>
-        <Button size="sm" variant="secondary" onClick={onDisconnect}>
-          <Power className="mr-2 size-3.5" />
-          {t('remote.disconnectSignaling')}
-        </Button>
-      </div>
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {session.viewerType === 'rdp' ? (
-          <IronRdpViewer remoteSession={session} onStatusChange={updateViewerStatus} />
-        ) : (
-          <NoVncViewer
-            sessionId={session.id}
-            viewerUrl={session.viewerUrl as string}
-            connection={connection}
-            onStatusChange={updateViewerStatus}
-          />
-        )}
-      </div>
+    <div className="flex min-h-0 min-w-0 flex-1 bg-[color:var(--remote-canvas)]">
+      {session.viewerType === 'rdp' ? (
+        <IronRdpViewer
+          remoteSession={session}
+          connectionName={connection?.name}
+          onStatusChange={handleStatusChange}
+          onDisconnect={onDisconnect}
+          onReconnect={connection ? onReconnect : undefined}
+          reconnecting={reconnecting}
+        />
+      ) : (
+        <NoVncViewer
+          sessionId={session.id}
+          viewerUrl={session.viewerUrl as string}
+          viewerDestination={session.viewerDestination}
+          connection={connection}
+          onStatusChange={handleStatusChange}
+          onDisconnect={onDisconnect}
+          onReconnect={connection ? onReconnect : undefined}
+          reconnecting={reconnecting}
+        />
+      )}
     </div>
   )
 }
@@ -1103,8 +1184,13 @@ function ConnectionEditor({
             </h2>
             <p className="mt-1 text-xs text-muted-foreground">{t('remote.editorHint')}</p>
           </div>
-          <Button variant="ghost" size="icon" onClick={onClose}>
-            <MoreHorizontal className="size-4" />
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onClose}
+            aria-label={t('action.close', { ns: 'common' })}
+          >
+            <X className="size-4" />
           </Button>
         </div>
 
@@ -1294,398 +1380,5 @@ function Field({
       </span>
       {children}
     </label>
-  )
-}
-
-function ManagedAccountWorkspace(): React.JSX.Element {
-  const { t } = useTranslation('layout')
-  const account = useRemoteAccountStore((state) => state.account)
-  const device = useRemoteAccountStore((state) => state.device)
-  const apiBaseUrl = useRemoteAccountStore((state) => state.apiBaseUrl)
-  const setApiBaseUrl = useRemoteAccountStore((state) => state.setApiBaseUrl)
-  const login = useRemoteAccountStore((state) => state.login)
-  const register = useRemoteAccountStore((state) => state.register)
-  const logout = useRemoteAccountStore((state) => state.logout)
-  const registerDevice = useRemoteAccountStore((state) => state.registerDevice)
-  const devices = useRemoteAccountStore((state) => state.devices)
-  const loadDevices = useRemoteAccountStore((state) => state.loadDevices)
-  const allowRemoteControl = useRemoteAccountStore((state) => state.allowRemoteControl)
-  const remoteAccessMode = useRemoteAccountStore((state) => state.remoteAccessMode)
-  const remoteAccessSupported = useRemoteAccountStore((state) => state.remoteAccessSupported)
-  const setRemoteAccessMode = useRemoteAccountStore((state) => state.setRemoteAccessMode)
-  const refreshRemoteAccess = useRemoteAccountStore((state) => state.refreshRemoteAccess)
-  const issueDeviceSignalToken = useRemoteAccountStore((state) => state.issueDeviceSignalToken)
-  const autoResolvePairing = useRemoteAccountStore((state) => state.autoResolvePairing)
-  const connectSignaling = useRemoteSignalingStore((state) => state.connect)
-  const startControllerSession = useRemotePeerStore((state) => state.startControllerSession)
-  const remoteStream = useRemotePeerStore((state) => state.remoteStream)
-  const peerStatus = useRemotePeerStore((state) => state.status)
-  const peerRole = useRemotePeerStore((state) => state.role)
-  const sendRemoteInput = useRemotePeerStore((state) => state.sendInput)
-  const closePeerSession = useRemotePeerStore((state) => state.closeSession)
-  const captureStatus = useRemoteCaptureStore((state) => state.status)
-  const startCapture = useRemoteCaptureStore((state) => state.startProbe)
-  const stopCapture = useRemoteCaptureStore((state) => state.stop)
-  const loading = useRemoteAccountStore((state) => state.loading)
-  const [registerMode, setRegisterMode] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [deviceName, setDeviceName] = useState(t('remote.defaultDeviceName'))
-  const [error, setError] = useState('')
-  const [connectingDeviceId, setConnectingDeviceId] = useState<string | null>(null)
-  const [permissionLoading, setPermissionLoading] = useState(false)
-  const [pendingUnattended, setPendingUnattended] = useState(false)
-  const [unattendedConfirm, setUnattendedConfirm] = useState('')
-  const remoteVideoRef = useRef<HTMLVideoElement>(null)
-  const [controlInputError, setControlInputError] = useState('')
-  // Input is only forwarded while this machine is the controller of a live
-  // session; the controlled side never sends input back over the same channel.
-  const controllerInputEnabled =
-    peerRole === 'controller' && peerStatus === 'connected' && Boolean(remoteStream)
-  useRemoteControllerInput({
-    videoRef: remoteVideoRef,
-    enabled: controllerInputEnabled,
-    sendInput: sendRemoteInput,
-    onError: setControlInputError
-  })
-  useEffect(() => {
-    if (account && device) void loadDevices().catch(() => undefined)
-  }, [account, device, loadDevices])
-  // The durable permission may have been changed from another device or the
-  // console; read it when the page opens instead of trusting the last snapshot.
-  useEffect(() => {
-    if (!device) return
-    void refreshRemoteAccess().catch(() => undefined)
-  }, [device, refreshRemoteAccess])
-  // Signalling and the incoming-offer listener live in RemoteControlHost at the
-  // app root: a control session must be accepted even when this page is closed.
-  // Unattended access has to keep the capture stream alive on its own: there is
-  // nobody at the machine to click "share screen". Attended access treats a
-  // stopped share as an explicit withdrawal, which is what the old on/off
-  // toggle did.
-  useEffect(() => {
-    if (remoteAccessMode === 'none') return
-    if (captureStatus === 'capturing' || captureStatus === 'requesting') return
-    if (remoteAccessMode === 'unattended') {
-      void startCapture().catch(() => undefined)
-      return
-    }
-    void setRemoteAccessMode('none').catch((reason) => {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    })
-  }, [remoteAccessMode, captureStatus, setRemoteAccessMode, startCapture])
-  useEffect(
-    () => () => {
-      const account = useRemoteAccountStore.getState()
-      // Leaving the page ends attended access, because the person who granted
-      // it walked away from the screen. Unattended is meant to outlive the
-      // page: the app-level indicator keeps the stream and the session alive.
-      if (account.remoteAccessMode === 'attended') {
-        void account.setRemoteAccessMode('none').catch(() => undefined)
-        useRemoteCaptureStore.getState().stop()
-      }
-    },
-    []
-  )
-  useEffect(() => {
-    if (remoteVideoRef.current) remoteVideoRef.current.srcObject = remoteStream
-  }, [remoteStream])
-  const submit = async (): Promise<void> => {
-    setError('')
-    try {
-      if (registerMode) await register(email, password)
-      else await login(email, password)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    }
-  }
-  const updateRemotePermission = async (mode: RemoteAccessMode): Promise<void> => {
-    setError('')
-    if (mode === 'unattended' && remoteAccessMode !== 'unattended') {
-      // Unattended silently approves tool approvals, so the intent has to be
-      // typed out rather than toggled by accident.
-      setPendingUnattended(true)
-      setUnattendedConfirm('')
-      return
-    }
-    setPendingUnattended(false)
-    setPermissionLoading(true)
-    try {
-      await setRemoteAccessMode(mode)
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setPermissionLoading(false)
-    }
-  }
-  const confirmUnattended = async (): Promise<void> => {
-    if (!device || unattendedConfirm.trim() !== device.deviceName) return
-    setPermissionLoading(true)
-    setError('')
-    try {
-      await setRemoteAccessMode('unattended', unattendedConfirm.trim())
-      setPendingUnattended(false)
-      setUnattendedConfirm('')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setPermissionLoading(false)
-    }
-  }
-  const stopScreenSharing = async (): Promise<void> => {
-    if (allowRemoteControl) {
-      setPermissionLoading(true)
-      try {
-        // Without a capture stream a controlled device cannot render anything,
-        // so stopping the share also withdraws the permission instead of
-        // leaving a door open that leads nowhere.
-        await setRemoteAccessMode('none')
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason))
-      } finally {
-        setPermissionLoading(false)
-      }
-    }
-    stopCapture()
-  }
-  const connectSameAccountDevice = async (targetDeviceId: string): Promise<void> => {
-    setConnectingDeviceId(targetDeviceId)
-    setError('')
-    try {
-      const signalToken = await issueDeviceSignalToken()
-      await connectSignaling(signalToken)
-      const authorization = await autoResolvePairing(targetDeviceId)
-      await startControllerSession(
-        targetDeviceId,
-        { sessionId: authorization.sessionId, ticket: authorization.sessionTicket },
-        authorization.iceServers
-      )
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason))
-    } finally {
-      setConnectingDeviceId(null)
-    }
-  }
-  return (
-    <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-10 py-12">
-      <div className="w-full max-w-2xl">
-        <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-          <ShieldCheck className="size-4" /> {t('remote.olaAccountTitle')}
-        </div>
-        <h2 className="mt-5 text-lg font-semibold">{t('remote.olaAccountTitle')}</h2>
-        <p className="mt-3 max-w-xl text-sm leading-7 text-muted-foreground">
-          {t('remote.olaAccountDescription')}
-        </p>
-        {account ? (
-          <div className="mt-8 space-y-4 rounded-xl border p-5">
-            <div>
-              <p className="text-sm font-medium">
-                {t('remote.accountLoggedIn', { email: account.email })}
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {device
-                  ? `${t('remote.currentDevice')}: ${device.deviceName}`
-                  : t('remote.signalingRequiresDevice')}
-              </p>
-            </div>
-            {!device ? (
-              <div className="flex flex-wrap items-end gap-3">
-                <label className="min-w-[240px] flex-1 text-sm font-medium">
-                  {t('remote.deviceNamePlaceholder')}
-                  <Input
-                    className="mt-2"
-                    value={deviceName}
-                    onChange={(event) => setDeviceName(event.target.value)}
-                  />
-                </label>
-                <Button disabled={loading} onClick={() => void registerDevice(deviceName)}>
-                  {t('remote.registerDevice')}
-                </Button>
-              </div>
-            ) : (
-              <>
-                <div className="rounded-lg bg-muted/40 p-3 text-xs">
-                  {t('remote.connectionStatus', {
-                    status: t(
-                      `remote.status${peerStatus.charAt(0).toUpperCase()}${peerStatus.slice(1)}`
-                    )
-                  })}
-                </div>
-                <div className="rounded-lg border p-3">
-                  <div className="text-xs">
-                    <p className="font-medium">{t('remote.accessModeTitle')}</p>
-                    <p className="mt-1 text-muted-foreground">
-                      {remoteAccessSupported
-                        ? t(
-                            remoteAccessMode === 'unattended'
-                              ? 'remote.accessModeUnattendedHint'
-                              : remoteAccessMode === 'attended'
-                                ? 'remote.accessModeAttendedHint'
-                                : 'remote.accessModeNoneHint'
-                          )
-                        : t('remote.accessModeUnsupported')}
-                    </p>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant={remoteAccessMode === 'none' ? 'secondary' : 'outline'}
-                      disabled={permissionLoading || remoteAccessMode === 'none'}
-                      onClick={() => void updateRemotePermission('none')}
-                    >
-                      {t('remote.accessModeNone')}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant={remoteAccessMode === 'attended' ? 'secondary' : 'outline'}
-                      disabled={permissionLoading || remoteAccessMode === 'attended'}
-                      onClick={() => void updateRemotePermission('attended')}
-                    >
-                      {t('remote.accessModeAttended')}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant={remoteAccessMode === 'unattended' ? 'secondary' : 'outline'}
-                      disabled={permissionLoading || remoteAccessMode === 'unattended'}
-                      onClick={() => void updateRemotePermission('unattended')}
-                    >
-                      {t('remote.accessModeUnattended')}
-                    </Button>
-                  </div>
-                  {pendingUnattended && (
-                    <div className="mt-3 space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
-                      <p className="text-xs text-destructive">{t('remote.unattendedConsent')}</p>
-                      <Input
-                        value={unattendedConfirm}
-                        placeholder={device.deviceName}
-                        onChange={(event) => setUnattendedConfirm(event.target.value)}
-                      />
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          disabled={
-                            permissionLoading || unattendedConfirm.trim() !== device.deviceName
-                          }
-                          onClick={() => void confirmUnattended()}
-                        >
-                          {t('remote.unattendedConfirm')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setPendingUnattended(false)
-                            setUnattendedConfirm('')
-                          }}
-                        >
-                          {t('remote.unattendedCancel')}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                  {remoteAccessMode !== 'none' && captureStatus !== 'capturing' && (
-                    <p className="mt-2 text-xs text-muted-foreground">
-                      {t('remote.controlPermissionRequiresCapture')}
-                    </p>
-                  )}
-                </div>
-                <RemoteCaptureBanner onStopScreenSharing={stopScreenSharing} />
-                <RemoteE2ePeersCard />
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold">{t('remote.sameAccountDevices')}</p>
-                  {devices
-                    .filter((item) => item.id !== device?.id)
-                    .map((item) => (
-                      <div key={item.id} className="flex items-center gap-3 rounded-lg border p-3">
-                        <span className="size-2 rounded-full bg-emerald-500" />
-                        <span className="min-w-0 flex-1 truncate text-sm">{item.deviceName}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {item.isOnline ? t('remote.online') : t('remote.offline')}
-                        </span>
-                        <Button
-                          size="sm"
-                          disabled={!item.isOnline || connectingDeviceId === item.id}
-                          onClick={() => void connectSameAccountDevice(item.id)}
-                        >
-                          {connectingDeviceId === item.id
-                            ? t('remote.connecting')
-                            : t('remote.connectWithoutPassword')}
-                        </Button>
-                      </div>
-                    ))}
-                </div>
-                {remoteStream && (
-                  <div className="space-y-2">
-                    <video
-                      ref={remoteVideoRef}
-                      className="aspect-video w-full rounded-lg bg-black object-contain outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                      autoPlay
-                      playsInline
-                      tabIndex={controllerInputEnabled ? 0 : -1}
-                      srcObject={remoteStream as never}
-                    />
-                    {controllerInputEnabled && (
-                      <p className="text-xs text-muted-foreground">
-                        {t('remote.controlInputHint')}
-                      </p>
-                    )}
-                    {controlInputError && (
-                      <p className="text-sm text-destructive">{controlInputError}</p>
-                    )}
-                  </div>
-                )}
-                {peerStatus !== 'idle' && (
-                  <Button variant="outline" onClick={closePeerSession}>
-                    {t('remote.disconnectSession')}
-                  </Button>
-                )}
-              </>
-            )}
-            <Button variant="outline" onClick={logout}>
-              {t('remote.logout')}
-            </Button>
-          </div>
-        ) : (
-          <div className="mt-8 space-y-4 rounded-xl border p-5">
-            <label className="block text-sm font-medium">
-              {t('remote.emailPlaceholder')}
-              <Input
-                className="mt-2"
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              {t('remote.passwordPlaceholder')}
-              <Input
-                className="mt-2"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
-            <div className="flex flex-wrap gap-2">
-              <Button disabled={loading || !email || !password} onClick={() => void submit()}>
-                {registerMode ? t('remote.register') : t('remote.login')}
-              </Button>
-              <Button variant="ghost" onClick={() => setRegisterMode((value) => !value)}>
-                {registerMode ? t('remote.login') : t('remote.register')}
-              </Button>
-            </div>
-          </div>
-        )}
-        <label className="mt-6 block text-sm font-medium">
-          {t('remote.serviceEndpoint')}
-          <Input
-            className="mt-2"
-            value={apiBaseUrl}
-            onChange={(event) => setApiBaseUrl(event.target.value)}
-          />
-        </label>
-      </div>
-    </div>
   )
 }

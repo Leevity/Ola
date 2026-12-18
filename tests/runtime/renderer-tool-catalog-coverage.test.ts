@@ -22,6 +22,7 @@ import { registerAskUserTools } from '../../src/renderer/src/lib/tools/ask-user-
 import { registerPlanTools } from '../../src/renderer/src/lib/tools/plan-tool'
 import { registerCronTools } from '../../src/renderer/src/lib/tools/cron-tool'
 import { registerNotifyTool } from '../../src/renderer/src/lib/tools/notify-tool'
+import { registerDesktopAutomationTools } from '../../src/renderer/src/lib/tools/desktop-automation-tool'
 import { registerGoalTools } from '../../src/renderer/src/lib/tools/goal-tool'
 import { registerMemoryTools } from '../../src/renderer/src/lib/tools/memory-tool'
 import { registerCodeCompatibleTools } from '../../src/renderer/src/lib/tools/code-compatible-tool'
@@ -54,6 +55,7 @@ const CATALOG_REGISTRATIONS: Record<string, () => void> = {
   registerPlanTools,
   registerCronTools,
   registerNotifyTool,
+  registerDesktopAutomationTools,
   registerGoalTools,
   registerMemoryTools,
   registerCodeCompatibleTools,
@@ -155,10 +157,14 @@ describe('renderer tool catalog coverage of the TS runtime', () => {
     expect(Object.keys(RUN_CAPABILITY_LABEL_KEYS).sort()).toEqual(
       [...TS_RUNTIME_UNMIGRATED_CAPABILITY_TOOLS].sort()
     )
-    // The five desktop-control tools are one capability, so the notice says it once.
+    // Repeated quarantined tools collapse to a single capability label, while desktop
+    // automation is now native to the TS runtime and no longer quarantined.
+    expect(
+      runCapabilityLabels(['CanvasOperation', 'CanvasOperation', 'GenerateVideo'], (key) => key)
+    ).toEqual(['runCapability.canvas', 'runCapability.video'])
     expect(
       runCapabilityLabels(['DesktopClick', 'DesktopType', 'DesktopWait'], (key) => key)
-    ).toEqual(['runCapability.desktop'])
+    ).toEqual([])
     const labelKeys = [
       ...new Set([...Object.values(RUN_CAPABILITY_LABEL_KEYS), 'runCapability.notice'])
     ].sort()

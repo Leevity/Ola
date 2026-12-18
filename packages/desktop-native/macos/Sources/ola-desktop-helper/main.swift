@@ -6,7 +6,7 @@ import FreefallCore
 //
 //   ola-desktop-helper connect --brain ws://127.0.0.1:<port>/v1/session [--mode background|dry-run|drive|guide]
 //       [--target-app NAME] [--capture screen|app] [--confirmations on|off] [--fps 4]
-//       [--overlay] [--drive-consent] [--no-capture] [--once SECONDS]
+//       [--overlay] [--ink-only] [--drive-consent] [--no-capture] [--once SECONDS]
 //   ola-desktop-helper doctor [--json]
 //   ola-desktop-helper act [--mode ...] [--target-app NAME] LINE...
 //   ola-desktop-helper ax --app NAME [--depth N]
@@ -22,7 +22,7 @@ struct Args {
     init(_ argv: [String]) {
         var i = 0
         let flagNames: Set<String> = [
-            "overlay", "drive-consent", "json", "no-capture", "help",
+            "overlay", "ink-only", "drive-consent", "json", "no-capture", "help",
             "no-ax", "sheet", "in-app-frame", "full-display", "live", "speak", "rect"
         ]
         while i < argv.count {

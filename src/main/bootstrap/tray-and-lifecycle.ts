@@ -87,10 +87,95 @@ export function setMacDockIcon(iconMacPath: string): void {
   }
 }
 
+export interface TrayMenuLabels {
+  showApp: string
+  openRemoteWorkbench: string
+  showPetWindow: string
+  exit: string
+}
+
+const TRAY_MENU_LABELS: Record<string, TrayMenuLabels> = {
+  zh: {
+    showApp: '显示主窗口',
+    openRemoteWorkbench: '打开远程工作台',
+    showPetWindow: '显示桌面宠物',
+    exit: '退出 Ola'
+  },
+  en: {
+    showApp: 'Show App',
+    openRemoteWorkbench: 'Open Remote Workbench',
+    showPetWindow: 'Show Pet Window',
+    exit: 'Exit'
+  },
+  ja: {
+    showApp: 'アプリを表示',
+    openRemoteWorkbench: 'リモートワークベンチを開く',
+    showPetWindow: 'デスクトップペットを表示',
+    exit: '終了'
+  },
+  ko: {
+    showApp: '앱 표시',
+    openRemoteWorkbench: '원격 워크벤치 열기',
+    showPetWindow: '데스크톱 펫 표시',
+    exit: '종료'
+  }
+}
+
+export function resolveTrayMenuLabels(language?: string | null): TrayMenuLabels {
+  const raw = (language || '').trim().toLowerCase().replace(/_/g, '-')
+  const base = raw.split('-')[0]
+  if (base && TRAY_MENU_LABELS[base]) {
+    return TRAY_MENU_LABELS[base]
+  }
+  return TRAY_MENU_LABELS.en
+}
+
+interface ActiveTrayState {
+  tray: Tray
+  onShowMainWindow: () => void
+  onShowSshWindow: () => void
+  onQuit: () => void
+}
+
+let activeTrayState: ActiveTrayState | null = null
+
+function applyTrayContextMenu(state: ActiveTrayState, language?: string | null): void {
+  const effectiveLang = language ?? (typeof app?.getLocale === 'function' ? app.getLocale() : 'en')
+  const labels = resolveTrayMenuLabels(effectiveLang)
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: labels.showApp,
+      click: () => state.onShowMainWindow()
+    },
+    {
+      label: labels.openRemoteWorkbench,
+      click: () => state.onShowSshWindow()
+    },
+    {
+      label: labels.showPetWindow,
+      click: () => {
+        void togglePetWindow()
+      }
+    },
+    { type: 'separator' },
+    {
+      label: labels.exit,
+      click: () => state.onQuit()
+    }
+  ])
+  state.tray.setContextMenu(contextMenu)
+}
+
+export function updateAppTrayLanguage(language?: string | null): void {
+  if (!activeTrayState || activeTrayState.tray.isDestroyed()) return
+  applyTrayContextMenu(activeTrayState, language)
+}
+
 export function createAppTray(options: {
   iconPath: string
   trayTemplatePath: string
   trayTemplateRetinaPath: string
+  language?: string | null
   onShowMainWindow: () => void
   onShowSshWindow: () => void
   onQuit: () => void
@@ -111,29 +196,13 @@ export function createAppTray(options: {
   const tray = new Tray(getTrayIcon())
   tray.setToolTip('Ola')
 
-  const contextMenu = Menu.buildFromTemplate([
-    {
-      label: 'Show App',
-      click: () => options.onShowMainWindow()
-    },
-    {
-      label: 'Open Remote Workbench',
-      click: () => options.onShowSshWindow()
-    },
-    {
-      label: 'Show Pet Window',
-      click: () => {
-        void togglePetWindow()
-      }
-    },
-    { type: 'separator' },
-    {
-      label: 'Exit',
-      click: () => options.onQuit()
-    }
-  ])
-
-  tray.setContextMenu(contextMenu)
+  activeTrayState = {
+    tray,
+    onShowMainWindow: options.onShowMainWindow,
+    onShowSshWindow: options.onShowSshWindow,
+    onQuit: options.onQuit
+  }
+  applyTrayContextMenu(activeTrayState, options.language)
   tray.on('click', options.onShowMainWindow)
   return tray
 }

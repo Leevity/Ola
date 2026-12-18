@@ -1529,7 +1529,7 @@
     "rdpDescription": "Built-in Windows RDP display, keyboard, and mouse control.",
     "vncDescription": "Built-in macOS VNC display, keyboard, and mouse control.",
     "olaAccountTitle": "Ola account",
-    "olaAccountDescription": "Sign in to register devices and create one-time pairing codes.",
+    "olaAccountDescription": "Sign in to register this device, manage remote access permissions, and connect to devices on your account.",
     "logout": "Log out",
     "accountLoggedIn": "Signed in as {{email}}",
     "emailPlaceholder": "Email",
@@ -1553,6 +1553,7 @@
     "signalingTitle": "Signaling channel",
     "signalingHint": "Connect this registered device to the signaling server before WebRTC negotiation.",
     "disconnectSignaling": "Disconnect",
+    "reconnect": "Reconnect",
     "connectSignaling": "Connect signaling",
     "sendSignalTest": "Send test",
     "webrtcProbeTitle": "WebRTC local probe",
@@ -1800,6 +1801,19 @@
     "connectWithoutPassword": "Connect without password",
     "disconnectSession": "Disconnect session",
     "serviceEndpoint": "Service endpoint",
+    "advancedServerConfig": "Advanced: Service endpoint",
+    "serviceEndpointWarning": "Changing the service endpoint signs out the current session. Only adjust this for a self-hosted control plane.",
+    "resetDefaultEndpoint": "Reset default",
+    "serviceEndpointSaved": "Service endpoint updated.",
+    "backToDeviceList": "Back to devices",
+    "returnToRemoteSession": "Return to remote screen",
+    "liveSessionBanner": "Controlling {{name}}",
+    "noSameAccountDevices": "No other devices on this account",
+    "noSameAccountDevicesHint": "Sign in to the same Ola account on another computer and enable remote access to connect without a password.",
+    "goToLogin": "Sign in to Ola account",
+    "vncAuthenticating": "Authenticating VNC",
+    "mobileTaskHistory": "Recent tasks",
+    "openWorkspaceMenu": "Workspaces",
     "cancel": "Cancel",
     "agentSessionsAttached": "Attached: {{count}} · Approvals: {{approvals}}",
     "agentReadOnly": "Read-only",
@@ -2130,5 +2144,8 @@
       "connections": "Connections"
     },
     "title": "Tools"
+  },
+  "skills": {
+    "desktopWorkflowBadge": "Desktop Workflow"
   }
 }

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CircleAlert,
   ExternalLink,
+  Mic,
   MousePointer2,
   OctagonX,
   RefreshCw,
@@ -26,6 +27,7 @@ import { Switch } from '@renderer/components/ui/switch'
 import { Textarea } from '@renderer/components/ui/textarea'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { useUIStore } from '@renderer/stores/ui-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import {
   SettingsEmptyState,
@@ -53,6 +55,7 @@ function parseAppList(raw: string): string[] {
 
 export function DesktopAutomationPanel(): React.JSX.Element {
   const { t } = useTranslation('settings')
+  const openSettingsPage = useUIStore((state) => state.openSettingsPage)
   const workspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const [status, setStatus] = useState<DesktopEngineStatusSnapshot | null>(null)
   const [auditEntries, setAuditEntries] = useState<DesktopAuditEntry[]>([])
@@ -223,6 +226,14 @@ export function DesktopAutomationPanel(): React.JSX.Element {
           defaultValue:
             'Built-in native desktop engine for observing windows, accessibility trees, and guarded input execution.'
         })}
+        action={
+          <Button size="sm" variant="outline" onClick={() => openSettingsPage('voice')}>
+            <Mic className="mr-1.5 size-3.5" />
+            {t('desktopAutomation.voiceSteeringShortcut', {
+              defaultValue: 'Voice Steering Settings'
+            })}
+          </Button>
+        }
       />
 
       <SettingsSafetyNotice>
@@ -637,6 +648,32 @@ export function DesktopAutomationPanel(): React.JSX.Element {
                 disabled={isUnsupported}
                 onCheckedChange={(checked) =>
                   void updateConfig({ doubleEscEmergencyStop: checked })
+                }
+              />
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-lg border border-border/60 p-3">
+              <div>
+                <p className="text-sm font-medium">
+                  {t('desktopAutomation.privacy.fastModelRiskEval', {
+                    defaultValue: 'Fast-Model Risk Evaluation'
+                  })}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {t('desktopAutomation.privacy.fastModelRiskEvalDesc', {
+                    defaultValue:
+                      'Use the configured fast model to score pixel-level clicks and ambiguous actions (falls back locally if unavailable or >2.5s).'
+                  })}
+                </p>
+              </div>
+              <Switch
+                aria-label={t('desktopAutomation.privacy.fastModelRiskEval', {
+                  defaultValue: 'Fast-Model Risk Evaluation'
+                })}
+                checked={config.fastModelRiskEvalEnabled}
+                disabled={isUnsupported}
+                onCheckedChange={(checked) =>
+                  void updateConfig({ fastModelRiskEvalEnabled: checked })
                 }
               />
             </div>

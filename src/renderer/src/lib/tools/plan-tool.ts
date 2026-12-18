@@ -99,7 +99,10 @@ export const PLAN_MODE_ALLOWED_TOOLS = new Set([
   'get_goal',
   'create_goal',
   'update_goal',
-  'visualize_show_widget'
+  'visualize_show_widget',
+  'desktop_observe',
+  'desktop_guide',
+  'desktop_stop'
 ])
 
 export function registerPlanTools(): void {
