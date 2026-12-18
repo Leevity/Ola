@@ -379,6 +379,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install Electron test runtime
+        timeout-minutes: 10
+        env:
+          ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+        run: node node_modules/electron/install.js
+
       # Build and verify the embedded ola-desktop-helper and DesktopEngine gates on target runners.
       - name: Build embedded desktop-native helper
         timeout-minutes: 5
