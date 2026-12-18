@@ -537,42 +537,6 @@
       "status": "legacy"
     },
     {
-      "method": "db/desktop-flow-delete",
-      "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
-      "line": 152,
-      "status": "legacy"
-    },
-    {
-      "method": "db/desktop-flow-run-finish",
-      "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
-      "line": 154,
-      "status": "legacy"
-    },
-    {
-      "method": "db/desktop-flow-run-start",
-      "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
-      "line": 153,
-      "status": "legacy"
-    },
-    {
-      "method": "db/desktop-flow-runs-list",
-      "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
-      "line": 155,
-      "status": "legacy"
-    },
-    {
-      "method": "db/desktop-flow-save",
-      "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
-      "line": 151,
-      "status": "legacy"
-    },
-    {
-      "method": "db/desktop-flows-list",
-      "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
-      "line": 150,
-      "status": "legacy"
-    },
-    {
       "method": "db/draw-runs-clear",
       "source": "sidecars/Ola.Native.Worker/Modules/Db/DbModule.cs",
       "line": 61,
