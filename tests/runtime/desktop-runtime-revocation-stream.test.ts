@@ -37,7 +37,8 @@ vi.mock('../../src/main/providers/provider-main-store', () => ({
   resolveMainProviderRuntimeAuth: async (provider: { apiKey?: string }) => ({
     apiKey: provider.apiKey
   }),
-  resolveMainProviderRuntimeHeaders: () => undefined
+  resolveMainProviderRuntimeHeaders: () => undefined,
+  resolveMainFastProviderModel: () => null
 }))
 
 import { DesktopRuntime } from '../../src/main/runtime/desktop-runtime'
