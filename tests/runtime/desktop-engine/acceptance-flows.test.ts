@@ -209,6 +209,7 @@ describe('Desktop Automation Flows 1-9 Acceptance Fixes', () => {
       expect(requestedOnRunIds).toEqual(['parent-run-1'])
     } finally {
       await scheduler.stop()
+      await journal.close()
       rmSync(dir, { recursive: true, force: true })
     }
   })

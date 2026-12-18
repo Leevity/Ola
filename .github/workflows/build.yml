@@ -382,7 +382,7 @@ jobs:
       # Build and verify the embedded ola-desktop-helper and DesktopEngine gates on target runners.
       - name: Build embedded desktop-native helper
         timeout-minutes: 5
-        run: npm run build:desktop-native
+        run: npm run build:desktop-native -- --allow-unsupported
 
       - name: Verify desktop-engine static & security gate
         timeout-minutes: 2
@@ -729,7 +729,7 @@ jobs:
       # Build and verify the embedded ola-desktop-helper and DesktopEngine gates on macOS runners.
       - name: Build embedded desktop-native helper
         timeout-minutes: 5
-        run: npm run build:desktop-native
+        run: npm run build:desktop-native -- --allow-unsupported
 
       - name: Verify desktop-engine static & security gate
         timeout-minutes: 2

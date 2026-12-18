@@ -33,12 +33,18 @@ export async function bundledDesktopNativeComponents(
       })
     }
   }
+  const checksumsSha256 = createHash('sha256')
+    .update(files.map((file) => `${file.sha256}  ${file.fileName}\n`).join(''))
+    .digest('hex')
   return {
     name: 'ola-desktop-helper',
     versionInfo: pkg.version,
     licenseDeclared: 'MIT',
-    downloadLocation: 'NOASSERTION',
+    downloadLocation: 'https://github.com/walidboulanouar/freefall',
     source: 'packages/desktop-native',
+    repository: 'https://github.com/walidboulanouar/freefall',
+    checksumsFile: 'packages/desktop-native (vendored Freefall sources)',
+    checksumsSha256,
     files
   }
 }

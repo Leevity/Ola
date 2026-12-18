@@ -1,8 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { DesktopEngineService } from '../../../src/main/desktop-engine/engine'
 import {
   DesktopHelperLauncher,
@@ -62,13 +59,6 @@ function attachAuthenticatedHelper(engine: DesktopEngineService): FakeBridgeSock
   return sock
 }
 
-const tempDirs: string[] = []
-afterEach(() => {
-  for (const dir of tempDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 describe('Phase 3 cross-platform tiering & stability lifecycle', () => {
   it('classifies darwin-arm64 stable, win32-x64 & linux-x64 preview, and darwin-x64 unsupported', async () => {
     expect(resolvePlatformCapability('darwin', 'arm64')).toMatchObject({
@@ -100,16 +90,12 @@ describe('Phase 3 cross-platform tiering & stability lifecycle', () => {
   })
 
   it('backs off and stops restarting after MAX_HELPER_RESTARTS consecutive crashes', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ola-helper-crash-'))
-    tempDirs.push(dir)
-    const crashScript = join(dir, 'crash-helper.sh')
-    writeFileSync(crashScript, '#!/bin/sh\nexit 1\n', 'utf8')
-    chmodSync(crashScript, 0o755)
-
+    // Spawn the Node binary with a nonexistent `connect` script so every launch
+    // exits non-zero on both POSIX and Windows without relying on shell shims.
     const launcher = new DesktopHelperLauncher({
       platform: 'darwin',
       arch: 'arm64',
-      binaryPathOverride: crashScript,
+      binaryPathOverride: process.execPath,
       restartBackoffMs: [10, 10, 10]
     })
 
