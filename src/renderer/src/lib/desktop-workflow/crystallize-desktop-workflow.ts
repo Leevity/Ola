@@ -1,6 +1,4 @@
-import type {
-  DesktopExecutionMode
-} from '../../../../shared/desktop-automation'
+import type { DesktopExecutionMode } from '../../../../shared/desktop-automation'
 import {
   DESKTOP_WORKFLOW_PARAM_KEY_RE,
   type DesktopWorkflowBlueprint,
@@ -30,18 +28,29 @@ function slugify(raw: string): string {
 }
 
 function sanitizeYamlSingleLine(text: string): string {
-  return text.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300)
+  return text
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
 }
 
 function stripPixelCoords(text: string): string {
-  return text.replace(/\(\s*\d+\s*,\s*\d+\s*\)/g, '').replace(/\s+/g, ' ').trim()
+  return text
+    .replace(/\(\s*\d+\s*,\s*\d+\s*\)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function extractActKind(step: DesktopReplayStep): string | undefined {
   const steps = step.sanitizedInput.steps
   if (!Array.isArray(steps) || steps.length === 0) return undefined
   const first = steps[0]
-  if (first && typeof first === 'object' && typeof (first as Record<string, unknown>).kind === 'string') {
+  if (
+    first &&
+    typeof first === 'object' &&
+    typeof (first as Record<string, unknown>).kind === 'string'
+  ) {
     return (first as Record<string, unknown>).kind as string
   }
   return undefined
@@ -59,7 +68,8 @@ function stepToSemanticIntent(
   requiresForeground?: boolean
 } {
   if (step.tool === 'desktop_open') {
-    const rawTarget = typeof step.sanitizedInput.target === 'string' ? step.sanitizedInput.target : ''
+    const rawTarget =
+      typeof step.sanitizedInput.target === 'string' ? step.sanitizedInput.target : ''
     const isUrl = /^https?:\/\//i.test(rawTarget)
     const hint = isUrl
       ? targetUrlParam
@@ -76,7 +86,7 @@ function stepToSemanticIntent(
     }
   }
   if (step.tool === 'desktop_observe') {
-    const hint = targetAppParam ? '{{target_app}}' : step.targetApp ?? undefined
+    const hint = targetAppParam ? '{{target_app}}' : (step.targetApp ?? undefined)
     return {
       intent: hint ? `观察 ${hint} 当前界面并定位目标区域` : '观察当前屏幕界面并确认状态',
       actionKind: 'observe',
@@ -317,7 +327,9 @@ export function buildDesktopWorkflowDraft(
   }
 }
 
-export function rebuildDraftFromBlueprint(blueprint: DesktopWorkflowBlueprint): DesktopWorkflowDraft {
+export function rebuildDraftFromBlueprint(
+  blueprint: DesktopWorkflowBlueprint
+): DesktopWorkflowDraft {
   const sanitizedParams = blueprint.parameters
     .filter((p) => p.key && DESKTOP_WORKFLOW_PARAM_KEY_RE.test(p.key))
     .map((p) => ({

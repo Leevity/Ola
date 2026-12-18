@@ -81,7 +81,8 @@ export function sanitizeDesktopToolInput(
   input: Record<string, unknown>
 ): Record<string, unknown> {
   if (name === 'desktop_open') {
-    const target = typeof input.target === 'string' ? sanitizeUrlForDisplay(input.target) : input.target
+    const target =
+      typeof input.target === 'string' ? sanitizeUrlForDisplay(input.target) : input.target
     return { ...input, ...(target !== undefined ? { target } : {}) }
   }
   if (name === 'desktop_act' && Array.isArray(input.steps)) {
@@ -175,7 +176,8 @@ export function formatDesktopReplayStepLabel(
   }
   const steps = Array.isArray(input.steps)
     ? input.steps.filter(
-        (s): s is Record<string, unknown> => Boolean(s) && typeof s === 'object' && !Array.isArray(s)
+        (s): s is Record<string, unknown> =>
+          Boolean(s) && typeof s === 'object' && !Array.isArray(s)
       )
     : []
   if (steps.length === 0) return '执行桌面操作'
@@ -217,7 +219,11 @@ function extractDurationMs(parsedOutput: Record<string, unknown> | null): number
     let sum = 0
     let hasAny = false
     for (const o of parsedOutput.outcomes) {
-      if (o && typeof o === 'object' && typeof (o as Record<string, unknown>).durationMs === 'number') {
+      if (
+        o &&
+        typeof o === 'object' &&
+        typeof (o as Record<string, unknown>).durationMs === 'number'
+      ) {
         sum += (o as Record<string, unknown>).durationMs as number
         hasAny = true
       }
@@ -287,11 +293,14 @@ export function extractDesktopExecutionTrace(
     const errorMessage =
       (typeof parsedOutput?.error === 'string' && parsedOutput.error.trim()
         ? parsedOutput.error.trim()
-        : undefined) ||
-      (liveCall?.error ? String(liveCall.error) : undefined)
+        : undefined) || (liveCall?.error ? String(liveCall.error) : undefined)
 
     let status: DesktopReplayStep['status'] = 'completed'
-    if (liveCall?.status === 'running' || liveCall?.status === 'streaming' || liveCall?.status === 'pending_approval') {
+    if (
+      liveCall?.status === 'running' ||
+      liveCall?.status === 'streaming' ||
+      liveCall?.status === 'pending_approval'
+    ) {
       status = 'running'
     } else if (parsedOutput?.pausedForUser === true) {
       status = 'paused'

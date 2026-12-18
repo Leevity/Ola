@@ -706,9 +706,7 @@ export function SkillsPage(): React.JSX.Element {
                                     {`{{${param.key}}}`}
                                   </span>
                                   {param.example ? (
-                                    <span className="text-muted-foreground">
-                                      = {param.example}
-                                    </span>
+                                    <span className="text-muted-foreground">= {param.example}</span>
                                   ) : null}
                                 </div>
                               ))}
@@ -726,10 +724,7 @@ export function SkillsPage(): React.JSX.Element {
                             </div>
                             <ol className="space-y-1">
                               {skillWorkflow.steps.map((step) => (
-                                <li
-                                  key={step.index}
-                                  className="flex items-start gap-2 text-[11px]"
-                                >
+                                <li key={step.index} className="flex items-start gap-2 text-[11px]">
                                   <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/10 font-mono text-[10px] text-primary">
                                     {step.index}
                                   </span>

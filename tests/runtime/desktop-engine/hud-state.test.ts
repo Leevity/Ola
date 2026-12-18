@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  DesktopEngineService,
-  formatHudActionLabel
-} from '../../../src/main/desktop-engine/engine'
+import { DesktopEngineService, formatHudActionLabel } from '../../../src/main/desktop-engine/engine'
 import type { DesktopHudSnapshot } from '../../../src/shared/desktop-automation'
 
 describe('Desktop Control HUD state tracking (hud-state)', () => {

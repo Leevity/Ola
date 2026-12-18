@@ -39,15 +39,15 @@ describe('MessageList historical conversation scroll-to-latest policy', () => {
   })
 
   it('uses stream mode for outputting sessions and off mode for explicit jump targets', () => {
-    expect(
-      resolveInitialChatAutoScrollMode({ isOutputting: true, hasExplicitTarget: false })
-    ).toBe('stream')
-    expect(
-      resolveInitialChatAutoScrollMode({ isOutputting: false, hasExplicitTarget: true })
-    ).toBe('off')
-    expect(
-      resolveInitialChatAutoScrollMode({ isOutputting: true, hasExplicitTarget: true })
-    ).toBe('off')
+    expect(resolveInitialChatAutoScrollMode({ isOutputting: true, hasExplicitTarget: false })).toBe(
+      'stream'
+    )
+    expect(resolveInitialChatAutoScrollMode({ isOutputting: false, hasExplicitTarget: true })).toBe(
+      'off'
+    )
+    expect(resolveInitialChatAutoScrollMode({ isOutputting: true, hasExplicitTarget: true })).toBe(
+      'off'
+    )
   })
 
   it('waits for visible rows and the latest tail window before completing initial scroll', () => {

@@ -227,54 +227,54 @@ export function createDesktopObserveTool(
       try {
         const result = await engine.observe(input)
         stepOk = result.ok
-      const output = JSON.stringify({
-        ok: result.ok,
-        mode: result.mode,
-        frontmostApp: result.frontmostApp,
-        targetApp: result.targetApp ?? null,
-        targetFrontmost: result.targetFrontmost,
-        axCoverage: result.axCoverage,
-        requiresForegroundTakeover: result.requiresForegroundTakeover,
-        framesHeld: result.framesHeld,
-        elementCount: result.elements.length,
-        elements: result.elements.slice(0, MAX_ELEMENTS_RETURNED),
-        truncated: result.truncated || result.elements.length > MAX_ELEMENTS_RETURNED,
-        ...(result.frame
-          ? {
-              frame: {
-                seq: result.frame.seq,
-                ts: result.frame.ts,
-                width: result.frame.width,
-                height: result.frame.height,
-                scale: result.frame.scale,
-                hasImage: result.frame.jpegBase64.length > 0
+        const output = JSON.stringify({
+          ok: result.ok,
+          mode: result.mode,
+          frontmostApp: result.frontmostApp,
+          targetApp: result.targetApp ?? null,
+          targetFrontmost: result.targetFrontmost,
+          axCoverage: result.axCoverage,
+          requiresForegroundTakeover: result.requiresForegroundTakeover,
+          framesHeld: result.framesHeld,
+          elementCount: result.elements.length,
+          elements: result.elements.slice(0, MAX_ELEMENTS_RETURNED),
+          truncated: result.truncated || result.elements.length > MAX_ELEMENTS_RETURNED,
+          ...(result.frame
+            ? {
+                frame: {
+                  seq: result.frame.seq,
+                  ts: result.frame.ts,
+                  width: result.frame.width,
+                  height: result.frame.height,
+                  scale: result.frame.scale,
+                  hasImage: result.frame.jpegBase64.length > 0
+                }
               }
+            : {}),
+          ...(result.debug ? { debug: result.debug } : {}),
+          ...(result.error ? { error: result.error } : {})
+        })
+        if (
+          input.includeFrame !== false &&
+          result.ok &&
+          result.framesHeld.length === 0 &&
+          result.frame?.jpegBase64
+        ) {
+          try {
+            const asset = await stageRuntimeImageAsset({
+              workspaceId: context.run.workspaceId,
+              mimeType: 'image/jpeg',
+              base64: result.frame.jpegBase64
+            })
+            return {
+              output,
+              images: [{ mimeType: 'image/jpeg', assetId: asset.assetId }]
             }
-          : {}),
-        ...(result.debug ? { debug: result.debug } : {}),
-        ...(result.error ? { error: result.error } : {})
-      })
-      if (
-        input.includeFrame !== false &&
-        result.ok &&
-        result.framesHeld.length === 0 &&
-        result.frame?.jpegBase64
-      ) {
-        try {
-          const asset = await stageRuntimeImageAsset({
-            workspaceId: context.run.workspaceId,
-            mimeType: 'image/jpeg',
-            base64: result.frame.jpegBase64
-          })
-          return {
-            output,
-            images: [{ mimeType: 'image/jpeg', assetId: asset.assetId }]
+          } catch {
+            // Fall back to text-only AX output if staging the frame asset fails.
           }
-        } catch {
-          // Fall back to text-only AX output if staging the frame asset fails.
         }
-      }
-      return output
+        return output
       } finally {
         engine.finishHudStep(stepId, stepOk ? 'done' : 'failed')
       }
@@ -445,141 +445,141 @@ export function createDesktopActTool(
       })
       let stepOk = false
       try {
-      const currentMode = engine.getConfig().executionMode
-      const usesRawPixelInput = steps.some(
-        (s) => s.kind === 'click' || s.kind === 'double_click' || s.kind === 'drag'
-      )
-      const needsForegroundTakeover =
-        currentMode === 'drive' || usesRawPixelInput || engine.isLastObserveRequiringTakeover()
+        const currentMode = engine.getConfig().executionMode
+        const usesRawPixelInput = steps.some(
+          (s) => s.kind === 'click' || s.kind === 'double_click' || s.kind === 'drag'
+        )
+        const needsForegroundTakeover =
+          currentMode === 'drive' || usesRawPixelInput || engine.isLastObserveRequiringTakeover()
 
-      if (needsForegroundTakeover && !engine.hasTakeoverGrant(context.run.runId)) {
-        if (context.run.unattended || !context.requestInteraction) {
-          return JSON.stringify({
-            ok: false,
-            mode: currentMode,
-            outcomes: [],
-            requiresForegroundTakeover: true,
-            error: 'Foreground takeover requires user confirmation in chat.'
-          })
-        }
-        const targetApp = engine.getLastObserveTargetApp() ?? 'target application'
-        const takeoverReason = `Foreground takeover requested for "${targetApp}" (${steps.length} step(s)).`
-        const takeoverId = `desktop-takeover:${context.run.runId}:${Date.now()}`
-        const takeoverResp = await context.requestInteraction({
-          interactionId: takeoverId,
-          kind: 'tool-approval',
-          payload: {
-            id: takeoverId,
-            name: 'desktop_act',
-            input: {
-              desktopInteractionKind: 'takeover_confirm',
-              targetApp,
-              stepsCount: steps.length,
-              approvalReason: takeoverReason
-            },
-            reason: takeoverReason,
-            penetratesAutoApprove: false
-          },
-          version: '1'
-        })
-        const takeoverApproved =
-          Boolean(takeoverResp) &&
-          typeof takeoverResp === 'object' &&
-          (takeoverResp as Record<string, unknown>).approved === true
-        if (!takeoverApproved) {
-          return JSON.stringify({
-            ok: false,
-            mode: currentMode,
-            outcomes: [],
-            requiresForegroundTakeover: true,
-            error: 'User declined foreground takeover.'
-          })
-        }
-        engine.grantTakeover(context.run.runId)
-      }
-
-      const preApproved = engine.consumePreApprovedAction(context.run.runId)
-      const result = await engine.act(steps, {
-        context: actionContext,
-        unattended: context.run.unattended,
-        preApproved,
-        confirmPrompt: async (cmd, verdict) => {
-          if (context.run.unattended || !context.requestInteraction) return false
-          const interactionId = `desktop-safety:${context.run.runId}:${Date.now()}`
-          const response = await context.requestInteraction({
-            interactionId,
+        if (needsForegroundTakeover && !engine.hasTakeoverGrant(context.run.runId)) {
+          if (context.run.unattended || !context.requestInteraction) {
+            return JSON.stringify({
+              ok: false,
+              mode: currentMode,
+              outcomes: [],
+              requiresForegroundTakeover: true,
+              error: 'Foreground takeover requires user confirmation in chat.'
+            })
+          }
+          const targetApp = engine.getLastObserveTargetApp() ?? 'target application'
+          const takeoverReason = `Foreground takeover requested for "${targetApp}" (${steps.length} step(s)).`
+          const takeoverId = `desktop-takeover:${context.run.runId}:${Date.now()}`
+          const takeoverResp = await context.requestInteraction({
+            interactionId: takeoverId,
             kind: 'tool-approval',
             payload: {
-              id: interactionId,
+              id: takeoverId,
               name: 'desktop_act',
               input: {
-                command: cmd.raw,
-                approvalReason: verdict.reason
+                desktopInteractionKind: 'takeover_confirm',
+                targetApp,
+                stepsCount: steps.length,
+                approvalReason: takeoverReason
               },
-              reason: verdict.reason,
-              penetratesAutoApprove: verdict.penetratesAutoApprove
+              reason: takeoverReason,
+              penetratesAutoApprove: false
             },
             version: '1'
           })
-          return (
-            Boolean(response) &&
-            typeof response === 'object' &&
-            (response as Record<string, unknown>).approved === true
-          )
+          const takeoverApproved =
+            Boolean(takeoverResp) &&
+            typeof takeoverResp === 'object' &&
+            (takeoverResp as Record<string, unknown>).approved === true
+          if (!takeoverApproved) {
+            return JSON.stringify({
+              ok: false,
+              mode: currentMode,
+              outcomes: [],
+              requiresForegroundTakeover: true,
+              error: 'User declined foreground takeover.'
+            })
+          }
+          engine.grantTakeover(context.run.runId)
         }
-      })
 
-      if (
-        (result.pausedForUser || engine.isPausedForUser) &&
-        !context.run.unattended &&
-        context.requestInteraction
-      ) {
-        const pauseId = `desktop-paused:${context.run.runId}:${Date.now()}`
-        const pauseReason =
-          'Paused for user manual operation. Click approve to resume or deny to end this desktop task.'
-        const pauseResp = await context.requestInteraction({
-          interactionId: pauseId,
-          kind: 'tool-approval',
-          payload: {
-            id: pauseId,
-            name: 'desktop_act',
-            input: {
-              desktopInteractionKind: 'paused_for_user',
-              approvalReason: pauseReason
-            },
-            reason: pauseReason,
-            penetratesAutoApprove: true
-          },
-          version: '1'
+        const preApproved = engine.consumePreApprovedAction(context.run.runId)
+        const result = await engine.act(steps, {
+          context: actionContext,
+          unattended: context.run.unattended,
+          preApproved,
+          confirmPrompt: async (cmd, verdict) => {
+            if (context.run.unattended || !context.requestInteraction) return false
+            const interactionId = `desktop-safety:${context.run.runId}:${Date.now()}`
+            const response = await context.requestInteraction({
+              interactionId,
+              kind: 'tool-approval',
+              payload: {
+                id: interactionId,
+                name: 'desktop_act',
+                input: {
+                  command: cmd.raw,
+                  approvalReason: verdict.reason
+                },
+                reason: verdict.reason,
+                penetratesAutoApprove: verdict.penetratesAutoApprove
+              },
+              version: '1'
+            })
+            return (
+              Boolean(response) &&
+              typeof response === 'object' &&
+              (response as Record<string, unknown>).approved === true
+            )
+          }
         })
-        const resumeApproved =
-          Boolean(pauseResp) &&
-          typeof pauseResp === 'object' &&
-          (pauseResp as Record<string, unknown>).approved === true
-        if (resumeApproved) {
-          engine.resumeFromUserPause()
-          const refreshed = await engine.observe({ includeFrame: true })
+
+        if (
+          (result.pausedForUser || engine.isPausedForUser) &&
+          !context.run.unattended &&
+          context.requestInteraction
+        ) {
+          const pauseId = `desktop-paused:${context.run.runId}:${Date.now()}`
+          const pauseReason =
+            'Paused for user manual operation. Click approve to resume or deny to end this desktop task.'
+          const pauseResp = await context.requestInteraction({
+            interactionId: pauseId,
+            kind: 'tool-approval',
+            payload: {
+              id: pauseId,
+              name: 'desktop_act',
+              input: {
+                desktopInteractionKind: 'paused_for_user',
+                approvalReason: pauseReason
+              },
+              reason: pauseReason,
+              penetratesAutoApprove: true
+            },
+            version: '1'
+          })
+          const resumeApproved =
+            Boolean(pauseResp) &&
+            typeof pauseResp === 'object' &&
+            (pauseResp as Record<string, unknown>).approved === true
+          if (resumeApproved) {
+            engine.resumeFromUserPause()
+            const refreshed = await engine.observe({ includeFrame: true })
+            return JSON.stringify({
+              ...result,
+              pausedForUser: false,
+              resumedAfterUserPause: true,
+              refreshedFrontmostApp: refreshed.frontmostApp,
+              refreshedElementCount: refreshed.elements.length
+            })
+          }
+          engine.stopExecution('user ended desktop task after pause')
+          engine.revokeTakeover(context.run.runId)
           return JSON.stringify({
             ...result,
-            pausedForUser: false,
-            resumedAfterUserPause: true,
-            refreshedFrontmostApp: refreshed.frontmostApp,
-            refreshedElementCount: refreshed.elements.length
+            ok: false,
+            pausedForUser: true,
+            endedByUser: true,
+            error: 'Desktop task ended by user.'
           })
         }
-        engine.stopExecution('user ended desktop task after pause')
-        engine.revokeTakeover(context.run.runId)
-        return JSON.stringify({
-          ...result,
-          ok: false,
-          pausedForUser: true,
-          endedByUser: true,
-          error: 'Desktop task ended by user.'
-        })
-      }
 
-      stepOk = result.ok
-      return JSON.stringify(result)
+        stepOk = result.ok
+        return JSON.stringify(result)
       } finally {
         engine.finishHudStep(stepId, stepOk ? 'done' : 'failed')
       }

@@ -717,7 +717,11 @@ export class DesktopEngineService extends EventEmitter {
       mode: this.config.executionMode,
       activeRunId: this.hudActiveRunId,
       activeWorkspaceId: this.hudActiveWorkspaceId,
-      targetApp: this.hudTargetApp ?? this.lastObserveTargetApp ?? this.bridge.currentClientState.frontmost_app ?? null,
+      targetApp:
+        this.hudTargetApp ??
+        this.lastObserveTargetApp ??
+        this.bridge.currentClientState.frontmost_app ??
+        null,
       currentAction: this.hudCurrentAction,
       stepCount: this.hudStepCount,
       startedAt: this.hudStartedAt,
@@ -794,7 +798,6 @@ export class DesktopEngineService extends EventEmitter {
     if (!expectedQueryId) return
     await waitPromise
   }
-
 
   grantPreApprovedAction(runId: string): void {
     this.preApprovedActionCounts.set(runId, (this.preApprovedActionCounts.get(runId) ?? 0) + 1)
@@ -1376,7 +1379,6 @@ export class DesktopEngineService extends EventEmitter {
     const lower = appNameOrBundle.toLowerCase()
     return this.config.excludedApps.some((ex) => ex.toLowerCase() === lower)
   }
-
 
   private recordAudit(entry: Omit<DesktopAuditEntry, 'id' | 'timestamp' | 'mode'>): void {
     this.auditLog.unshift({

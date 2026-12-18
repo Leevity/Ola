@@ -175,10 +175,8 @@ async function execTarWithPlatformFallback(
 
 async function listTarEntriesAndValidate(archivePath: string, stagingDir: string): Promise<void> {
   // Windows built-in bsdtar auto-detects bzip2 with -tvf and may fail with -j in minimal environments.
-  const primaryArgs =
-    process.platform === 'win32' ? ['-tvf', archivePath] : ['-tvjf', archivePath]
-  const fallbackArgs =
-    process.platform === 'win32' ? ['-tvjf', archivePath] : ['-tvf', archivePath]
+  const primaryArgs = process.platform === 'win32' ? ['-tvf', archivePath] : ['-tvjf', archivePath]
+  const fallbackArgs = process.platform === 'win32' ? ['-tvjf', archivePath] : ['-tvf', archivePath]
   const { stdout } = await execTarWithPlatformFallback(primaryArgs, fallbackArgs)
   const lines = stdout
     .split(/\r?\n/)

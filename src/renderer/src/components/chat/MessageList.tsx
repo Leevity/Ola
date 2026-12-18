@@ -425,7 +425,10 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
 
   const hiddenAssistantRailSummaryIds = React.useMemo(
     () =>
-      buildHiddenAssistantRailSummaryIds(inlineCompactSummaryState.summaryIds, messageLocatorSources),
+      buildHiddenAssistantRailSummaryIds(
+        inlineCompactSummaryState.summaryIds,
+        messageLocatorSources
+      ),
     [inlineCompactSummaryState.summaryIds, messageLocatorSources]
   )
 

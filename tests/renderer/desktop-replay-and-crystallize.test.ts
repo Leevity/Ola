@@ -30,9 +30,7 @@ describe('Desktop replay trace extraction & workflow crystallization', () => {
         id: 'tu-3',
         name: 'desktop_act',
         input: {
-          steps: [
-            { kind: 'press_element', elementId: 12 }
-          ]
+          steps: [{ kind: 'press_element', elementId: 12 }]
         }
       },
       {
@@ -151,8 +149,14 @@ describe('Desktop replay trace extraction & workflow crystallization', () => {
 
     const toolResults = new Map<string, { content: ToolResultContent; isError?: boolean }>([
       ['tu-1', { content: JSON.stringify({ ok: true }) }],
-      ['tu-2', { content: JSON.stringify({ ok: true, mode: 'drive', targetApp: 'Google Chrome' }) }],
-      ['tu-3', { content: JSON.stringify({ ok: true, mode: 'drive', targetApp: 'Google Chrome' }) }],
+      [
+        'tu-2',
+        { content: JSON.stringify({ ok: true, mode: 'drive', targetApp: 'Google Chrome' }) }
+      ],
+      [
+        'tu-3',
+        { content: JSON.stringify({ ok: true, mode: 'drive', targetApp: 'Google Chrome' }) }
+      ],
       ['tu-4', { content: JSON.stringify({ ok: false, error: 'ax_focus_failed' }), isError: true }],
       ['tu-5', { content: JSON.stringify({ ok: true, mode: 'drive' }) }]
     ])

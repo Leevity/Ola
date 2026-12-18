@@ -75,7 +75,11 @@ import {
   registerDesktopAutomationHandlers,
   shutdownDesktopEngineOnQuit
 } from './ipc/desktop-automation-handlers'
-import { hydrateVoiceConfig, registerVoiceHandlers, shutdownVoiceOnQuit } from './ipc/voice-handlers'
+import {
+  hydrateVoiceConfig,
+  registerVoiceHandlers,
+  shutdownVoiceOnQuit
+} from './ipc/voice-handlers'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'

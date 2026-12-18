@@ -160,8 +160,7 @@ export const responsesCodec: ModelCodec = {
               text(frame.message)
         const reason = sanitizeUpstreamReason(rawReason)
         throw new RuntimeError('PROVIDER_REQUEST_FAILED', undefined, undefined, reason)
-      }
-      else if (kind === 'response.incomplete') throw new RuntimeError('MODEL_OUTPUT_INCOMPLETE')
+      } else if (kind === 'response.incomplete') throw new RuntimeError('MODEL_OUTPUT_INCOMPLETE')
       else if (kind === 'response.completed' || kind === 'response.done') {
         completed = object(frame.response)
         if (completed.status && completed.status !== 'completed')

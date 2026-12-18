@@ -23,12 +23,12 @@
 
 ### 真实命令输出
 
-| 命令 | 结果 |
-|---|---|
-| `cargo check --workspace --locked` | EXIT=0，`Finished dev profile` |
-| `cargo test --workspace --locked` | EXIT=0，12 个测试目标全部 ok，共 **146 测试 0 失败** |
-| `cargo check -p freefall-windows --target x86_64-pc-windows-gnu --locked` | EXIT=0，含 `cfg(windows)` 专属代码（windows-rs 0.62.2） |
-| `cargo check -p freefall-linux --target x86_64-unknown-linux-gnu --locked` | EXIT=0，含 x11rb / zbus，`remote.input` 与 `release_all` trait 签名对齐 |
+| 命令                                                                                           | 结果                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cargo check --workspace --locked`                                                             | EXIT=0，`Finished dev profile`                                                                                                                                  |
+| `cargo test --workspace --locked`                                                              | EXIT=0，12 个测试目标全部 ok，共 **146 测试 0 失败**                                                                                                            |
+| `cargo check -p freefall-windows --target x86_64-pc-windows-gnu --locked`                      | EXIT=0，含 `cfg(windows)` 专属代码（windows-rs 0.62.2）                                                                                                         |
+| `cargo check -p freefall-linux --target x86_64-unknown-linux-gnu --locked`                     | EXIT=0，含 x11rb / zbus，`remote.input` 与 `release_all` trait 签名对齐                                                                                         |
 | `cargo check -p freefall-linux --features pipewire --target x86_64-unknown-linux-gnu --locked` | **EXIT=101 — 环境限制**：macOS 宿主无 `libpipewire-0.3`，交叉编译缺 sysroot/pkg-config wrapper（`Cargo.toml` 注释已说明该 feature 仅在 Linux CI/AppImage 开启） |
 
 测试目标明细（test result 全 ok）：core lib 21、brain_e2e 6、session_fake 23、core spec 3、linux lib 28、linux main 0、linux xvfb_e2e 0、protocol lib 3、protocol spec 5、windows lib 56、fixture 0、windows main 0、brain_platform 1、windows e2e 0。
@@ -39,13 +39,13 @@
 
 > 重要环境说明：命令虽在宿主机执行，但进程处于 WorkBuddy broker shim 沙箱下（`BASH_ENV` / `CODEBUDDY_*` 环境变量注入，`ELECTRON_RUN_AS_NODE=1`）。`dangerouslyDisableSandbox` 无法清除这些注入。以下失败凡标注为 shim/预存的，均在基线 `c122f56` 上复现，与本次改动无关。
 
-| 步骤 | 命令 | 结果 |
-|---|---|---|
-| 2.1 | `npm run build:desktop-native` | **PASS**。Swift release 构建成功，产出 `build/desktop-native/darwin-arm64/ola-desktop-helper`。二进制 `--help` 与 `doctor` 均 EXIT=0。 |
-| 2.2 | `npm run build` | **PASS**（typecheck + electron-vite build + runtime:build）。 |
-| 2.3 | `npm run test:runtime` | **401 passed / 7 skipped，4 failed（7 个测试失败）**。关键：**0 个 `EPERM` / `listen E` 失败** → 此前因沙箱 `listen EPERM` 跳过的 socket 测试已全部转绿。7 个失败在基线完全复现（见下）。 |
-| 2.4 | `npm run verify:local-ci` | **86 PASS / 5 FAIL**。其中 `verify:ci-core`（77 脚本）**76 PASS / 1 FAIL**；用户点名的 `verify:mcp-oauth`、`verify:novnc-proxy`、`verify:remote-test`、`verify:media-runtime`、`verify:workspace-runtime` **全部 PASS**。 |
-| 2.5 | `RUN_TOP_LEVEL_PAGES_ELECTRON_E2E=1 npx vitest run tests/runtime/top-level-pages-electron.test.ts` | **FAIL**（1 个测试超时）——环境前提不满足，见下。 |
+| 步骤 | 命令                                                                                               | 结果                                                                                                                                                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2.1  | `npm run build:desktop-native`                                                                     | **PASS**。Swift release 构建成功，产出 `build/desktop-native/darwin-arm64/ola-desktop-helper`。二进制 `--help` 与 `doctor` 均 EXIT=0。                                                                                    |
+| 2.2  | `npm run build`                                                                                    | **PASS**（typecheck + electron-vite build + runtime:build）。                                                                                                                                                             |
+| 2.3  | `npm run test:runtime`                                                                             | **401 passed / 7 skipped，4 failed（7 个测试失败）**。关键：**0 个 `EPERM` / `listen E` 失败** → 此前因沙箱 `listen EPERM` 跳过的 socket 测试已全部转绿。7 个失败在基线完全复现（见下）。                                 |
+| 2.4  | `npm run verify:local-ci`                                                                          | **86 PASS / 5 FAIL**。其中 `verify:ci-core`（77 脚本）**76 PASS / 1 FAIL**；用户点名的 `verify:mcp-oauth`、`verify:novnc-proxy`、`verify:remote-test`、`verify:media-runtime`、`verify:workspace-runtime` **全部 PASS**。 |
+| 2.5  | `RUN_TOP_LEVEL_PAGES_ELECTRON_E2E=1 npx vitest run tests/runtime/top-level-pages-electron.test.ts` | **FAIL**（1 个测试超时）——环境前提不满足，见下。                                                                                                                                                                          |
 
 ### 2.3 七个失败的分类（均在基线 c122f56 复现，非本次改动引入）
 
@@ -74,25 +74,25 @@
 
 ### 已真实执行（CLI 层等价验证，对应流程 1 的部分预期）
 
-| 验证项 | 真实输出 |
-|---|---|
-| 权限自检 | `ola-desktop-helper doctor --json` → `screenRecording:true, accessibility:true, postEvents:true, inputMonitoring:true`；display 1 = 1920x1080pt @2x。 |
-| Dry-run 无输入注入 | `ola-desktop-helper act --mode dry-run "list"` → `frontmost=WorkBuddy`, `events_posted=0`。确认返回前台应用且未注入输入。 |
-| 无障碍元素观察 | `ola-desktop-helper ax --app WorkBuddy` → 返回完整 AX 树（AXWindow/AXGroup/AXButton）；`elements --app WorkBuddy` → `1 elements, read 4 ms`。 |
+| 验证项             | 真实输出                                                                                                                                              |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 权限自检           | `ola-desktop-helper doctor --json` → `screenRecording:true, accessibility:true, postEvents:true, inputMonitoring:true`；display 1 = 1920x1080pt @2x。 |
+| Dry-run 无输入注入 | `ola-desktop-helper act --mode dry-run "list"` → `frontmost=WorkBuddy`, `events_posted=0`。确认返回前台应用且未注入输入。                             |
+| 无障碍元素观察     | `ola-desktop-helper ax --app WorkBuddy` → 返回完整 AX 树（AXWindow/AXGroup/AXButton）；`elements --app WorkBuddy` → `1 elements, read 4 ms`。         |
 
 ### 无法执行（如实标注原因）
 
-| 流程 | 原因 |
-|---|---|
-| 流程 1 完整版 | 需在系统设置 UI 授予/确认权限、点击设置页「Dry-run 自检」按钮、确认旧 UI 已移除——无 GUI 交互能力。 |
-| 流程 2 chat 模式 | 需真实 Ola 会话 + 屏幕上画标注框——无 GUI 交互能力。 |
-| 流程 3 execute 模式 | 需在备忘录/文本框/终端真实输入并观察审批卡片——无 GUI 交互能力。 |
-| 流程 4 code 模式 | 需绑定项目、启动预览、观察并点击 UI——无 GUI 交互能力。 |
-| 流程 5 plan 模式 | 需会话模式切换与「实施此计划」交互——无 GUI 交互能力。 |
-| 流程 6 acp 委派 | 需多子代理并发桌面操作与审批冒泡观察——无 GUI 交互能力。 |
-| 流程 7 隐私保护/急停 | 需聚焦密码框、Private Mode 切换、1 秒内双击 Esc——无 GUI 交互能力。 |
-| 流程 8 IM/Cron 无人值守 | 需飞书/微信通道或 Cron 定时任务真实触发——无外部通道/双端条件。 |
-| 流程 9 WebRTC 远控 | 需建立 WebRTC 双端连接、高频输入、强制断连、检查孤儿进程（`ps` 被沙箱拒绝）——无双端条件。 |
+| 流程                    | 原因                                                                                               |
+| ----------------------- | -------------------------------------------------------------------------------------------------- |
+| 流程 1 完整版           | 需在系统设置 UI 授予/确认权限、点击设置页「Dry-run 自检」按钮、确认旧 UI 已移除——无 GUI 交互能力。 |
+| 流程 2 chat 模式        | 需真实 Ola 会话 + 屏幕上画标注框——无 GUI 交互能力。                                                |
+| 流程 3 execute 模式     | 需在备忘录/文本框/终端真实输入并观察审批卡片——无 GUI 交互能力。                                    |
+| 流程 4 code 模式        | 需绑定项目、启动预览、观察并点击 UI——无 GUI 交互能力。                                             |
+| 流程 5 plan 模式        | 需会话模式切换与「实施此计划」交互——无 GUI 交互能力。                                              |
+| 流程 6 acp 委派         | 需多子代理并发桌面操作与审批冒泡观察——无 GUI 交互能力。                                            |
+| 流程 7 隐私保护/急停    | 需聚焦密码框、Private Mode 切换、1 秒内双击 Esc——无 GUI 交互能力。                                 |
+| 流程 8 IM/Cron 无人值守 | 需飞书/微信通道或 Cron 定时任务真实触发——无外部通道/双端条件。                                     |
+| 流程 9 WebRTC 远控      | 需建立 WebRTC 双端连接、高频输入、强制断连、检查孤儿进程（`ps` 被沙箱拒绝）——无双端条件。          |
 
 ---
 

@@ -255,7 +255,8 @@ export function registerDesktopAutomationHandlers(): void {
       if (!isTrustedDesktopHudSender(event)) {
         throw new Error('UNAUTHORIZED_DESKTOP_AUTOMATION_IPC')
       }
-      const reason = typeof args?.reason === 'string' ? args.reason.slice(0, 120) : 'paused from HUD'
+      const reason =
+        typeof args?.reason === 'string' ? args.reason.slice(0, 120) : 'paused from HUD'
       engine.pauseForUser(reason)
       return { ok: true }
     }

@@ -442,7 +442,11 @@ export function SaveDesktopWorkflowSkillDialog({
               onClick={() => void handleSave()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
             >
-              {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+              {saving ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Check className="size-3.5" />
+              )}
               {t('desktopReplay.saveButton', { defaultValue: 'Save as Skill' })}
             </button>
           </div>
