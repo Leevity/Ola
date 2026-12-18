@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.2] - 2026-12-18
+
+### Freefall desktop engine and unified desktop tools
+
+- Vendors the Freefall native core (`packages/desktop-native/{macos,rust}`) as the built-in
+  `ola-desktop-helper`, managed on demand by `DesktopEngineService` over authenticated loopback
+  with a four-tier `TsSafetyGate`.
+- Adds the five unified desktop tools (`desktop_observe`, `desktop_act`, `desktop_open`,
+  `desktop_guide`, `desktop_stop`) with five-mode gating, plus a floating Desktop Control HUD,
+  execution replay cards, run traces and workflow skill crystallization.
+- Adds the 300Hz native `remote.input` channel with a global mutex against Agent input; removes
+  `agent-desktop`, `desktop-flow`, `desktop-control`, `@jitsi/robotjs` and `@base-ui/react`.
+- Restores the Rust protocol contract JSON and `Cargo.lock` so `cargo check/test --workspace
+  --locked` passes (146 tests).
+
+### Local and cloud voice pipeline
+
+- Adds local Sherpa-ONNX STT/TTS services, an isolated local voice worker, model registry and
+  download manager, WAV encoder, voice shortcut and command router, with cloud fallback.
+- Adds `VoiceSettingsPanel`, `VoiceInputButton`, a global TTS listener and localized desktop
+  takeover announcements across all 16 locales.
+
+### Codebase optimization and quality gates
+
+- Completes the P0-P2 optimization plan: scoped Zustand subscriptions, DOMPurify sanitization for
+  Mermaid SVGs, `verify:layer-boundaries`, lazy routes/locales cutting worst-window first-paint JS
+  from 3.99 MB to 1.75 MB, `verify:file-loc` budgets, larger module splits, and `createLogger`
+  replacing `console.log` with Biome `noConsole`.
+- Adds the parallel `verify:ci-core` scheduler, `verify:local-ci` mirror, pre-push hook and
+  `tests/contracts` suite; extends desktop engine, remote input and voice HUD test coverage.
+
 ## [1.1.1] - 2026-12-15
 
 ### Workbench v2 UI
