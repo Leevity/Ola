@@ -1,0 +1,43 @@
+<section class="preflight-card">
+  <div class="eyebrow">Ola Job Apply · Preflight</div>
+  <h1 id="title">站点校验报告</h1>
+  <div id="meta" class="meta"></div>
+  <div id="body"></div>
+</section>
+
+<style>
+  .preflight-card { padding: 14px; border: 1px solid rgba(14,165,233,0.22); border-radius: 8px; background: #f8fafc; color: #0f172a; font-family: -apple-system, sans-serif; font-size: 12px; }
+  .eyebrow { font-size: 11px; font-weight: 700; color: #0284c7; text-transform: uppercase; }
+  h1 { margin: 4px 0 6px; font-size: 15px; }
+  .meta { color: #475569; margin-bottom: 10px; }
+  .diff-row { padding: 6px 8px; border-radius: 6px; background: #fff; border: 1px solid #e2e8f0; margin-bottom: 6px; }
+  .ok { color: #15803d; font-weight: 600; }
+  .err { color: #b91c1c; font-weight: 600; }
+</style>
+
+<script>
+  window.addEventListener('extension-props', (event) => {
+    const props = event.detail || {}
+    document.getElementById('title').textContent = props.title || '站点校验报告'
+    const pf = props.preflight
+    const diff = Array.isArray(props.diff) ? props.diff : []
+    if (pf) {
+      document.getElementById('meta').innerHTML =
+        `Playbook: <strong>${esc(pf.playbookId)}</strong> (v${esc(pf.version)}) · 执行器: <strong>${esc(pf.executor)}</strong> · 状态: <span class="${pf.status === 'verified' ? 'ok' : 'err'}">${esc(pf.status)}</span>`
+      const missing = Array.isArray(pf.missingAnchors) && pf.missingAnchors.length
+        ? `<div class="diff-row err">缺失锚点: ${esc(pf.missingAnchors.join(', '))}</div>`
+        : '<div class="diff-row ok">关键锚点全部命中。</div>'
+      document.getElementById('body').innerHTML = missing
+    } else if (diff.length) {
+      document.getElementById('meta').textContent = `共检测到 ${diff.length} 处锚点补丁变更`
+      document.getElementById('body').innerHTML = diff.map((d) =>
+        `<div class="diff-row"><strong>${esc(d.key)}</strong><div>旧: ${esc(JSON.stringify(d.before))}</div><div>新: ${esc(JSON.stringify(d.after))}</div></div>`
+      ).join('')
+    } else {
+      document.getElementById('body').textContent = '无变更。'
+    }
+  })
+  function esc(v) {
+    return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  }
+</script>

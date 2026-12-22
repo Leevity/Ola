@@ -1,6 +1,11 @@
-import { canPersistSecrets } from '../credentials/secure-storage-policy'
-import { waitForSafeStorageKeyPersistence } from '../credentials/safe-storage-key-persistence'
-import { app, safeStorage } from 'electron'
+import {
+  decryptAppSecret,
+  encryptAppSecret,
+  isAppSecretEncryptionAvailable,
+  isIncompatibleAppSecretError,
+  waitForAppSecretKeyPersistence
+} from '../credentials/app-secret-crypto'
+import { app } from 'electron'
 import { mkdir, readFile, rename, writeFile } from 'fs/promises'
 import { createHash, generateKeyPairSync, randomUUID } from 'crypto'
 import { join } from 'path'
@@ -60,14 +65,20 @@ function validateIdentity(value: StoredMeshIdentity): DesktopMeshIdentity {
 }
 
 export async function loadDesktopMeshIdentity(): Promise<DesktopMeshIdentity> {
-  if (!canPersistSecrets(safeStorage)) {
+  if (!isAppSecretEncryptionAvailable()) {
     throw new Error('OS secure storage is required for Mesh node identity')
   }
   try {
     const encrypted = await readFile(identityPath())
-    return validateIdentity(JSON.parse(safeStorage.decryptString(encrypted)) as StoredMeshIdentity)
+    return validateIdentity(JSON.parse(decryptAppSecret(encrypted)) as StoredMeshIdentity)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (isIncompatibleAppSecretError(error)) {
+      console.warn(
+        '[MeshNode] Legacy incompatible Mesh node identity detected; regenerating with local storage.'
+      )
+    } else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error
+    }
   }
 
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
@@ -77,8 +88,8 @@ export async function loadDesktopMeshIdentity(): Promise<DesktopMeshIdentity> {
     publicKey: encodeRawPublicKey(publicKey)
   }
   await mkdir(app.getPath('userData'), { recursive: true })
-  const encrypted = safeStorage.encryptString(JSON.stringify(identity))
-  await waitForSafeStorageKeyPersistence()
+  const encrypted = encryptAppSecret(JSON.stringify(identity))
+  await waitForAppSecretKeyPersistence()
   const target = identityPath()
   const temporary = `${target}.${randomUUID()}.tmp`
   await writeFile(temporary, encrypted, { mode: 0o600 })

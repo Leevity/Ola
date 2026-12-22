@@ -67,6 +67,11 @@ const RemotePage = lazy(async () => {
   return { default: mod.RemotePage }
 })
 
+const OlaAIModal = lazy(async () => {
+  const mod = await import('./components/ola-ai/OlaAIModal')
+  return { default: mod.OlaAIModal }
+})
+
 const DetachedSessionPage = lazy(async () => {
   const mod = await import('./components/layout/DetachedSessionPage')
   return { default: mod.DetachedSessionPage }
@@ -229,6 +234,7 @@ function App(): React.JSX.Element {
   const appView = useMemo(() => getAppView(), [])
   const detachedSessionId = useMemo(() => getDetachedSessionId(), [])
   const sessionWindowView = appView === 'session' && !!detachedSessionId
+  const olaAiWindowView = appView === 'ola-ai'
   const sshWindowView = useMemo(() => isSshWindowView(), [])
   const rendererOomRecoveryRef = useRef(consumeRendererOomRecoveryFlag())
   const cronLogBufferRef = useRef<CronAgentLogEntry[]>([])
@@ -1077,6 +1083,28 @@ function App(): React.JSX.Element {
             }
           >
             <RemotePage standalone />
+          </Suspense>
+          <Toaster position="bottom-left" theme="system" richColors />
+          <ConfirmDialogProvider />
+          <NotifyToastContainer />
+        </ThemeProvider>
+      </ErrorBoundary>
+    )
+  }
+
+  if (olaAiWindowView) {
+    return (
+      <ErrorBoundary>
+        <ThemeProvider defaultTheme={theme}>
+          <ThemeRuntimeSync />
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            }
+          >
+            <OlaAIModal standalone />
           </Suspense>
           <Toaster position="bottom-left" theme="system" richColors />
           <ConfirmDialogProvider />

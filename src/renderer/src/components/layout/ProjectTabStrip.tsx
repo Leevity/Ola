@@ -1,10 +1,11 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, Folder, Plus, X } from 'lucide-react'
+import { ChevronDown, Folder, FolderPlus, Plus, X } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@renderer/components/ui/dropdown-menu'
@@ -194,7 +195,7 @@ export function ProjectTabStrip({
                       />
                     )}
                   </button>
-                  {order.length > 1 && (
+                  {order.length > 0 && (
                     <button
                       type="button"
                       aria-label={t('projectTabs.closeProject', {
@@ -277,28 +278,48 @@ export function ProjectTabStrip({
             <button
               type="button"
               aria-label={t('projectTabs.openOrCreate', { defaultValue: 'Open or create project' })}
-              className="flex h-7 items-center gap-0.5 rounded-[6px] px-1.5 text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+              className="flex size-7 items-center justify-center rounded-[6px] text-muted-foreground hover:bg-accent/50 hover:text-foreground"
             >
-              <Plus className="size-3.5" />
-              <ChevronDown className="size-3" />
+              <Plus className="size-4" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-56">
-            {unopenedProjects.map((item) => (
-              <DropdownMenuItem
-                key={item.key}
-                onSelect={() => onSelectProject(item.key)}
-                title={item.path ?? item.name}
-              >
-                <Folder className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{item.name}</span>
-              </DropdownMenuItem>
-            ))}
+          <DropdownMenuContent align="start" className="w-64">
+            {unopenedProjects.length > 0 && (
+              <>
+                <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                  {t('projectTabs.recentProjects', { defaultValue: 'Recent projects' })}
+                </DropdownMenuLabel>
+                <div className="max-h-72 overflow-y-auto">
+                  {unopenedProjects.map((item) => (
+                    <DropdownMenuItem
+                      key={item.key}
+                      onSelect={() => onSelectProject(item.key)}
+                      title={item.path ?? item.name}
+                      className="items-start gap-2 py-1.5"
+                    >
+                      <Folder className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium">{item.name}</span>
+                        {item.path ? (
+                          <span className="block truncate text-[10px] text-muted-foreground">
+                            {item.path}
+                          </span>
+                        ) : null}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </div>
+              </>
+            )}
             {unopenedProjects.length > 0 && onCreateProject && <DropdownMenuSeparator />}
             {onCreateProject && (
               <DropdownMenuItem onSelect={onCreateProject}>
-                <Plus className="size-3.5 shrink-0" />
-                <span>{t('projectTabs.newProject', { defaultValue: 'New project…' })}</span>
+                <FolderPlus className="size-3.5 shrink-0" />
+                <span>
+                  {t('projectTabs.newProjectFromFolder', {
+                    defaultValue: 'Select folder for new project…'
+                  })}
+                </span>
               </DropdownMenuItem>
             )}
           </DropdownMenuContent>

@@ -8,6 +8,8 @@ import {
   getExtensionStorage
 } from '../extensions/extension-runtime'
 import { readExtensionAsset } from '../extensions/extension-assets'
+import { executeExtensionJsTool } from '../extensions/extension-js-tool'
+import { createLiveExtensionHostBridgeDeps } from '../extensions/extension-live-host-bridge'
 
 type MutationResult = {
   success: boolean
@@ -134,7 +136,50 @@ export function registerExtensionHandlers(): void {
     { id: string; toolName: string; input?: Record<string, unknown> },
     unknown
   >('extension:execute-tool', async (args) => {
-    const admission = await getExtensionManager().handleCall(args.id, 'http.request', {
+    const service = getExtensionService()
+    const manager = getExtensionManager()
+    let runtime: Awaited<ReturnType<typeof service.getRuntime>>
+    try {
+      runtime = await service.getRuntime(args.id)
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) }
+    }
+    const tool = runtime.manifest.tools.find((t) => t.name === args.toolName)
+    if (tool?.kind === 'js') {
+      const verdict = await manager.admitCall(args.id, 'js.tool', {
+        toolName: args.toolName,
+        input: args.input
+      })
+      if (verdict.decision === 'deny') {
+        return { error: `Extension call denied: ${verdict.reason}` }
+      }
+      if (!runtime.manifest.entry) {
+        return { error: 'Extension JS entry is missing' }
+      }
+      try {
+        const { granted } = await manager.describe(args.id)
+        const storage = getExtensionStorage()
+        return await executeExtensionJsTool({
+          manifest: runtime.manifest,
+          enabled: runtime.enabled,
+          config: runtime.config,
+          entryPath: service.getAssetPath(args.id, runtime.manifest.entry),
+          toolName: args.toolName,
+          input: args.input ?? {},
+          grantedCapabilities: granted,
+          hostBridgeDeps: createLiveExtensionHostBridgeDeps(),
+          storage: {
+            get: (key) => storage.get(args.id, key),
+            set: (key, value) => storage.set(args.id, key, value),
+            delete: (key) => storage.delete(args.id, key)
+          }
+        })
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) }
+      }
+    }
+
+    const admission = await manager.handleCall(args.id, 'http.request', {
       toolName: args.toolName,
       input: args.input
     })

@@ -219,12 +219,16 @@ export function SessionConversationPane({
   const environmentKind: SessionEnvironmentKind = sessionView.sshConnectionId
     ? 'ssh'
     : sessionView.workingFolder
-      ? 'local'
+      ? sessionView.projectId
+        ? 'local'
+        : 'default'
       : 'unbound'
   const environmentLabel = sessionView.sshConnectionId
     ? (sshAlias ?? tChat('sessionStatus.ssh'))
     : sessionView.workingFolder
-      ? tChat('sessionStatus.local')
+      ? sessionView.projectId
+        ? tChat('sessionStatus.local')
+        : tChat('sessionStatus.defaultSpace')
       : tChat('sessionStatus.unbound')
   const [tsRuntimeAvailable, setTsRuntimeAvailable] = useState(true)
   useEffect(() => {
@@ -438,7 +442,7 @@ export function SessionConversationPane({
   }, [applyContextCompressionPreview, compressionPreview, t])
 
   const compactSessionHeader = sessionView.messageCount === 0
-  const hasProjectFolderAction = Boolean(sessionView.projectId && sessionView.workingFolder)
+  const hasProjectFolderAction = Boolean(sessionView.workingFolder)
   const hasTranscriptActions = sessionView.messageCount > 0
   const showSessionActionBar =
     hasProjectFolderAction || hasTranscriptActions || allowOpenInNewWindow

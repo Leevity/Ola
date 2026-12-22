@@ -6,6 +6,7 @@ import {
   ArrowRightToLine,
   Database,
   DollarSign,
+  Folder,
   Gauge,
   Laptop,
   Layers,
@@ -22,13 +23,14 @@ import type { SessionUsageSummary } from '@renderer/lib/session-usage-summary'
 const FULL_USAGE_MIN_WIDTH = 680
 const EMPTY_VALUE = '—'
 
-export type SessionEnvironmentKind = 'local' | 'ssh' | 'unbound'
+export type SessionEnvironmentKind = 'local' | 'ssh' | 'default' | 'unbound'
 
 export interface SessionStatusRowProps {
   environmentKind: SessionEnvironmentKind
   environmentLabel: string
   /** Full working directory; shown on hover only, never inline. */
   environmentTooltip?: string | null
+  onEnvironmentClick?: () => void
   modeLabel: string
   modeControl?: React.ReactNode
   planActive?: boolean
@@ -57,6 +59,7 @@ export function SessionStatusRow({
   environmentKind,
   environmentLabel,
   environmentTooltip,
+  onEnvironmentClick,
   modeLabel,
   modeControl,
   planActive = false,
@@ -194,7 +197,13 @@ export function SessionStatusRow({
   }, [compact, items])
 
   const EnvironmentIcon =
-    environmentKind === 'ssh' ? Server : environmentKind === 'local' ? Laptop : Unlink
+    environmentKind === 'ssh'
+      ? Server
+      : environmentKind === 'local'
+        ? Laptop
+        : environmentKind === 'default'
+          ? Folder
+          : Unlink
 
   return (
     <RadixTooltip.Provider delayDuration={150}>
@@ -210,10 +219,21 @@ export function SessionStatusRow({
         <div className="flex min-w-0 items-center gap-2">
           <RadixTooltip.Root>
             <RadixTooltip.Trigger asChild>
-              <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-muted/65 px-2.5 text-[11.5px] text-muted-foreground">
-                <EnvironmentIcon className="size-3 shrink-0" aria-hidden="true" />
-                <span className="truncate">{environmentLabel}</span>
-              </span>
+              {onEnvironmentClick ? (
+                <button
+                  type="button"
+                  onClick={onEnvironmentClick}
+                  className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full bg-muted/65 px-2.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <EnvironmentIcon className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{environmentLabel}</span>
+                </button>
+              ) : (
+                <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-muted/65 px-2.5 text-[11.5px] text-muted-foreground">
+                  <EnvironmentIcon className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{environmentLabel}</span>
+                </span>
+              )}
             </RadixTooltip.Trigger>
             <RadixTooltip.Portal>
               <RadixTooltip.Content

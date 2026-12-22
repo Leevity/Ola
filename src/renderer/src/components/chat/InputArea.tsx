@@ -1,14 +1,10 @@
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
-import { workspaceModelProviders } from '@renderer/lib/workspace-models'
+import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
 import * as React from 'react'
 import { toast } from 'sonner'
 import { FileUp, Sparkles, X } from 'lucide-react'
 import { Spinner } from '@renderer/components/ui/spinner'
-import {
-  modelExplicitlyRejectsVision,
-  modelSupportsVision,
-  useProviderStore
-} from '@renderer/stores/provider-store'
+import { modelExplicitlyRejectsVision, modelSupportsVision } from '@renderer/stores/provider-store'
 import type { AIModelConfig, MessageRequestModelMeta } from '@renderer/lib/api/types'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useUIStore } from '@renderer/stores/ui-store'
@@ -51,7 +47,6 @@ import {
 import { PendingQueue } from './PendingQueue'
 import { FileAwareEditor, type FileAwareEditorHandle } from './FileAwareEditor'
 import { usePlanStore } from '@renderer/stores/plan-store'
-import { resolveSessionModelSelection } from '@renderer/lib/session-model-resolution'
 import { validateGoalObjective } from '@renderer/lib/agent/goal-context'
 import {
   clearPendingSessionMessages,
@@ -93,6 +88,7 @@ import { useInputAreaAttachments } from './input-area/useInputAreaAttachments'
 import { useInputAreaDraftSync } from './input-area/useInputAreaDraftSync'
 import { useInputAreaModeControls } from './input-area/useInputAreaModeControls'
 import { useInputAreaKeyDown } from './input-area/useInputAreaKeyDown'
+import { useComposerActiveProvider } from './input-area/useComposerActiveProvider'
 
 interface InputAreaProps {
   sessionId?: string | null
@@ -243,64 +239,16 @@ export function InputArea({
   const autoSelection = useUIStore((s) =>
     targetSession ? (s.autoModelSelectionsBySession[targetSession.id] ?? null) : null
   )
-  const workspaceDirectory = useWorkspaceStore(
-    useShallow((state) => ({
-      activeWorkspaceId: state.activeWorkspaceId,
-      olaWorkspaces: state.olaWorkspaces,
-      resourcesByWorkspace: state.resourcesByWorkspace
-    }))
-  )
-  const workspaceProviders = React.useMemo(
-    () => workspaceModelProviders({ ...useWorkspaceStore.getState(), ...workspaceDirectory }),
-    [workspaceDirectory]
-  )
-  const activeProvider = useProviderStore(
-    useShallow((s) => {
-      const { providers, activeProviderId, activeModelId } = s
-      const fastConfig = modelRoute === 'fast' ? s.getFastProviderConfig() : null
-      const session = isSessionComposer ? targetSession : null
-      const channel = session?.pluginId
-        ? (channels.find((item) => item.id === session.pluginId) ?? null)
-        : null
-      const selection = session
-        ? resolveSessionModelSelection({
-            session,
-            providers,
-            activeProviderId,
-            activeModelId,
-            globalMode: mainModelSelectionMode,
-            channelProviderId: channel?.providerId,
-            channelModelId: channel?.model
-          })
-        : null
-      const providerId =
-        fastConfig?.providerId ??
-        (selection
-          ? selection.isAutoModeActive && autoSelection?.providerId
-            ? autoSelection.providerId
-            : selection.providerId
-          : activeProviderId)
-      const modelId =
-        fastConfig?.model ??
-        (selection
-          ? selection.isAutoModeActive && autoSelection?.modelId
-            ? autoSelection.modelId
-            : selection.modelId
-          : activeModelId)
-      if (!providerId || !modelId) return null
-      const provider = [...providers, ...workspaceProviders].find((item) => item.id === providerId)
-      if (!provider) return null
-      const model = provider.models.find((item) => item.id === modelId)
-      if (!model) return null
-      return {
-        apiKey: provider.apiKey,
-        requiresApiKey: provider.requiresApiKey,
-        type: provider.type,
-        models: provider.models,
-        modelId
-      }
-    })
-  )
+  const isSignedIn = useRemoteAccountStore((s) => Boolean(s.account))
+  const openAccountAuthPage = useUIStore((s) => s.openAccountAuthPage)
+  const activeProvider = useComposerActiveProvider({
+    modelRoute,
+    isSessionComposer,
+    targetSession,
+    channels,
+    mainModelSelectionMode,
+    autoSelection
+  })
   const supportsVision = React.useMemo(() => {
     if (!activeProvider) return false
     const model = activeProvider.models.find((m) => m.id === activeProvider.modelId)
@@ -1259,6 +1207,7 @@ export function InputArea({
       <InputAreaBanners
         composerWidthClass={composerWidthClass}
         hasApiKey={hasApiKey}
+        isSignedIn={isSignedIn}
         needsWorkingFolder={needsWorkingFolder}
         mode={mode}
         planMode={planMode}
@@ -1267,6 +1216,7 @@ export function InputArea({
         hideWorkingFolderIndicator={hideWorkingFolderIndicator}
         hasPendingGoalMode={hasPendingGoalMode}
         onOpenProviderSettings={() => openSettingsPage('provider')}
+        onOpenAccountLogin={openAccountAuthPage}
         onSelectFolder={onSelectFolder}
         onExitPlanMode={() => handlePlanModeChange(false)}
       />

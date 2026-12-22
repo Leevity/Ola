@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ola.local/schemas/brain-guides-v1.json",
+  "title": "Ola Project Brain Guides (Zero-Vector-DB Structured Manual)",
+  "description": "Zero-vector-DB structured operation manuals rendered by OlaBrainWidget when the small model selects show_guide.",
+  "type": "object",
+  "required": ["schemaVersion", "guides"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Target project identifier, e.g. ola-admin."
+    },
+    "updatedAt": {
+      "type": "string",
+      "description": "ISO-8601 timestamp or date string of the last manual refresh."
+    },
+    "guides": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/guide"
+      }
+    }
+  },
+  "$defs": {
+    "guide": {
+      "type": "object",
+      "required": ["id", "title", "summary", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{1,63}$",
+          "description": "Stable guide identifier referenced by show_guide args.guideId."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "route": {
+          "type": "string",
+          "description": "Frontend route path associated with this guide, e.g. /settings/roles."
+        },
+        "keywords": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "permissions": {
+          "type": "array",
+          "description": "Optional RBAC permission codes required to view or complete this flow.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "relatedTools": {
+          "type": "array",
+          "description": "Optional tool names from tools.json associated with this guide.",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+          },
+          "uniqueItems": true
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["order", "title", "instruction"],
+      "additionalProperties": false,
+      "properties": {
+        "order": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "route": {
+          "type": "string"
+        },
+        "highlightSelector": {
+          "type": "string",
+          "description": "Optional CSS or data-ola-guide selector used by OlaBrainWidget for UI spotlighting."
+        }
+      }
+    }
+  }
+}

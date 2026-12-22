@@ -28,6 +28,16 @@ export interface DrawGraphImageOperation {
   error?: string
 }
 
+export interface DrawGraphConfigData {
+  providerId?: string
+  model?: string
+  size?: string
+  quality?: string
+  aspectRatio?: string
+  durationSeconds?: number
+  resolution?: string
+}
+
 export interface DrawGraphNode {
   id: string
   kind: DrawGraphNodeKind
@@ -42,9 +52,10 @@ export interface DrawGraphNode {
   outputAssetId?: string
   error?: string
   asset?: DrawGraphAssetRef
+  config?: DrawGraphConfigData
   trigger?: {
     enabled: boolean
-    action: 'outpaint' | 'upscale' | 'generate_video'
+    action: 'outpaint' | 'upscale' | 'generate_video' | 'generate_image'
     lastRunKey?: string
     lastTriggeredAt?: number
   }
@@ -184,10 +195,22 @@ export function isValidDrawGraphProject(value: unknown): value is DrawGraphProje
       !isBoundedString(node.title, 500) ||
       !isBoundedString(node.content, 2_000_000) ||
       (node.error !== undefined && !isBoundedString(node.error, 20_000)) ||
+      (node.config !== undefined &&
+        (!node.config ||
+          typeof node.config !== 'object' ||
+          Array.isArray(node.config) ||
+          Object.values(node.config).some(
+            (item) =>
+              item !== undefined &&
+              !(typeof item === 'number' && Number.isFinite(item)) &&
+              !isBoundedString(item, 256)
+          ))) ||
       (node.trigger !== undefined &&
         (!node.trigger ||
           typeof node.trigger.enabled !== 'boolean' ||
-          !['outpaint', 'upscale', 'generate_video'].includes(node.trigger.action) ||
+          !['outpaint', 'upscale', 'generate_video', 'generate_image'].includes(
+            node.trigger.action
+          ) ||
           (node.trigger.lastRunKey !== undefined &&
             !isBoundedString(node.trigger.lastRunKey, 2_000)) ||
           (node.trigger.lastTriggeredAt !== undefined &&

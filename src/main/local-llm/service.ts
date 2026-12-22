@@ -1,0 +1,358 @@
+/**
+ * LocalLlmService facade managing hardware probing, model downloads, `llama-server`
+ * lifecycle, remote OpenAI-compatible endpoint binding, health checks, and status
+ * broadcasts to renderer listeners.
+ */
+
+import { EventEmitter } from 'node:events'
+import {
+  LOCAL_LLM_IDLE_UNLOAD_MS,
+  type HardwareProbeResult,
+  type InstalledLocalModel,
+  type LocalLlmEndpointInfo,
+  type LocalLlmHubBindManifest,
+  type LocalLlmStatusSnapshot,
+  type LocalModelDownloadProgress,
+  type LocalModelListItem,
+  type RemoteLocalLlmEndpointPublicInfo
+} from '../../shared/local-llm/contracts'
+import { LlamaLauncher, type LlamaLauncherOptions } from './llama-launcher'
+import { LocalModelManager, type ModelManagerOptions } from './model-manager'
+
+const HEX_SHA256_RE = /^[a-fA-F0-9]{64}$/
+
+export interface LocalLlmServiceOptions {
+  launcher?: LlamaLauncher
+  modelManager?: LocalModelManager
+  launcherOptions?: LlamaLauncherOptions
+  modelManagerOptions?: ModelManagerOptions
+}
+
+export interface RemoteEndpointBindInput {
+  baseUrl: string
+  token?: string
+  modelId: string
+  displayName?: string
+  contextLength?: number
+}
+
+interface BoundRemoteEndpoint extends RemoteLocalLlmEndpointPublicInfo {
+  token: string
+}
+
+function normalizeRemoteBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  if (!trimmed) {
+    throw new Error('Remote endpoint baseUrl must be a non-empty http(s) URL.')
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`Invalid remote endpoint URL: ${raw}`)
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('Remote endpoint URL must use http:// or https://.')
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Remote endpoint URL must not embed credentials.')
+  }
+  return trimmed
+}
+
+export class LocalLlmService extends EventEmitter {
+  readonly launcher: LlamaLauncher
+  readonly modelManager: LocalModelManager
+  private lastTtftMs: number | null = null
+  private lastTokensPerSec: number | null = null
+  private remoteEndpoint: BoundRemoteEndpoint | null = null
+
+  constructor(options: LocalLlmServiceOptions = {}) {
+    super()
+    this.launcher = options.launcher ?? new LlamaLauncher(options.launcherOptions)
+    this.modelManager = options.modelManager ?? new LocalModelManager(options.modelManagerOptions)
+
+    this.launcher.on('state-changed', () => {
+      this.emit('status-changed', this.getStatus())
+    })
+    this.modelManager.on('download-progress', (progress: LocalModelDownloadProgress) => {
+      this.emit('download-progress', progress)
+      this.emit('status-changed', this.getStatus())
+    })
+  }
+
+  probeHardware(): HardwareProbeResult {
+    return this.modelManager.probeHardware()
+  }
+
+  listModels(): LocalModelListItem[] {
+    return this.modelManager.listModels()
+  }
+
+  getStatus(): LocalLlmStatusSnapshot {
+    const activeId = this.modelManager.getActiveModelId()
+    const activeModel = activeId ? this.modelManager.getInstalledModel(activeId) : null
+    const binaryPath = this.launcher.getBinaryPath()
+
+    if (this.remoteEndpoint) {
+      const remotePublic: RemoteLocalLlmEndpointPublicInfo = {
+        baseUrl: this.remoteEndpoint.baseUrl,
+        modelId: this.remoteEndpoint.modelId,
+        displayName: this.remoteEndpoint.displayName,
+        contextLength: this.remoteEndpoint.contextLength,
+        boundAt: this.remoteEndpoint.boundAt
+      }
+      return {
+        engineState: 'running',
+        binaryAvailable: Boolean(binaryPath),
+        binaryPath,
+        activeModelId: remotePublic.modelId,
+        activeModelDisplayName: remotePublic.displayName,
+        activeModelTier: 'custom',
+        endpoint: remotePublic.baseUrl,
+        endpointSource: 'remote',
+        remoteEndpoint: remotePublic,
+        pid: null,
+        contextLength: remotePublic.contextLength,
+        idleUnloadMs: LOCAL_LLM_IDLE_UNLOAD_MS,
+        lastActivityAt: this.launcher.activityTimestamp,
+        lastHealthCheckAt: this.launcher.healthCheckTimestamp,
+        restartCount: this.launcher.restarts,
+        memoryRssBytes: null,
+        tokensPerSec: this.lastTokensPerSec,
+        ttftMs: this.lastTtftMs,
+        error: null,
+        download: this.modelManager.getDownloadProgress()
+      }
+    }
+
+    const endpoint = this.launcher.getEndpointInfo()
+
+    return {
+      engineState: this.launcher.engineState,
+      binaryAvailable: Boolean(binaryPath),
+      binaryPath,
+      activeModelId: activeModel?.id ?? null,
+      activeModelDisplayName: activeModel?.displayName ?? null,
+      activeModelTier: activeModel?.tier ?? null,
+      endpoint: endpoint?.baseUrl ?? null,
+      endpointSource: endpoint ? 'local' : null,
+      remoteEndpoint: null,
+      pid: this.launcher.pid,
+      contextLength: endpoint?.contextLength ?? activeModel?.contextLength ?? 4096,
+      idleUnloadMs: LOCAL_LLM_IDLE_UNLOAD_MS,
+      lastActivityAt: this.launcher.activityTimestamp,
+      lastHealthCheckAt: this.launcher.healthCheckTimestamp,
+      restartCount: this.launcher.restarts,
+      memoryRssBytes: this.launcher.engineState === 'running' ? process.memoryUsage().rss : null,
+      tokensPerSec: this.lastTokensPerSec,
+      ttftMs: this.lastTtftMs,
+      error: this.launcher.error,
+      download: this.modelManager.getDownloadProgress()
+    }
+  }
+
+  recordMetrics(metrics: { ttftMs?: number; tokensPerSec?: number }): void {
+    if (typeof metrics.ttftMs === 'number' && Number.isFinite(metrics.ttftMs)) {
+      this.lastTtftMs = metrics.ttftMs
+    }
+    if (typeof metrics.tokensPerSec === 'number' && Number.isFinite(metrics.tokensPerSec)) {
+      this.lastTokensPerSec = metrics.tokensPerSec
+    }
+    this.launcher.touchActivity()
+    this.emit('status-changed', this.getStatus())
+  }
+
+  /**
+   * Returns the active OpenAI-compatible endpoint + token for `utilityProcess` reverse RPC.
+   * Prefers an explicitly bound remote endpoint (e.g. LAN/Mesh GPU `llama-server`) over the
+   * local managed `LlamaLauncher` loopback server. Returns `null` when neither is active.
+   */
+  getActiveEndpointInfo(): LocalLlmEndpointInfo | null {
+    if (this.remoteEndpoint) {
+      return {
+        baseUrl: this.remoteEndpoint.baseUrl,
+        token: this.remoteEndpoint.token,
+        modelId: this.remoteEndpoint.modelId,
+        contextLength: this.remoteEndpoint.contextLength
+      }
+    }
+    const info = this.launcher.getEndpointInfo()
+    if (!info) return null
+    this.launcher.touchActivity()
+    return info
+  }
+
+  async bindRemoteEndpoint(input: RemoteEndpointBindInput): Promise<LocalLlmStatusSnapshot> {
+    const baseUrl = normalizeRemoteBaseUrl(input.baseUrl)
+    const modelId = input.modelId.trim()
+    if (!modelId) {
+      throw new Error('Remote endpoint modelId must be a non-empty string.')
+    }
+    const contextLength =
+      typeof input.contextLength === 'number' &&
+      Number.isInteger(input.contextLength) &&
+      input.contextLength >= 256
+        ? input.contextLength
+        : 4096
+
+    if (this.launcher.engineState !== 'stopped') {
+      await this.launcher.stop()
+    }
+
+    this.remoteEndpoint = {
+      baseUrl,
+      token: typeof input.token === 'string' ? input.token.trim() : '',
+      modelId,
+      displayName: input.displayName?.trim() || modelId,
+      contextLength,
+      boundAt: Date.now()
+    }
+    const status = this.getStatus()
+    this.emit('status-changed', status)
+    return status
+  }
+
+  clearRemoteEndpoint(): LocalLlmStatusSnapshot {
+    this.remoteEndpoint = null
+    const status = this.getStatus()
+    this.emit('status-changed', status)
+    return status
+  }
+
+  async downloadModel(modelId: string): Promise<InstalledLocalModel> {
+    const installed = await this.modelManager.downloadModel(modelId)
+    this.emit('status-changed', this.getStatus())
+    return installed
+  }
+
+  cancelDownload(): boolean {
+    const cancelled = this.modelManager.cancelDownload()
+    this.emit('status-changed', this.getStatus())
+    return cancelled
+  }
+
+  async switchModel(modelId: string, startEngine = true): Promise<LocalLlmStatusSnapshot> {
+    this.remoteEndpoint = null
+    const installed = this.modelManager.setActiveModel(modelId)
+    if (startEngine && this.launcher.getBinaryPath()) {
+      await this.launcher.start({
+        modelId: installed.id,
+        modelPath: installed.filePath,
+        contextLength: installed.contextLength
+      })
+    } else if (this.launcher.engineState === 'running') {
+      await this.launcher.stop()
+    }
+    const status = this.getStatus()
+    this.emit('status-changed', status)
+    return status
+  }
+
+  async importGguf(
+    sourcePath: string,
+    displayName?: string,
+    options?: { expectedSha256?: string; startEngine?: boolean }
+  ): Promise<InstalledLocalModel> {
+    const imported = await this.modelManager.importGguf(sourcePath, displayName)
+    const expectedSha = options?.expectedSha256?.trim()
+    if (expectedSha) {
+      if (!HEX_SHA256_RE.test(expectedSha)) {
+        this.modelManager.deleteModel(imported.id)
+        throw new Error('expectedSha256 must be a valid 64-character hex string.')
+      }
+      if (!imported.sha256 || imported.sha256.toLowerCase() !== expectedSha.toLowerCase()) {
+        this.modelManager.deleteModel(imported.id)
+        throw new Error(
+          `Imported GGUF SHA-256 mismatch: expected ${expectedSha.slice(0, 12)}..., got ${imported.sha256?.slice(0, 12) ?? 'none'}...`
+        )
+      }
+    }
+    this.remoteEndpoint = null
+    if (options?.startEngine && this.launcher.getBinaryPath()) {
+      await this.launcher.start({
+        modelId: imported.id,
+        modelPath: imported.filePath,
+        contextLength: imported.contextLength
+      })
+    }
+    this.emit('status-changed', this.getStatus())
+    return imported
+  }
+
+  /**
+   * One-click binding hook for `ola-local-model-hub`'s `localLlmManifest`:
+   * - `mode === 'local'`: imports the GGUF into `~/.ola/models/` (verifying SHA-256 if given)
+   *   and optionally starts the local managed `llama-server`.
+   * - `mode === 'remote'`: binds the remote LAN/Mesh OpenAI-compatible endpoint directly.
+   */
+  async bindHubManifest(
+    manifest: LocalLlmHubBindManifest,
+    options?: { startEngine?: boolean }
+  ): Promise<{ mode: 'local' | 'remote'; model?: InstalledLocalModel; status: LocalLlmStatusSnapshot }> {
+    if (!manifest || typeof manifest !== 'object') {
+      throw new Error('Hub manifest must be an object.')
+    }
+    if (manifest.mode === 'remote') {
+      if (!manifest.endpoint || !manifest.endpoint.trim()) {
+        throw new Error('Remote hub manifest requires a non-empty endpoint.')
+      }
+      const status = await this.bindRemoteEndpoint({
+        baseUrl: manifest.endpoint,
+        token: manifest.apiKey,
+        modelId: manifest.id,
+        displayName: manifest.displayName,
+        contextLength: manifest.contextLength
+      })
+      return { mode: 'remote', status }
+    }
+    if (manifest.mode === 'local') {
+      if (!manifest.filePath || !manifest.filePath.trim()) {
+        throw new Error('Local hub manifest requires a non-empty filePath.')
+      }
+      const model = await this.importGguf(manifest.filePath, manifest.displayName || manifest.id, {
+        expectedSha256: manifest.sha256,
+        startEngine: options?.startEngine
+      })
+      return { mode: 'local', model, status: this.getStatus() }
+    }
+    throw new Error(`Unsupported hub manifest mode: ${String((manifest as { mode?: unknown }).mode)}`)
+  }
+
+  async deleteModel(modelId: string): Promise<boolean> {
+    const activeId = this.modelManager.getActiveModelId()
+    if (activeId === modelId && this.launcher.engineState !== 'stopped') {
+      await this.launcher.stop()
+    }
+    const deleted = this.modelManager.deleteModel(modelId)
+    this.emit('status-changed', this.getStatus())
+    return deleted
+  }
+
+  async stop(): Promise<LocalLlmStatusSnapshot> {
+    this.remoteEndpoint = null
+    await this.launcher.stop()
+    const status = this.getStatus()
+    this.emit('status-changed', status)
+    return status
+  }
+}
+
+let singleton: LocalLlmService | null = null
+
+export function getLocalLlmService(): LocalLlmService {
+  if (!singleton) {
+    singleton = new LocalLlmService()
+  }
+  return singleton
+}
+
+export async function shutdownLocalLlmOnQuit(): Promise<void> {
+  if (!singleton) return
+  singleton.cancelDownload()
+  await singleton.stop()
+}
+
+export function resetLocalLlmServiceForTests(): void {
+  singleton = null
+}

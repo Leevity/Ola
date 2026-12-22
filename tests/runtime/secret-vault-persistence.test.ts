@@ -40,9 +40,9 @@ afterEach(async () => {
 
 describe('credential vault persistence', () => {
   it('does not request keychain access during startup initialization', async () => {
-    const { safeStorage } = await import('electron')
-    const probe = vi.spyOn(safeStorage, 'isEncryptionAvailable')
-    const decrypt = vi.spyOn(safeStorage, 'decryptString')
+    const appCrypto = await import('../../src/main/credentials/app-secret-crypto')
+    const probe = vi.spyOn(appCrypto, 'isAppSecretEncryptionAvailable')
+    const decrypt = vi.spyOn(appCrypto, 'decryptAppSecret')
     const vault = await import('../../src/main/credentials/secret-vault')
     vault.initSecretVault()
     expect(probe).not.toHaveBeenCalled()
@@ -60,8 +60,8 @@ describe('credential vault persistence', () => {
       source: 'manual'
     })
     vi.resetModules()
-    const { safeStorage } = await import('electron')
-    const decrypt = vi.spyOn(safeStorage, 'decryptString')
+    const appCrypto = await import('../../src/main/credentials/app-secret-crypto')
+    const decrypt = vi.spyOn(appCrypto, 'decryptAppSecret')
     const reopened = await import('../../src/main/credentials/secret-vault')
     reopened.initSecretVault()
     expect(decrypt).not.toHaveBeenCalled()

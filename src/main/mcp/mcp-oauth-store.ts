@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { safeStorage } from 'electron'
 import type {
   OAuthClientInformationMixed,
   OAuthTokens
 } from '@modelcontextprotocol/sdk/shared/auth.js'
-import { waitForSafeStorageKeyPersistence } from '../credentials/safe-storage-key-persistence'
+import {
+  decryptAppSecret,
+  encryptAppSecret,
+  isAppSecretEncryptionAvailable,
+  waitForAppSecretKeyPersistence
+} from '../credentials/app-secret-crypto'
 import { olaDataRoot } from '../lib/ola-data-root'
 
 /**
@@ -50,19 +54,10 @@ export interface McpOAuthCryptography {
 
 function getSafeStorageCryptography(): McpOAuthCryptography {
   return {
-    available: () => {
-      try {
-        const backend = (
-          safeStorage as typeof safeStorage & { getSelectedStorageBackend?: () => string }
-        ).getSelectedStorageBackend?.()
-        return safeStorage.isEncryptionAvailable() && backend !== 'basic_text'
-      } catch {
-        return false
-      }
-    },
-    encrypt: (value) => safeStorage.encryptString(value),
-    decrypt: (value) => safeStorage.decryptString(value),
-    readyForCommit: waitForSafeStorageKeyPersistence
+    available: isAppSecretEncryptionAvailable,
+    encrypt: encryptAppSecret,
+    decrypt: decryptAppSecret,
+    readyForCommit: waitForAppSecretKeyPersistence
   }
 }
 

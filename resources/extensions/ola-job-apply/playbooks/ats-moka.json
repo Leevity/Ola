@@ -1,0 +1,25 @@
+{
+  "id": "ats-moka",
+  "name": "Moka 官网招聘系统",
+  "category": "ats",
+  "version": "1.0.0",
+  "defaultExecutor": "builtin-browser",
+  "urlPatterns": ["app.mokahr.com", "mokahr.com"],
+  "domFingerprints": ["moka-apply", "data-moka", "mokahr"],
+  "loginCheck": {
+    "loggedInSelectors": ["[data-testid='user-avatar']", ".user-center"],
+    "loginRequiredSelectors": ["button.login-btn", "input[type='password']"]
+  },
+  "anchors": {
+    "applyButton": ["button:has-text('投递简历')", "button:has-text('立即申请')"],
+    "resumeUploadInput": ["input[type='file']"],
+    "submitButton": ["button:has-text('提交')", "button[type='submit']"]
+  },
+  "interceptionPatterns": ["验证码", "滑块", "微信扫码", "短信验证"],
+  "preflight": {
+    "status": "unverified",
+    "lastVerifiedAt": null,
+    "lastError": null
+  },
+  "history": []
+}

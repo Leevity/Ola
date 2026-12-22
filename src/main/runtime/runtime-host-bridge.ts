@@ -14,6 +14,7 @@ import type {
   HostToolExecuteParams,
   HostWorkspaceAuthorityResult
 } from '../../shared/runtime/host-protocol'
+import type { LocalLlmEndpointInfo } from '../../shared/local-llm/contracts'
 import type { AgentMessage, ProviderAdapter } from '../../shared/runtime/model'
 import type { RuntimeClient } from '../../runtime/host/runtime-client'
 import type { ToolContext, ToolExecutor } from '../../runtime/tools/tool-executor'
@@ -39,6 +40,7 @@ export interface RuntimeHostBridgeOptions {
   provider: ProviderAdapter
   tools: (run: RunSpec) => Promise<ToolExecutor>
   workspaceIds: () => Promise<ReadonlySet<string>>
+  localLlmEndpoint?: () => LocalLlmEndpointInfo | null
 }
 
 export interface RuntimeHostBridge {
@@ -266,6 +268,8 @@ export function createRuntimeHostBridge(options: RuntimeHostBridgeOptions): Runt
           streams.delete(streamId)
           return { ok: true }
         }
+        case 'local-llm.endpoint':
+          return options.localLlmEndpoint ? options.localLlmEndpoint() : null
         default:
           throw new RuntimeError('UNKNOWN_METHOD')
       }

@@ -29,6 +29,10 @@ import type {
 } from '@renderer/lib/api/types'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useProviderStore } from '@renderer/stores/provider-store'
+import {
+  resolveWorkspaceManagedModel,
+  workspaceModelProviders
+} from '@renderer/lib/workspace-models'
 import { useTranslateStore } from '@renderer/stores/translate-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import {
@@ -114,7 +118,7 @@ export function buildCompletionSummaryData(params: {
   }
 
   const providerStore = useProviderStore.getState()
-  const providers = providerStore.providers
+  const providers = [...providerStore.providers, ...workspaceModelProviders()]
   const requestModel = meta?.requestModel
   const tracedProviderId = requestDebugInfo?.providerId ?? requestTrace?.providerId ?? null
   const tracedModelId = requestDebugInfo?.model ?? requestTrace?.model ?? null
@@ -138,6 +142,7 @@ export function buildCompletionSummaryData(params: {
     sessionModelBinding.modelId ??
     thinkingModel.modelId
   const modelCfg = provider?.models.find((item) => item.id === modelId) ?? null
+  const managedModel = !modelCfg ? resolveWorkspaceManagedModel(fallbackProviderId, modelId) : null
   const billableInput = getBillableInputTokens(usage, modelCfg?.type)
   const cacheRead = Math.max(0, usage.cacheReadTokens ?? 0)
   const cacheCreation = getCacheCreationTokens(usage)
@@ -269,16 +274,35 @@ export function buildCompletionSummaryData(params: {
     }
   }
 
+  const resolvedModelName =
+    requestModel?.modelName && requestModel.modelName !== modelId
+      ? requestModel.modelName
+      : (modelCfg?.name ??
+        managedModel?.modelName ??
+        requestModel?.modelName ??
+        thinkingModel.modelName)
+
   return {
     totalTokens,
     totalValue: formatTokenMetric(totalTokens),
     estimated: false,
-    modelName: requestModel?.modelName ?? modelCfg?.name ?? thinkingModel.modelName,
+    modelName: resolvedModelName,
     modelId,
-    modelIcon: requestModel?.modelIcon ?? modelCfg?.icon ?? thinkingModel.modelIcon,
-    providerName: requestModel?.providerName ?? provider?.name ?? thinkingModel.providerName,
+    modelIcon:
+      requestModel?.modelIcon ??
+      modelCfg?.icon ??
+      managedModel?.modelIcon ??
+      thinkingModel.modelIcon,
+    providerName:
+      requestModel?.providerName ??
+      provider?.name ??
+      managedModel?.providerName ??
+      thinkingModel.providerName,
     providerBuiltinId:
-      requestModel?.providerBuiltinId ?? provider?.builtinId ?? thinkingModel.providerBuiltinId,
+      requestModel?.providerBuiltinId ??
+      provider?.builtinId ??
+      managedModel?.providerBuiltinId ??
+      thinkingModel.providerBuiltinId,
     segments,
     tokenRows,
     metricRows

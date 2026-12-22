@@ -54,6 +54,12 @@ export function publicModelDirectory(value: unknown) {
           ...(item.protocol === 'openai-chat' || item.protocol === 'openai-responses'
             ? { protocol: item.protocol }
             : {}),
+          ...(item.managedBy === 'platform' || item.managedBy === 'personal'
+            ? { managedBy: item.managedBy }
+            : {}),
+          ...(typeof item.requestWeight === 'number' && Number.isFinite(item.requestWeight)
+            ? { requestWeight: Math.max(0, Math.floor(item.requestWeight)) }
+            : {}),
           revision: text(item.revision)
         }
       ]

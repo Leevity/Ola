@@ -64,6 +64,7 @@ import {
 import type { ProjectActionId } from '@renderer/lib/workbench/project-actions'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { useGitStore } from '@renderer/stores/git-store'
+import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { cn } from '@renderer/lib/utils'
@@ -216,30 +217,28 @@ export function TitleBar({
     activeSession?.projectId ?? activeProjectId ?? null
   )
   const activeProjectIdFromKey = projectIdFromKey(activeProjectKey)
-  const projectItems: ProjectTabItem[] = [
-    {
-      key: 'unfiled',
-      projectId: null,
-      name: t('topbar.unfiledProject', { defaultValue: 'Unfiled' })
-    },
-    ...projects
-      .filter((project) => (project.workspaceId ?? 'local-personal') === activeWorkspaceId)
-      .map((project) => ({
-        key: projectKeyOf(project.id),
-        projectId: project.id,
-        name: project.name,
-        path: project.workingFolder ?? null,
-        capabilities: {
-          hasWorkingFolder: Boolean(project.workingFolder),
-          isSshProject: Boolean(project.sshConnectionId),
-          hasSessions: [...sessionById.values()].some(
-            (session) => session.projectId === project.id
-          ),
-          isPinned: Boolean(project.pinned),
-          canDelete: !project.pluginId
-        }
-      }))
-  ]
+  const projectItems: ProjectTabItem[] = projects
+    .filter((project) => (project.workspaceId ?? 'local-personal') === activeWorkspaceId)
+    .slice()
+    .sort((a, b) => {
+      const aBound = a.workingFolder ? 1 : 0
+      const bBound = b.workingFolder ? 1 : 0
+      if (aBound !== bBound) return bBound - aBound
+      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+    })
+    .map((project) => ({
+      key: projectKeyOf(project.id),
+      projectId: project.id,
+      name: project.name,
+      path: project.workingFolder ?? null,
+      capabilities: {
+        hasWorkingFolder: Boolean(project.workingFolder),
+        isSshProject: Boolean(project.sshConnectionId),
+        hasSessions: [...sessionById.values()].some((session) => session.projectId === project.id),
+        isPinned: Boolean(project.pinned),
+        canDelete: !project.pluginId
+      }
+    }))
   const focusedProject = activeProjectIdFromKey
     ? (projects.find((project) => project.id === activeProjectIdFromKey) ?? null)
     : null
@@ -283,7 +282,8 @@ export function TitleBar({
   const handleCloseProject = (key: ProjectKey): void => {
     closeWorkspaceProjectTab(activeWorkspaceId, key)
     if (key !== activeProjectKey) return
-    const nextKey = openProjects.order.find((item) => item !== key) ?? 'unfiled'
+    const nextKey =
+      openProjects.order.find((item) => item !== key && item !== 'unfiled') ?? 'unfiled'
     handleSelectProject(nextKey)
   }
 
@@ -297,15 +297,40 @@ export function TitleBar({
   }
 
   const handleCreateProject = (): void => {
-    void useChatStore
-      .getState()
-      .createProject()
-      .then((projectId) => {
-        const key = projectKeyOf(projectId)
-        openWorkspaceProjectTab(activeWorkspaceId, key, null)
-        useChatStore.getState().setActiveProject(projectId)
-        useUIStore.getState().navigateToProject(projectId)
+    void (async () => {
+      const result = (await ipcClient.invoke(IPC.FS_SELECT_FOLDER)) as {
+        canceled?: boolean
+        path?: string
+      } | null
+      if (!result || result.canceled || !result.path?.trim()) return
+      const folderPath = result.path.trim()
+      const normalizedFolder = folderPath.replace(/[\\/]+$/, '')
+      const chat = useChatStore.getState()
+      const existing = chat.projects.find(
+        (project) =>
+          (project.workspaceId ?? 'local-personal') === activeWorkspaceId &&
+          project.workingFolder?.replace(/[\\/]+$/, '') === normalizedFolder
+      )
+      if (existing) {
+        handleSelectProject(projectKeyOf(existing.id))
+        return
+      }
+      const folderName =
+        normalizedFolder.split(/[\\/]/).filter(Boolean).pop() ||
+        t('sidebar.newProject', { defaultValue: 'New Project' })
+      const projectId = await chat.createProject({
+        name: folderName,
+        workingFolder: folderPath
       })
+      useSettingsStore.getState().pushRecentWorkingTarget({
+        workingFolder: folderPath,
+        sshConnectionId: null
+      })
+      const key = projectKeyOf(projectId)
+      openWorkspaceProjectTab(activeWorkspaceId, key, null)
+      chat.setActiveProject(projectId)
+      useUIStore.getState().navigateToProject(projectId)
+    })()
   }
 
   // One shared action matrix backs the project tab context menu; there is no second

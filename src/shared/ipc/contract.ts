@@ -118,6 +118,7 @@ export const IPC = {
   EXTENSION_REMOVE: 'extension:remove',
   EXTENSION_OPEN_FOLDER: 'extension:open-folder',
   EXTENSION_READ_ASSET: 'extension:read-asset',
+  EXTENSION_EXECUTE_TOOL: 'extension:execute-tool',
   EXTENSION_STORAGE_GET: 'extension:storage-get',
   EXTENSION_STORAGE_SET: 'extension:storage-set',
   EXTENSION_STORAGE_DELETE: 'extension:storage-delete',
@@ -664,7 +665,25 @@ export const IPC = {
   VOICE_LOCAL_MODEL_PROGRESS: 'voice:local:model:progress',
   VOICE_TTS_SPEAK: 'voice:tts:speak',
   VOICE_TTS_STOP: 'voice:tts:stop',
-  VOICE_TTS_EVENT: 'voice:tts:event'
+  VOICE_TTS_EVENT: 'voice:tts:event',
+
+  // Local LLM (Ola-AI System Butler)
+  LOCAL_LLM_PROBE_HARDWARE: 'local-llm:probe-hardware',
+  LOCAL_LLM_LIST_MODELS: 'local-llm:list-models',
+  LOCAL_LLM_DOWNLOAD: 'local-llm:download',
+  LOCAL_LLM_CANCEL: 'local-llm:cancel',
+  LOCAL_LLM_SWITCH: 'local-llm:switch',
+  LOCAL_LLM_IMPORT_GGUF: 'local-llm:import-gguf',
+  LOCAL_LLM_BIND_HUB_MANIFEST: 'local-llm:bind-hub-manifest',
+  LOCAL_LLM_BIND_REMOTE: 'local-llm:bind-remote',
+  LOCAL_LLM_CLEAR_REMOTE: 'local-llm:clear-remote',
+  LOCAL_LLM_DELETE: 'local-llm:delete',
+  LOCAL_LLM_STATUS: 'local-llm:status',
+  LOCAL_LLM_STOP: 'local-llm:stop',
+  LOCAL_LLM_INFER: 'local-llm:infer',
+  LOCAL_LLM_CLOUD_ESCALATE: 'local-llm:cloud-escalate',
+  LOCAL_LLM_STATUS_CHANGED: 'local-llm:status-changed',
+  LOCAL_LLM_DOWNLOAD_PROGRESS: 'local-llm:download-progress'
 } as const
 
 export type IPCChannel = (typeof IPC)[keyof typeof IPC]

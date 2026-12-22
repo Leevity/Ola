@@ -1,0 +1,25 @@
+{
+  "id": "boss-zhipin",
+  "name": "BOSS 直聘",
+  "category": "platform",
+  "version": "1.0.0",
+  "defaultExecutor": "freefall",
+  "urlPatterns": ["zhipin.com", "www.zhipin.com"],
+  "domFingerprints": ["job-detail-box", "btn-startchat", "boss-chat"],
+  "loginCheck": {
+    "loggedInSelectors": [".nav-figure", ".user-nav", "[ka='header-username']"],
+    "loginRequiredSelectors": [".header-login-btn", ".sign-form", ".qr-code-box"]
+  },
+  "anchors": {
+    "applyButton": ["a.btn-startchat", "button:has-text('立即沟通')", ".btn-more"],
+    "resumeUploadInput": ["input[type='file']"],
+    "submitButton": ["button.btn-send", "button:has-text('发送')"]
+  },
+  "interceptionPatterns": ["验证码", "滑块", "微信扫码", "短信验证", "安全验证"],
+  "preflight": {
+    "status": "unverified",
+    "lastVerifiedAt": null,
+    "lastError": null
+  },
+  "history": []
+}

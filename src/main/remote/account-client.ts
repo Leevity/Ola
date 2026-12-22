@@ -1,8 +1,13 @@
-import { canPersistSecrets } from '../credentials/secure-storage-policy'
-import { waitForSafeStorageKeyPersistence } from '../credentials/safe-storage-key-persistence'
+import {
+  decryptAppSecret,
+  encryptAppSecret,
+  isAppSecretEncryptionAvailable,
+  isIncompatibleAppSecretError,
+  waitForAppSecretKeyPersistence
+} from '../credentials/app-secret-crypto'
 import { olaDataRoot } from '../lib/ola-data-root'
 import { publicWorkspaceDirectory, publicModelDirectory } from '../../shared/workspace-directory'
-import { app, safeStorage, shell } from 'electron'
+import { app, shell } from 'electron'
 import { mkdir, readFile, rename, writeFile, unlink } from 'fs/promises'
 import { join } from 'path'
 import { createHash, createPrivateKey, randomBytes, randomUUID, sign } from 'crypto'
@@ -34,6 +39,17 @@ type RemoteAuthState = {
   workspaceDirectoryCache?: OfflineWorkspaceSnapshot
 }
 
+export interface AccountUsageSummary {
+  period?: string
+  scope?: string
+  used: number
+  limit: number
+  remaining: number
+  bonusRemaining: number
+  monthlyLimitOverride?: number | null
+  unlimited?: boolean
+}
+
 export type RemoteAccountOperation =
   | 'hydrate'
   | 'register'
@@ -53,6 +69,7 @@ export type RemoteAccountOperation =
   | 'mesh-event-list'
   | 'workspace-list'
   | 'workspace-model-resources'
+  | 'account-usage'
   | 'device-signaling-token'
   | 'pairing-create'
   | 'pairing-revoke'
@@ -138,10 +155,10 @@ function pendingOAuthPath(): string {
 
 async function loadPendingOAuthState(): Promise<typeof pendingOAuthState> {
   if (pendingOAuthState) return pendingOAuthState
-  if (!canPersistSecrets(safeStorage)) return null
+  if (!isAppSecretEncryptionAvailable()) return null
   try {
     const encrypted = await readFile(pendingOAuthPath())
-    pendingOAuthState = JSON.parse(safeStorage.decryptString(encrypted))
+    pendingOAuthState = JSON.parse(decryptAppSecret(encrypted))
     return pendingOAuthState
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -151,15 +168,15 @@ async function loadPendingOAuthState(): Promise<typeof pendingOAuthState> {
 
 async function savePendingOAuthState(state: typeof pendingOAuthState): Promise<void> {
   pendingOAuthState = state
-  if (!state || !canPersistSecrets(safeStorage)) {
+  if (!state || !isAppSecretEncryptionAvailable()) {
     await unlink(pendingOAuthPath()).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
     return
   }
   await mkdir(app.getPath('userData'), { recursive: true })
-  const encrypted = safeStorage.encryptString(JSON.stringify(state))
-  await waitForSafeStorageKeyPersistence()
+  const encrypted = encryptAppSecret(JSON.stringify(state))
+  await waitForAppSecretKeyPersistence()
   await writeFile(pendingOAuthPath(), encrypted, { mode: 0o600 })
 }
 
@@ -192,10 +209,10 @@ function oauthWebBaseUrl(apiBaseUrl: string): string {
 
 async function loadState(): Promise<RemoteAuthState | null> {
   if (authStateLoaded) return memoryState
-  if (!canPersistSecrets(safeStorage)) return null
+  if (!isAppSecretEncryptionAvailable()) return null
   try {
     const encrypted = await readFile(vaultPath())
-    memoryState = JSON.parse(safeStorage.decryptString(encrypted)) as RemoteAuthState | null
+    memoryState = JSON.parse(decryptAppSecret(encrypted)) as RemoteAuthState | null
     authStateLoaded = true
     if (!memoryState) return null
     const migratedApiBaseUrl = migrateLegacyRemoteApiBaseUrl(memoryState.apiBaseUrl)
@@ -206,6 +223,19 @@ async function loadState(): Promise<RemoteAuthState | null> {
     return memoryState
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (isIncompatibleAppSecretError(error)) {
+      console.warn(
+        '[RemoteAccount] Legacy incompatible auth state detected; clearing stale file so user can sign in again.'
+      )
+      await unlink(vaultPath()).catch((unlinkError: NodeJS.ErrnoException) => {
+        if (unlinkError.code !== 'ENOENT') {
+          console.warn('[RemoteAccount] Failed to remove legacy auth state file:', unlinkError)
+        }
+      })
+      memoryState = null
+      authStateLoaded = true
+      return null
+    }
     throw error
   }
 }
@@ -232,7 +262,7 @@ async function saveState(
     .catch(() => undefined)
     .then(async () => {
       if (revision !== authStateRevision) return
-      if (!state || !canPersistSecrets(safeStorage)) {
+      if (!state || !isAppSecretEncryptionAvailable()) {
         await unlink(vaultPath()).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error
         })
@@ -241,8 +271,8 @@ async function saveState(
       const target = vaultPath()
       const temporary = `${target}.${randomUUID()}.tmp`
       await mkdir(app.getPath('userData'), { recursive: true })
-      const encrypted = safeStorage.encryptString(JSON.stringify(state))
-      await waitForSafeStorageKeyPersistence()
+      const encrypted = encryptAppSecret(JSON.stringify(state))
+      await waitForAppSecretKeyPersistence()
       try {
         await writeFile(temporary, encrypted, { mode: 0o600 })
         if (revision === authStateRevision) await rename(temporary, target)
@@ -375,6 +405,7 @@ const REMOTE_ACCOUNT_OPERATIONS = new Set<RemoteAccountOperation>([
   'mesh-event-list',
   'workspace-list',
   'workspace-model-resources',
+  'account-usage',
   'device-signaling-token',
   'pairing-create',
   'pairing-revoke',
@@ -441,6 +472,7 @@ function validateAccountRequest(request: RemoteAccountRequest): Record<string, u
     'mesh-event-list': ['targetNodeId', 'after'],
     'workspace-list': [],
     'workspace-model-resources': ['workspaceId'],
+    'account-usage': [],
     'device-signaling-token': ['deviceId'],
     'pairing-create': ['deviceId'],
     'pairing-revoke': ['deviceId'],
@@ -553,6 +585,17 @@ export async function invokeRemoteAccount(request: RemoteAccountRequest): Promis
         state.token
       )
     )
+  }
+  if (request.operation === 'account-usage') {
+    if (!state?.token || state.apiBaseUrl !== apiBaseUrl)
+      throw new Error('Login is required before loading Ola account usage')
+    const raw = await apiRequest<Record<string, unknown>>(
+      apiBaseUrl,
+      '/api/control/usage',
+      undefined,
+      state.token
+    )
+    return normalizeAccountUsage(raw)
   }
   if (request.operation === 'logout') {
     applyAccessMode('none')
@@ -1113,12 +1156,134 @@ export async function openManagedModelRequest(input: {
     body: Buffer.from(input.body)
   })
   if (!response.ok) {
-    await response.body?.cancel()
-    throw new Error(
-      `Ola model unavailable (${response.status}). Refresh your workspace or select a local model.`
-    )
+    const bodyText = await readBoundedErrorBody(response, 8 * 1024)
+    const parsed = parseManagedGatewayErrorBody(bodyText)
+    const friendly = formatManagedGatewayError(response.status, parsed.code, parsed.message)
+    throw new ManagedModelGatewayError(friendly, response.status, parsed.code)
   }
   return response
+}
+
+export class ManagedModelGatewayError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string
+  ) {
+    super(message)
+    this.name = 'ManagedModelGatewayError'
+  }
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function normalizeAccountUsage(raw: Record<string, unknown>): AccountUsageSummary {
+  const used = Math.max(0, finiteNumber(raw.used) ?? 0)
+  const limit = Math.max(0, finiteNumber(raw.limit) ?? 0)
+  const remaining = Math.max(0, finiteNumber(raw.remaining) ?? Math.max(0, limit - used))
+  const bonusRemaining = Math.max(0, finiteNumber(raw.bonusRemaining) ?? 0)
+  const overrideRaw = finiteNumber(raw.monthlyLimitOverride)
+  const period = typeof raw.period === 'string' && raw.period.trim() ? raw.period.trim() : undefined
+  const scope = typeof raw.scope === 'string' && raw.scope.trim() ? raw.scope.trim() : undefined
+  const unlimited = raw.unlimited === true
+  return {
+    ...(period ? { period } : {}),
+    ...(scope ? { scope } : {}),
+    used,
+    limit,
+    remaining,
+    bonusRemaining,
+    monthlyLimitOverride: overrideRaw !== null ? overrideRaw : null,
+    unlimited
+  }
+}
+
+async function readBoundedErrorBody(response: Response, maxBytes: number): Promise<string> {
+  const body = response.body
+  if (!body) return ''
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read()
+      if (done || !value) break
+      const remaining = maxBytes - total
+      if (value.byteLength <= remaining) {
+        chunks.push(value)
+        total += value.byteLength
+      } else {
+        chunks.push(value.subarray(0, remaining))
+        total += remaining
+        break
+      }
+    }
+  } catch {
+    // Ignore stream errors while reading an error response body.
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+  return Buffer.concat(chunks).toString('utf8').trim()
+}
+
+function parseManagedGatewayErrorBody(text: string): { code?: string; message?: string } {
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    let code = typeof parsed.code === 'string' ? parsed.code.trim() : undefined
+    let message = typeof parsed.message === 'string' ? parsed.message.trim() : undefined
+    const errField = parsed.error
+    if (typeof errField === 'string' && errField.trim()) {
+      if (!message) message = errField.trim()
+    } else if (errField && typeof errField === 'object' && !Array.isArray(errField)) {
+      const nested = errField as Record<string, unknown>
+      if (!code && typeof nested.code === 'string' && nested.code.trim()) {
+        code = nested.code.trim()
+      }
+      if (!message && typeof nested.message === 'string' && nested.message.trim()) {
+        message = nested.message.trim()
+      }
+    }
+    return { code, message }
+  } catch {
+    return { message: text.length <= 240 && !/^[{[<]/.test(text) ? text : undefined }
+  }
+}
+
+function formatManagedGatewayError(status: number, code?: string, message?: string): string {
+  const normalizedCode = (code ?? '').toLowerCase()
+  const normalizedMessage = (message ?? '').toLowerCase()
+  if (status === 429) {
+    if (
+      normalizedCode === 'quota_exhausted' ||
+      normalizedMessage.includes('monthly model request allowance is exhausted')
+    ) {
+      return '本月平台模型免费额度已用完，请联系管理员追加额度或切换为个人 API Key。'
+    }
+    if (
+      normalizedCode === 'rate_limit_exceeded' ||
+      normalizedCode === 'concurrency_limit_exceeded'
+    ) {
+      return '请求过于频繁，请稍后再试。'
+    }
+    return '当前平台模型请求受限，请稍后再试或切换为个人 API Key。'
+  }
+  if (status === 403 && normalizedCode === 'email_verification_required') {
+    return '请先完成邮箱验证后再使用平台默认模型。'
+  }
+  if (status === 403 && normalizedCode === 'account_not_approved') {
+    return '当前账号尚未通过审核，暂时无法使用平台默认模型。'
+  }
+  if (status === 400 && normalizedCode === 'request_too_large') {
+    return '当前对话内容或附件超出单次请求上限，请精简后重试。'
+  }
+  if (message) {
+    return `${message} (${status})`
+  }
+  return `Ola model unavailable (${status}). Refresh your workspace or select a local model.`
 }
 
 /** Main-only public metadata lookup; it never returns account credentials or tickets. */

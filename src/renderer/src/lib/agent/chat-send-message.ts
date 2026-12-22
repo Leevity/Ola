@@ -231,8 +231,7 @@ export async function sendChatMessage(
   let sessionId = targetSessionId ?? chatStore.activeSessionId
   if (!sessionId) {
     const effectiveCreateMode = sendModeParams?.appMode ?? uiStore.mode
-    const chatWorkingFolder =
-      effectiveCreateMode === 'chat' ? await ensureDefaultChatWorkingFolder() : undefined
+    const chatWorkingFolder = await ensureDefaultChatWorkingFolder()
     sessionId = chatStore.createSession(effectiveCreateMode, undefined, {
       ...options,
       preserveProjectless: true,

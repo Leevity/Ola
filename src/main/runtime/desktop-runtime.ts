@@ -30,6 +30,7 @@ import {
   createLocalGlobFilesTool
 } from '../../runtime/tools/local-find-files'
 import { createExtensionRuntimeTools } from '../extensions/extension-runtime-tools'
+import { createLiveExtensionHostBridgeDeps } from '../extensions/extension-live-host-bridge'
 import { getExtensionManager, getExtensionService } from '../extensions/extension-runtime'
 import {
   createLegacyWebFetchRuntimeTool,
@@ -129,6 +130,7 @@ import {
 } from '../../runtime/host/desktop-connection'
 import { LOCAL_PERSONAL_WORKSPACE_ID } from '../../shared/runtime/model-source'
 import { createRuntimeHostBridge, type RuntimeHostBridge } from './runtime-host-bridge'
+import { getLocalLlmService } from '../local-llm/service'
 import {
   isolatedRuntimeSupported,
   startIsolatedRuntimeService,
@@ -483,11 +485,17 @@ export class DesktopRuntime {
           : await createExtensionRuntimeTools(
               getExtensionService(),
               run.extensionIds,
-              async ({ extensionId, toolName, input }) =>
-                await getExtensionManager().admitCall(extensionId, 'http.request', {
-                  toolName,
-                  input
-                })
+              async ({ extensionId, toolName, toolKind, input }) =>
+                await getExtensionManager().admitCall(
+                  extensionId,
+                  toolKind === 'js' ? 'js.tool' : 'http.request',
+                  { toolName, input }
+                ),
+              {
+                grantedCapabilitiesFor: async (extensionId) =>
+                  (await getExtensionManager().describe(extensionId)).granted,
+                hostBridgeDeps: createLiveExtensionHostBridgeDeps()
+              }
             )
         const mcpTools = scenarioPolicy
           ? []
@@ -603,7 +611,8 @@ export class DesktopRuntime {
         authorize,
         provider: adapter,
         tools,
-        workspaceIds
+        workspaceIds,
+        localLlmEndpoint: () => getLocalLlmService().getActiveEndpointInfo()
       })
       client.onRequest(bridge.handle)
       let service: RuntimeServiceHandle

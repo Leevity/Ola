@@ -49,7 +49,7 @@ export function parseModelSource(input: unknown): ModelSource {
     (value.kind === 'ola-personal' || value.kind === 'ola-team') &&
     keys === 'kind,resourceId,workspaceId' &&
     identifier(value.workspaceId) &&
-    value.workspaceId !== LOCAL_PERSONAL_WORKSPACE_ID &&
+    (value.kind === 'ola-personal' || value.workspaceId !== LOCAL_PERSONAL_WORKSPACE_ID) &&
     identifier(value.resourceId)
   ) {
     return { kind: value.kind, workspaceId: value.workspaceId, resourceId: value.resourceId }
@@ -65,11 +65,19 @@ export function legacyModelSource(
 ): ModelSource {
   if (!providerId.startsWith('ola-managed:'))
     return parseModelSource({ kind: 'local', providerId, modelId })
+  const workspaceId = providerId.slice(12)
+  if (workspaceKind === 'local-personal' && workspaceId === LOCAL_PERSONAL_WORKSPACE_ID) {
+    return parseModelSource({
+      kind: 'ola-personal',
+      workspaceId,
+      resourceId: modelId
+    })
+  }
   if (workspaceKind !== 'ola-personal' && workspaceKind !== 'ola-team')
     throw new ModelBindingError('WORKSPACE_MISMATCH')
   return parseModelSource({
     kind: workspaceKind,
-    workspaceId: providerId.slice(12),
+    workspaceId,
     resourceId: modelId
   })
 }

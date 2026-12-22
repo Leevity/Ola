@@ -200,26 +200,6 @@ export function createChatSessionSlice(set: ChatStoreSet, get: ChatStoreGet): Ch
         }
       })
       dbCreateSession(newSession)
-      if (!targetProjectId && !preserveProjectless) {
-        void get()
-          .ensureDefaultProject()
-          .then((project) => {
-            if (!project) return
-            set((state) => {
-              const session = state.sessions.find((item) => item.id === id)
-              if (!session || session.projectId) return
-              session.projectId = project.id
-              session.workingFolder = project.workingFolder
-              session.sshConnectionId = project.sshConnectionId
-              state.activeProjectId = project.id
-            })
-            dbUpdateSession(id, {
-              projectId: project.id,
-              workingFolder: project.workingFolder ?? null,
-              sshConnectionId: project.sshConnectionId ?? null
-            })
-          })
-      }
       useTaskStore.getState().clearTasks()
       usePlanStore.getState().setActivePlan(null)
       useUIStore.getState().syncSessionScopedState(id)
@@ -652,26 +632,6 @@ export function createChatSessionSlice(set: ChatStoreSet, get: ChatStoreGet): Ch
         }
       })
       dbCreateSession(normalizedSession)
-      if (!targetProjectId) {
-        void get()
-          .ensureDefaultProject()
-          .then((defaultProject) => {
-            if (!defaultProject) return
-            set((state) => {
-              const target = state.sessions.find((item) => item.id === normalizedSession.id)
-              if (!target || target.projectId) return
-              target.projectId = defaultProject.id
-              target.workingFolder = defaultProject.workingFolder
-              target.sshConnectionId = defaultProject.sshConnectionId
-              state.activeProjectId = defaultProject.id
-            })
-            dbUpdateSession(normalizedSession.id, {
-              projectId: defaultProject.id,
-              workingFolder: defaultProject.workingFolder ?? null,
-              sshConnectionId: defaultProject.sshConnectionId ?? null
-            })
-          })
-      }
       normalizedSession.messages.forEach((msg, i) => dbAddMessage(normalizedSession.id, msg, i))
       useTaskStore.getState().clearTasks()
       const activePlan = usePlanStore.getState().getPlanBySession(normalizedSession.id)
@@ -728,26 +688,6 @@ export function createChatSessionSlice(set: ChatStoreSet, get: ChatStoreGet): Ch
         }
       })
       dbCreateSession(normalizedSession)
-      if (!targetProjectId) {
-        void get()
-          .ensureDefaultProject()
-          .then((defaultProject) => {
-            if (!defaultProject) return
-            set((state) => {
-              const target = state.sessions.find((item) => item.id === normalizedSession.id)
-              if (!target || target.projectId) return
-              target.projectId = defaultProject.id
-              target.workingFolder = defaultProject.workingFolder
-              target.sshConnectionId = defaultProject.sshConnectionId
-              state.activeProjectId = defaultProject.id
-            })
-            dbUpdateSession(normalizedSession.id, {
-              projectId: defaultProject.id,
-              workingFolder: defaultProject.workingFolder ?? null,
-              sshConnectionId: defaultProject.sshConnectionId ?? null
-            })
-          })
-      }
       normalizedSession.messages.forEach((msg, i) => dbAddMessage(normalizedSession.id, msg, i))
       useTaskStore.getState().clearTasks()
       const activePlan = usePlanStore.getState().getPlanBySession(normalizedSession.id)

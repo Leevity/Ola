@@ -457,5 +457,10 @@ export async function* streamTsRuntimeTextTurn(
         }
       ).catch(() => undefined)
     }
+    if (source.kind !== 'local') {
+      void import('../../stores/remote-account-store')
+        .then(({ useRemoteAccountStore }) => useRemoteAccountStore.getState().refreshUsage())
+        .catch(() => undefined)
+    }
   }
 }

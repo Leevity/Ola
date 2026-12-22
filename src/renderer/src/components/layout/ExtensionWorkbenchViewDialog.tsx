@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Dialog,
@@ -12,12 +12,13 @@ import { IPC } from '@renderer/lib/ipc/channels'
 import { useUIStore } from '@renderer/stores/ui-store'
 
 const VIEW_CSP =
-  "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; script-src 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'"
+  "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'"
 
 export function ExtensionWorkbenchViewDialog(): React.JSX.Element {
   const { t } = useTranslation('layout')
   const target = useUIStore((state) => state.extensionWorkbenchView)
   const close = useUIStore((state) => state.closeExtensionWorkbenchView)
+  const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const [html, setHtml] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -40,9 +41,19 @@ export function ExtensionWorkbenchViewDialog(): React.JSX.Element {
           )
           return
         }
-        setHtml(
-          `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${VIEW_CSP}"></head><body>${response.content}</body></html>`
-        )
+        const trimmed = response.content.trim()
+        const hasDocHead = /^<!doctype html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed)
+        if (hasDocHead) {
+          const cspTag = `<meta http-equiv="Content-Security-Policy" content="${VIEW_CSP}">`
+          const injected = /<head[^>]*>/i.test(trimmed)
+            ? trimmed.replace(/<head([^>]*)>/i, `<head$1>${cspTag}`)
+            : `${cspTag}${trimmed}`
+          setHtml(injected)
+        } else {
+          setHtml(
+            `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${VIEW_CSP}"></head><body>${response.content}</body></html>`
+          )
+        }
       })
       .catch(() => {
         if (cancelled) return
@@ -58,6 +69,64 @@ export function ExtensionWorkbenchViewDialog(): React.JSX.Element {
     }
   }, [target, t])
 
+  useEffect(() => {
+    if (!target) return
+    const activeExtensionId = target.extensionId
+    const handleMessage = (ev: MessageEvent): void => {
+      const iframeWindow = iframeRef.current?.contentWindow
+      if (!iframeWindow || ev.source !== iframeWindow) return
+      const payload = ev.data as {
+        type?: unknown
+        reqId?: unknown
+        toolName?: unknown
+        input?: unknown
+      } | null
+      if (!payload || payload.type !== 'ola-extension-invoke-tool') return
+      const reqId = typeof payload.reqId === 'string' ? payload.reqId : ''
+      const toolName = typeof payload.toolName === 'string' ? payload.toolName.trim() : ''
+      if (!reqId || !toolName) return
+
+      const input =
+        payload.input && typeof payload.input === 'object' && !Array.isArray(payload.input)
+          ? (payload.input as Record<string, unknown>)
+          : {}
+
+      // Always pin the extension ID to the opened view's own extension so an iframe
+      // cannot invoke tools belonging to another extension.
+      void ipcClient
+        .invoke(IPC.EXTENSION_EXECUTE_TOOL, {
+          id: activeExtensionId,
+          toolName,
+          input
+        })
+        .then((res) => {
+          const maybeErr =
+            res && typeof res === 'object' && typeof (res as { error?: unknown }).error === 'string'
+              ? (res as { error: string }).error
+              : null
+          iframeRef.current?.contentWindow?.postMessage(
+            maybeErr
+              ? { type: 'ola-extension-tool-result', reqId, error: maybeErr }
+              : { type: 'ola-extension-tool-result', reqId, result: res },
+            '*'
+          )
+        })
+        .catch((err) => {
+          iframeRef.current?.contentWindow?.postMessage(
+            {
+              type: 'ola-extension-tool-result',
+              reqId,
+              error: err instanceof Error ? err.message : String(err)
+            },
+            '*'
+          )
+        })
+    }
+
+    window.addEventListener('message', handleMessage)
+    return () => window.removeEventListener('message', handleMessage)
+  }, [target])
+
   return (
     <Dialog open={Boolean(target)} onOpenChange={(open) => !open && close()}>
       <DialogContent className="flex h-[min(82vh,900px)] w-[min(92vw,1200px)] max-w-none flex-col overflow-hidden p-0">
@@ -70,11 +139,12 @@ export function ExtensionWorkbenchViewDialog(): React.JSX.Element {
         <div className="min-h-0 flex-1 bg-background">
           {html ? (
             <iframe
+              ref={iframeRef}
               title={
                 target?.view.title ?? t('extensionView.title', { defaultValue: 'Extension view' })
               }
               srcDoc={html}
-              sandbox=""
+              sandbox="allow-scripts"
               referrerPolicy="no-referrer"
               className="size-full border-0"
             />

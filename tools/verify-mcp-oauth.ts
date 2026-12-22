@@ -59,13 +59,13 @@ assert.match(provider, /function serverScopedBackend\(/)
 assert.doesNotMatch(provider, /client_secret/)
 
 // ── Credentials at rest ──
-assert.match(store, /safeStorage\s*\.\s*encryptString/)
-assert.match(store, /safeStorage\s*\.\s*decryptString/)
-assert.match(store, /backend !== 'basic_text'/)
+assert.match(store, /available:\s*isAppSecretEncryptionAvailable/)
+assert.match(store, /encrypt:\s*encryptAppSecret/)
+assert.match(store, /decrypt:\s*decryptAppSecret/)
 assert.match(store, /mode:\s*0o600/)
 assert.match(store, /mode:\s*0o700/)
 assert.match(store, /await rename\(\s*temporary,\s*this\s*\.\s*path\s*\)/)
-assert.match(store, /readyForCommit:\s*waitForSafeStorageKeyPersistence/)
+assert.match(store, /readyForCommit:\s*waitForAppSecretKeyPersistence/)
 assert.match(store, /await this\s*\.\s*cryptography\s*\.\s*readyForCommit\?\s*\.\s*\(\s*\)/)
 // Unavailable keychain ⇒ memory only, never a plaintext file.
 assert.match(store, /this\s*\.\s*memoryOnly = true/)

@@ -1,0 +1,272 @@
+{
+  "schemaVersion": 1,
+  "id": "ola-job-apply",
+  "name": "Ola Job Apply",
+  "version": "1.0.0",
+  "description": "人机双驱动求职自动投递插件：支持多版本简历与画像管理、双执行器（内置浏览器/Freefall）调度、凭据保险库零明文代填、站点 Playbook Preflight 与自愈刷新、跨渠道去重与风控熔断、人工接管断点续跑及投递漏斗报表。",
+  "entry": "index.js",
+  "permissions": {
+    "capabilities": {
+      "required": [
+        "filesystem.read",
+        "filesystem.write",
+        "secret.read",
+        "agent.tool",
+        "window.notify"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "job_resume_manage",
+      "description": "管理多版本简历与结构化画像：支持 list / upload / delete / set_default / save_profile / get_profile。",
+      "kind": "js",
+      "handler": "jobResumeManage",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["list", "upload", "delete", "set_default", "save_profile", "get_profile"]
+          },
+          "resumeId": { "type": "string" },
+          "label": { "type": "string" },
+          "fileName": { "type": "string" },
+          "base64Content": { "type": "string" },
+          "mimeType": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "setAsDefault": { "type": "boolean" },
+          "profile": { "type": "object" }
+        },
+        "required": ["action"]
+      }
+    },
+    {
+      "name": "job_config_get",
+      "description": "读取完整求职预处理配置（岗位偏好、黑名单、执行器路由、凭据映射、风控红线）。",
+      "kind": "js",
+      "handler": "jobConfigGet",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "job_config_update",
+      "description": "局部或全量更新求职预处理配置，强校验上限、间隔和合法执行器枚举。",
+      "kind": "js",
+      "handler": "jobConfigUpdate",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preferences": { "type": "object" },
+          "execution": { "type": "object" },
+          "credentials": { "type": "object" },
+          "riskControl": { "type": "object" }
+        }
+      }
+    },
+    {
+      "name": "job_credentials_list",
+      "description": "通过宿主安全桥接返回脱敏凭据列表供站点账号绑定，绝不包含明文密码。",
+      "kind": "js",
+      "handler": "jobCredentialsList",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": { "type": "string" }
+        }
+      }
+    },
+    {
+      "name": "job_playbook_list",
+      "description": "列出所有内置与本地覆盖的招聘平台/ATS Playbook、版本号与 Preflight 健康状态。",
+      "kind": "js",
+      "handler": "jobPlaybookList",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": { "type": "string", "enum": ["all", "platform", "ats", "generic"] }
+        }
+      }
+    },
+    {
+      "name": "job_playbook_preflight",
+      "description": "对指定站点或目标 URL 执行登录态与关键锚点探针验证，输出 preflight_report 卡片。",
+      "kind": "js",
+      "handler": "jobPlaybookPreflight",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbookId": { "type": "string" },
+          "url": { "type": "string" },
+          "executor": { "type": "string", "enum": ["builtin-browser", "freefall"] }
+        }
+      }
+    },
+    {
+      "name": "job_playbook_refresh",
+      "description": "页面改版自愈工具：propose 抓取快照生成锚点补丁，apply 应用升级并归档历史，rollback 回滚历史版本。",
+      "kind": "js",
+      "handler": "jobPlaybookRefresh",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "enum": ["propose", "apply", "rollback"] },
+          "playbookId": { "type": "string" },
+          "url": { "type": "string" },
+          "executor": { "type": "string", "enum": ["builtin-browser", "freefall"] },
+          "patch": { "type": "object" },
+          "targetVersion": { "type": "string" }
+        },
+        "required": ["action", "playbookId"]
+      }
+    },
+    {
+      "name": "job_queue_enqueue",
+      "description": "批量入池候选岗位（平台岗位或公司官网 URL），自动去重、黑名单过滤、ATS 指纹识别与匹配分筛查。",
+      "kind": "js",
+      "handler": "jobQueueEnqueue",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": { "type": "object" }
+          }
+        },
+        "required": ["jobs"]
+      }
+    },
+    {
+      "name": "job_queue_list",
+      "description": "按状态/渠道/公司筛选待投递、挂起待接管及历史台账，输出 job_match_table 卡片。",
+      "kind": "js",
+      "handler": "jobQueueList",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "channel": { "type": "string" },
+          "company": { "type": "string" },
+          "limit": { "type": "integer" }
+        }
+      }
+    },
+    {
+      "name": "job_run_start",
+      "description": "启动单条或批量投递：强制检查 Preflight、每日配额、熔断器、按配置路由 builtin-browser/freefall、凭据安全代填与断点挂起。",
+      "kind": "js",
+      "handler": "jobRunStart",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobIds": { "type": "array", "items": { "type": "string" } },
+          "resumeId": { "type": "string" },
+          "limit": { "type": "integer" },
+          "skipPreflight": { "type": "boolean" },
+          "autoSubmit": { "type": "boolean" }
+        }
+      }
+    },
+    {
+      "name": "job_run_resume",
+      "description": "人工处理完 paused_for_human 后续跑指定任务，支持附带人工回答的自定义问题答案。",
+      "kind": "js",
+      "handler": "jobRunResume",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "customAnswer": { "type": "string" },
+          "skip": { "type": "boolean" }
+        },
+        "required": ["jobId"]
+      }
+    },
+    {
+      "name": "job_ledger_update",
+      "description": "手动或自动更新投递后续状态（viewed/interview/rejected/queued/skipped）与备注。",
+      "kind": "js",
+      "handler": "jobLedgerUpdate",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["discovered", "queued", "preflight_ok", "in_progress", "paused_for_human", "submitted", "viewed", "interview", "rejected", "failed", "skipped"]
+          },
+          "note": { "type": "string" }
+        },
+        "required": ["jobId", "status"]
+      }
+    },
+    {
+      "name": "job_report_summary",
+      "description": "生成投递漏斗、每日趋势、渠道转化率、失败原因聚合与 CSV 导出，输出 apply_funnel 卡片。",
+      "kind": "js",
+      "handler": "jobReportSummary",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exportCsv": { "type": "boolean" },
+          "days": { "type": "integer" }
+        }
+      }
+    }
+  ],
+  "views": [
+    {
+      "name": "workbench",
+      "title": "求职投递工作台",
+      "description": "管理多版本简历、投递策略、执行器与凭据绑定、站点 Playbook 校验与人工接管队列。",
+      "entry": "views/workbench.html"
+    }
+  ],
+  "commands": [
+    {
+      "name": "open_job_apply_workbench",
+      "title": "打开求职投递工作台",
+      "description": "打开 Ola Job Apply 5-Tab 独立工作台",
+      "keywords": ["job", "apply", "resume", "求职", "投递", "简历"],
+      "view": "workbench"
+    }
+  ],
+  "components": [
+    {
+      "name": "job_match_table",
+      "type": "html",
+      "entry": "components/job-match-table.html",
+      "title": "岗位匹配与队列",
+      "description": "展示发现的岗位列表、公司、ATS 类型、匹配分与跳过/入队状态。"
+    },
+    {
+      "name": "preflight_report",
+      "type": "html",
+      "entry": "components/preflight-report.html",
+      "title": "Preflight 站点校验报告",
+      "description": "展示启动前站点校验结果与 Playbook 刷新前后 diff。"
+    },
+    {
+      "name": "apply_funnel",
+      "type": "html",
+      "entry": "components/apply-funnel.html",
+      "title": "投递漏斗与渠道报表",
+      "description": "展示投递漏斗指标与渠道统计。"
+    }
+  ]
+}

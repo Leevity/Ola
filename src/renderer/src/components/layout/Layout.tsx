@@ -172,6 +172,11 @@ const RemoteMeshTaskInbox = lazy(async () => {
   return { default: mod.RemoteMeshTaskInbox }
 })
 
+const OlaAIModal = lazy(async () => {
+  const mod = await import('@renderer/components/ola-ai/OlaAIModal')
+  return { default: mod.OlaAIModal }
+})
+
 function LazyPageFallback({ label }: { label: string }): React.JSX.Element {
   return <SurfaceStateView state={{ kind: 'loading', label }} />
 }
@@ -1893,6 +1898,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
       <Suspense fallback={null}>
         <RemoteControlHost />
         <RemoteMeshTaskInbox />
+        <OlaAIModal />
       </Suspense>
       {extensionWorkbenchViewOpen ? (
         <Suspense fallback={null}>

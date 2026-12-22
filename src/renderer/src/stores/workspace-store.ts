@@ -31,6 +31,7 @@ type WorkspaceStore = {
   clearOlaState: () => void
   getWorkspaces: () => WorkspaceContext[]
   getActiveWorkspace: () => WorkspaceContext
+  getPersonalCloudModels: () => OlaModelResource[]
 }
 
 function normalizeWorkspaces(workspaces: WorkspaceContext[]): WorkspaceContext[] {
@@ -104,6 +105,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
           activeWorkspaceId === LOCAL_PERSONAL_WORKSPACE_ID ||
           olaWorkspaces.some((workspace) => workspace.id === activeWorkspaceId)
         const visibleIds = new Set(olaWorkspaces.map((workspace) => workspace.id))
+        visibleIds.add(LOCAL_PERSONAL_WORKSPACE_ID)
         const resourcesByWorkspace = Object.fromEntries(
           Object.entries(get().resourcesByWorkspace).filter(([workspaceId]) =>
             visibleIds.has(workspaceId)
@@ -117,7 +119,10 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
         })
       },
       setResources: (workspaceId, resources) => {
-        if (!get().olaWorkspaces.some((workspace) => workspace.id === workspaceId)) return
+        const isAllowedWorkspace =
+          workspaceId === LOCAL_PERSONAL_WORKSPACE_ID ||
+          get().olaWorkspaces.some((workspace) => workspace.id === workspaceId)
+        if (!isAllowedWorkspace) return
         set((state) => ({
           resourcesByWorkspace: { ...state.resourcesByWorkspace, [workspaceId]: resources },
           lastSyncedAt: Date.now()
@@ -134,7 +139,9 @@ export const useWorkspaceStore = create<WorkspaceStore>()(
       getActiveWorkspace: () =>
         get()
           .getWorkspaces()
-          .find((workspace) => workspace.id === get().activeWorkspaceId) ?? LOCAL_PERSONAL_WORKSPACE
+          .find((workspace) => workspace.id === get().activeWorkspaceId) ??
+        LOCAL_PERSONAL_WORKSPACE,
+      getPersonalCloudModels: () => get().resourcesByWorkspace[LOCAL_PERSONAL_WORKSPACE_ID] ?? []
     }),
     {
       name: 'ola.workspace-context.v1',

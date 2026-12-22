@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ola Job Apply 工作台</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--border); background: #0b1220; }
+    header h1 { margin: 0; font-size: 16px; }
+    .tabs { display: flex; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: #111827; flex-wrap: wrap; }
+    .tab-btn { background: transparent; color: var(--muted); border: 1px solid var(--border); padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+    .tab-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); font-weight: 600; }
+    main { padding: 16px; max-width: 1120px; margin: 0 auto; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+    .card h2 { margin: 0 0 10px; font-size: 14px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    input, select, textarea { background: #0f172a; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+    textarea { width: 100%; min-height: 80px; }
+    button { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 12px; }
+    button.secondary { background: #334155; }
+    button.warn { background: #b45309; }
+    button.danger { background: #b91c1c; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; background: #334155; }
+    .badge.ok { background: rgba(34,197,94,0.2); color: #86efac; }
+    .badge.warn { background: rgba(245,158,11,0.2); color: #fde68a; }
+    .badge.err { background: rgba(239,68,68,0.2); color: #fca5a5; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .kpi { background: #0f172a; border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+    .kpi .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+    #statusBar { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Ola Job Apply 求职投递工作台</h1>
+    <div id="statusBar">就绪</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="resumes">1. 简历库</button>
+    <button class="tab-btn" data-tab="config">2. 策略与执行器</button>
+    <button class="tab-btn" data-tab="playbooks">3. 站点方案 (Playbooks)</button>
+    <button class="tab-btn" data-tab="queue">4. 任务队列与人工接管</button>
+    <button class="tab-btn" data-tab="report">5. 投递报表</button>
+  </nav>
+
+  <main>
+    <!-- Tab 1: Resumes -->
+    <section id="tab-resumes" class="tab-panel active">
+      <div class="card">
+        <h2>上传多版本简历（PDF / DOCX / MD）</h2>
+        <div class="row">
+          <input id="resLabel" placeholder="简历标签，如：AI应用开发（2026）" />
+          <input id="resTags" placeholder="标签（逗号分隔，如 AI应用,Agent）" />
+          <input id="resFile" type="file" accept=".pdf,.docx,.doc,.md,.txt" />
+          <button id="btnUploadResume">上传并保存</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>已保存简历</h2>
+        <table>
+          <thead><tr><th>标签</th><th>文件名</th><th>大小</th><th>默认</th><th>操作</th></tr></thead>
+          <tbody id="resumeTableBody"></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>默认简历结构化画像（profile.json）</h2>
+        <textarea id="profileEditor" placeholder="加载中..."></textarea>
+        <div class="row" style="margin-top:8px;">
+          <button id="btnSaveProfile">保存画像</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Config & Executor -->
+    <section id="tab-config" class="tab-panel">
+      <div class="card">
+        <h2>求职偏好与黑名单</h2>
+        <div class="row">
+          <label>目标关键词 <input id="cfgKeywords" style="width:260px" /></label>
+          <label>排除词 <input id="cfgExclude" style="width:220px" /></label>
+          <label>城市 <input id="cfgCities" style="width:200px" /></label>
+        </div>
+        <div class="row">
+          <label>最低薪资(K) <input id="cfgMinSalary" type="number" style="width:80px" /></label>
+          <label>最低匹配分 <input id="cfgMinScore" type="number" style="width:80px" /></label>
+          <label>黑名单公司 <input id="cfgBlacklist" style="width:260px" /></label>
+        </div>
+      </div>
+      <div class="card">
+        <h2>执行器路由、凭据绑定与风控红线</h2>
+        <div class="row">
+          <label>全局默认执行器
+            <select id="cfgDefaultExecutor">
+              <option value="builtin-browser">Built-in Browser</option>
+              <option value="freefall">Freefall GUI</option>
+            </select>
+          </label>
+          <label>BOSS 直聘执行器
+            <select id="cfgBossExecutor">
+              <option value="freefall">Freefall GUI</option>
+              <option value="builtin-browser">Built-in Browser</option>
+            </select>
+          </label>
+          <label>提交模式
+            <select id="cfgSubmitMode">
+              <option value="confirm_before_submit">提交前人工确认</option>
+              <option value="auto_submit">自动提交</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>每日总上限 <input id="cfgDailyCap" type="number" style="width:80px" /></label>
+          <label>单站点上限 <input id="cfgSiteCap" type="number" style="width:80px" /></label>
+          <label>连续失败熔断 <input id="cfgMaxFail" type="number" style="width:80px" /></label>
+        </div>
+        <div class="row">
+          <label>绑定凭据（来自 Ola 凭据库，仅脱敏索引）
+            <select id="cfgCredSelect"><option value="">-- 未选择 --</option></select>
+          </label>
+          <input id="cfgCredSite" placeholder="站点ID，如 boss-zhipin" />
+          <button id="btnBindCred" class="secondary">绑定站点凭据</button>
+        </div>
+        <div class="row">
+          <button id="btnSaveConfig">保存全部配置</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Playbooks -->
+    <section id="tab-playbooks" class="tab-panel">
+      <div class="card">
+        <h2>站点与 ATS 流程方案（Playbooks）</h2>
+        <table>
+          <thead><tr><th>ID</th><th>名称</th><th>版本</th><th>执行器</th><th>Preflight 状态</th><th>操作</th></tr></thead>
+          <tbody id="playbookTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 4: Queue & Human Takeover -->
+    <section id="tab-queue" class="tab-panel">
+      <div class="card">
+        <h2>待投递与人工接管队列</h2>
+        <div class="row">
+          <button id="btnRunBatch">开始批量投递</button>
+          <button id="btnRefreshQueue" class="secondary">刷新队列</button>
+        </div>
+        <table>
+          <thead><tr><th>公司 / 岗位</th><th>渠道 / ATS</th><th>匹配分</th><th>状态 / 挂起原因</th><th>操作</th></tr></thead>
+          <tbody id="queueTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 5: Report -->
+    <section id="tab-report" class="tab-panel">
+      <div class="card">
+        <h2>投递漏斗与今日配额</h2>
+        <div class="kpi-grid" id="reportKpis"></div>
+        <div class="row">
+          <button id="btnExportCsv">导出 CSV 报表</button>
+          <button id="btnRefreshReport" class="secondary">刷新报表</button>
+        </div>
+        <pre id="csvPreview" style="display:none;max-height:200px;overflow:auto;background:#0b1220;padding:10px;border-radius:6px;"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const statusBar = document.getElementById('statusBar')
+    function setStatus(msg) { statusBar.textContent = msg }
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+    }
+
+    async function callTool(toolName, input = {}) {
+      setStatus(`正在调用 ${toolName}...`)
+      if (window.olaExtension && typeof window.olaExtension.invokeTool === 'function') {
+        const res = await window.olaExtension.invokeTool('ola-job-apply', toolName, input)
+        setStatus(res?.text || '完成')
+        return res
+      }
+      return await new Promise((resolve, reject) => {
+        const reqId = `req_${Date.now()}_${Math.random().toString(36).slice(2)}`
+        function onMsg(ev) {
+          if (ev.data && ev.data.type === 'ola-extension-tool-result' && ev.data.reqId === reqId) {
+            window.removeEventListener('message', onMsg)
+            if (ev.data.error) reject(new Error(ev.data.error))
+            else { setStatus(ev.data.result?.text || '完成'); resolve(ev.data.result) }
+          }
+        }
+        window.addEventListener('message', onMsg)
+        window.parent.postMessage({ type: 'ola-extension-invoke-tool', reqId, extensionId: 'ola-job-apply', toolName, input }, '*')
+      })
+    }
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'))
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'))
+        btn.classList.add('active')
+        document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active')
+        refreshTab(btn.dataset.tab)
+      })
+    })
+
+    async function loadResumes() {
+      const res = await callTool('job_resume_manage', { action: 'list' })
+      const data = res?.data || {}
+      const tbody = document.getElementById('resumeTableBody')
+      tbody.innerHTML = (data.items || []).map((r) => `
+        <tr>
+          <td>${escapeHtml(r.label)}</td>
+          <td>${escapeHtml(r.fileName)}</td>
+          <td>${Number(r.sizeBytes || 0)} B</td>
+          <td>${r.id === data.defaultResumeId ? '<span class="badge ok">默认</span>' : ''}</td>
+          <td>
+            <button class="secondary" onclick="setDefaultResume('${escapeHtml(r.id)}')">设为默认</button>
+            <button class="danger" onclick="deleteResume('${escapeHtml(r.id)}')">删除</button>
+          </td>
+        </tr>`).join('') || '<tr><td colspan="5">暂无简历，请上传。</td></tr>'
+      const prof = await callTool('job_resume_manage', { action: 'get_profile' })
+      document.getElementById('profileEditor').value = JSON.stringify(prof?.data?.profile || {}, null, 2)
+    }
+
+    window.setDefaultResume = async (resumeId) => { await callTool('job_resume_manage', { action: 'set_default', resumeId }); await loadResumes() }
+    window.deleteResume = async (resumeId) => { await callTool('job_resume_manage', { action: 'delete', resumeId }); await loadResumes() }
+
+    document.getElementById('btnUploadResume').addEventListener('click', async () => {
+      const file = document.getElementById('resFile').files[0]
+      if (!file) return setStatus('请选择简历文件')
+      const reader = new FileReader()
+      reader.onload = async () => {
+        await callTool('job_resume_manage', {
+          action: 'upload',
+          label: document.getElementById('resLabel').value || file.name,
+          fileName: file.name,
+          mimeType: file.type || 'application/pdf',
+          tags: document.getElementById('resTags').value.split(',').map((s) => s.trim()).filter(Boolean),
+          base64Content: String(reader.result || ''),
+          setAsDefault: true
+        })
+        await loadResumes()
+      }
+      reader.readAsDataURL(file)
+    })
+
+    document.getElementById('btnSaveProfile').addEventListener('click', async () => {
+      const profile = JSON.parse(document.getElementById('profileEditor').value || '{}')
+      await callTool('job_resume_manage', { action: 'save_profile', profile })
+    })
+
+    let currentConfig = null
+    async function loadConfigTab() {
+      const [cfgRes, credRes] = await Promise.all([callTool('job_config_get'), callTool('job_credentials_list')])
+      currentConfig = cfgRes?.data?.config || {}
+      const p = currentConfig.preferences || {}
+      const e = currentConfig.execution || {}
+      const r = currentConfig.riskControl || {}
+      document.getElementById('cfgKeywords').value = (p.targetKeywords || []).join(',')
+      document.getElementById('cfgExclude').value = (p.excludeKeywords || []).join(',')
+      document.getElementById('cfgCities').value = (p.cities || []).join(',')
+      document.getElementById('cfgBlacklist').value = (p.companyBlacklist || []).join(',')
+      document.getElementById('cfgMinSalary').value = p.minSalaryK ?? 25
+      document.getElementById('cfgMinScore').value = p.minMatchScore ?? 70
+      document.getElementById('cfgDefaultExecutor').value = e.defaultExecutor || 'builtin-browser'
+      document.getElementById('cfgBossExecutor').value = (e.siteExecutors && e.siteExecutors['boss-zhipin']) || 'freefall'
+      document.getElementById('cfgSubmitMode').value = e.submitMode || 'confirm_before_submit'
+      document.getElementById('cfgDailyCap').value = r.dailyTotalCap ?? 40
+      document.getElementById('cfgSiteCap').value = r.perSiteDailyCap ?? 20
+      document.getElementById('cfgMaxFail').value = r.maxConsecutiveFailures ?? 3
+
+      const credSel = document.getElementById('cfgCredSelect')
+      credSel.innerHTML = '<option value="">-- 选择凭据 --</option>' +
+        (credRes?.data?.credentials || []).map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)} (${escapeHtml(c.domain)} / ${escapeHtml(c.usernameHint || '')})</option>`).join('')
+    }
+
+    document.getElementById('btnBindCred').addEventListener('click', async () => {
+      const site = document.getElementById('cfgCredSite').value.trim()
+      const credId = document.getElementById('cfgCredSelect').value
+      if (!site || !credId) return setStatus('请填写站点ID并选择凭据')
+      await callTool('job_config_update', { credentials: { [site]: credId } })
+    })
+
+    document.getElementById('btnSaveConfig').addEventListener('click', async () => {
+      await callTool('job_config_update', {
+        preferences: {
+          targetKeywords: document.getElementById('cfgKeywords').value.split(',').map((s) => s.trim()).filter(Boolean),
+          excludeKeywords: document.getElementById('cfgExclude').value.split(',').map((s) => s.trim()).filter(Boolean),
+          cities: document.getElementById('cfgCities').value.split(',').map((s) => s.trim()).filter(Boolean),
+          companyBlacklist: document.getElementById('cfgBlacklist').value.split(',').map((s) => s.trim()).filter(Boolean),
+          minSalaryK: Number(document.getElementById('cfgMinSalary').value),
+          minMatchScore: Number(document.getElementById('cfgMinScore').value)
+        },
+        execution: {
+          defaultExecutor: document.getElementById('cfgDefaultExecutor').value,
+          siteExecutors: { 'boss-zhipin': document.getElementById('cfgBossExecutor').value },
+          submitMode: document.getElementById('cfgSubmitMode').value
+        },
+        riskControl: {
+          dailyTotalCap: Number(document.getElementById('cfgDailyCap').value),
+          perSiteDailyCap: Number(document.getElementById('cfgSiteCap').value),
+          maxConsecutiveFailures: Number(document.getElementById('cfgMaxFail').value)
+        }
+      })
+    })
+
+    async function loadPlaybooksTab() {
+      const res = await callTool('job_playbook_list')
+      const tbody = document.getElementById('playbookTableBody')
+      tbody.innerHTML = (res?.data?.playbooks || []).map((pb) => {
+        const st = pb.preflight?.status || 'unverified'
+        const cls = st === 'verified' ? 'ok' : st === 'needs_refresh' ? 'err' : 'warn'
+        return `<tr>
+          <td>${escapeHtml(pb.id)}</td><td>${escapeHtml(pb.name)}</td><td>v${escapeHtml(pb.version)}</td><td>${escapeHtml(pb.defaultExecutor)}</td>
+          <td><span class="badge ${cls}">${escapeHtml(st)}</span></td>
+          <td>
+            <button onclick="runPreflight('${escapeHtml(pb.id)}')">一键校验</button>
+            <button class="secondary" onclick="refreshPlaybook('${escapeHtml(pb.id)}')">改版刷新</button>
+            <button class="warn" onclick="rollbackPlaybook('${escapeHtml(pb.id)}')">回滚</button>
+          </td>
+        </tr>`
+      }).join('')
+    }
+
+    window.runPreflight = async (playbookId) => { await callTool('job_playbook_preflight', { playbookId }); await loadPlaybooksTab() }
+    window.refreshPlaybook = async (playbookId) => {
+      const prop = await callTool('job_playbook_refresh', { action: 'propose', playbookId })
+      if (prop?.data?.patch) {
+        await callTool('job_playbook_refresh', { action: 'apply', playbookId, patch: prop.data.patch })
+      }
+      await loadPlaybooksTab()
+    }
+    window.rollbackPlaybook = async (playbookId) => { await callTool('job_playbook_refresh', { action: 'rollback', playbookId }); await loadPlaybooksTab() }
+
+    async function loadQueueTab() {
+      const res = await callTool('job_queue_list')
+      const tbody = document.getElementById('queueTableBody')
+      tbody.innerHTML = (res?.data?.items || []).map((job) => {
+        const paused = job.status === 'paused_for_human'
+        return `<tr>
+          <td><strong>${escapeHtml(job.company)}</strong><br/>${escapeHtml(job.title)}</td>
+          <td>${escapeHtml(job.channel)} / ${escapeHtml(job.playbookId)}</td>
+          <td>${Number(job.matchScore || 0)}</td>
+          <td><span class="badge ${paused ? 'warn' : job.status === 'submitted' ? 'ok' : ''}">${escapeHtml(job.status)}</span>${paused && job.pauseContext ? ` (${escapeHtml(job.pauseContext.pauseReason)})` : ''}</td>
+          <td>
+            ${paused ? `<button onclick="resumeJob('${escapeHtml(job.id)}')">继续执行</button><button class="secondary" onclick="skipJob('${escapeHtml(job.id)}')">跳过</button>` : ''}
+            ${job.status === 'failed' ? `<button class="warn" onclick="retryJob('${escapeHtml(job.id)}')">重试</button>` : ''}
+          </td>
+        </tr>`
+      }).join('') || '<tr><td colspan="5">暂无队列任务。</td></tr>'
+    }
+
+    window.resumeJob = async (jobId) => {
+      const answer = prompt('如有开放题答案请输入（留空则直接提交）：') || ''
+      await callTool('job_run_resume', { jobId, customAnswer: answer })
+      await loadQueueTab()
+    }
+    window.skipJob = async (jobId) => { await callTool('job_run_resume', { jobId, skip: true }); await loadQueueTab() }
+    window.retryJob = async (jobId) => { await callTool('job_ledger_update', { jobId, status: 'queued' }); await loadQueueTab() }
+    document.getElementById('btnRunBatch').addEventListener('click', async () => { await callTool('job_run_start', { limit: 10 }); await loadQueueTab() })
+    document.getElementById('btnRefreshQueue').addEventListener('click', loadQueueTab)
+
+    async function loadReportTab(exportCsv = false) {
+      const res = await callTool('job_report_summary', { exportCsv })
+      const s = res?.data || {}
+      const f = s.funnel || {}
+      document.getElementById('reportKpis').innerHTML = [
+        ['总记录', f.total ?? 0],
+        ['今日配额', `${s.todaySubmitted ?? 0}/${s.dailyTotalCap ?? 40}`],
+        ['已投递', s.submittedTotal ?? 0],
+        ['已查看', f.viewed ?? 0],
+        ['约面', f.interview ?? 0],
+        ['人工挂起', f.paused_for_human ?? 0],
+        ['失败', f.failed ?? 0]
+      ].map(([k, v]) => `<div class="kpi"><div style="color:var(--muted)">${k}</div><div class="val">${v}</div></div>`).join('')
+      const pre = document.getElementById('csvPreview')
+      if (s.csvContent) { pre.style.display = 'block'; pre.textContent = s.csvContent }
+    }
+
+    document.getElementById('btnExportCsv').addEventListener('click', () => loadReportTab(true))
+    document.getElementById('btnRefreshReport').addEventListener('click', () => loadReportTab(false))
+
+    async function refreshTab(tab) {
+      try {
+        if (tab === 'resumes') await loadResumes()
+        if (tab === 'config') await loadConfigTab()
+        if (tab === 'playbooks') await loadPlaybooksTab()
+        if (tab === 'queue') await loadQueueTab()
+        if (tab === 'report') await loadReportTab(false)
+      } catch (err) {
+        setStatus(`错误: ${err.message || err}`)
+      }
+    }
+
+    refreshTab('resumes')
+  </script>
+</body>
+</html>

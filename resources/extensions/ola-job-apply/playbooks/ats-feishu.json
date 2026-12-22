@@ -1,0 +1,25 @@
+{
+  "id": "ats-feishu",
+  "name": "飞书招聘官网系统",
+  "category": "ats",
+  "version": "1.0.0",
+  "defaultExecutor": "builtin-browser",
+  "urlPatterns": ["jobs.feishu.cn", "jobs.bytedance.com", "feishu.cn/hire"],
+  "domFingerprints": ["atsx-apply", "feishu-hire", "bytedance-jobs"],
+  "loginCheck": {
+    "loggedInSelectors": [".atsx-avatar", "[data-testid='user-menu']"],
+    "loginRequiredSelectors": [".atsx-login-btn", "input[type='password']"]
+  },
+  "anchors": {
+    "applyButton": ["button:has-text('投递')", "button:has-text('立即投递')"],
+    "resumeUploadInput": ["input[type='file']"],
+    "submitButton": ["button:has-text('提交')", "button[type='submit']"]
+  },
+  "interceptionPatterns": ["验证码", "滑块", "飞书扫码", "短信验证"],
+  "preflight": {
+    "status": "unverified",
+    "lastVerifiedAt": null,
+    "lastError": null
+  },
+  "history": []
+}

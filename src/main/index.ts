@@ -80,6 +80,7 @@ import {
   registerVoiceHandlers,
   shutdownVoiceOnQuit
 } from './ipc/voice-handlers'
+import { registerLocalLlmHandlers, shutdownLocalLlmOnQuit } from './ipc/local-llm-handlers'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'
@@ -661,6 +662,7 @@ app.on('before-quit', (event) => {
     })
     flushBuiltInBrowserStorage()
     shutdownVoiceOnQuit()
+    await shutdownLocalLlmOnQuit()
     await shutdownDesktopEngineOnQuit()
     await desktopRuntime.stop().catch((error) => {
       log.error('[TsRuntime] Failed to stop desktop runtime before quit:', error)
@@ -756,6 +758,11 @@ if (gotSingleInstanceLock) {
         id: 'voice',
         category: 'peripheral',
         register: registerVoiceHandlers
+      })
+      .register({
+        id: 'local-llm',
+        category: 'peripheral',
+        register: registerLocalLlmHandlers
       })
       .register({ id: 'hooks', category: 'peripheral', register: registerHooksHandlers })
       .register({

@@ -193,6 +193,19 @@
       "title": "一切就绪",
       "subtitle": "可以顺手填一个你的称呼（可选），然后直接开始使用。",
       "tip": "之后随时可以在设置中添加更多模型、MCP 工具或个性化偏好。"
+    },
+    "localModel": {
+      "title": "配置 Ola-AI 本地模型",
+      "subtitle": "在本地设备私密运行 Ola-AI，用于快速体检与意图路由。也可以稍后随时配置。",
+      "ram": "内存",
+      "disk": "可用磁盘",
+      "recommended": "推荐档位：{{tier}} ({{modelId}})",
+      "downloadingBackground": "正在后台下载 ({{percent}}%)",
+      "cancel": "取消",
+      "installRecommended": "一键安装推荐模型",
+      "probing": "正在探测硬件…",
+      "backgroundHint": "下载会在后台继续进行，不会阻塞您进入 Ola。",
+      "configureLater": "稍后配置"
     }
   },
   "builtinSouls": {

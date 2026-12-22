@@ -1,0 +1,25 @@
+{
+  "id": "liepin",
+  "name": "猎聘",
+  "category": "platform",
+  "version": "1.0.0",
+  "defaultExecutor": "builtin-browser",
+  "urlPatterns": ["liepin.com", "www.liepin.com"],
+  "domFingerprints": ["lp-job-detail", "btn-apply"],
+  "loginCheck": {
+    "loggedInSelectors": [".header-user-info", ".user-avatar"],
+    "loginRequiredSelectors": [".login-btn", ".login-modal"]
+  },
+  "anchors": {
+    "applyButton": ["button:has-text('投递简历')", ".btn-apply"],
+    "resumeUploadInput": ["input[type='file']"],
+    "submitButton": ["button:has-text('确认投递')", "button[type='submit']"]
+  },
+  "interceptionPatterns": ["验证码", "滑块", "微信扫码", "短信验证"],
+  "preflight": {
+    "status": "unverified",
+    "lastVerifiedAt": null,
+    "lastError": null
+  },
+  "history": []
+}

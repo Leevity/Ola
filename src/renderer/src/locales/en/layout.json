@@ -133,6 +133,12 @@
       "signedOut": "Not signed in",
       "user": "Ola user",
       "signInHint": "Sign in to access your account, teams, and devices",
+      "defaultModelQuota": "Default model quota",
+      "quotaUnlimited": "Unlimited",
+      "quotaRemaining": "{{count}} remaining",
+      "quotaBonus": "Includes +{{count}} bonus",
+      "quotaLoading": "Loading quota…",
+      "quotaUnavailable": "Quota unavailable",
       "center": "Account center",
       "signIn": "Sign in to Ola",
       "signOut": "Sign out"
@@ -1095,10 +1101,32 @@
       "outputSize": "Output size",
       "deleteOutput": "Delete output",
       "triggerOff": "Trigger: off",
+      "triggerGenerateImage": "Trigger: generate image",
       "triggerOutpaint": "Trigger: outpaint",
       "triggerUpscale": "Trigger: upscale",
       "triggerVideo": "Trigger: generate video",
       "minimap": "Minimap",
+      "fitView": "Fit view",
+      "portInput": "Input port",
+      "portOutput": "Drag output port to connect",
+      "inspector": {
+        "title": "Inspector",
+        "connection": "Connection",
+        "deleteEdge": "Delete connection",
+        "nodeTitle": "Node title",
+        "upstreamInputs": "Upstream inputs",
+        "promptCount": "{{count}} prompt(s)",
+        "imageCount": "{{count}} reference image(s)",
+        "configConnected": "Config overrides",
+        "generateImage": "Generate image",
+        "imageOps": "Advanced image ops",
+        "cropRatio": "Crop aspect ratio",
+        "cropFree": "Centered (80%)",
+        "outpaintMargin": "Outpaint margin",
+        "configPresets": "Config presets",
+        "unset": "Unset",
+        "deleteNode": "Delete node"
+      },
       "node": {
         "image": "Image Node",
         "video": "Video Node",
@@ -1264,7 +1292,65 @@
     "downloadSuccess": "Downloaded",
     "downloadFailed": "Download failed",
     "imageSize": "Image size",
-    "imageSizeHint": "Controls the aspect ratio of the generated image"
+    "imageSizeHint": "Controls the aspect ratio of the generated image",
+    "studio": {
+      "singleGenerate": "Studio",
+      "modeImageShort": "Image",
+      "modeVideoShort": "Video",
+      "modeGifShort": "GIF",
+      "expandComposer": "Expand composer",
+      "collapseComposer": "Collapse composer",
+      "switchModel": "Switch model",
+      "unsupportedShort": "N/A",
+      "useAsReference": "Use as reference",
+      "imageToVideo": "To Video",
+      "sendToCanvas": "To Canvas",
+      "download": "Download",
+      "reuseParams": "Reuse prompt & settings",
+      "addedAsReference": "Added as reference image",
+      "sentToCanvas": "Sent to Node Canvas",
+      "filter": {
+        "all": "All",
+        "image": "Image",
+        "video": "Video",
+        "gif": "GIF"
+      }
+    },
+    "gate": {
+      "videoDisabledTitle": "Video generation is disabled",
+      "videoDisabledDesc": "Enable it to generate videos directly in Creative Studio and Node Canvas.",
+      "advancedDrawDisabledTitle": "Advanced drawing tools are disabled",
+      "advancedDrawDisabledDesc": "Enable them to use crop, mask, outpaint, upscale, multi-angle, prompt library, and triggers.",
+      "videoModelMissingTitle": "No video models available",
+      "videoModelMissingDesc": "Configure and enable a video-capable provider in Settings first.",
+      "imageModelMissingTitle": "No image models available",
+      "imageModelMissingDesc": "Configure and enable at least one image generation model in Settings.",
+      "enableNow": "Enable now",
+      "configureModel": "Open settings"
+    },
+    "video": {
+      "promptLabel": "Video prompt",
+      "promptPlaceholder": "Describe camera movement, subject motion, lighting, and mood...",
+      "firstFrame": "First frame (optional)",
+      "lastFrame": "Last frame (optional)",
+      "uploadFrame": "Upload frame",
+      "modelLabel": "Video model",
+      "aspectRatio": "Aspect ratio",
+      "duration": "Duration",
+      "resolution": "Resolution",
+      "generate": "Generate video",
+      "submitting": "Submitting...",
+      "generatingHint": "Video generation in progress...",
+      "frameAttached": "Set as video first frame",
+      "taskCreated": "Video generation task submitted",
+      "state": {
+        "queued": "Queued",
+        "running": "Generating",
+        "completed": "Completed",
+        "cancelled": "Cancelled",
+        "failed": "Failed"
+      }
+    }
   },
   "translatePage": {
     "title": "AI Translate",
@@ -2116,7 +2202,9 @@
     "moreProjects": "More projects",
     "searchProjects": "Search projects...",
     "openOrCreate": "Open or create project",
-    "newProject": "New project"
+    "recentProjects": "Recent projects",
+    "newProject": "New project",
+    "newProjectFromFolder": "Select folder for new project…"
   },
   "projectActions": {
     "open": "Open project",
@@ -2147,5 +2235,57 @@
   },
   "skills": {
     "desktopWorkflowBadge": "Desktop Workflow"
+  },
+  "olaAi": {
+    "title": "Ola-AI",
+    "badge": "System Butler",
+    "shortcutHint": "Ola-AI System Butler (Cmd/Ctrl+Shift+O)",
+    "popOut": "Open in detached window",
+    "close": "Close Ola-AI",
+    "dismiss": "Dismiss",
+    "engine": {
+      "local": "Local 0.5B",
+      "cloudFallback": "Cloud fallback"
+    },
+    "tabs": {
+      "chat": "Assistant",
+      "models": "Models"
+    },
+    "quick": {
+      "envCheck": "Env check",
+      "diagnoseErrors": "Diagnose errors",
+      "diagnoseErrorsPrompt": "Check recent runtime errors and suggest safe fixes",
+      "mcpStatus": "MCP status",
+      "dailyBriefing": "Daily briefing",
+      "scheduleBriefing": "Schedule 18:00"
+    },
+    "chat": {
+      "empty": "Ola-AI runs isolated from your main chats. Ask for an environment check, MCP diagnostics, or a daily briefing.",
+      "escalateCloud": "Escalate to cloud",
+      "placeholder": "Ask System Butler…"
+    },
+    "confirm": {
+      "deny": "Deny",
+      "approve": "Approve & Continue"
+    },
+    "models": {
+      "hardwareTitle": "Hardware & Engine",
+      "ram": "RAM",
+      "disk": "Free Disk",
+      "recommended": "Recommended tier",
+      "probing": "Probing device hardware…",
+      "engineState": "Engine",
+      "binaryMissing": "binary missing",
+      "stop": "Stop",
+      "cancel": "Cancel download",
+      "catalog": "Local Models",
+      "import": "Import .gguf",
+      "recommendedBadge": "Recommended",
+      "minRam": "Min RAM",
+      "active": "Active",
+      "use": "Use",
+      "delete": "Uninstall model",
+      "download": "Install"
+    }
   }
 }

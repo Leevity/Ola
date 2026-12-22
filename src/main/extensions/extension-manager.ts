@@ -82,7 +82,7 @@ export type DenyReason =
   | 'unsafe-param'
 
 /** Methods the manager knows how to dispatch. Anything else is rejected at gate 1. */
-export const MANAGER_METHODS = ['http.request'] as const
+export const MANAGER_METHODS = ['http.request', 'js.tool'] as const
 export type ManagerMethod = (typeof MANAGER_METHODS)[number]
 
 export interface ExtensionManagerOptions {
@@ -196,8 +196,12 @@ export class ExtensionManager {
       return this.deny(id, 'disabled', 'extension cannot run')
 
     const { granted } = await this.capabilityState(id, runtime, state)
-    const capability =
-      method === 'http.request' ? ('network.request' as const) : ('agent.tool' as const)
+    const capability: ExtensionCapabilityKind =
+      method === 'http.request'
+        ? 'network.request'
+        : runtime.manifest.permissions?.capabilities
+          ? 'agent.tool'
+          : 'network.request'
 
     // Gate 2: the capability must be declared in required ∪ optional (after legacy projection).
     if (!this.declaredBound(runtime).includes(capability)) {

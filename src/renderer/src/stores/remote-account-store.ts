@@ -3,7 +3,12 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { useWorkspaceStore } from './workspace-store'
 import { configureRemoteTaskFeed } from '@renderer/lib/remote/remote-task-feed'
-import type { OlaModelResource, WorkspaceContext } from '@renderer/lib/workspace-context'
+import {
+  LOCAL_PERSONAL_WORKSPACE_ID,
+  workspaceProviderId,
+  type OlaModelResource,
+  type WorkspaceContext
+} from '@renderer/lib/workspace-context'
 import {
   normalizeRemoteAccessMode,
   type RemoteAccessMode,
@@ -66,7 +71,20 @@ type RemoteModelResourceResponse = {
   supportsVision?: boolean
   supportsFunctionCall?: boolean
   category?: 'chat' | 'image' | 'embedding' | 'speech'
+  managedBy?: 'platform' | 'personal'
+  requestWeight?: number
   revision?: string
+}
+
+export type AccountUsageSummary = {
+  period: string
+  scope?: string
+  used: number
+  limit: number
+  remaining: number
+  bonusRemaining: number
+  monthlyLimitOverride: number | null
+  unlimited?: boolean
 }
 
 export type MeshNode = {
@@ -137,6 +155,9 @@ type RemoteAccountStore = {
   remoteAccessUpdatedAt: string | null
   loading: boolean
   workspaceSyncState: 'idle' | 'syncing' | 'unavailable'
+  usage: AccountUsageSummary | null
+  usageLoading: boolean
+  usageError: string | null
   setApiBaseUrl: (apiBaseUrl: string) => void
   hydrate: () => Promise<void>
   register: (email: string, password: string) => Promise<void>
@@ -152,6 +173,7 @@ type RemoteAccountStore = {
   loadSessionAudits: () => Promise<void>
   heartbeatDevice: () => Promise<void>
   syncWorkspaces: () => Promise<void>
+  refreshUsage: () => Promise<void>
   setAllowRemoteControl: (allow: boolean) => Promise<void>
   setRemoteAccessMode: (mode: RemoteAccessMode, confirm?: string) => Promise<void>
   refreshRemoteAccess: () => Promise<void>
@@ -237,11 +259,22 @@ export const useRemoteAccountStore = create<RemoteAccountStore>((set, get) => {
     remoteAccessUpdatedAt: null,
     loading: false,
     workspaceSyncState: 'idle',
+    usage: null,
+    usageLoading: false,
+    usageError: null,
     setApiBaseUrl: (apiBaseUrl) => {
       workspaceSyncGeneration++
       useWorkspaceStore.getState().clearOlaState()
       const next = { ...get(), apiBaseUrl: normalizeApiBaseUrl(apiBaseUrl) }
-      set({ apiBaseUrl: next.apiBaseUrl, token: null, account: null, device: null })
+      set({
+        apiBaseUrl: next.apiBaseUrl,
+        token: null,
+        account: null,
+        device: null,
+        usage: null,
+        usageLoading: false,
+        usageError: null
+      })
       persist({
         apiBaseUrl: next.apiBaseUrl,
         token: next.token,
@@ -368,7 +401,10 @@ export const useRemoteAccountStore = create<RemoteAccountStore>((set, get) => {
         sessionAudits: [],
         pairingCode: null,
         resolvedPairing: null,
-        allowRemoteControl: false
+        allowRemoteControl: false,
+        usage: null,
+        usageLoading: false,
+        usageError: null
       })
       useWorkspaceStore.getState().clearOlaState()
       // Publish the shared-storage change only after the main process has
@@ -607,6 +643,13 @@ export const useRemoteAccountStore = create<RemoteAccountStore>((set, get) => {
               supportsVision: resource.supportsVision,
               supportsFunctionCall: resource.supportsFunctionCall,
               category: resource.category,
+              ...(resource.managedBy === 'platform' || resource.managedBy === 'personal'
+                ? { managedBy: resource.managedBy }
+                : {}),
+              ...(typeof resource.requestWeight === 'number' &&
+              Number.isFinite(resource.requestWeight)
+                ? { requestWeight: Math.max(0, Math.floor(resource.requestWeight)) }
+                : {}),
               revision: resource.revision
             }))
             return [workspace.id, normalized] as const
@@ -618,7 +661,9 @@ export const useRemoteAccountStore = create<RemoteAccountStore>((set, get) => {
         for (const [workspaceId, resources] of resourceEntries) {
           workspaceStore.setResources(workspaceId, resources)
         }
+        await applyDefaultPersonalCloudModelFallback(workspaceStore)
         set({ workspaceSyncState: 'idle' })
+        void get().refreshUsage()
       } catch (error) {
         if (!isCurrent()) return
         const workspace = useWorkspaceStore.getState()
@@ -626,6 +671,23 @@ export const useRemoteAccountStore = create<RemoteAccountStore>((set, get) => {
         for (const entry of workspace.olaWorkspaces) workspace.setResources(entry.id, [])
         set({ workspaceSyncState: 'unavailable' })
         throw error
+      }
+    },
+    refreshUsage: async () => {
+      const { apiBaseUrl, token } = get()
+      if (!token) {
+        set({ usage: null, usageLoading: false, usageError: null })
+        return
+      }
+      set({ usageLoading: true, usageError: null })
+      try {
+        const usage = await request<AccountUsageSummary>(apiBaseUrl, 'account-usage')
+        if (get().token !== token || get().apiBaseUrl !== apiBaseUrl) return
+        set({ usage, usageLoading: false, usageError: null })
+      } catch (error) {
+        if (get().token !== token || get().apiBaseUrl !== apiBaseUrl) return
+        const message = error instanceof Error ? error.message : String(error)
+        set({ usageLoading: false, usageError: message })
       }
     },
     setAllowRemoteControl: async (allow) => {
@@ -719,6 +781,68 @@ export const useRemoteAccountStore = create<RemoteAccountStore>((set, get) => {
  * Mirrors a control-plane permission response into local state. `none` also
  * clears the pairing code so a stale code cannot be shown as still valid.
  */
+/**
+ * Ensures a newly signed-in user with no usable local BYOK selection falls back
+ * to their default synced personal cloud model without ever overriding an
+ * existing valid local BYOK selection.
+ */
+async function applyDefaultPersonalCloudModelFallback(
+  workspaceStore: ReturnType<typeof useWorkspaceStore.getState>
+): Promise<void> {
+  const cloudModels = workspaceStore.resourcesByWorkspace[LOCAL_PERSONAL_WORKSPACE_ID] ?? []
+  const enabledCloudModels = cloudModels.filter((item) => item.enabled)
+  if (enabledCloudModels.length === 0) return
+
+  const managedProviderId = workspaceProviderId(LOCAL_PERSONAL_WORKSPACE_ID)
+  const currentSelection = workspaceStore.getModelSelection(LOCAL_PERSONAL_WORKSPACE_ID)
+
+  if (currentSelection?.providerId === managedProviderId) {
+    if (enabledCloudModels.some((item) => item.id === currentSelection.modelId)) return
+  }
+
+  try {
+    const { useProviderStore, isProviderAvailableForModelSelection } = await import(
+      './provider-store'
+    )
+    const providerState = useProviderStore.getState()
+    const localProviders = providerState.providers
+
+    if (currentSelection && currentSelection.providerId !== managedProviderId) {
+      const selectedLocal = localProviders.find((p) => p.id === currentSelection.providerId)
+      if (
+        selectedLocal &&
+        isProviderAvailableForModelSelection(selectedLocal) &&
+        selectedLocal.models.some((m) => m.id === currentSelection.modelId && m.enabled)
+      ) {
+        return
+      }
+    }
+
+    const hasAvailableLocalByok = localProviders.some(
+      (provider) =>
+        isProviderAvailableForModelSelection(provider) &&
+        provider.models.some((model) => model.enabled)
+    )
+    if (hasAvailableLocalByok) return
+  } catch {
+    // If local provider store cannot be inspected, only fall back when there is no explicit selection.
+    if (currentSelection) return
+  }
+
+  const defaultCloudModel =
+    enabledCloudModels.find((item) => item.isDefault && (item.category ?? 'chat') === 'chat') ??
+    enabledCloudModels.find((item) => item.isDefault) ??
+    enabledCloudModels.find((item) => (item.category ?? 'chat') === 'chat') ??
+    enabledCloudModels[0]
+
+  if (defaultCloudModel) {
+    workspaceStore.setModelSelection(LOCAL_PERSONAL_WORKSPACE_ID, {
+      providerId: managedProviderId,
+      modelId: defaultCloudModel.id
+    })
+  }
+}
+
 function applyRemoteAccessResult(
   result: Pick<RemoteAccessState, 'remoteAccessMode' | 'autoApprove'> &
     Partial<Pick<RemoteAccessState, 'updatedAt'>>

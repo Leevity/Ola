@@ -86,7 +86,7 @@ assertOrder(
   'sidebar navigation order changed unexpectedly'
 )
 assert(
-  onboarding.includes("type OnboardingStep = 'welcome' | 'provider' | 'ready'") &&
+  onboarding.includes("type OnboardingStep = 'welcome' | 'provider' | 'local-model' | 'ready'") &&
     onboarding.includes('onboarding.profile.subtitle') &&
     onboarding.includes('onboarding.profile.${value}.title'),
   'onboarding profile selection is missing from the welcome step'

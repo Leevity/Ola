@@ -1,0 +1,271 @@
+/**
+ * Main-process IPC handlers for Ola-AI Local LLM engine & model management.
+ * All handlers validate trusted renderer sender frames before accessing local services.
+ */
+
+import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { IPC } from '../../shared/ipc/contract'
+import type {
+  LocalLlmStatusSnapshot,
+  LocalModelDownloadProgress
+} from '../../shared/local-llm/contracts'
+import { createLogger } from '../../shared/logger'
+import { runCloudButlerEscalation, runLocalButlerInference } from '../local-llm/butler-inference'
+import { getLocalLlmService, shutdownLocalLlmOnQuit } from '../local-llm/service'
+import { isTrustedRendererIpcEvent } from '../renderer-security'
+
+const log = createLogger('local-llm-ipc')
+
+let listenersAttached = false
+let handlersRegistered = false
+
+function assertTrustedSender(event: IpcMainInvokeEvent): void {
+  if (!isTrustedRendererIpcEvent(event)) {
+    throw new Error('Untrusted IPC sender for local-llm handler')
+  }
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!win || win.isDestroyed() || win.webContents !== event.sender) {
+    throw new Error('Invalid renderer window for local-llm handler')
+  }
+  if (event.senderFrame !== event.sender.mainFrame) {
+    throw new Error('Only main frame may invoke local-llm IPC handlers')
+  }
+}
+
+function broadcast(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) continue
+    try {
+      win.webContents.send(channel, payload)
+    } catch {
+      // Window may be tearing down
+    }
+  }
+}
+
+export function registerLocalLlmHandlers(): void {
+  if (handlersRegistered) return
+  handlersRegistered = true
+
+  const service = getLocalLlmService()
+
+  if (!listenersAttached) {
+    listenersAttached = true
+    service.on('status-changed', (status: LocalLlmStatusSnapshot) => {
+      broadcast(IPC.LOCAL_LLM_STATUS_CHANGED, status)
+    })
+    service.on('download-progress', (progress: LocalModelDownloadProgress) => {
+      broadcast(IPC.LOCAL_LLM_DOWNLOAD_PROGRESS, progress)
+    })
+  }
+
+  ipcMain.handle(IPC.LOCAL_LLM_PROBE_HARDWARE, async (event) => {
+    assertTrustedSender(event)
+    return service.probeHardware()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_LIST_MODELS, async (event) => {
+    assertTrustedSender(event)
+    return service.listModels()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_STATUS, async (event) => {
+    assertTrustedSender(event)
+    return service.getStatus()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_DOWNLOAD, async (event, modelId: unknown) => {
+    assertTrustedSender(event)
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new Error('modelId must be a non-empty string.')
+    }
+    return await service.downloadModel(modelId.trim())
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_CANCEL, async (event) => {
+    assertTrustedSender(event)
+    return { cancelled: service.cancelDownload() }
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_SWITCH, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('switch payload must be an object.')
+    }
+    const { modelId, startEngine } = payload as { modelId?: unknown; startEngine?: unknown }
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new Error('modelId must be a non-empty string.')
+    }
+    return await service.switchModel(modelId.trim(), startEngine !== false)
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_IMPORT_GGUF, async (event, payload?: unknown) => {
+    assertTrustedSender(event)
+    let filePath =
+      payload &&
+      typeof payload === 'object' &&
+      typeof (payload as { filePath?: unknown }).filePath === 'string'
+        ? (payload as { filePath: string }).filePath.trim()
+        : ''
+    const displayName =
+      payload &&
+      typeof payload === 'object' &&
+      typeof (payload as { displayName?: unknown }).displayName === 'string'
+        ? (payload as { displayName: string }).displayName.trim()
+        : undefined
+    const expectedSha256 =
+      payload &&
+      typeof payload === 'object' &&
+      typeof (payload as { expectedSha256?: unknown }).expectedSha256 === 'string'
+        ? (payload as { expectedSha256: string }).expectedSha256.trim()
+        : undefined
+    const startEngine = Boolean(
+      payload &&
+        typeof payload === 'object' &&
+        (payload as { startEngine?: unknown }).startEngine === true
+    )
+
+    if (!filePath) {
+      const parent = BrowserWindow.fromWebContents(event.sender)
+      const result = parent
+        ? await dialog.showOpenDialog(parent, {
+            title: 'Import Local GGUF Model',
+            properties: ['openFile'],
+            filters: [{ name: 'GGUF Models', extensions: ['gguf'] }]
+          })
+        : await dialog.showOpenDialog({
+            title: 'Import Local GGUF Model',
+            properties: ['openFile'],
+            filters: [{ name: 'GGUF Models', extensions: ['gguf'] }]
+          })
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true }
+      }
+      filePath = result.filePaths[0]
+    }
+    const model = await service.importGguf(filePath, displayName, {
+      expectedSha256,
+      startEngine
+    })
+    return { canceled: false, model }
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_BIND_HUB_MANIFEST, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('bind-hub-manifest payload must be an object.')
+    }
+    const raw = payload as {
+      manifest?: unknown
+      startEngine?: unknown
+    }
+    const manifest = (raw.manifest ?? payload) as {
+      id?: unknown
+      mode?: unknown
+      displayName?: unknown
+      filePath?: unknown
+      endpoint?: unknown
+      apiKey?: unknown
+      sha256?: unknown
+      contextLength?: unknown
+    }
+    if (typeof manifest.id !== 'string' || !manifest.id.trim()) {
+      throw new Error('Hub manifest id must be a non-empty string.')
+    }
+    if (manifest.mode !== 'local' && manifest.mode !== 'remote') {
+      throw new Error('Hub manifest mode must be "local" or "remote".')
+    }
+    return await service.bindHubManifest(
+      {
+        id: manifest.id.trim(),
+        mode: manifest.mode,
+        ...(typeof manifest.displayName === 'string' ? { displayName: manifest.displayName } : {}),
+        ...(typeof manifest.filePath === 'string' ? { filePath: manifest.filePath } : {}),
+        ...(typeof manifest.endpoint === 'string' ? { endpoint: manifest.endpoint } : {}),
+        ...(typeof manifest.apiKey === 'string' ? { apiKey: manifest.apiKey } : {}),
+        ...(typeof manifest.sha256 === 'string' ? { sha256: manifest.sha256 } : {}),
+        ...(typeof manifest.contextLength === 'number'
+          ? { contextLength: manifest.contextLength }
+          : {})
+      },
+      { startEngine: raw.startEngine === true }
+    )
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_BIND_REMOTE, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('bind-remote payload must be an object.')
+    }
+    const { baseUrl, token, modelId, displayName, contextLength } = payload as {
+      baseUrl?: unknown
+      token?: unknown
+      modelId?: unknown
+      displayName?: unknown
+      contextLength?: unknown
+    }
+    if (typeof baseUrl !== 'string' || !baseUrl.trim()) {
+      throw new Error('baseUrl must be a non-empty string.')
+    }
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new Error('modelId must be a non-empty string.')
+    }
+    return await service.bindRemoteEndpoint({
+      baseUrl: baseUrl.trim(),
+      ...(typeof token === 'string' ? { token } : {}),
+      modelId: modelId.trim(),
+      ...(typeof displayName === 'string' ? { displayName } : {}),
+      ...(typeof contextLength === 'number' ? { contextLength } : {})
+    })
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_CLEAR_REMOTE, async (event) => {
+    assertTrustedSender(event)
+    return service.clearRemoteEndpoint()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_DELETE, async (event, modelId: unknown) => {
+    assertTrustedSender(event)
+    if (typeof modelId !== 'string' || !modelId.trim()) {
+      throw new Error('modelId must be a non-empty string.')
+    }
+    return { deleted: await service.deleteModel(modelId.trim()) }
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_STOP, async (event) => {
+    assertTrustedSender(event)
+    return await service.stop()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_INFER, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    const prompt =
+      payload &&
+      typeof payload === 'object' &&
+      typeof (payload as { prompt?: unknown }).prompt === 'string'
+        ? (payload as { prompt: string }).prompt.trim()
+        : ''
+    if (!prompt) {
+      throw new Error('prompt must be a non-empty string.')
+    }
+    return await runLocalButlerInference(service, prompt)
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_CLOUD_ESCALATE, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    const prompt =
+      payload &&
+      typeof payload === 'object' &&
+      typeof (payload as { prompt?: unknown }).prompt === 'string'
+        ? (payload as { prompt: string }).prompt.trim()
+        : ''
+    if (!prompt) {
+      throw new Error('prompt must be a non-empty string.')
+    }
+    return await runCloudButlerEscalation(prompt)
+  })
+
+  log.info('Local LLM IPC handlers registered')
+}
+
+export { shutdownLocalLlmOnQuit }

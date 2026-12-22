@@ -1,0 +1,199 @@
+<section class="hub-card">
+  <header class="hub-header">
+    <div>
+      <div class="eyebrow">Ola Local Model Hub</div>
+      <h1 id="title">本地模型库</h1>
+    </div>
+    <div id="resources" class="resources"></div>
+  </header>
+  <div id="empty" class="empty" hidden>暂无本地模型，请先通过 local_hub_pull_model 拉取底座或 GGUF 模型。</div>
+  <div class="table-wrap">
+    <table id="model-table" hidden>
+      <thead>
+        <tr>
+          <th>模型 ID</th>
+          <th>类型</th>
+          <th>量化</th>
+          <th>体积</th>
+          <th>来源</th>
+          <th>SHA-256</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody id="model-rows"></tbody>
+    </table>
+  </div>
+</section>
+
+<style>
+  .hub-card {
+    margin: 0;
+    padding: 14px;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    border-radius: 10px;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+
+  .hub-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+
+  .eyebrow {
+    color: #2563eb;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  h1 {
+    margin: 2px 0 0;
+    font-size: 16px;
+  }
+
+  .resources {
+    color: #475569;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .empty {
+    padding: 14px;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px dashed rgba(15, 23, 42, 0.16);
+    color: #64748b;
+    font-size: 12px;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    background: #ffffff;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+    white-space: nowrap;
+  }
+
+  th {
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-weight: 600;
+  }
+
+  td.num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #e2e8f0;
+    color: #334155;
+  }
+
+  .badge-gguf {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .badge-base {
+    background: #dbeafe;
+    color: #1e40af;
+  }
+
+  .badge-running {
+    background: #fef3c7;
+    color: #92400e;
+  }
+</style>
+
+<script>
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;')
+  }
+
+  function formatBytes(bytes) {
+    if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '-'
+    if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB'
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+    if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KB'
+    return Math.round(bytes) + ' B'
+  }
+
+  window.addEventListener('extension-props', (event) => {
+    const props = event.detail || {}
+    document.getElementById('title').textContent = props.title || '本地模型库'
+
+    const parts = []
+    if (typeof props.diskFreeBytes === 'number') {
+      parts.push('磁盘可用 ' + formatBytes(props.diskFreeBytes))
+    }
+    if (typeof props.vramFreeBytes === 'number') {
+      const total = typeof props.vramTotalBytes === 'number' ? ' / ' + formatBytes(props.vramTotalBytes) : ''
+      parts.push('显存 ' + formatBytes(props.vramFreeBytes) + total)
+    }
+    document.getElementById('resources').textContent = parts.join(' · ')
+
+    const models = Array.isArray(props.models) ? props.models : []
+    const emptyEl = document.getElementById('empty')
+    const tableEl = document.getElementById('model-table')
+    const rowsEl = document.getElementById('model-rows')
+
+    if (!models.length) {
+      emptyEl.hidden = false
+      tableEl.hidden = true
+      rowsEl.innerHTML = ''
+      return
+    }
+
+    emptyEl.hidden = true
+    tableEl.hidden = false
+    rowsEl.innerHTML = models
+      .map((model) => {
+        const kind = String(model.kind || 'gguf')
+        const kindClass = kind === 'base_hf' ? 'badge badge-base' : 'badge badge-gguf'
+        const status = String(model.status || 'ready')
+        const statusClass = status === 'running' ? 'badge badge-running' : 'badge'
+        const shaShort = model.sha256 ? String(model.sha256).slice(0, 10) : '-'
+        return (
+          '<tr>' +
+          '<td><strong>' + escapeHtml(model.id || model.name) + '</strong></td>' +
+          '<td><span class="' + kindClass + '">' + escapeHtml(kind) + '</span></td>' +
+          '<td>' + escapeHtml(model.quant || '-') + '</td>' +
+          '<td class="num">' + escapeHtml(formatBytes(model.sizeBytes)) + '</td>' +
+          '<td>' + escapeHtml(model.source || '-') + '</td>' +
+          '<td class="num">' + escapeHtml(shaShort) + '</td>' +
+          '<td><span class="' + statusClass + '">' + escapeHtml(status) + '</span></td>' +
+          '</tr>'
+        )
+      })
+      .join('')
+  })
+</script>

@@ -8,6 +8,7 @@ import type { AppMode } from '@renderer/stores/ui-store'
 export function InputAreaBanners({
   composerWidthClass,
   hasApiKey,
+  isSignedIn = false,
   needsWorkingFolder,
   mode,
   planMode,
@@ -16,11 +17,13 @@ export function InputAreaBanners({
   hideWorkingFolderIndicator,
   hasPendingGoalMode,
   onOpenProviderSettings,
+  onOpenAccountLogin,
   onSelectFolder,
   onExitPlanMode
 }: {
   composerWidthClass: string
   hasApiKey: boolean
+  isSignedIn?: boolean
   needsWorkingFolder: boolean
   mode: AppMode
   planMode: boolean
@@ -29,6 +32,7 @@ export function InputAreaBanners({
   hideWorkingFolderIndicator: boolean
   hasPendingGoalMode: boolean
   onOpenProviderSettings: () => void
+  onOpenAccountLogin?: () => void
   onSelectFolder?: () => void
   onExitPlanMode: () => void
 }): React.JSX.Element {
@@ -36,19 +40,56 @@ export function InputAreaBanners({
 
   return (
     <>
-      {!hasApiKey && (
-        <button
-          type="button"
-          className={cn(
-            composerWidthClass,
-            'mb-2 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400'
-          )}
-          onClick={onOpenProviderSettings}
-        >
-          <AlertTriangle className="size-3.5 shrink-0" />
-          <span>{t('input.noApiKey')}</span>
-        </button>
-      )}
+      {!hasApiKey &&
+        (!isSignedIn && onOpenAccountLogin ? (
+          <div
+            className={cn(
+              composerWidthClass,
+              'mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-700 dark:text-amber-400'
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="size-3.5 shrink-0" />
+              <span>
+                {t('input.noApiKeyLoginHint', {
+                  defaultValue:
+                    '未配置 API Key，登录 Ola 账号即可使用免费模型额度，或前往设置配置。'
+                })}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                className="h-6 rounded-md px-2.5 text-[11px]"
+                onClick={onOpenAccountLogin}
+              >
+                {t('input.loginForFreeQuota', { defaultValue: '登录使用免费额度' })}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 rounded-md px-2 text-[11px] text-amber-700 hover:bg-amber-500/10 hover:text-amber-800 dark:text-amber-300"
+                onClick={onOpenProviderSettings}
+              >
+                {t('input.openProviderSettingsShort', { defaultValue: '配置 API Key' })}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className={cn(
+              composerWidthClass,
+              'mb-2 flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400'
+            )}
+            onClick={onOpenProviderSettings}
+          >
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span>{t('input.noApiKey')}</span>
+          </button>
+        ))}
 
       {needsWorkingFolder && onSelectFolder && (
         <button

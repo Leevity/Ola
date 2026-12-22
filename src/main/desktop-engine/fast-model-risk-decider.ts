@@ -18,6 +18,7 @@ import {
   resolveMainProviderRuntimeAuth,
   resolveMainProviderRuntimeHeaders
 } from '../providers/provider-main-store'
+import type { LocalLlmEndpointInfo } from '../../shared/local-llm/contracts'
 import type { RiskDeciderFn, RiskDeciderInput } from './safety-gate'
 
 const log = createLogger('desktop-engine:fast-model-risk')
@@ -34,6 +35,7 @@ export interface FastModelRiskDeciderDeps {
   resolveModel?: typeof resolveMainFastProviderModel
   resolveAuth?: typeof resolveMainProviderRuntimeAuth
   resolveHeaders?: typeof resolveMainProviderRuntimeHeaders
+  resolveLocalEndpoint?: () => LocalLlmEndpointInfo | null
   fetchFn?: typeof fetch
   timeoutMs?: number
 }
@@ -258,8 +260,49 @@ export function createFastModelRiskDecider(deps: FastModelRiskDeciderDeps = {}):
   const resolveHeaders = deps.resolveHeaders ?? resolveMainProviderRuntimeHeaders
   const fetchFn = deps.fetchFn ?? fetch
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const resolveLocalEndpoint = deps.resolveLocalEndpoint
 
   return async (input: RiskDeciderInput): Promise<number | null> => {
+    const localEndpoint = resolveLocalEndpoint ? resolveLocalEndpoint() : null
+    if (localEndpoint) {
+      const localBase = normalizeBaseUrl(localEndpoint.baseUrl)
+      const localUrl = localBase.endsWith('/v1')
+        ? `${localBase}/chat/completions`
+        : `${localBase}/v1/chat/completions`
+      const localController = new AbortController()
+      const localTimer = setTimeout(() => localController.abort(), timeoutMs)
+      try {
+        const res = await fetchFn(localUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localEndpoint.token}`
+          },
+          body: JSON.stringify({
+            model: localEndpoint.modelId,
+            max_tokens: 32,
+            temperature: 0,
+            messages: [
+              { role: 'system', content: SYSTEM_PROMPT },
+              { role: 'user', content: buildUserPrompt(input) }
+            ]
+          }),
+          signal: localController.signal
+        })
+        if (res.ok) {
+          const payload = (await res.json()) as unknown
+          const score = parseRiskScore(extractTextFromResponse('openai-chat', payload))
+          if (score !== null) return score
+        }
+      } catch (error) {
+        log.debug('Local LLM risk decider failed; falling back to fast cloud model', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      } finally {
+        clearTimeout(localTimer)
+      }
+    }
+
     const resolved = resolveModel()
     if (!resolved) return null
 

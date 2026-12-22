@@ -1,0 +1,41 @@
+<section class="funnel-card">
+  <div class="eyebrow">Ola Job Apply · 报表</div>
+  <h1 id="title">求职投递漏斗</h1>
+  <div id="kpis" class="kpis"></div>
+  <div id="channels"></div>
+</section>
+
+<style>
+  .funnel-card { padding: 14px; border: 1px solid rgba(34,197,94,0.22); border-radius: 8px; background: #f8fafc; color: #0f172a; font-family: -apple-system, sans-serif; font-size: 12px; }
+  .eyebrow { font-size: 11px; font-weight: 700; color: #16a34a; text-transform: uppercase; }
+  h1 { margin: 4px 0 10px; font-size: 15px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px; }
+  .kpi .v { font-size: 18px; font-weight: 700; }
+  .ch-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #e2e8f0; }
+</style>
+
+<script>
+  window.addEventListener('extension-props', (event) => {
+    const props = event.detail || {}
+    const s = props.summary || {}
+    const f = s.funnel || {}
+    document.getElementById('title').textContent = props.title || '求职投递漏斗'
+    document.getElementById('kpis').innerHTML = [
+      ['总计', f.total ?? 0],
+      ['今日配额', `${s.todaySubmitted ?? 0}/${s.dailyTotalCap ?? 40}`],
+      ['已投递', s.submittedTotal ?? 0],
+      ['约面', f.interview ?? 0],
+      ['挂起', f.paused_for_human ?? 0],
+      ['失败', f.failed ?? 0]
+    ].map(([k, v]) => `<div class="kpi"><div>${k}</div><div class="v">${esc(v)}</div></div>`).join('')
+
+    const channels = Array.isArray(s.channels) ? s.channels : []
+    document.getElementById('channels').innerHTML = channels.map((c) =>
+      `<div class="ch-row"><span><strong>${esc(c.channel)}</strong></span><span>投递 ${esc(c.submitted)} · 约面 ${esc(c.interview)} (${esc(c.interviewRate)}%)</span></div>`
+    ).join('')
+  })
+  function esc(v) {
+    return String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  }
+</script>

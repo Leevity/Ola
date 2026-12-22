@@ -21,6 +21,8 @@ export type OlaModelResource = {
   supportsVision?: boolean
   supportsFunctionCall?: boolean
   category?: 'chat' | 'image' | 'embedding' | 'speech'
+  managedBy?: 'platform' | 'personal'
+  requestWeight?: number
   revision?: string
 }
 

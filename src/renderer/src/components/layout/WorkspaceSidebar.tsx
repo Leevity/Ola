@@ -14,11 +14,15 @@ import {
   Building2,
   Check,
   ChevronsUpDown,
+  ExternalLink,
   Home,
+  LogIn,
+  LogOut,
   PanelLeftClose,
   Pencil,
   Search,
   Settings,
+  ShieldCheck,
   UserCircle2
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -39,6 +43,7 @@ import { switchWorkspace } from '@renderer/lib/switch-workspace'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useBackgroundSessionStore } from '@renderer/stores/background-session-store'
 import { useRuntimeProjectionStore } from '@renderer/stores/runtime-projection-store'
+import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
 import { clampLeftSidebarWidth, LEFT_SIDEBAR_DEFAULT_WIDTH } from './right-panel-defs'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
@@ -168,11 +173,17 @@ export function WorkspaceSidebar({
   const translatePageOpen = useUIStore((state) => state.translatePageOpen)
   const tasksPageOpen = useUIStore((state) => state.tasksPageOpen)
   const leftSidebarWidth = useUIStore((state) => state.leftSidebarWidth)
+  const olaAiOpen = useOlaAIButlerStore((state) => state.isOpen)
+  const olaAiEngineState = useOlaAIButlerStore((state) => state.status?.engineState ?? 'stopped')
+  const olaAiDownloadPhase = useOlaAIButlerStore((state) => state.downloadProgress?.phase ?? null)
   const setLeftSidebarWidth = useUIStore((state) => state.setLeftSidebarWidth)
   const toggleLeftSidebar = useUIStore((state) => state.toggleLeftSidebar)
   const persistedLeftSidebarWidth = useSettingsStore((state) => state.leftSidebarWidth)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
   const account = useRemoteAccountStore((state) => state.account)
+  const accountUsage = useRemoteAccountStore((state) => state.usage)
+  const accountUsageLoading = useRemoteAccountStore((state) => state.usageLoading)
+  const accountUsageError = useRemoteAccountStore((state) => state.usageError)
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const olaWorkspaces = useWorkspaceStore((state) => state.olaWorkspaces)
   const workspaces = useMemo(() => [LOCAL_PERSONAL_WORKSPACE, ...olaWorkspaces], [olaWorkspaces])
@@ -531,6 +542,36 @@ export function WorkspaceSidebar({
       <div className="mt-auto space-y-1 border-t border-(--workbench-divider) px-2 pb-2 pt-1.5">
         <button
           type="button"
+          onClick={() => useOlaAIButlerStore.getState().toggleOpen()}
+          className={cn(
+            'flex h-8 w-full items-center gap-2.5 px-2.5 text-[13px] font-medium transition-colors',
+            SIDEBAR_TREE_ROW_CLASS,
+            olaAiOpen ? SIDEBAR_TREE_ACTIVE_CLASS : SIDEBAR_TREE_HOVER_CLASS
+          )}
+          title={t('olaAi.shortcutHint', {
+            defaultValue: 'Ola-AI System Butler (Cmd/Ctrl+Shift+O)'
+          })}
+        >
+          <ShieldCheck className="size-4 shrink-0 text-primary" />
+          <span className="truncate">{t('olaAi.title', { defaultValue: 'Ola-AI' })}</span>
+          <span
+            className={cn(
+              'ml-auto size-2 shrink-0 rounded-full',
+              olaAiDownloadPhase === 'downloading' ||
+                olaAiDownloadPhase === 'queued' ||
+                olaAiDownloadPhase === 'verifying' ||
+                olaAiDownloadPhase === 'installing'
+                ? 'animate-pulse bg-blue-500'
+                : olaAiEngineState === 'running'
+                  ? 'bg-emerald-500'
+                  : olaAiEngineState === 'error'
+                    ? 'bg-amber-500'
+                    : 'bg-muted-foreground/50'
+            )}
+          />
+        </button>
+        <button
+          type="button"
           onClick={() => useUIStore.getState().openSettingsPage('general')}
           className={cn(
             'flex h-8 w-full items-center gap-2.5 px-2.5 text-[13px] font-medium transition-colors',
@@ -541,7 +582,13 @@ export function WorkspaceSidebar({
           <Settings className="size-4 shrink-0" />
           <span className="truncate">{t('sidebar.systemSettings')}</span>
         </button>
-        <DropdownMenu>
+        <DropdownMenu
+          onOpenChange={(open) => {
+            if (open && account) {
+              void useRemoteAccountStore.getState().refreshUsage()
+            }
+          }}
+        >
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
@@ -564,7 +611,7 @@ export function WorkspaceSidebar({
                     : t('sidebar.accountMenu.signedOut', { defaultValue: 'Not signed in' })}
                 </span>
               </span>
-              <UserCircle2 className="size-4 shrink-0 text-muted-foreground" />
+              <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/70" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="w-64 rounded-xl p-1.5">
@@ -580,6 +627,87 @@ export function WorkspaceSidebar({
                   })}
               </span>
             </DropdownMenuLabel>
+            {account && (
+              <>
+                <DropdownMenuSeparator />
+                <div className="space-y-1.5 px-3 py-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-foreground/85">
+                      {t('sidebar.accountMenu.defaultModelQuota', {
+                        defaultValue: '默认模型额度'
+                      })}
+                    </span>
+                    {accountUsage?.period ? (
+                      <span className="text-[10px] text-muted-foreground">
+                        {accountUsage.period}
+                      </span>
+                    ) : null}
+                  </div>
+                  {accountUsage ? (
+                    accountUsage.unlimited ? (
+                      <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                        {t('sidebar.accountMenu.quotaUnlimited', { defaultValue: '不限额度' })}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-baseline justify-between text-xs">
+                          <span className="font-semibold tabular-nums text-foreground">
+                            {t('sidebar.accountMenu.quotaRemaining', {
+                              defaultValue: '剩余 {{count}} 次',
+                              count: accountUsage.remaining + accountUsage.bonusRemaining
+                            })}
+                          </span>
+                          <span className="text-[10px] tabular-nums text-muted-foreground">
+                            {accountUsage.used} / {accountUsage.limit}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                          <div
+                            className="h-full rounded-full bg-primary transition-all"
+                            style={{
+                              width: `${
+                                accountUsage.limit > 0
+                                  ? Math.min(
+                                      100,
+                                      Math.round((accountUsage.used / accountUsage.limit) * 100)
+                                    )
+                                  : 0
+                              }%`
+                            }}
+                          />
+                        </div>
+                        {accountUsage.bonusRemaining > 0 && (
+                          <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                            {t('sidebar.accountMenu.quotaBonus', {
+                              defaultValue: '含赠送额度 +{{count}} 次',
+                              count: accountUsage.bonusRemaining
+                            })}
+                          </div>
+                        )}
+                      </>
+                    )
+                  ) : (
+                    <div className="space-y-0.5 text-[11px] text-muted-foreground">
+                      <div>
+                        {accountUsageLoading
+                          ? t('sidebar.accountMenu.quotaLoading', { defaultValue: '正在获取额度…' })
+                          : t('sidebar.accountMenu.quotaUnavailable', {
+                              defaultValue: '暂无额度数据'
+                            })}
+                      </div>
+                      {!accountUsageLoading && accountUsageError ? (
+                        <div
+                          className="truncate text-[10px] text-destructive/80"
+                          title={accountUsageError}
+                        >
+                          {accountUsageError}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
             <DropdownMenuSeparator />
             {account ? (
               <DropdownMenuItem
@@ -588,17 +716,23 @@ export function WorkspaceSidebar({
                 }
               >
                 <UserCircle2 className="size-4" />
-                {t('sidebar.accountMenu.center', { defaultValue: 'Account center' })}
+                <span className="flex-1">
+                  {t('sidebar.accountMenu.center', { defaultValue: 'Account center' })}
+                </span>
+                <ExternalLink className="size-3.5 text-muted-foreground/70" />
               </DropdownMenuItem>
             ) : (
               <DropdownMenuItem onClick={openAccountAuthPage}>
-                <UserCircle2 className="size-4" />
+                <LogIn className="size-4" />
                 {t('sidebar.accountMenu.signIn', { defaultValue: 'Sign in to Ola' })}
               </DropdownMenuItem>
             )}
             {account && (
-              <DropdownMenuItem onClick={() => useRemoteAccountStore.getState().logout()}>
-                <UserCircle2 className="size-4" />
+              <DropdownMenuItem
+                onClick={() => useRemoteAccountStore.getState().logout()}
+                className="text-destructive focus:text-destructive"
+              >
+                <LogOut className="size-4" />
                 {t('sidebar.accountMenu.signOut', { defaultValue: 'Sign out' })}
               </DropdownMenuItem>
             )}

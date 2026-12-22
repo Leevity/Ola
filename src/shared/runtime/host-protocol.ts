@@ -14,7 +14,8 @@ export const HOST_CALLBACK_METHODS = [
   'tool.abort',
   'tool.release',
   'provider.stream',
-  'provider.stream.cancel'
+  'provider.stream.cancel',
+  'local-llm.endpoint'
 ] as const
 export type HostCallbackMethod = (typeof HOST_CALLBACK_METHODS)[number]
 

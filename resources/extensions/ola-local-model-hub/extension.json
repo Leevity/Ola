@@ -1,0 +1,374 @@
+{
+  "schemaVersion": 1,
+  "id": "ola-local-model-hub",
+  "name": "Ola Local Model Hub",
+  "version": "0.1.0",
+  "description": "Ollama 体验级本地模型管理、一键推理绑定与 LoRA 微调工坊插件（对接 ola-llm /api/v1/* 服务）。",
+  "entry": "index.js",
+  "configSchema": [
+    {
+      "key": "endpoint",
+      "label": "ola-llm 服务地址",
+      "type": "text",
+      "required": true,
+      "defaultValue": "http://127.0.0.1:8787",
+      "placeholder": "http://127.0.0.1:8787",
+      "description": "ola-llm 后端 API 根地址（支持本机回环或局域网/Mesh 内网地址）。若使用非本机地址，需在 permissions.network 中显式放行对应 origin。"
+    },
+    {
+      "key": "apiToken",
+      "label": "ola-llm API Token",
+      "type": "secret",
+      "required": true,
+      "placeholder": "粘贴 OLA_LLM_API_TOKEN",
+      "description": "由 Ola extension-secret-store 加密保存，请求时通过 Authorization: Bearer {{config.apiToken}} 注入，不会写入日志或工具返回。"
+    },
+    {
+      "key": "modelSource",
+      "label": "默认模型下载源",
+      "type": "text",
+      "required": false,
+      "defaultValue": "modelscope",
+      "enum": ["modelscope", "hf-mirror", "huggingface"],
+      "placeholder": "modelscope | hf-mirror | huggingface",
+      "description": "默认模型拉取源：modelscope（国内推荐）、hf-mirror 或 huggingface。"
+    },
+    {
+      "key": "defaultBaseModel",
+      "label": "默认微调底座模型",
+      "type": "text",
+      "required": false,
+      "defaultValue": "Qwen/Qwen2.5-0.5B-Instruct",
+      "placeholder": "Qwen/Qwen2.5-0.5B-Instruct",
+      "description": "创建微调任务且未显式指定底座时使用的默认 HF 模型 ID。"
+    },
+    {
+      "key": "defaultQuantTypes",
+      "label": "默认导出量化档位",
+      "type": "text",
+      "required": false,
+      "defaultValue": "Q8_0,Q4_K_M",
+      "placeholder": "Q8_0,Q4_K_M",
+      "description": "逗号分隔的 GGUF 导出量化档位（默认双量化 Q8_0,Q4_K_M）。"
+    }
+  ],
+  "permissions": {
+    "network": ["http://127.0.0.1:8787", "http://localhost:8787"]
+  },
+  "tools": [
+    {
+      "name": "local_hub_health",
+      "description": "检查 ola-llm 服务连通性、GPU/显存/磁盘余量与当前运行中的模型。",
+      "kind": "js",
+      "handler": "localHubHealth",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "local_hub_list_models",
+      "description": "列出本地所有模型（区分 base_hf 微调底座与 gguf 推理模型，含体积、量化、SHA-256 与来源）。",
+      "kind": "js",
+      "handler": "localHubListModels",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["all", "base_hf", "gguf"],
+            "description": "可选过滤类型：all / base_hf / gguf"
+          },
+          "search": {
+            "type": "string",
+            "description": "可选关键字过滤"
+          }
+        }
+      }
+    },
+    {
+      "name": "local_hub_pull_model",
+      "description": "按模型 ID 或直链从 ModelScope / HF-Mirror / HuggingFace 拉取底座或 GGUF 模型（支持断点续传）。",
+      "kind": "js",
+      "handler": "localHubPullModel",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "description": "模型仓库 ID 或本地标识（例如 Qwen/Qwen2.5-1.5B-Instruct 或 Qwen2.5-1.5B-Q4_K_M）"
+          },
+          "url": {
+            "type": "string",
+            "description": "可选 GGUF 直链 URL（若提供则优先从直链下载）"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["base_hf", "gguf"],
+            "description": "目标模型类型，默认根据参数推断"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["modelscope", "hf-mirror", "huggingface"],
+            "description": "可选下载源，默认取插件配置 modelSource"
+          },
+          "quant": {
+            "type": "string",
+            "description": "可选 GGUF 量化档位（例如 Q4_K_M / Q8_0）"
+          },
+          "resume": {
+            "type": "boolean",
+            "description": "是否启用断点续传，默认 true"
+          }
+        },
+        "required": ["modelId"]
+      }
+    },
+    {
+      "name": "local_hub_pull_status",
+      "description": "查询模型下载任务进度、速率与校验状态。",
+      "kind": "js",
+      "handler": "localHubPullStatus",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "下载任务 ID；省略时尝试读取最近一次 pull 任务 ID"
+          }
+        }
+      }
+    },
+    {
+      "name": "local_hub_delete_model",
+      "description": "删除指定本地模型释放磁盘空间。此操作不可逆，必须传入 confirm: true 且先经用户确认。",
+      "kind": "js",
+      "handler": "localHubDeleteModel",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "description": "要删除的本地模型 ID"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "人工确认标记，必须为 true 才会执行删除"
+          }
+        },
+        "required": ["modelId", "confirm"]
+      }
+    },
+    {
+      "name": "local_hub_serve_model",
+      "description": "指定任意本地 GGUF 模型启动推理，并生成/校验供 Ola LocalLlmService 绑定的 manifest。",
+      "kind": "js",
+      "handler": "localHubServeModel",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "description": "本地 GGUF 模型 ID"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["local", "remote"],
+            "description": "绑定模式：local（本机导入 ~/.ola/models/）或 remote（内网 OpenAI-compatible 端点）"
+          },
+          "contextLength": {
+            "type": "integer",
+            "description": "可选上下文长度，默认 4096"
+          },
+          "host": {
+            "type": "string",
+            "description": "可选监听地址（默认 127.0.0.1）"
+          },
+          "port": {
+            "type": "integer",
+            "description": "可选端口（默认由 ola-llm 分配）"
+          },
+          "skipChatParsing": {
+            "type": "boolean",
+            "description": "是否透传 --skip-chat-parsing（小模型路由大脑推荐 true）"
+          }
+        },
+        "required": ["modelId"]
+      }
+    },
+    {
+      "name": "local_hub_stop_model",
+      "description": "停止当前运行的本地推理模型并释放显存/内存。",
+      "kind": "js",
+      "handler": "localHubStopModel",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "modelId": {
+            "type": "string",
+            "description": "可选模型 ID；省略时停止当前运行中的模型"
+          }
+        }
+      }
+    },
+    {
+      "name": "local_hub_create_project",
+      "description": "创建微调任务并上传项目的 system.txt、tools.json 与 dataset.jsonl。",
+      "kind": "js",
+      "handler": "localHubCreateProject",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "项目名称（例如 ola-admin-brain）"
+          },
+          "baseModel": {
+            "type": "string",
+            "description": "可选底座模型 ID，默认取插件配置 defaultBaseModel"
+          },
+          "systemPrompt": {
+            "type": "string",
+            "description": "system.txt 全文"
+          },
+          "tools": {
+            "type": "array",
+            "description": "tools.json 工具契约数组"
+          },
+          "datasetJsonl": {
+            "type": "string",
+            "description": "dataset.jsonl 全文（每行一个 JSON 对象）"
+          },
+          "description": {
+            "type": "string",
+            "description": "可选项目备注"
+          }
+        },
+        "required": ["name", "systemPrompt", "tools", "datasetJsonl"]
+      }
+    },
+    {
+      "name": "local_hub_check_dataset",
+      "description": "对指定微调项目执行数据健康检查（重复冲突、目标解析、带参率、序列长度）。",
+      "kind": "js",
+      "handler": "localHubCheckDataset",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "项目 ID；省略时尝试使用最近创建的项目"
+          }
+        }
+      }
+    },
+    {
+      "name": "local_hub_start_train",
+      "description": "启动 hf_peft LoRA 训练（由 ola-llm 按显存自动计算安全 batch_size / grad_accum / bfloat16）。",
+      "kind": "js",
+      "handler": "localHubStartTrain",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string",
+            "description": "项目 ID；省略时尝试使用最近创建的项目"
+          },
+          "baseModel": {
+            "type": "string",
+            "description": "可选覆盖底座模型 ID"
+          },
+          "epochs": {
+            "type": "number",
+            "description": "可选训练轮次"
+          },
+          "learningRate": {
+            "type": "number",
+            "description": "可选学习率"
+          },
+          "loraRank": {
+            "type": "integer",
+            "description": "可选 LoRA rank（如 16 或 32）"
+          },
+          "maxSeqLen": {
+            "type": "integer",
+            "description": "可选最大序列长度"
+          },
+          "autoTune": {
+            "type": "boolean",
+            "description": "是否按显存自动调优 bs/acc/dtype，默认 true"
+          }
+        }
+      }
+    },
+    {
+      "name": "local_hub_run_status",
+      "description": "轮询训练/评测/导出任务进度、实时 loss 与日志尾行。",
+      "kind": "js",
+      "handler": "localHubRunStatus",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "训练任务 run ID；省略时尝试使用最近启动的 run"
+          },
+          "tailLines": {
+            "type": "integer",
+            "description": "可选日志尾行数，默认 40"
+          }
+        }
+      }
+    },
+    {
+      "name": "local_hub_eval_and_export",
+      "description": "运行 Base vs SFT 三段评测，通过 release_gate 后导出双量化 GGUF 并自动注册进本地模型库。",
+      "kind": "js",
+      "handler": "localHubEvalAndExport",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "训练任务 run ID；省略时尝试使用最近启动的 run"
+          },
+          "quantTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "可选量化档位列表，默认取插件配置 defaultQuantTypes（如 [\"Q8_0\",\"Q4_K_M\"]）"
+          },
+          "registerToLibrary": {
+            "type": "boolean",
+            "description": "导出后是否自动注册进本地模型库，默认 true"
+          }
+        }
+      }
+    }
+  ],
+  "renderers": [
+    {
+      "name": "model_library",
+      "type": "html",
+      "entry": "renderers/model-library.html"
+    },
+    {
+      "name": "train_scoreboard",
+      "type": "html",
+      "entry": "renderers/train-scoreboard.html"
+    }
+  ]
+}

@@ -8,10 +8,8 @@ import type {
 } from '@renderer/lib/api/types'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
 import type { DrawGifInputSnapshot, DrawRun, DrawRunImage } from '@renderer/lib/draw-history'
-import {
-  isProviderAvailableForModelSelection,
-  useProviderStore
-} from '@renderer/stores/provider-store'
+import { isProviderAvailableForModelSelection } from '@renderer/stores/provider-store'
+import { resolveDrawProviderConfig } from '@renderer/lib/draw-model-resolver'
 
 export interface ProviderModelGroup {
   provider: AIProvider
@@ -110,7 +108,7 @@ export function pickFastTextModel(
 
   if (!model) return null
 
-  const config = useProviderStore.getState().getProviderConfigById(provider.id, model.id)
+  const config = resolveDrawProviderConfig(provider.id, model.id)
   if (!config) return null
 
   return { provider, model, config }

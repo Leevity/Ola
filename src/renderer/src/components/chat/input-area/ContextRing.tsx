@@ -2,6 +2,7 @@ import * as React from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useStoreWithEqualityFn } from 'zustand/traditional'
+import { useShallow } from 'zustand/react/shallow'
 import { Popover, PopoverContent, PopoverTrigger } from '@renderer/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
@@ -61,23 +62,41 @@ export function ContextRing({
   const mainModelSelectionMode = useSettingsStore((s) => s.mainModelSelectionMode)
   const contextCompressionThreshold = useSettingsStore((s) => s.contextCompressionThreshold)
   const channels = useChannelStore((s) => s.channels)
-  const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
+  const workspaceSnapshot = useWorkspaceStore(
+    useShallow((s) => ({
+      activeWorkspaceId: s.activeWorkspaceId,
+      olaWorkspaces: s.olaWorkspaces,
+      resourcesByWorkspace: s.resourcesByWorkspace,
+      modelSelections: s.modelSelections,
+      modelSources: s.modelSources
+    }))
+  )
+  const providerSnapshot = useProviderStore(
+    useShallow((s) => ({
+      providers: s.providers,
+      activeProviderId: s.activeProviderId,
+      activeModelId: s.activeModelId
+    }))
+  )
   const autoSelection = useUIStore((s) =>
     activeSession ? (s.autoModelSelectionsBySession[activeSession.id] ?? null) : null
   )
 
-  const activeModelCfg = useProviderStore((s) => {
+  const activeModelCfg = React.useMemo<AIModelConfig | null>(() => {
     const workspaceState = useWorkspaceStore.getState()
-    const scopedProviders = [...s.providers, ...workspaceModelProviders(workspaceState)]
-    const workspaceSelection = workspaceState.getModelSelection(activeWorkspaceId)
+    const scopedProviders = [
+      ...providerSnapshot.providers,
+      ...workspaceModelProviders({ ...workspaceState, ...workspaceSnapshot })
+    ]
+    const workspaceSelection = workspaceState.getModelSelection(workspaceSnapshot.activeWorkspaceId)
     const activeChannel = activeSession?.pluginId
       ? (channels.find((item) => item.id === activeSession.pluginId) ?? null)
       : null
     const selection = resolveSessionModelSelection({
       session: activeSession,
       providers: scopedProviders,
-      activeProviderId: workspaceSelection?.providerId ?? s.activeProviderId,
-      activeModelId: workspaceSelection?.modelId ?? s.activeModelId,
+      activeProviderId: workspaceSelection?.providerId ?? providerSnapshot.activeProviderId,
+      activeModelId: workspaceSelection?.modelId ?? providerSnapshot.activeModelId,
       globalMode: mainModelSelectionMode,
       channelProviderId: activeChannel?.providerId,
       channelModelId: activeChannel?.model
@@ -93,7 +112,14 @@ export function ContextRing({
     if (!providerId || !modelId) return null
     const provider = scopedProviders.find((p) => p.id === providerId)
     return provider?.models.find((m) => m.id === modelId) ?? null
-  }) as AIModelConfig | null
+  }, [
+    activeSession,
+    autoSelection,
+    channels,
+    mainModelSelectionMode,
+    providerSnapshot,
+    workspaceSnapshot
+  ])
   const compressionConfig = activeModelCfg
     ? {
         enabled: true,

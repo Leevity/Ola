@@ -1,0 +1,25 @@
+{
+  "id": "ats-beisen",
+  "name": "北森官网招聘系统",
+  "category": "ats",
+  "version": "1.0.0",
+  "defaultExecutor": "builtin-browser",
+  "urlPatterns": ["zhiye.com", "beisen.com", "hotjob.cn"],
+  "domFingerprints": ["beisen-apply", "zhiye-portal", "phoenix-apply"],
+  "loginCheck": {
+    "loggedInSelectors": [".user-info", ".account-avatar"],
+    "loginRequiredSelectors": [".login-box", "input[type='password']"]
+  },
+  "anchors": {
+    "applyButton": ["button:has-text('立即申请')", "a:has-text('投递简历')"],
+    "resumeUploadInput": ["input[type='file']"],
+    "submitButton": ["button:has-text('提交申请')", "button[type='submit']"]
+  },
+  "interceptionPatterns": ["验证码", "滑块", "微信扫码", "短信验证"],
+  "preflight": {
+    "status": "unverified",
+    "lastVerifiedAt": null,
+    "lastError": null
+  },
+  "history": []
+}

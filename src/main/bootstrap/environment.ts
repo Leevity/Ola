@@ -209,6 +209,12 @@ export function resolveRendererHeapLimitMb(systemMemMb: number): number {
  * discloses nothing new.
  */
 export function configureChromiumFeatures(): void {
+  if (process.platform === 'darwin' && process.env.OLA_USE_MACOS_KEYCHAIN !== '1') {
+    // Prevent Chromium's OSCrypt from accessing macOS Login Keychain ("Ola Safe Storage")
+    // at startup, which triggers an alarming system password prompt on launch.
+    // Application secrets are encrypted via app-secret-crypto (local AES-256-GCM).
+    app.commandLine.appendSwitch('use-mock-keychain')
+  }
   const features = new Set<string>(['WebRtcHideLocalIpsWithMdns'])
   if (process.env.OLA_DISABLE_MEMORY_PRESSURE === '1') {
     features.add('MemoryPressureBasedSourceBufferGC')

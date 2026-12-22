@@ -1,5 +1,8 @@
-import { LOCAL_PERSONAL_WORKSPACE } from '@renderer/lib/workspace-context'
-import { useMemo } from 'react'
+import {
+  LOCAL_PERSONAL_WORKSPACE,
+  LOCAL_PERSONAL_WORKSPACE_ID
+} from '@renderer/lib/workspace-context'
+import { useEffect, useMemo } from 'react'
 import { toast } from 'sonner'
 import { switchWorkspace } from '@renderer/lib/switch-workspace'
 import { Check, Cloud, ExternalLink, Loader2, LogIn, Monitor, RefreshCw, Users } from 'lucide-react'
@@ -29,7 +32,17 @@ export function OlaAccountPanel(): React.JSX.Element {
   const setSettingsTab = useUIStore((state) => state.setSettingsTab)
   const syncWorkspaces = useRemoteAccountStore((state) => state.syncWorkspaces)
   const workspaceSyncState = useRemoteAccountStore((state) => state.workspaceSyncState)
+  const usage = useRemoteAccountStore((state) => state.usage)
+  const usageLoading = useRemoteAccountStore((state) => state.usageLoading)
+  const usageError = useRemoteAccountStore((state) => state.usageError)
+  const refreshUsage = useRemoteAccountStore((state) => state.refreshUsage)
   const logout = useRemoteAccountStore((state) => state.logout)
+
+  useEffect(() => {
+    if (account) {
+      void refreshUsage()
+    }
+  }, [account?.id, refreshUsage])
   const activeWorkspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
   const olaWorkspaces = useWorkspaceStore((state) => state.olaWorkspaces)
   const workspaces = useMemo(() => [LOCAL_PERSONAL_WORKSPACE, ...olaWorkspaces], [olaWorkspaces])
@@ -88,6 +101,100 @@ export function OlaAccountPanel(): React.JSX.Element {
           </p>
         )}
       </SettingsSectionCard>
+      {account && (
+        <SettingsSectionCard
+          title="平台模型额度"
+          description={
+            usage?.period ? `统计周期 ${usage.period} · 按请求次数计费` : '按请求次数计费'
+          }
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={usageLoading}
+              onClick={() => void refreshUsage()}
+            >
+              <RefreshCw
+                className={`mr-1.5 size-3.5 ${usageLoading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              刷新额度
+            </Button>
+          }
+        >
+          {usage ? (
+            <div className="space-y-3 px-4 pb-3">
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-2.5">
+                  <div className="text-muted-foreground">本月已用</div>
+                  <div className="mt-1 text-base font-semibold">{usage.used} 次</div>
+                </div>
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-2.5">
+                  <div className="text-muted-foreground">月度额度</div>
+                  <div className="mt-1 text-base font-semibold">
+                    {usage.unlimited ? '不限' : `${usage.limit} 次`}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border/60 bg-muted/20 p-2.5">
+                  <div className="text-muted-foreground">当前剩余</div>
+                  <div className="mt-1 text-base font-semibold">
+                    {usage.unlimited ? '不限' : `${usage.remaining} 次`}
+                  </div>
+                </div>
+              </div>
+              {usage.bonusRemaining > 0 && (
+                <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                  <span className="font-medium">赠送额度（月度额度用完后优先扣减）</span>
+                  <Badge
+                    variant="secondary"
+                    className="bg-amber-500/20 text-amber-800 dark:text-amber-200"
+                  >
+                    +{usage.bonusRemaining} 次
+                  </Badge>
+                </div>
+              )}
+              {!usage.unlimited && (
+                <div className="space-y-1">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={`h-full transition-all ${
+                        usage.limit > 0 && usage.used >= usage.limit
+                          ? 'bg-destructive'
+                          : usage.limit > 0 && usage.used / usage.limit >= 0.8
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                      }`}
+                      style={{
+                        width: `${Math.min(100, usage.limit > 0 ? Math.round((usage.used / usage.limit) * 100) : 0)}%`
+                      }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[11px] text-muted-foreground">
+                    <span>
+                      {usage.limit > 0
+                        ? `已使用 ${Math.min(100, Math.round((usage.used / usage.limit) * 100))}%`
+                        : '暂无月度基础额度'}
+                    </span>
+                    <span>总计可用 {usage.remaining + usage.bonusRemaining} 次</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : usageLoading ? (
+            <div
+              role="status"
+              className="flex items-center gap-2 px-4 pb-3 text-sm text-muted-foreground"
+            >
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              正在加载额度信息…
+            </div>
+          ) : (
+            <div className="px-4 pb-3 text-xs text-muted-foreground">
+              {usageError || '暂未获取到额度信息，点击右上角重试。'}
+            </div>
+          )}
+        </SettingsSectionCard>
+      )}
       <SettingsPanelSection
         title={t('architecture.pages.olaAccount.spaces.title')}
         description={t('architecture.pages.olaAccount.spaces.description')}
@@ -210,6 +317,44 @@ export function OlaAccountPanel(): React.JSX.Element {
             <Button variant="outline" size="sm" onClick={() => setSettingsTab('provider')}>
               {t('architecture.pages.olaAccount.resources.localAction')}
             </Button>
+            {account && (resourcesByWorkspace[LOCAL_PERSONAL_WORKSPACE_ID]?.length ?? 0) > 0 && (
+              <div className="space-y-2 pt-2">
+                {resourcesByWorkspace[LOCAL_PERSONAL_WORKSPACE_ID].map((resource) => (
+                  <div
+                    key={resource.id}
+                    className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2"
+                  >
+                    <span className="min-w-0 flex-1 basis-40">
+                      <span className="flex items-center gap-1.5 truncate text-sm font-medium">
+                        <span className="truncate">{resource.displayName || resource.model}</span>
+                        {resource.managedBy === 'platform' && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            平台默认
+                          </Badge>
+                        )}
+                        {(resource.requestWeight ?? 1) > 1 && (
+                          <Badge variant="outline" className="text-[10px]">
+                            ×{resource.requestWeight}
+                          </Badge>
+                        )}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {resource.providerName}
+                        {resource.isDefault &&
+                          ` · ${t('architecture.pages.olaAccount.defaultModel')}`}
+                        {resource.supportsVision && ` · ${t('layout:topbar.vision')}`}
+                        {resource.supportsFunctionCall && ` · ${t('layout:topbar.tools')}`}
+                      </span>
+                    </span>
+                    <Badge variant={resource.enabled ? 'secondary' : 'outline'}>
+                      {resource.enabled
+                        ? t('architecture.pages.olaAccount.resources.available')
+                        : t('architecture.pages.olaAccount.resources.unavailable')}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : account && workspaceSyncState === 'syncing' ? (
           <div role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground">

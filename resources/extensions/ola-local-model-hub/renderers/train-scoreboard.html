@@ -1,0 +1,257 @@
+<section class="board-card">
+  <header class="board-header">
+    <div>
+      <div class="eyebrow">Training & Evaluation Studio</div>
+      <h1 id="title">训练看板</h1>
+      <p id="subtitle" class="subtitle"></p>
+    </div>
+    <span id="gate-badge" class="badge" hidden></span>
+  </header>
+
+  <div class="progress-wrap">
+    <div id="progress-bar" class="progress-bar" style="width: 0%"></div>
+  </div>
+  <div id="metrics" class="metrics"></div>
+
+  <div id="eval-section" hidden>
+    <h2>Base vs SFT 三段评测</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>阶段</th>
+          <th>Base</th>
+          <th>SFT</th>
+          <th>提升</th>
+        </tr>
+      </thead>
+      <tbody id="eval-rows"></tbody>
+    </table>
+  </div>
+
+  <div id="artifact-section" hidden>
+    <h2>导出产物</h2>
+    <ul id="artifact-list" class="artifacts"></ul>
+  </div>
+
+  <div id="log-section" hidden>
+    <h2>日志尾行</h2>
+    <pre id="log-tail"></pre>
+  </div>
+</section>
+
+<style>
+  .board-card {
+    margin: 0;
+    padding: 14px;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+    border-radius: 10px;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: system-ui, -apple-system, sans-serif;
+  }
+
+  .board-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+
+  .eyebrow {
+    color: #0f766e;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+
+  h1 {
+    margin: 2px 0;
+    font-size: 16px;
+  }
+
+  h2 {
+    margin: 12px 0 6px;
+    font-size: 12px;
+    color: #334155;
+  }
+
+  .subtitle {
+    margin: 0;
+    color: #64748b;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .badge {
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #e2e8f0;
+    color: #334155;
+  }
+
+  .badge-pass {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  .badge-fail {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  .progress-wrap {
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+
+  .progress-bar {
+    height: 100%;
+    background: #0d9488;
+    transition: width 0.2s ease;
+  }
+
+  .metrics {
+    color: #334155;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    background: #ffffff;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 7px 9px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+    font-variant-numeric: tabular-nums;
+  }
+
+  th {
+    background: #f0fdfa;
+    color: #115e59;
+  }
+
+  .artifacts {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 12px;
+    color: #1e293b;
+  }
+
+  pre {
+    margin: 0;
+    padding: 10px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #e2e8f0;
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-x: auto;
+    max-height: 180px;
+  }
+</style>
+
+<script>
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;')
+  }
+
+  window.addEventListener('extension-props', (event) => {
+    const props = event.detail || {}
+    document.getElementById('title').textContent = props.title || '训练看板'
+    document.getElementById('subtitle').textContent =
+      'runId: ' + (props.runId || '-') + ' · status: ' + (props.status || 'unknown')
+
+    const progress =
+      typeof props.progress === 'number' && Number.isFinite(props.progress)
+        ? Math.max(0, Math.min(100, props.progress))
+        : 0
+    document.getElementById('progress-bar').style.width = progress + '%'
+
+    const metricParts = ['进度 ' + progress.toFixed(1) + '%']
+    if (props.step !== undefined) {
+      metricParts.push('Step ' + props.step + (props.totalSteps ? '/' + props.totalSteps : ''))
+    }
+    if (typeof props.loss === 'number' && Number.isFinite(props.loss)) {
+      metricParts.push('Loss ' + props.loss.toFixed(4))
+    }
+    document.getElementById('metrics').textContent = metricParts.join(' · ')
+
+    const gateEl = document.getElementById('gate-badge')
+    if (props.releaseGate && typeof props.releaseGate.passed === 'boolean') {
+      gateEl.hidden = false
+      gateEl.textContent = props.releaseGate.passed ? 'Gate Passed' : 'Gate Failed'
+      gateEl.className = 'badge ' + (props.releaseGate.passed ? 'badge-pass' : 'badge-fail')
+    } else {
+      gateEl.hidden = true
+    }
+
+    const evalSection = document.getElementById('eval-section')
+    const evalRows = document.getElementById('eval-rows')
+    const stages = Array.isArray(props.evalComparison) ? props.evalComparison : []
+    if (stages.length) {
+      evalSection.hidden = false
+      evalRows.innerHTML = stages
+        .map((row) => {
+          return (
+            '<tr>' +
+            '<td>' + escapeHtml(row.stage || row.name || '-') + '</td>' +
+            '<td>' + escapeHtml(row.base ?? '-') + '</td>' +
+            '<td>' + escapeHtml(row.sft ?? '-') + '</td>' +
+            '<td>' + escapeHtml(row.delta ?? '-') + '</td>' +
+            '</tr>'
+          )
+        })
+        .join('')
+    } else {
+      evalSection.hidden = true
+      evalRows.innerHTML = ''
+    }
+
+    const artifactSection = document.getElementById('artifact-section')
+    const artifactList = document.getElementById('artifact-list')
+    const artifacts = Array.isArray(props.artifacts) ? props.artifacts : []
+    if (artifacts.length) {
+      artifactSection.hidden = false
+      artifactList.innerHTML = artifacts
+        .map((item) => {
+          const label = typeof item === 'string' ? item : (item.quant || item.name || item.path || JSON.stringify(item))
+          return '<li>' + escapeHtml(label) + '</li>'
+        })
+        .join('')
+    } else {
+      artifactSection.hidden = true
+      artifactList.innerHTML = ''
+    }
+
+    const logSection = document.getElementById('log-section')
+    const logTail = document.getElementById('log-tail')
+    const logs = Array.isArray(props.logs) ? props.logs : []
+    if (logs.length) {
+      logSection.hidden = false
+      logTail.textContent = logs.map((line) => String(line)).join('\n')
+    } else {
+      logSection.hidden = true
+      logTail.textContent = ''
+    }
+  })
+</script>

@@ -315,7 +315,24 @@ export class AccountGatewayTransport implements ModelTransport {
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof RuntimeError) throw error
-      throw new RuntimeError('MODEL_UNAVAILABLE')
+      const status =
+        error && typeof error === 'object' && 'status' in error && typeof error.status === 'number'
+          ? error.status
+          : undefined
+      const reason = sanitizeUpstreamReason(error instanceof Error ? error.message : undefined)
+      if (status !== undefined) {
+        throw new RuntimeError(
+          status === 429
+            ? 'PROVIDER_RATE_LIMITED'
+            : status === 400
+              ? 'PROVIDER_REQUEST_FAILED'
+              : 'MODEL_UNAVAILABLE',
+          undefined,
+          status,
+          reason
+        )
+      }
+      throw new RuntimeError('MODEL_UNAVAILABLE', undefined, undefined, reason)
     }
   }
 }

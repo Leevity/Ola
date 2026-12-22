@@ -102,6 +102,9 @@
     "pendingGoalBanner": "Goal pursuit is ready. Your next text message will be used as the goal and sent normally.",
     "placeholderInitWorkspace": "No AGENTS.md found in the current working folder. Try /init first to initialize the project context...",
     "noApiKey": "No API key configured. Click here to open Settings.",
+    "noApiKeyLoginHint": "No API key configured. Sign in to Ola to use free model quota, or configure an API key in Settings.",
+    "loginForFreeQuota": "Sign in for free quota",
+    "openProviderSettingsShort": "Configure API key",
     "attachImages": "Attach images (paste or drag & drop also supported)",
     "attachMediaFailed": "Failed to add the selected files",
     "mediaFilter": "Images and documents",
@@ -1608,6 +1611,8 @@
   "sessionStatus": {
     "local": "Local",
     "ssh": "SSH",
+    "defaultSpace": "Ola Default Space",
+    "defaultSpaceHint": "Click to bind a project folder, or start chatting in this default space",
     "unbound": "Unbound",
     "modeChat": "Chat",
     "modeClarify": "Clarify",

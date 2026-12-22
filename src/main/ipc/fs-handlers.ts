@@ -812,7 +812,12 @@ export function registerFsHandlers(): void {
 
   registerTrustedFsMessagePackHandler<void>('fs:default-chat-working-folder', async () => {
     try {
-      const folderPath = path.join(app.getPath('documents'), formatLocalDateFolderName(), 'Chat')
+      const folderPath = path.join(
+        app.getPath('documents'),
+        'Ola',
+        'Chat',
+        formatLocalDateFolderName()
+      )
       await fs.promises.mkdir(folderPath, { recursive: true })
       return { path: folderPath }
     } catch (err) {

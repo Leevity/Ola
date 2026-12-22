@@ -193,6 +193,19 @@
       "title": "You’re all set",
       "subtitle": "Add a name if you like, then start using Ola.",
       "tip": "You can add more models, MCP tools, or preferences in Settings at any time."
+    },
+    "localModel": {
+      "title": "Set up Ola-AI local model",
+      "subtitle": "Run Ola-AI privately on your device for fast diagnostics and routing. You can finish setup later anytime.",
+      "ram": "RAM",
+      "disk": "Free Disk",
+      "recommended": "Recommended tier: {{tier}} ({{modelId}})",
+      "downloadingBackground": "Downloading in background ({{percent}}%)",
+      "cancel": "Cancel",
+      "installRecommended": "Install recommended model",
+      "probing": "Detecting hardware…",
+      "backgroundHint": "Downloads continue in the background so you can proceed into Ola immediately.",
+      "configureLater": "Configure later"
     }
   },
   "builtinSouls": {

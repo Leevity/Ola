@@ -538,6 +538,10 @@ export interface AIModelConfig {
   websocketUrl?: string
   /** OpenAI Responses transport mode for this model */
   websocketMode?: 'auto' | 'disabled'
+  /** Managed source for Ola Cloud models ('platform' | 'personal') */
+  managedBy?: 'platform' | 'personal'
+  /** Per-request quota weight for platform models (defaults to 1) */
+  requestWeight?: number
 }
 
 export interface RequestOverrides {

@@ -255,7 +255,6 @@ export function createChatProjectSlice(set: ChatStoreSet, get: ChatStoreGet): Ch
       }
 
       let nextActiveSessionId: string | null = null
-      let shouldEnsureDefaultProject = false
       const deletedSet = new Set(deletedSessionIds)
 
       set((state) => {
@@ -289,8 +288,6 @@ export function createChatProjectSlice(set: ChatStoreSet, get: ChatStoreGet): Ch
           state.activeProjectId =
             state.projects.find((project) => !project.pluginId)?.id ?? state.projects[0]?.id ?? null
         }
-
-        shouldEnsureDefaultProject = state.projects.length === 0
       })
 
       const agentState = useAgentStore.getState()
@@ -333,9 +330,6 @@ export function createChatProjectSlice(set: ChatStoreSet, get: ChatStoreGet): Ch
       }
       useUIStore.getState().syncSessionScopedState(nextActiveSessionId, get().activeProjectId)
 
-      if (shouldEnsureDefaultProject) {
-        await get().ensureDefaultProject()
-      }
       scheduleDeferredSessionMaintenance(get)
     },
 

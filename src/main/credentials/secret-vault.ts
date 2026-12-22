@@ -8,7 +8,7 @@
 // This module runs in the main process. Plaintext passwords never leave the
 // main process except for direct injection into the webview via webContents.
 
-import { app, safeStorage } from 'electron'
+import { app } from 'electron'
 import { randomUUID } from 'crypto'
 import {
   chmodSync,
@@ -27,7 +27,12 @@ import type {
   VerificationResult,
   VaultStatus
 } from '../../shared/credentials'
-import { waitForSafeStorageKeyPersistence } from './safe-storage-key-persistence'
+import {
+  decryptAppSecret,
+  encryptAppSecret,
+  isAppSecretEncryptionAvailable,
+  waitForAppSecretKeyPersistence
+} from './app-secret-crypto'
 
 interface StoredCredential {
   id: string
@@ -159,7 +164,7 @@ function getPlaintextCache(): Map<string, string> {
     if (!isSafeStorageAvailable()) {
       throw new Error('Encrypted credential vault is unavailable')
     }
-    const entries: unknown = JSON.parse(safeStorage.decryptString(buf))
+    const entries: unknown = JSON.parse(decryptAppSecret(buf))
     if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
       throw new Error('Invalid credential vault')
     }
@@ -177,29 +182,19 @@ function getPlaintextCache(): Map<string, string> {
 
 async function persistPlaintextCache(values: Map<string, string>): Promise<void> {
   if (!isSafeStorageAvailable()) {
-    // Without safeStorage, we don't persist plaintext. Vault is session-only.
+    // Without encrypted storage, we don't persist plaintext. Vault is session-only.
     return
   }
   const obj: Record<string, string> = {}
   for (const [k, v] of values.entries()) obj[k] = v
   const json = JSON.stringify(obj)
-  const encrypted = safeStorage.encryptString(json)
-  await waitForSafeStorageKeyPersistence()
+  const encrypted = encryptAppSecret(json)
+  await waitForAppSecretKeyPersistence()
   writeAtomic(getVaultPath(), encrypted)
 }
 
 export function isSafeStorageAvailable(): boolean {
-  try {
-    const backend = (
-      safeStorage as typeof safeStorage & {
-        getSelectedStorageBackend?: () => string
-      }
-    ).getSelectedStorageBackend?.()
-    // Electron's Linux basic_text backend provides obfuscation, not encryption.
-    return safeStorage.isEncryptionAvailable() && backend !== 'basic_text'
-  } catch {
-    return false
-  }
+  return isAppSecretEncryptionAvailable()
 }
 
 export function getVaultStatus(): VaultStatus {

@@ -1,0 +1,414 @@
+/**
+ * Lifecycle manager for the local `llama-server` subprocess.
+ *
+ * Security invariants:
+ * - Always binds strictly to `127.0.0.1` on an OS-assigned ephemeral port (`port = 0` resolution).
+ * - Always injects a freshly generated random Bearer token via `--api-key`.
+ * - Never exposes the token in logs or renderer-facing status snapshots.
+ * - Automatically unloads after 5 minutes of inactivity and terminates cleanly on app quit.
+ */
+
+import { type ChildProcess, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import net from 'node:net'
+import path from 'node:path'
+import {
+  LOCAL_LLM_IDLE_UNLOAD_MS,
+  type LocalEngineState,
+  type LocalLlmEndpointInfo
+} from '../../shared/local-llm/contracts'
+import { createLogger } from '../../shared/logger'
+
+const log = createLogger('local-llm:launcher')
+
+export const MAX_LLAMA_RESTARTS = 2
+const RESTART_BACKOFF_MS = [800, 2500] as const
+const DEFAULT_HEALTH_TIMEOUT_MS = 20_000
+const DEFAULT_HEALTH_POLL_MS = 250
+
+export interface LlamaLauncherOptions {
+  binaryPathOverride?: string
+  resourcesPath?: string
+  repoRoot?: string
+  idleUnloadMs?: number
+  healthTimeoutMs?: number
+  healthPollMs?: number
+  maxRestarts?: number
+  fetchFn?: typeof fetch
+  spawnFn?: typeof spawn
+  findFreePortFn?: () => Promise<number>
+}
+
+export interface LlamaStartParams {
+  modelId: string
+  modelPath: string
+  contextLength?: number
+  threads?: number
+}
+
+export function generateLlamaApiToken(): string {
+  return randomBytes(24).toString('base64url')
+}
+
+export function resolveLlamaServerBinaryPath(
+  options: Pick<LlamaLauncherOptions, 'binaryPathOverride' | 'resourcesPath' | 'repoRoot'> = {}
+): string | null {
+  if (options.binaryPathOverride && fs.existsSync(options.binaryPathOverride)) {
+    return options.binaryPathOverride
+  }
+  const binaryName = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
+  const candidates: string[] = []
+  const resourcesPath =
+    options.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resourcesPath) {
+    candidates.push(path.join(resourcesPath, 'bin', binaryName))
+    candidates.push(path.join(resourcesPath, 'local-llm', binaryName))
+  }
+  const root = options.repoRoot ?? process.cwd()
+  candidates.push(
+    path.join(root, 'build', 'local-llm', `${process.platform}-${process.arch}`, binaryName)
+  )
+  candidates.push(path.join(root, 'resources', 'bin', binaryName))
+
+  // Also check standard PATH locations
+  const pathEnv = process.env.PATH ?? ''
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (dir) candidates.push(path.join(dir, binaryName))
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate
+      }
+    } catch {
+      // ignore unreadable entries
+    }
+  }
+  return null
+}
+
+async function defaultFindFreePort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      if (!addr || typeof addr === 'string') {
+        server.close()
+        reject(new Error('Failed to allocate ephemeral localhost port for llama-server'))
+        return
+      }
+      const port = addr.port
+      server.close((err) => {
+        if (err) reject(err)
+        else resolve(port)
+      })
+    })
+  })
+}
+
+export class LlamaLauncher extends EventEmitter {
+  private child: ChildProcess | null = null
+  private state: LocalEngineState = 'stopped'
+  private endpointInfo: LocalLlmEndpointInfo | null = null
+  private lastStartParams: LlamaStartParams | null = null
+  private lastActivityAt: number | null = null
+  private lastHealthCheckAt: number | null = null
+  private lastError: string | null = null
+  private restartCount = 0
+  private stopping = false
+  private idleTimer: ReturnType<typeof setInterval> | null = null
+  private restartTimer: ReturnType<typeof setTimeout> | null = null
+
+  private readonly idleUnloadMs: number
+  private readonly healthTimeoutMs: number
+  private readonly healthPollMs: number
+  private readonly maxRestarts: number
+  private readonly fetchFn: typeof fetch
+  private readonly spawnFn: typeof spawn
+  private readonly findFreePortFn: () => Promise<number>
+  private readonly binaryOptions: Pick<
+    LlamaLauncherOptions,
+    'binaryPathOverride' | 'resourcesPath' | 'repoRoot'
+  >
+
+  constructor(options: LlamaLauncherOptions = {}) {
+    super()
+    this.binaryOptions = {
+      binaryPathOverride: options.binaryPathOverride,
+      resourcesPath: options.resourcesPath,
+      repoRoot: options.repoRoot
+    }
+    this.idleUnloadMs = options.idleUnloadMs ?? LOCAL_LLM_IDLE_UNLOAD_MS
+    this.healthTimeoutMs = options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS
+    this.healthPollMs = options.healthPollMs ?? DEFAULT_HEALTH_POLL_MS
+    this.maxRestarts = options.maxRestarts ?? MAX_LLAMA_RESTARTS
+    this.fetchFn = options.fetchFn ?? fetch
+    this.spawnFn = options.spawnFn ?? spawn
+    this.findFreePortFn = options.findFreePortFn ?? defaultFindFreePort
+  }
+
+  get engineState(): LocalEngineState {
+    return this.state
+  }
+
+  get pid(): number | null {
+    return this.child?.pid ?? null
+  }
+
+  get restarts(): number {
+    return this.restartCount
+  }
+
+  get error(): string | null {
+    return this.lastError
+  }
+
+  get activityTimestamp(): number | null {
+    return this.lastActivityAt
+  }
+
+  get healthCheckTimestamp(): number | null {
+    return this.lastHealthCheckAt
+  }
+
+  getBinaryPath(): string | null {
+    return resolveLlamaServerBinaryPath(this.binaryOptions)
+  }
+
+  getEndpointInfo(): LocalLlmEndpointInfo | null {
+    if (this.state !== 'running' || !this.endpointInfo) return null
+    return { ...this.endpointInfo }
+  }
+
+  touchActivity(): void {
+    this.lastActivityAt = Date.now()
+  }
+
+  private setState(next: LocalEngineState, error: string | null = null): void {
+    this.state = next
+    this.lastError = error
+    this.emit('state-changed', { state: next, error })
+  }
+
+  async start(params: LlamaStartParams): Promise<LocalLlmEndpointInfo> {
+    const binaryPath = this.getBinaryPath()
+    if (!binaryPath) {
+      const msg = 'llama-server binary not found on this machine.'
+      this.setState('error', msg)
+      throw new Error(msg)
+    }
+    if (!fs.existsSync(params.modelPath)) {
+      const msg = `Model file not found: ${params.modelPath}`
+      this.setState('error', msg)
+      throw new Error(msg)
+    }
+
+    await this.stop()
+    this.stopping = false
+    this.lastStartParams = { ...params }
+    this.restartCount = 0
+    return await this.spawnAndWait(binaryPath, params)
+  }
+
+  private async spawnAndWait(
+    binaryPath: string,
+    params: LlamaStartParams
+  ): Promise<LocalLlmEndpointInfo> {
+    this.setState('starting', null)
+    const port = await this.findFreePortFn()
+    const token = generateLlamaApiToken()
+    const contextLength = params.contextLength ?? 4096
+    const args = [
+      '--model',
+      params.modelPath,
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(port),
+      '--ctx-size',
+      String(contextLength),
+      '--api-key',
+      token,
+      '--skip-chat-parsing'
+    ]
+    if (params.threads && params.threads > 0) {
+      args.push('--threads', String(Math.floor(params.threads)))
+    }
+
+    const child = this.spawnFn(binaryPath, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    })
+    this.child = child
+
+    child.stderr?.on('data', (chunk: Buffer | string) => {
+      const line = String(chunk).trim()
+      if (line) log.debug('llama-server stderr', { line: line.slice(0, 300) })
+    })
+
+    child.once('exit', (code, signal) => {
+      if (this.child === child) {
+        this.child = null
+      }
+      if (this.stopping) return
+      log.warn('llama-server exited unexpectedly', { code, signal, modelId: params.modelId })
+      this.endpointInfo = null
+      this.stopIdleWatcher()
+      if (this.restartCount < this.maxRestarts && this.lastStartParams) {
+        const delay =
+          RESTART_BACKOFF_MS[Math.min(this.restartCount, RESTART_BACKOFF_MS.length - 1)] ?? 2000
+        this.restartCount += 1
+        this.setState('starting', `llama-server crashed (exit=${code}); retrying`)
+        this.restartTimer = setTimeout(() => {
+          this.restartTimer = null
+          if (this.stopping || !this.lastStartParams) return
+          const bin = this.getBinaryPath()
+          if (!bin) {
+            this.setState('error', 'llama-server binary disappeared during retry')
+            return
+          }
+          void this.spawnAndWait(bin, this.lastStartParams).catch((err) => {
+            log.warn('llama-server auto-restart failed', {
+              err: err instanceof Error ? err.message : String(err)
+            })
+          })
+        }, delay)
+        this.restartTimer.unref?.()
+      } else {
+        this.setState('error', `llama-server exited unexpectedly (code=${code}, signal=${signal})`)
+      }
+    })
+
+    const baseUrl = `http://127.0.0.1:${port}`
+    const healthy = await this.waitForHealth(baseUrl, token)
+    if (!healthy) {
+      await this.killChild()
+      const msg = 'llama-server failed health check before timeout.'
+      this.setState('error', msg)
+      throw new Error(msg)
+    }
+
+    const info: LocalLlmEndpointInfo = {
+      baseUrl,
+      token,
+      modelId: params.modelId,
+      contextLength
+    }
+    this.endpointInfo = info
+    this.lastActivityAt = Date.now()
+    this.lastHealthCheckAt = Date.now()
+    this.setState('running', null)
+    this.startIdleWatcher()
+    return { ...info }
+  }
+
+  private async waitForHealth(baseUrl: string, token: string): Promise<boolean> {
+    const deadline = Date.now() + this.healthTimeoutMs
+    while (Date.now() < deadline) {
+      if (this.stopping || !this.child) return false
+      try {
+        const res = await this.fetchFn(`${baseUrl}/health`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(1500)
+        })
+        if (res.ok) {
+          this.lastHealthCheckAt = Date.now()
+          return true
+        }
+      } catch {
+        // Server still warming up
+      }
+      await new Promise((resolve) => setTimeout(resolve, this.healthPollMs))
+    }
+    return false
+  }
+
+  async checkHealth(): Promise<boolean> {
+    if (!this.endpointInfo || this.state !== 'running') return false
+    try {
+      const res = await this.fetchFn(`${this.endpointInfo.baseUrl}/health`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${this.endpointInfo.token}` },
+        signal: AbortSignal.timeout(1500)
+      })
+      this.lastHealthCheckAt = Date.now()
+      return res.ok
+    } catch {
+      return false
+    }
+  }
+
+  private startIdleWatcher(): void {
+    this.stopIdleWatcher()
+    if (this.idleUnloadMs <= 0) return
+    const checkEvery = Math.max(100, Math.min(30_000, Math.floor(this.idleUnloadMs / 4)))
+    this.idleTimer = setInterval(() => {
+      if (this.state !== 'running' || !this.lastActivityAt) return
+      if (Date.now() - this.lastActivityAt >= this.idleUnloadMs) {
+        log.info('Idle timeout reached; unloading local llama-server', {
+          idleUnloadMs: this.idleUnloadMs
+        })
+        this.emit('idle-unload')
+        void this.stop()
+      }
+    }, checkEvery)
+    this.idleTimer.unref?.()
+  }
+
+  private stopIdleWatcher(): void {
+    if (this.idleTimer) {
+      clearInterval(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private async killChild(): Promise<void> {
+    const child = this.child
+    this.child = null
+    if (!child || child.exitCode !== null || child.killed) return
+    await new Promise<void>((resolve) => {
+      const forceTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // ignore
+        }
+        resolve()
+      }, 3000)
+      forceTimer.unref?.()
+      child.once('exit', () => {
+        clearTimeout(forceTimer)
+        resolve()
+      })
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        clearTimeout(forceTimer)
+        resolve()
+      }
+    })
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer)
+      this.restartTimer = null
+    }
+    this.stopIdleWatcher()
+    if (this.child) {
+      this.setState('unloading', null)
+      await this.killChild()
+    }
+    this.endpointInfo = null
+    if (this.state !== 'stopped') {
+      this.setState('stopped', null)
+    }
+  }
+}

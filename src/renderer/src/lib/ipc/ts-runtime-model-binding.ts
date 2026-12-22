@@ -21,7 +21,9 @@ export function resolveTsRuntimeModelBinding(provider: ProviderConfig): {
     managedWorkspaceKind:
       workspace.kind === 'ola-personal' || workspace.kind === 'ola-team'
         ? workspace.kind
-        : undefined
+        : managedWorkspaceId === 'local-personal'
+          ? 'ola-personal'
+          : undefined
   })
   return modelSource ? { workspaceId: workspace.id, modelSource } : null
 }

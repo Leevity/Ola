@@ -12,8 +12,11 @@ import {
   type BrowserProfileCandidate
 } from './browser-emulation'
 import type { ConcreteBrowserUserDataSource } from '../../shared/browser-plugin'
-import { canPersistSecrets } from '../credentials/secure-storage-policy'
-import { waitForSafeStorageKeyPersistence } from '../credentials/safe-storage-key-persistence'
+import {
+  encryptAppSecret,
+  isAppSecretEncryptionAvailable,
+  waitForAppSecretKeyPersistence
+} from '../credentials/app-secret-crypto'
 import { olaDataRoot } from '../lib/ola-data-root'
 import { decryptChromiumCbcCookie, decryptChromiumGcmCookie } from './chromium-cookie-crypto'
 
@@ -77,7 +80,7 @@ export async function exportBuiltInBrowserCookies(
   sender: Electron.WebContents,
   workspaceId: string
 ): Promise<BrowserCookieExportResult> {
-  if (!canPersistSecrets(safeStorage)) {
+  if (!isAppSecretEncryptionAvailable()) {
     return { success: false, exported: 0, errorKind: 'secure_storage_unavailable' }
   }
   try {
@@ -89,11 +92,11 @@ export async function exportBuiltInBrowserCookies(
       encryption: 'electron-safe-storage',
       workspaceId,
       exportedAt,
-      ciphertext: safeStorage
-        .encryptString(JSON.stringify({ schemaVersion: 1, workspaceId, exportedAt, cookies }))
-        .toString('base64')
+      ciphertext: encryptAppSecret(
+        JSON.stringify({ schemaVersion: 1, workspaceId, exportedAt, cookies })
+      ).toString('base64')
     }
-    await waitForSafeStorageKeyPersistence()
+    await waitForAppSecretKeyPersistence()
     const ownerWindow = BrowserWindow.fromWebContents(sender)
     const result =
       process.env.OLA_E2E_DATA_ROOT === undefined

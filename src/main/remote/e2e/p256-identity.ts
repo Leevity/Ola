@@ -1,9 +1,14 @@
-import { app, safeStorage } from 'electron'
+import { app } from 'electron'
 import { generateKeyPairSync } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { canPersistSecrets } from '../../credentials/secure-storage-policy'
-import { waitForSafeStorageKeyPersistence } from '../../credentials/safe-storage-key-persistence'
+import {
+  decryptAppSecret,
+  encryptAppSecret,
+  isAppSecretEncryptionAvailable,
+  isIncompatibleAppSecretError,
+  waitForAppSecretKeyPersistence
+} from '../../credentials/app-secret-crypto'
 import { assertValidP256Point, createP256PrivateKey, deriveDeviceId } from './crypto-primitives'
 
 const IDENTITY_FILE = 'e2e-p256-identity.bin'
@@ -35,13 +40,19 @@ function validateIdentity(value: unknown): P256DeviceIdentity {
 }
 
 export async function loadP256DeviceIdentity(): Promise<P256DeviceIdentity> {
-  if (!canPersistSecrets(safeStorage))
+  if (!isAppSecretEncryptionAvailable())
     throw new Error('OS secure storage is required for P-256 identity')
   try {
     const encrypted = await readFile(identityPath())
-    return validateIdentity(JSON.parse(safeStorage.decryptString(encrypted)) as unknown)
+    return validateIdentity(JSON.parse(decryptAppSecret(encrypted)) as unknown)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (isIncompatibleAppSecretError(error)) {
+      console.warn(
+        '[P256Identity] Legacy incompatible P-256 identity detected; regenerating with local storage.'
+      )
+    } else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error
+    }
   }
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
   const privateJwk = privateKey.export({ format: 'jwk' })
@@ -58,16 +69,16 @@ export async function loadP256DeviceIdentity(): Promise<P256DeviceIdentity> {
     privateScalar: Buffer.from(privateJwk.d, 'base64url').toString('base64url')
   })
   await mkdir(app.getPath('userData'), { recursive: true })
-  await waitForSafeStorageKeyPersistence()
   const target = identityPath()
   const temporary = `${target}.${process.pid}.tmp`
-  const encrypted = safeStorage.encryptString(
+  const encrypted = encryptAppSecret(
     JSON.stringify({
       deviceId: identity.deviceId,
       publicPoint: identity.publicPoint.toString('base64url'),
       privateScalar: identity.privateScalar.toString('base64url')
     })
   )
+  await waitForAppSecretKeyPersistence()
   await writeFile(temporary, encrypted, { mode: 0o600 })
   await rename(temporary, target)
   return identity

@@ -44,10 +44,11 @@ import { builtinProviderPresets, useProviderStore } from '@renderer/stores/provi
 import { useSettingsStore, type OnboardingLanguage } from '@renderer/stores/settings-store'
 import type { TaskProfile } from '@renderer/lib/task-profile'
 import { DEFAULT_BUILTIN_SOUL_TEMPLATE_ID } from '../../../../shared/builtin-souls'
+import { LocalModelOnboardingStep } from './LocalModelOnboardingStep'
 
-type OnboardingStep = 'welcome' | 'provider' | 'ready'
+type OnboardingStep = 'welcome' | 'provider' | 'local-model' | 'ready'
 
-const STEPS: OnboardingStep[] = ['welcome', 'provider', 'ready']
+const STEPS: OnboardingStep[] = ['welcome', 'provider', 'local-model', 'ready']
 const PROFILE_BLOCK_START = '<!-- OLA_ONBOARDING_PROFILE_START -->'
 const PROFILE_BLOCK_END = '<!-- OLA_ONBOARDING_PROFILE_END -->'
 const QUICK_PROVIDER_IDS = [
@@ -498,6 +499,8 @@ export function OnboardingPage(): React.JSX.Element {
                 </div>
               ) : null}
 
+              {step === 'local-model' ? <LocalModelOnboardingStep /> : null}
+
               {step === 'ready' ? (
                 <div className="space-y-6">
                   <OnboardingMark />
@@ -556,6 +559,11 @@ export function OnboardingPage(): React.JSX.Element {
               {step === 'provider' ? (
                 <Button variant="ghost" onClick={skipProviderStep} disabled={finishing}>
                   {t('onboarding.provider.skip', { defaultValue: 'Skip for now' })}
+                </Button>
+              ) : null}
+              {step === 'local-model' ? (
+                <Button variant="ghost" onClick={goNext} disabled={finishing}>
+                  {t('onboarding.localModel.configureLater', { defaultValue: 'Configure later' })}
                 </Button>
               ) : null}
 

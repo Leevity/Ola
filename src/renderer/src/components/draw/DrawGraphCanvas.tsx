@@ -8,13 +8,14 @@ import {
   Image,
   Link2,
   Map as MapIcon,
+  Maximize2,
   Minus,
   Plus,
   Redo2,
   Settings2,
+  Trash2,
   Type,
   Video,
-  Play,
   Sparkles,
   Undo2
 } from 'lucide-react'
@@ -35,12 +36,15 @@ import {
   type RasterAsset
 } from '@renderer/lib/draw-image-operations'
 import { useSettingsStore } from '@renderer/stores/settings-store'
-import { useProviderStore } from '@renderer/stores/provider-store'
+import {
+  resolveActiveImageTarget,
+  resolveDrawProviderConfig
+} from '@renderer/lib/draw-model-resolver'
 import { useDrawGraphStore } from '@renderer/stores/draw-graph-store'
-import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { useChatStore } from '@renderer/stores/chat-store'
 import { getSessionInputDraftKey, useInputDraftStore } from '@renderer/stores/input-draft-store'
 import { useUIStore } from '@renderer/stores/ui-store'
+import type { ResponsesImageGenerationQuality } from '@renderer/lib/api/types'
 import {
   createEmptyDrawGraphProject,
   wouldCreateDrawGraphCycle,
@@ -49,16 +53,29 @@ import {
   type DrawGraphImageOperation,
   type DrawGraphProject
 } from '../../../../shared/draw-graph'
+import { resolveNodeInputs } from '../../../../shared/draw-graph-dataflow'
 import { resolveReadyDrawGraphTriggers } from '../../../../shared/draw-graph-triggers'
-import type {
-  MediaRuntimeStatus,
-  VideoProviderCapability,
-  VideoTask
-} from '../../../../shared/media-runtime'
 import { AssetLibraryDialog, type AssetLibraryItem } from './graph/AssetLibraryDialog'
 import { MaskEditorDialog } from './graph/MaskEditorDialog'
 import { PromptLibraryDialog } from './graph/PromptLibraryDialog'
 import { AngleGenerationDialog } from './graph/AngleGenerationDialog'
+import { CanvasInspector, type CropAspectPreset } from './graph/CanvasInspector'
+import { GraphEdgesLayer } from './graph/GraphEdgesLayer'
+import { GraphNodeCard } from './graph/GraphNodeCard'
+import { useGraphVideo } from './graph/use-graph-video'
+import {
+  clampZoom,
+  computeCanvasBounds,
+  computeCropRect,
+  computeFitViewTransform,
+  type CanvasViewport
+} from './graph/canvas-geometry'
+import { CapabilityGateBanner } from './draw-page/CapabilityGateBanner'
+import {
+  withImageQualityConfig,
+  withImageSizeConfig,
+  type DrawImageSizeOption
+} from './draw-page/draw-page-helpers'
 
 type Snapshot = Pick<DrawGraphProject, 'nodes' | 'edges'>
 
@@ -78,13 +95,18 @@ export function DrawGraphCanvas(): React.JSX.Element {
   const setProject = useDrawGraphStore((state) => state.setProject)
   const loadProject = useDrawGraphStore((state) => state.loadProject)
   const [selected, setSelected] = useState<string[]>([])
-  const [zoom, setZoom] = useState(1)
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
+  const [viewport, setViewport] = useState<CanvasViewport>({ x: 40, y: 40, zoom: 1 })
+  const [draftEdge, setDraftEdge] = useState<{
+    sourceId: string
+    x: number
+    y: number
+  } | null>(null)
+  const [cropPreset, setCropPreset] = useState<CropAspectPreset>('free')
+  const [outpaintMarginPct, setOutpaintMarginPct] = useState(20)
   const [history, setHistory] = useState<Snapshot[]>([])
   const [future, setFuture] = useState<Snapshot[]>([])
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([])
-  const [videoCapabilities, setVideoCapabilities] = useState<VideoProviderCapability[]>([])
-  const workspaceId = useWorkspaceStore((state) => state.activeWorkspaceId)
-  const [videoTasks, setVideoTasks] = useState<Map<string, VideoTask>>(new Map())
   const [maskNodeId, setMaskNodeId] = useState<string | null>(null)
   const [maskStrokes, setMaskStrokes] = useState<MaskStroke[]>([])
   const [maskBrushSize, setMaskBrushSize] = useState(48)
@@ -92,6 +114,8 @@ export function DrawGraphCanvas(): React.JSX.Element {
   const [assetLibrary, setAssetLibrary] = useState<AssetLibraryItem[]>([])
   const [promptLibraryOpen, setPromptLibraryOpen] = useState(false)
   const [angleNodeId, setAngleNodeId] = useState<string | null>(null)
+  const canvasRef = useRef<HTMLDivElement | null>(null)
+  const spacePressedRef = useRef(false)
   const imageOperationControllers = useRef(new Map<string, AbortController>())
   const activeTriggerRuns = useRef(new Set<string>())
   const triggerRunner = useRef<
@@ -122,38 +146,13 @@ export function DrawGraphCanvas(): React.JSX.Element {
     })
   }, [loadProject])
 
-  const refreshVideoTasks = useCallback(async (): Promise<void> => {
-    const items = (await ipcClient.invoke('media:tasks-list')) as VideoTask[]
-    if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
-    setVideoTasks(new Map(items.map((task) => [task.id, task])))
-  }, [workspaceId])
-
-  useEffect(() => {
-    setVideoTasks(new Map())
-    if (!videoGenerationEnabled) {
-      setVideoCapabilities([])
-      return
-    }
-    void ipcClient
-      .invoke('media:status')
-      .then((value) => {
-        const status = value as MediaRuntimeStatus
-        if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
-        setVideoCapabilities(status.capabilities)
-      })
-      .catch(() => {
-        if (useWorkspaceStore.getState().activeWorkspaceId === workspaceId) setVideoCapabilities([])
-      })
-    void refreshVideoTasks().catch(() => setVideoTasks(new Map()))
-    const timer = window.setInterval(() => void refreshVideoTasks().catch(() => undefined), 3000)
-    return () => window.clearInterval(timer)
-  }, [refreshVideoTasks, videoGenerationEnabled, workspaceId])
-
   const openProject = (id: string): void => {
     loaded.current = false
     void loadProject(id).then(() => {
       setHistory([])
       setFuture([])
+      setSelected([])
+      setSelectedEdgeId(null)
       loaded.current = true
     })
   }
@@ -166,6 +165,8 @@ export function DrawGraphCanvas(): React.JSX.Element {
     }
     setProject(next)
     setProjects((items) => [...items, { id, name: next.name }])
+    setSelected([])
+    setSelectedEdgeId(null)
     loaded.current = true
   }
 
@@ -188,28 +189,103 @@ export function DrawGraphCanvas(): React.JSX.Element {
     return () => window.clearTimeout(timer)
   }, [project])
 
-  const commit = (change: (current: DrawGraphProject) => DrawGraphProject): void => {
-    setProject((current) => {
-      setHistory((items) => [...items.slice(-49), { nodes: current.nodes, edges: current.edges }])
-      setFuture([])
-      return change(current)
-    })
-  }
+  const commit = useCallback(
+    (change: (current: DrawGraphProject) => DrawGraphProject): void => {
+      setProject((current) => {
+        setHistory((items) => [...items.slice(-49), { nodes: current.nodes, edges: current.edges }])
+        setFuture([])
+        return change(current)
+      })
+    },
+    [setProject]
+  )
+
+  const { videoCapabilities, generateVideo, cancelVideo, deleteVideoOutput } = useGraphVideo({
+    project,
+    videoGenerationEnabled,
+    setProject,
+    commit
+  })
 
   const addNode = (kind: DrawGraphNode['kind']): void => {
+    const rect = canvasRef.current?.getBoundingClientRect()
+    const worldCenterX = rect
+      ? (rect.width / 2 - viewport.x) / viewport.zoom - 120
+      : 80 + project.nodes.length * 24
+    const worldCenterY = rect
+      ? (rect.height / 2 - viewport.y) / viewport.zoom - 80
+      : 80 + project.nodes.length * 20
+    const offset = (project.nodes.length % 6) * 28
     const node: DrawGraphNode = {
       id: nanoid(),
       kind,
-      x: 80 + project.nodes.length * 24,
-      y: 80 + project.nodes.length * 20,
-      width: 220,
-      height: 120,
+      x: Math.round(worldCenterX + offset),
+      y: Math.round(worldCenterY + offset),
+      width: kind === 'video' ? 260 : 240,
+      height: kind === 'image' ? 180 : 140,
       title: t(`drawPage.graph.node.${kind}`),
       content: ''
     }
     commit((current) => ({ ...current, nodes: [...current.nodes, node] }))
     setSelected([node.id])
+    setSelectedEdgeId(null)
   }
+
+  const deleteNodes = useCallback(
+    (nodeIds: string[]): void => {
+      if (nodeIds.length === 0) return
+      const idSet = new Set(nodeIds)
+      commit((current) => ({
+        ...current,
+        nodes: current.nodes.filter((node) => !idSet.has(node.id)),
+        edges: current.edges.filter((edge) => !idSet.has(edge.source) && !idSet.has(edge.target))
+      }))
+      setSelected((items) => items.filter((id) => !idSet.has(id)))
+    },
+    [commit]
+  )
+
+  const deleteEdge = useCallback(
+    (edgeId: string): void => {
+      commit((current) => ({
+        ...current,
+        edges: current.edges.filter((edge) => edge.id !== edgeId)
+      }))
+      setSelectedEdgeId((current) => (current === edgeId ? null : current))
+    },
+    [commit]
+  )
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.code === 'Space') {
+        const target = event.target as HTMLElement | null
+        if (!target?.closest('input,textarea,select,[contenteditable="true"]')) {
+          spacePressedRef.current = true
+        }
+      }
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        const target = event.target as HTMLElement | null
+        if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
+        if (selectedEdgeId) {
+          event.preventDefault()
+          deleteEdge(selectedEdgeId)
+        } else if (selected.length > 0) {
+          event.preventDefault()
+          deleteNodes(selected)
+        }
+      }
+    }
+    const handleKeyUp = (event: KeyboardEvent): void => {
+      if (event.code === 'Space') spacePressedRef.current = false
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keyup', handleKeyUp)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+    }
+  }, [deleteEdge, deleteNodes, selected, selectedEdgeId])
 
   const undo = (): void => {
     const previous = history.at(-1)
@@ -226,6 +302,12 @@ export function DrawGraphCanvas(): React.JSX.Element {
     setProject((current) => ({ ...current, ...next }))
   }
 
+  const fitView = (): void => {
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!rect) return
+    setViewport(computeFitViewTransform(project.nodes, rect.width, rect.height))
+  }
+
   const nodeMap = useMemo(
     () => new Map(project.nodes.map((node) => [node.id, node])),
     [project.nodes]
@@ -235,16 +317,25 @@ export function DrawGraphCanvas(): React.JSX.Element {
       .get(selected[0])
       ?.imageOperations?.some((operation) => ['queued', 'running'].includes(operation.state ?? ''))
   )
+
+  const connectPair = useCallback(
+    (source: string, target: string): void => {
+      if (source === target) return
+      if (project.edges.some((edge) => edge.source === source && edge.target === target)) return
+      if (wouldCreateDrawGraphCycle(project.edges, source, target)) return
+      commit((current) => ({
+        ...current,
+        edges: [...current.edges, { id: nanoid(), source, target }]
+      }))
+    },
+    [commit, project.edges]
+  )
+
   const connect = (): void => {
     if (selected.length !== 2) return
-    const [source, target] = selected
-    if (project.edges.some((edge) => edge.source === source && edge.target === target)) return
-    if (wouldCreateDrawGraphCycle(project.edges, source, target)) return
-    commit((current) => ({
-      ...current,
-      edges: [...current.edges, { id: nanoid(), source, target }]
-    }))
+    connectPair(selected[0], selected[1])
   }
+
   const saveAsset = async (dataUrl: string): Promise<DrawGraphAssetRef & { url: string }> =>
     (await ipcClient.invoke('draw-graph:asset-save', { dataUrl })) as AssetLibraryItem
 
@@ -298,7 +389,7 @@ export function DrawGraphCanvas(): React.JSX.Element {
         kind: 'image',
         x: 80 + project.nodes.length * 24,
         y: 80 + project.nodes.length * 20,
-        width: 220,
+        width: 240,
         height: 180,
         title: t('drawPage.graph.node.image'),
         content: '',
@@ -357,6 +448,128 @@ export function DrawGraphCanvas(): React.JSX.Element {
     }))
   }
 
+  const generateImageNode = async (node: DrawGraphNode): Promise<void> => {
+    const inputs = resolveNodeInputs(project, node.id)
+    const finalPrompt = inputs.combinedPrompt
+    if (!finalPrompt) return
+
+    const overrideConfig =
+      inputs.configOverrides.providerId && inputs.configOverrides.model
+        ? resolveDrawProviderConfig(inputs.configOverrides.providerId, inputs.configOverrides.model)
+        : null
+    let providerConfig = overrideConfig ?? resolveActiveImageTarget()?.config ?? null
+    if (!providerConfig?.providerId) {
+      commit((current) => ({
+        ...current,
+        nodes: current.nodes.map((item) =>
+          item.id === node.id
+            ? {
+                ...item,
+                status: 'failed',
+                error: t('drawPage.graph.imageProviderRequired', {
+                  defaultValue: 'Configure an enabled image generation model first.'
+                })
+              }
+            : item
+        )
+      }))
+      return
+    }
+
+    const resolvedProviderId = providerConfig.providerId
+
+    if (inputs.configOverrides.size) {
+      providerConfig = withImageSizeConfig(
+        providerConfig,
+        inputs.configOverrides.size as DrawImageSizeOption
+      )
+    }
+    if (inputs.configOverrides.quality) {
+      providerConfig = withImageQualityConfig(
+        providerConfig,
+        inputs.configOverrides.quality as ResponsesImageGenerationQuality
+      )
+    }
+
+    const controller = new AbortController()
+    const opKey = `gen-${node.id}`
+    imageOperationControllers.current.set(opKey, controller)
+    commit((current) => ({
+      ...current,
+      nodes: current.nodes.map((item) =>
+        item.id === node.id ? { ...item, status: 'running', error: undefined } : item
+      )
+    }))
+
+    try {
+      if (!(await ensureProviderAuthReady(resolvedProviderId))) {
+        throw new Error(
+          t('drawPage.graph.imageProviderAuthRequired', {
+            defaultValue: 'Image provider authentication is required.'
+          })
+        )
+      }
+
+      const referenceDataUrls: Array<{ dataUrl: string; mediaType: string }> = []
+      for (const ref of inputs.referenceImages.slice(0, 4)) {
+        const raster = await rasterSourceToDataUrl(`ola-draw-asset://${ref.asset.id}`)
+        referenceDataUrls.push({ dataUrl: raster.dataUrl, mediaType: ref.asset.mediaType })
+      }
+      if (referenceDataUrls.length === 0 && node.asset) {
+        const raster = await rasterSourceToDataUrl(`ola-draw-asset://${node.asset.id}`)
+        referenceDataUrls.push({ dataUrl: raster.dataUrl, mediaType: node.asset.mediaType })
+      }
+
+      const outputs = await generateTsOpenAIImages({
+        config: providerConfig,
+        prompt: finalPrompt,
+        ...(referenceDataUrls.length > 0 ? { images: referenceDataUrls } : {}),
+        signal: controller.signal
+      })
+      const generated = outputs[0]
+      if (!generated) throw new Error('Image provider returned no output')
+      const outputDataUrl =
+        generated.sourceType === 'base64'
+          ? `data:${generated.mediaType};base64,${generated.data}`
+          : (await rasterSourceToDataUrl(generated.data)).dataUrl
+      const outputAsset = await saveAsset(outputDataUrl)
+      void refreshAssetLibrary()
+      commit((current) => ({
+        ...current,
+        nodes: current.nodes.map((item) =>
+          item.id === node.id
+            ? {
+                ...item,
+                asset: toAssetRef(outputAsset),
+                outputAssetId: outputAsset.id,
+                status: 'completed',
+                error: undefined
+              }
+            : item
+        )
+      }))
+    } catch (error) {
+      commit((current) => ({
+        ...current,
+        nodes: current.nodes.map((item) =>
+          item.id === node.id
+            ? {
+                ...item,
+                status: controller.signal.aborted ? 'cancelled' : 'failed',
+                error: controller.signal.aborted
+                  ? undefined
+                  : error instanceof Error
+                    ? error.message
+                    : String(error)
+              }
+            : item
+        )
+      }))
+    } finally {
+      imageOperationControllers.current.delete(opKey)
+    }
+  }
+
   const applyImageOperation = async (
     type: 'crop' | 'outpaint' | 'upscale',
     retryOperation?: DrawGraphImageOperation,
@@ -367,6 +580,7 @@ export function DrawGraphCanvas(): React.JSX.Element {
     if (!nodeId || sourceNode?.kind !== 'image' || !sourceNode.asset) return
     const operationId = retryOperation?.id ?? nanoid()
     const retryParameters = retryOperation?.parameters
+    const marginRatio = Math.max(0.05, Math.min(0.5, outpaintMarginPct / 100))
     const parameters: Record<string, number> = retryParameters
       ? Object.fromEntries(
           Object.entries(retryParameters).filter(
@@ -374,18 +588,13 @@ export function DrawGraphCanvas(): React.JSX.Element {
           )
         )
       : type === 'crop'
-        ? {
-            x: Math.round(sourceNode.asset.width * 0.1),
-            y: Math.round(sourceNode.asset.height * 0.1),
-            width: Math.round(sourceNode.asset.width * 0.8),
-            height: Math.round(sourceNode.asset.height * 0.8)
-          }
+        ? computeCropRect(sourceNode.asset.width, sourceNode.asset.height, cropPreset)
         : type === 'outpaint'
           ? {
-              left: Math.round(sourceNode.asset.width * 0.2),
-              right: Math.round(sourceNode.asset.width * 0.2),
-              top: Math.round(sourceNode.asset.height * 0.2),
-              bottom: Math.round(sourceNode.asset.height * 0.2)
+              left: Math.round(sourceNode.asset.width * marginRatio),
+              right: Math.round(sourceNode.asset.width * marginRatio),
+              top: Math.round(sourceNode.asset.height * marginRatio),
+              bottom: Math.round(sourceNode.asset.height * marginRatio)
             }
           : { scale: 2 }
     commit((current) => ({
@@ -438,7 +647,7 @@ export function DrawGraphCanvas(): React.JSX.Element {
               })
             : await upscaleRaster(source, 2)
       if (type === 'outpaint') {
-        const providerConfig = useProviderStore.getState().getImageProviderConfig()
+        const providerConfig = resolveActiveImageTarget()?.config ?? null
         if (!providerConfig?.providerId) {
           throw new Error(
             t('drawPage.graph.imageProviderRequired', {
@@ -453,12 +662,13 @@ export function DrawGraphCanvas(): React.JSX.Element {
             })
           )
         }
+        const upstreamInputs = resolveNodeInputs(project, sourceNode.id)
         const outputs = await generateTsOpenAIImages({
           config: providerConfig,
           prompt: [
             'Extend this image naturally into the transparent border.',
             'Preserve the original subject, composition, lighting, colors, and visual style.',
-            sourceNode.content.trim()
+            upstreamInputs.combinedPrompt || sourceNode.content.trim()
           ]
             .filter(Boolean)
             .join(' '),
@@ -530,7 +740,7 @@ export function DrawGraphCanvas(): React.JSX.Element {
         )
       }))
 
-    const providerConfig = useProviderStore.getState().getImageProviderConfig()
+    const providerConfig = resolveActiveImageTarget()?.config ?? null
     if (!providerConfig?.providerId) {
       setSourceError(
         t('drawPage.graph.imageProviderRequired', {
@@ -703,121 +913,12 @@ export function DrawGraphCanvas(): React.JSX.Element {
     }
   }
 
-  const generateVideo = async (node: DrawGraphNode): Promise<void> => {
-    const selectedCapability =
-      videoCapabilities.find(
-        (item) =>
-          item.providerId === node.video?.providerId &&
-          item.models.includes(node.video?.model ?? '')
-      ) ?? videoCapabilities[0]
-    const model = node.video?.model ?? selectedCapability?.models[0]
-    if (!selectedCapability || !model || !node.content.trim()) return
-    commit((current) => ({
-      ...current,
-      nodes: current.nodes.map((item) =>
-        item.id === node.id ? { ...item, status: 'queued', error: undefined } : item
-      )
-    }))
-    try {
-      const task = (await ipcClient.invoke('media:task-create', {
-        provider: selectedCapability.provider,
-        providerId: selectedCapability.providerId,
-        model,
-        prompt: node.content,
-        aspectRatio: node.video?.aspectRatio ?? '16:9',
-        durationSeconds: node.video?.durationSeconds ?? 5,
-        resolution: node.video?.resolution ?? '720p'
-      })) as VideoTask
-      commit((current) => ({
-        ...current,
-        nodes: current.nodes.map((item) =>
-          item.id === node.id
-            ? {
-                ...item,
-                status: task.state,
-                video: {
-                  ...item.video,
-                  providerId: task.providerId,
-                  model: task.model,
-                  taskId: task.id
-                }
-              }
-            : item
-        )
-      }))
-      void refreshVideoTasks()
-    } catch (error) {
-      commit((current) => ({
-        ...current,
-        nodes: current.nodes.map((item) =>
-          item.id === node.id
-            ? {
-                ...item,
-                status: 'failed',
-                error: error instanceof Error ? error.message : String(error)
-              }
-            : item
-        )
-      }))
-    }
-  }
-
-  const cancelVideo = async (node: DrawGraphNode): Promise<void> => {
-    if (!node.video?.taskId) return
-    await ipcClient.invoke('media:task-cancel', { id: node.video.taskId })
-    await refreshVideoTasks()
-  }
-
-  const deleteVideoOutput = async (node: DrawGraphNode): Promise<void> => {
-    if (!node.video?.taskId) return
-    await ipcClient.invoke('media:task-delete', { id: node.video.taskId })
-    commit((current) => ({
-      ...current,
-      nodes: current.nodes.map((item) =>
-        item.id === node.id
-          ? {
-              ...item,
-              status: 'idle',
-              error: undefined,
-              video: { ...item.video, taskId: undefined, outputUrl: undefined }
-            }
-          : item
-      )
-    }))
-    await refreshVideoTasks()
-  }
-
-  useEffect(() => {
-    if (videoTasks.size === 0) return
-    setProject((current) => {
-      let changed = false
-      const nodes = current.nodes.map((node) => {
-        if (!node.video?.taskId) return node
-        const task = videoTasks.get(node.video.taskId)
-        if (!task) return node
-        const outputUrl = task.previewUrl
-        if (
-          node.status === task.state &&
-          node.error === task.error &&
-          node.video.outputUrl === outputUrl
-        )
-          return node
-        changed = true
-        return {
-          ...node,
-          status: task.state,
-          error: task.error,
-          video: { ...node.video, outputUrl }
-        }
-      })
-      return changed ? { ...current, nodes } : current
-    })
-  }, [setProject, videoTasks])
-
   triggerRunner.current = (action, node) =>
     action === 'generate_video'
       ? generateVideo(node)
-      : applyImageOperation(action, undefined, node.id)
+      : action === 'generate_image'
+        ? generateImageNode(node)
+        : applyImageOperation(action, undefined, node.id)
 
   useEffect(() => {
     if (!advancedDrawEnabled) return
@@ -846,9 +947,82 @@ export function DrawGraphCanvas(): React.JSX.Element {
     }
   }, [advancedDrawEnabled, project, setProject, videoGenerationEnabled])
 
+  const selectedPrimaryNode = selected.length === 1 ? (nodeMap.get(selected[0]) ?? null) : null
+  const selectedEdge = selectedEdgeId
+    ? (project.edges.find((edge) => edge.id === selectedEdgeId) ?? null)
+    : null
+  const selectedResolvedInputs = useMemo(
+    () => (selectedPrimaryNode ? resolveNodeInputs(project, selectedPrimaryNode.id) : null),
+    [project, selectedPrimaryNode]
+  )
+  const canvasBounds = useMemo(() => computeCanvasBounds(project.nodes), [project.nodes])
+
+  const startCanvasPan = (event: React.PointerEvent<HTMLDivElement>): void => {
+    if (event.button === 2) return
+    const target = event.target as HTMLElement
+    const isMiddleMouse = event.button === 1
+    if (!isMiddleMouse && !spacePressedRef.current && target.closest('[data-graph-node="true"]')) {
+      return
+    }
+    if (!isMiddleMouse && target.closest('[data-graph-edge="true"],button,select,input,textarea')) {
+      return
+    }
+    if (!isMiddleMouse && !spacePressedRef.current) {
+      setSelected([])
+      setSelectedEdgeId(null)
+    }
+    const startX = event.clientX
+    const startY = event.clientY
+    const originX = viewport.x
+    const originY = viewport.y
+    const move = (next: PointerEvent): void => {
+      setViewport((current) => ({
+        ...current,
+        x: originX + (next.clientX - startX),
+        y: originY + (next.clientY - startY)
+      }))
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  const startPortConnection = (sourceNode: DrawGraphNode, event: React.PointerEvent): void => {
+    event.stopPropagation()
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const toWorld = (clientX: number, clientY: number): { x: number; y: number } => ({
+      x: (clientX - rect.left - viewport.x) / viewport.zoom,
+      y: (clientY - rect.top - viewport.y) / viewport.zoom
+    })
+    const initial = toWorld(event.clientX, event.clientY)
+    setDraftEdge({ sourceId: sourceNode.id, x: initial.x, y: initial.y })
+
+    const move = (next: PointerEvent): void => {
+      const pt = toWorld(next.clientX, next.clientY)
+      setDraftEdge({ sourceId: sourceNode.id, x: pt.x, y: pt.y })
+    }
+    const up = (next: PointerEvent): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      setDraftEdge(null)
+      const hit = document.elementFromPoint(next.clientX, next.clientY) as HTMLElement | null
+      const targetNodeEl = hit?.closest('[data-graph-node-id]') as HTMLElement | null
+      const targetId = targetNodeEl?.dataset.graphNodeId
+      if (targetId && targetId !== sourceNode.id) {
+        connectPair(sourceNode.id, targetId)
+      }
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-muted/10">
-      <div className="flex flex-wrap items-center gap-2 border-b p-2">
+      <div className="flex flex-wrap items-center gap-2 border-b bg-background/95 p-2">
         <select
           className="h-8 rounded-md border bg-background px-2 text-xs"
           value={project.id}
@@ -870,12 +1044,10 @@ export function DrawGraphCanvas(): React.JSX.Element {
           <Image className="size-4" />
           {t('drawPage.graph.image')}
         </Button>
-        {videoGenerationEnabled ? (
-          <Button size="sm" variant="outline" onClick={() => addNode('video')}>
-            <Video className="size-4" />
-            {t('drawPage.graph.video')}
-          </Button>
-        ) : null}
+        <Button size="sm" variant="outline" onClick={() => addNode('video')}>
+          <Video className="size-4" />
+          {t('drawPage.graph.video')}
+        </Button>
         <Button size="sm" variant="outline" onClick={() => addNode('text')}>
           <Type className="size-4" />
           {t('drawPage.graph.text')}
@@ -899,6 +1071,19 @@ export function DrawGraphCanvas(): React.JSX.Element {
           <Link2 className="size-4" />
           {t('drawPage.graph.connect')}
         </Button>
+        {selected.length > 0 || selectedEdgeId ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-destructive hover:text-destructive"
+            onClick={() => {
+              if (selectedEdgeId) deleteEdge(selectedEdgeId)
+              else deleteNodes(selected)
+            }}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+        ) : null}
         {advancedDrawEnabled && nodeMap.get(selected[0])?.kind === 'image' ? (
           <>
             <Button
@@ -946,7 +1131,7 @@ export function DrawGraphCanvas(): React.JSX.Element {
             </Button>
           </>
         ) : null}
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex items-center gap-1">
           <Button size="icon" variant="ghost" disabled={!history.length} onClick={undo}>
             <Undo2 className="size-4" />
           </Button>
@@ -956,343 +1141,226 @@ export function DrawGraphCanvas(): React.JSX.Element {
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => setZoom((value) => Math.max(0.4, value - 0.1))}
+            onClick={() =>
+              setViewport((current) => ({ ...current, zoom: clampZoom(current.zoom - 0.15) }))
+            }
           >
             <Minus className="size-4" />
           </Button>
           <span className="min-w-12 self-center text-center text-xs">
-            {Math.round(zoom * 100)}%
+            {Math.round(viewport.zoom * 100)}%
           </span>
           <Button
             size="icon"
             variant="ghost"
-            onClick={() => setZoom((value) => Math.min(2, value + 0.1))}
+            onClick={() =>
+              setViewport((current) => ({ ...current, zoom: clampZoom(current.zoom + 0.15) }))
+            }
           >
             <Plus className="size-4" />
           </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            title={t('drawPage.graph.fitView')}
+            aria-label={t('drawPage.graph.fitView')}
+            onClick={fitView}
+          >
+            <Maximize2 className="size-3.5" />
+          </Button>
         </div>
       </div>
-      <div
-        className="relative flex-1 overflow-auto"
-        onWheel={(event) => {
-          if (event.ctrlKey) {
-            event.preventDefault()
-            setZoom((value) => Math.min(2, Math.max(0.4, value - event.deltaY * 0.001)))
-          }
-        }}
-      >
-        <div
-          className="relative h-[1200px] w-[1800px] origin-top-left"
-          style={{ transform: `scale(${zoom})` }}
-        >
-          <svg className="pointer-events-none absolute inset-0 size-full">
-            {project.edges.map((edge) => {
-              const source = nodeMap.get(edge.source)
-              const target = nodeMap.get(edge.target)
-              if (!source || !target) return null
-              return (
-                <line
-                  key={edge.id}
-                  x1={source.x + source.width}
-                  y1={source.y + source.height / 2}
-                  x2={target.x}
-                  y2={target.y + target.height / 2}
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  className="text-primary/60"
-                />
-              )
-            })}
-          </svg>
-          {project.nodes.map((node) => (
-            <div
-              key={node.id}
-              className={cn(
-                'absolute rounded-xl border bg-card p-3 shadow-sm',
-                selected.includes(node.id) && 'ring-2 ring-primary'
-              )}
-              style={{ left: node.x, top: node.y, width: node.width, minHeight: node.height }}
-              onClick={(event) =>
-                setSelected((items) =>
-                  event.shiftKey ? Array.from(new Set([...items, node.id])).slice(-2) : [node.id]
-                )
-              }
-              onPointerDown={(event) => {
-                if (
-                  (event.target as HTMLElement).closest(
-                    'textarea,input,button,select,video,canvas,label'
-                  )
-                )
-                  return
-                const startX = event.clientX
-                const startY = event.clientY
-                const originX = node.x
-                const originY = node.y
-                const move = (next: PointerEvent): void =>
-                  setProject((current) => ({
-                    ...current,
-                    nodes: current.nodes.map((item) =>
-                      item.id === node.id
-                        ? {
-                            ...item,
-                            x: originX + (next.clientX - startX) / zoom,
-                            y: originY + (next.clientY - startY) / zoom
-                          }
-                        : item
-                    )
-                  }))
-                const up = (): void => {
-                  window.removeEventListener('pointermove', move)
-                  window.removeEventListener('pointerup', up)
-                }
-                window.addEventListener('pointermove', move)
-                window.addEventListener('pointerup', up)
-              }}
-            >
-              <div className="mb-2 text-xs font-semibold">{node.title}</div>
-              {node.kind === 'image' ? (
-                <div className="mb-2 space-y-2">
-                  {node.asset ? (
-                    <img
-                      className="max-h-40 w-full rounded-md object-contain bg-black/5"
-                      src={`ola-draw-asset://${node.asset.id}`}
-                      alt={node.title}
-                    />
-                  ) : (
-                    <label className="flex h-24 cursor-pointer items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
-                      {t('drawPage.graph.selectAsset', { defaultValue: 'Select image asset' })}
-                      <input
-                        className="hidden"
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/gif"
-                        onChange={(event) => {
-                          const file = event.target.files?.[0]
-                          if (file) void attachImage(node.id, file)
-                          event.target.value = ''
-                        }}
-                      />
-                    </label>
-                  )}
-                  {node.asset?.maskAssetId ? (
-                    <div className="text-[10px] text-muted-foreground">
-                      {t('drawPage.graph.maskAttached', { defaultValue: 'Editable mask attached' })}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-              <textarea
-                className="h-16 w-full resize-none rounded-md bg-muted/40 p-2 text-xs outline-none"
-                value={node.content}
-                disabled={
-                  (node.kind === 'video' && !videoGenerationEnabled) ||
-                  (node.kind === 'image' && !advancedDrawEnabled && !!node.imageOperations?.length)
-                }
-                placeholder={t(`drawPage.graph.placeholder.${node.kind}`)}
-                onChange={(event) =>
-                  setProject((current) => ({
-                    ...current,
-                    nodes: current.nodes.map((item) =>
-                      item.id === node.id ? { ...item, content: event.target.value } : item
-                    )
-                  }))
-                }
-              />
-              {advancedDrawEnabled && ['image', 'video'].includes(node.kind) ? (
-                <select
-                  className="mt-2 h-7 w-full rounded border bg-background px-1 text-[10px]"
-                  value={node.trigger?.enabled ? node.trigger.action : 'off'}
-                  onChange={(event) => {
-                    const action = event.target.value
-                    setProject((current) => ({
-                      ...current,
-                      nodes: current.nodes.map((item) =>
-                        item.id === node.id
-                          ? {
-                              ...item,
-                              trigger:
-                                action === 'off'
-                                  ? undefined
-                                  : {
-                                      enabled: true,
-                                      action: action as NonNullable<
-                                        DrawGraphNode['trigger']
-                                      >['action']
-                                    }
-                            }
-                          : item
-                      )
-                    }))
-                  }}
-                >
-                  <option value="off">{t('drawPage.graph.triggerOff')}</option>
-                  {node.kind === 'image' ? (
-                    <>
-                      <option value="outpaint">{t('drawPage.graph.triggerOutpaint')}</option>
-                      <option value="upscale">{t('drawPage.graph.triggerUpscale')}</option>
-                    </>
-                  ) : (
-                    <option value="generate_video">{t('drawPage.graph.triggerVideo')}</option>
-                  )}
-                </select>
-              ) : null}
-              {node.kind === 'image' && node.imageOperations?.length ? (
-                advancedDrawEnabled ? (
-                  <div className="mt-2 space-y-1 text-[10px] text-muted-foreground">
-                    {node.imageOperations.map((operation) => (
-                      <div key={operation.id} className="flex items-center justify-between gap-2">
-                        <span>
-                          {operation.type}:{operation.state ?? 'idle'}
-                        </span>
-                        {operation.state === 'failed' &&
-                        ['crop', 'outpaint', 'upscale'].includes(operation.type) ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() =>
-                              void applyImageOperation(
-                                operation.type as 'crop' | 'outpaint' | 'upscale',
-                                operation
-                              )
-                            }
-                          >
-                            {t('drawPage.graph.retry', { defaultValue: 'Retry' })}
-                          </Button>
-                        ) : null}
-                        {['angle', 'outpaint'].includes(operation.type) &&
-                        ['queued', 'running'].includes(operation.state ?? '') ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => cancelImageOperation(node.id, operation.id)}
-                          >
-                            {t('drawPage.graph.cancel', { defaultValue: 'Cancel' })}
-                          </Button>
-                        ) : null}
-                        {operation.type === 'angle' && operation.state === 'failed' ? (
-                          <Button size="sm" variant="ghost" onClick={() => setAngleNodeId(node.id)}>
-                            {t('drawPage.graph.retry', { defaultValue: 'Retry' })}
-                          </Button>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="mt-2 text-[10px] text-muted-foreground">
-                    {t('drawPage.graph.optionalCapabilityDisabled')}
-                  </div>
-                )
-              ) : null}
-              {node.kind === 'image' && node.error ? (
-                <div className="mt-2 text-[10px] text-destructive">{node.error}</div>
-              ) : null}
-              {node.kind === 'video' ? (
-                <div className="mt-2 space-y-1 text-[10px] text-muted-foreground">
-                  {videoGenerationEnabled && videoCapabilities.length > 0 ? (
-                    <>
-                      <select
-                        className="h-7 w-full rounded border bg-background px-1"
-                        value={`${node.video?.providerId ?? videoCapabilities[0].providerId}:${node.video?.model ?? videoCapabilities[0].models[0]}`}
-                        onChange={(event) => {
-                          const [providerId, model] = event.target.value.split(':')
-                          setProject((current) => ({
-                            ...current,
-                            nodes: current.nodes.map((item) =>
-                              item.id === node.id
-                                ? { ...item, video: { ...item.video, providerId, model } }
-                                : item
-                            )
-                          }))
-                        }}
-                      >
-                        {videoCapabilities.flatMap((capability) =>
-                          capability.models.map((model) => (
-                            <option
-                              key={`${capability.providerId}:${model}`}
-                              value={`${capability.providerId}:${model}`}
-                            >
-                              {capability.providerName} · {model}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={
-                          !node.content.trim() || ['queued', 'running'].includes(node.status ?? '')
-                        }
-                        onClick={() => void generateVideo(node)}
-                      >
-                        <Play className="size-3" />
-                        {t('drawPage.graph.generate', { defaultValue: 'Generate' })}
-                      </Button>
-                      {node.video?.taskId && ['queued', 'running'].includes(node.status ?? '') ? (
-                        <Button size="sm" variant="ghost" onClick={() => void cancelVideo(node)}>
-                          {t('drawPage.graph.cancel', { defaultValue: 'Cancel' })}
-                        </Button>
-                      ) : null}
-                    </>
-                  ) : (
-                    <div>
-                      {videoGenerationEnabled
-                        ? t('drawPage.graph.videoProviderDisabled')
-                        : t('drawPage.graph.optionalCapabilityDisabled')}
-                    </div>
-                  )}
-                  {node.video?.outputUrl ? (
-                    <video className="w-full rounded" controls src={node.video.outputUrl} />
-                  ) : null}
-                  {node.error ? <div className="text-destructive">{node.error}</div> : null}
-                  <div>
-                    {node.status ?? 'idle'} · {t('drawPage.graph.estimatedCost')}: —
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={
-                      !node.video?.taskId || ['queued', 'running'].includes(node.status ?? '')
-                    }
-                    onClick={() => void deleteVideoOutput(node)}
-                  >
-                    {t('drawPage.graph.deleteOutput')}
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          ))}
+      {!advancedDrawEnabled || !videoGenerationEnabled ? (
+        <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-1.5">
+          {!advancedDrawEnabled ? <CapabilityGateBanner kind="advancedDraw" compact /> : null}
+          {!videoGenerationEnabled ? <CapabilityGateBanner kind="video" compact /> : null}
         </div>
-        <div className="absolute bottom-3 right-3 h-28 w-40 overflow-hidden rounded-lg border bg-background/90 p-2 shadow">
-          <div className="mb-1 flex items-center gap-1 text-[10px] text-muted-foreground">
-            <MapIcon className="size-3" />
-            {t('drawPage.graph.minimap')}
-          </div>
-          <div className="relative h-20 bg-muted/30">
+      ) : null}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div
+          ref={canvasRef}
+          className="relative flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
+          style={{
+            backgroundImage: 'radial-gradient(circle, hsl(var(--border)) 1px, transparent 1px)',
+            backgroundSize: `${24 * viewport.zoom}px ${24 * viewport.zoom}px`,
+            backgroundPosition: `${viewport.x}px ${viewport.y}px`
+          }}
+          onPointerDown={startCanvasPan}
+          onWheel={(event) => {
+            event.preventDefault()
+            const rect = canvasRef.current?.getBoundingClientRect()
+            if (!rect) return
+            const mouseX = event.clientX - rect.left
+            const mouseY = event.clientY - rect.top
+            setViewport((current) => {
+              const factor = event.deltaY < 0 ? 1.1 : 0.9
+              const nextZoom = clampZoom(current.zoom * factor)
+              const worldX = (mouseX - current.x) / current.zoom
+              const worldY = (mouseY - current.y) / current.zoom
+              return {
+                zoom: nextZoom,
+                x: mouseX - worldX * nextZoom,
+                y: mouseY - worldY * nextZoom
+              }
+            })
+          }}
+        >
+          <div
+            className="absolute left-0 top-0 origin-top-left"
+            style={{
+              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`
+            }}
+          >
+            <GraphEdgesLayer
+              edges={project.edges}
+              nodeMap={nodeMap}
+              selectedEdgeId={selectedEdgeId}
+              draftEdge={draftEdge}
+              onSelectEdge={(edgeId) => {
+                setSelected([])
+                setSelectedEdgeId(edgeId)
+              }}
+            />
+
             {project.nodes.map((node) => (
-              <span
+              <GraphNodeCard
                 key={node.id}
-                className="absolute size-2 rounded-sm bg-primary/70"
-                style={{
-                  left: `${Math.min(94, node.x / 18)}%`,
-                  top: `${Math.min(88, node.y / 12)}%`
+                node={node}
+                nodeInputs={resolveNodeInputs(project, node.id)}
+                isSelected={selected.includes(node.id)}
+                zoom={viewport.zoom}
+                spacePressedRef={spacePressedRef}
+                advancedDrawEnabled={advancedDrawEnabled}
+                videoGenerationEnabled={videoGenerationEnabled}
+                videoCapabilities={videoCapabilities}
+                optionalCapabilityDisabledLabel={t('drawPage.graph.optionalCapabilityDisabled')}
+                onSelect={(nodeId, shiftKey) => {
+                  setSelectedEdgeId(null)
+                  setSelected((items) =>
+                    shiftKey ? Array.from(new Set([...items, nodeId])).slice(-2) : [nodeId]
+                  )
                 }}
+                onMove={(nodeId, x, y) =>
+                  setProject((current) => ({
+                    ...current,
+                    nodes: current.nodes.map((item) =>
+                      item.id === nodeId ? { ...item, x, y } : item
+                    )
+                  }))
+                }
+                onStartPortConnection={startPortConnection}
+                onUpdateNode={(nodeId, updater) =>
+                  setProject((current) => ({
+                    ...current,
+                    nodes: current.nodes.map((item) => (item.id === nodeId ? updater(item) : item))
+                  }))
+                }
+                onAttachImage={(nodeId, file) => void attachImage(nodeId, file)}
+                onGenerateImage={(target) => void generateImageNode(target)}
+                onApplyImageOp={(type, retryOp, reqNodeId) =>
+                  void applyImageOperation(type, retryOp, reqNodeId)
+                }
+                onCancelImageOp={cancelImageOperation}
+                onOpenAngles={(nodeId) => setAngleNodeId(nodeId)}
+                onGenerateVideo={(target) => void generateVideo(target)}
+                onCancelVideo={(target) => void cancelVideo(target)}
+                onDeleteVideoOutput={(target) => void deleteVideoOutput(target)}
               />
             ))}
           </div>
+
+          {/* Interactive minimap */}
+          <div className="absolute bottom-3 right-3 h-28 w-44 overflow-hidden rounded-lg border bg-background/90 p-2 shadow">
+            <div className="mb-1 flex items-center gap-1 text-[10px] text-muted-foreground">
+              <MapIcon className="size-3" />
+              {t('drawPage.graph.minimap')}
+            </div>
+            <div
+              className="relative h-20 cursor-pointer bg-muted/30"
+              onClick={(event) => {
+                event.stopPropagation()
+                const rect = event.currentTarget.getBoundingClientRect()
+                const canvasRect = canvasRef.current?.getBoundingClientRect()
+                if (!canvasRect) return
+                const ratioX = (event.clientX - rect.left) / rect.width
+                const ratioY = (event.clientY - rect.top) / rect.height
+                const targetWorldX = canvasBounds.minX + ratioX * canvasBounds.width
+                const targetWorldY = canvasBounds.minY + ratioY * canvasBounds.height
+                setViewport((current) => ({
+                  ...current,
+                  x: canvasRect.width / 2 - targetWorldX * current.zoom,
+                  y: canvasRect.height / 2 - targetWorldY * current.zoom
+                }))
+              }}
+            >
+              {project.nodes.map((node) => (
+                <span
+                  key={node.id}
+                  className={cn(
+                    'absolute size-2 rounded-sm',
+                    selected.includes(node.id) ? 'bg-primary' : 'bg-primary/60'
+                  )}
+                  style={{
+                    left: `${Math.max(0, Math.min(92, ((node.x - canvasBounds.minX) / canvasBounds.width) * 100))}%`,
+                    top: `${Math.max(0, Math.min(86, ((node.y - canvasBounds.minY) / canvasBounds.height) * 100))}%`
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="absolute bottom-3 left-3 rounded-lg border bg-background/90 p-2 text-left shadow"
+            onClick={(event) => {
+              event.stopPropagation()
+              void refreshAssetLibrary()
+              setAssetLibraryOpen(true)
+            }}
+          >
+            <div className="text-[10px] font-medium">{t('drawPage.graph.assetLibrary')}</div>
+            <div className="mt-1 text-[10px] text-muted-foreground">
+              {assetLibrary.length} {t('drawPage.graph.assets')}
+            </div>
+          </button>
         </div>
+
+        <CanvasInspector
+          selectedNode={selectedPrimaryNode}
+          selectedEdge={selectedEdge}
+          edgeSourceNode={selectedEdge ? (nodeMap.get(selectedEdge.source) ?? null) : null}
+          edgeTargetNode={selectedEdge ? (nodeMap.get(selectedEdge.target) ?? null) : null}
+          resolvedInputs={selectedResolvedInputs}
+          advancedDrawEnabled={advancedDrawEnabled}
+          videoGenerationEnabled={videoGenerationEnabled}
+          videoCapabilities={videoCapabilities}
+          cropPreset={cropPreset}
+          onCropPresetChange={setCropPreset}
+          outpaintMarginPct={outpaintMarginPct}
+          onOutpaintMarginPctChange={setOutpaintMarginPct}
+          nodeBusy={selectedImageBusy}
+          onUpdateNode={(nodeId, updater) =>
+            setProject((current) => ({
+              ...current,
+              nodes: current.nodes.map((node) => (node.id === nodeId ? updater(node) : node))
+            }))
+          }
+          onDeleteNode={(nodeId) => deleteNodes([nodeId])}
+          onDeleteEdge={deleteEdge}
+          onGenerateImage={(node) => void generateImageNode(node)}
+          onApplyImageOp={(type, nodeId) => void applyImageOperation(type, undefined, nodeId)}
+          onBeginMask={beginMaskEdit}
+          onOpenAngles={(nodeId) => setAngleNodeId(nodeId)}
+          onGenerateVideo={(node) => void generateVideo(node)}
+          onOpenPromptLibrary={() => setPromptLibraryOpen(true)}
+          onClose={() => {
+            setSelected([])
+            setSelectedEdgeId(null)
+          }}
+        />
       </div>
-      <button
-        type="button"
-        className="absolute bottom-3 left-3 rounded-lg border bg-background/90 p-2 text-left shadow"
-        onClick={() => {
-          void refreshAssetLibrary()
-          setAssetLibraryOpen(true)
-        }}
-      >
-        <div className="text-[10px] font-medium">{t('drawPage.graph.assetLibrary')}</div>
-        <div className="mt-1 text-[10px] text-muted-foreground">
-          {assetLibrary.length} {t('drawPage.graph.assets')}
-        </div>
-      </button>
+
       <AssetLibraryDialog
         open={assetLibraryOpen}
         assets={assetLibrary}

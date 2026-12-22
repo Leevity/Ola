@@ -60,6 +60,8 @@ import type { OrchestrationRun } from '@renderer/lib/orchestration/types'
 import { TASK_TOOL_NAME } from '@renderer/lib/agent/sub-agents/create-tool'
 import { TEAM_TOOL_NAMES } from '@renderer/lib/agent/teams/register'
 import { useProviderStore } from '@renderer/stores/provider-store'
+import { resolveWorkspaceManagedModel } from '@renderer/lib/workspace-models'
+import { useThinkingModel } from './assistant-message/use-thinking-model'
 import { useMemoizedTokens } from '@renderer/hooks/use-estimated-tokens'
 import { getLastDebugInfo, getRequestTraceInfo } from '@renderer/lib/debug-store'
 import {
@@ -186,32 +188,13 @@ export function AssistantMessage({
       const session = sessionIndex !== undefined ? state.sessions[sessionIndex] : undefined
       return {
         providerId: session?.providerId ?? null,
-        modelId: session?.modelId ?? null
+        modelId: session?.modelId ?? null,
+        workspaceId: session?.workspaceId ?? null
       }
     })
   )
-  const thinkingModel = useProviderStore(
-    useShallow((state) => {
-      const providerId = sessionModelBinding.providerId ?? state.activeProviderId
-      const provider = providerId ? state.providers.find((item) => item.id === providerId) : null
-      const fallbackModelId =
-        provider?.defaultModel ??
-        provider?.models.find((item) => item.enabled)?.id ??
-        provider?.models[0]?.id ??
-        ''
-      const modelId =
-        sessionModelBinding.modelId ??
-        (provider?.id === state.activeProviderId ? state.activeModelId : fallbackModelId)
-      const model = provider?.models.find((item) => item.id === modelId)
-      return {
-        modelId: modelId || null,
-        modelName: model?.name ?? modelId ?? 'AI',
-        modelIcon: model?.icon,
-        providerName: provider?.name ?? null,
-        providerBuiltinId: provider?.builtinId
-      }
-    })
-  )
+  const { thinkingModel, activeWorkspaceId, olaWorkspaces, workspaceResourcesById } =
+    useThinkingModel(sessionModelBinding)
   const canEditGeneratedImages = useProviderStore((state) => {
     if (renderMode !== 'default') return false
     const providerId = sessionModelBinding.providerId ?? state.activeProviderId
@@ -1061,19 +1044,38 @@ export function AssistantMessage({
         t: (key, options) => String(t(key, options as never))
       }),
     [
+      activeWorkspaceId,
       fallbackTokens,
       meta,
+      olaWorkspaces,
       renderMode,
       requestDebugInfo,
       requestTrace,
       sessionModelBinding,
       t,
       thinkingModel,
-      usage
+      usage,
+      workspaceResourcesById
     ]
   )
 
-  const avatarModel = meta?.requestModel ?? completionSummary ?? thinkingModel
+  const rawAvatarModel = meta?.requestModel ?? completionSummary ?? thinkingModel
+  const avatarModel = useMemo(() => {
+    const managed = resolveWorkspaceManagedModel(
+      'providerId' in rawAvatarModel ? rawAvatarModel.providerId : null,
+      rawAvatarModel.modelId
+    )
+    if (!managed) return rawAvatarModel
+    const needsNameFix =
+      !rawAvatarModel.modelName || rawAvatarModel.modelName === rawAvatarModel.modelId
+    return {
+      ...rawAvatarModel,
+      modelName: needsNameFix ? managed.modelName : rawAvatarModel.modelName,
+      modelIcon: rawAvatarModel.modelIcon ?? managed.modelIcon,
+      providerName: rawAvatarModel.providerName ?? managed.providerName,
+      providerBuiltinId: rawAvatarModel.providerBuiltinId ?? managed.providerBuiltinId
+    }
+  }, [activeWorkspaceId, olaWorkspaces, rawAvatarModel, workspaceResourcesById])
   const modelLabel = avatarModel.modelName?.trim() || avatarModel.modelId?.trim() || ''
   const providerLabel = avatarModel.providerName?.trim() || ''
   const headerModelText =

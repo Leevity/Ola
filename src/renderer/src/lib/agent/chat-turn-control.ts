@@ -319,7 +319,7 @@ export async function ensureChatSessionWorkingFolder(sessionId: string): Promise
   const session = chatStore.sessions.find((item) => item.id === sessionId)
   if (
     !session ||
-    session.mode !== 'chat' ||
+    session.projectId ||
     session.sshConnectionId ||
     session.scenarioPolicy === 'materials-no-tools'
   )

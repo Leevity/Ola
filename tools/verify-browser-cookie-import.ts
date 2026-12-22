@@ -67,12 +67,12 @@ assertMatch(
   'encrypted built-in cookie export is missing'
 )
 assert(
-  /canPersistSecrets\(\s*safeStorage\s*\)/.test(source) &&
+  /isAppSecretEncryptionAvailable\(\s*\)/.test(source) &&
     /encryption:\s*'electron-safe-storage'/.test(source),
   'cookie export must require secure storage and label its ciphertext format'
 )
 assert(
-  /safeStorage\s*\.\s*encryptString/.test(source) && /mode:\s*0o600/.test(source),
+  /encryptAppSecret\s*\(/.test(source) && /mode:\s*0o600/.test(source),
   'cookie export must encrypt before writing a user-private archive'
 )
 assert(

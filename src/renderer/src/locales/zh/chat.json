@@ -102,6 +102,9 @@
     "pendingGoalBanner": "追求目标已就绪。下一条文本消息会作为目标，并照常发送。",
     "placeholderInitWorkspace": "当前工作目录还没有 AGENTS.md，推荐先输入 /init 初始化项目上下文...",
     "noApiKey": "未配置 API Key，点击此处打开设置。",
+    "noApiKeyLoginHint": "未配置 API Key，登录 Ola 账号即可使用免费模型额度，或前往设置配置。",
+    "loginForFreeQuota": "登录使用免费额度",
+    "openProviderSettingsShort": "配置 API Key",
     "attachImages": "附加图片（也支持粘贴或拖放）",
     "attachMediaFailed": "添加所选文件失败",
     "mediaFilter": "图片和文档",
@@ -1608,6 +1611,8 @@
   "sessionStatus": {
     "local": "本机",
     "ssh": "SSH",
+    "defaultSpace": "Ola 默认空间",
+    "defaultSpaceHint": "点击绑定项目目录，或直接在此默认空间开始对话",
     "unbound": "未绑定",
     "modeChat": "对话",
     "modeClarify": "澄清",

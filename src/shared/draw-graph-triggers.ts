@@ -7,6 +7,10 @@ export interface DrawGraphTriggerRun {
 }
 
 function completedOutputKey(node: DrawGraphNode): string | null {
+  if (node.kind === 'text') {
+    const trimmed = node.content.trim()
+    return trimmed ? `${node.id}:text:${trimmed.slice(0, 200)}` : null
+  }
   if (node.status !== 'completed') return null
   const output = node.outputAssetId ?? node.asset?.id ?? node.video?.taskId
   return output ? `${node.id}:${output}` : null
@@ -25,7 +29,13 @@ export function resolveReadyDrawGraphTriggers(project: DrawGraphProject): DrawGr
   for (const node of project.nodes) {
     if (!node.trigger?.enabled || ['queued', 'running'].includes(node.status ?? '')) continue
     if (node.trigger.action === 'generate_video' && node.kind !== 'video') continue
-    if (node.trigger.action !== 'generate_video' && (node.kind !== 'image' || !node.asset)) continue
+    if (node.trigger.action === 'generate_image' && node.kind !== 'image') continue
+    if (
+      (node.trigger.action === 'outpaint' || node.trigger.action === 'upscale') &&
+      (node.kind !== 'image' || !node.asset)
+    ) {
+      continue
+    }
     const sourceKeys = (incoming.get(node.id) ?? [])
       .map(completedOutputKey)
       .filter((value): value is string => Boolean(value))

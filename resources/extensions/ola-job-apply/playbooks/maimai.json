@@ -1,0 +1,25 @@
+{
+  "id": "maimai",
+  "name": "脉脉招聘",
+  "category": "platform",
+  "version": "1.0.0",
+  "defaultExecutor": "builtin-browser",
+  "urlPatterns": ["maimai.cn", "www.maimai.cn"],
+  "domFingerprints": ["maimai-job", "mm-apply"],
+  "loginCheck": {
+    "loggedInSelectors": [".header-avatar", ".user-profile-link"],
+    "loginRequiredSelectors": [".login-btn", ".qr-login"]
+  },
+  "anchors": {
+    "applyButton": ["button:has-text('立即沟通')", "button:has-text('投递简历')"],
+    "resumeUploadInput": ["input[type='file']"],
+    "submitButton": ["button:has-text('确认发送')", "button[type='submit']"]
+  },
+  "interceptionPatterns": ["验证码", "滑块", "微信扫码", "短信验证"],
+  "preflight": {
+    "status": "unverified",
+    "lastVerifiedAt": null,
+    "lastError": null
+  },
+  "history": []
+}

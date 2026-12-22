@@ -1,4 +1,16 @@
-import { ChevronDown, Download, Loader2, RefreshCcw, Sparkles, Square, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  CopyPlus,
+  Download,
+  ImagePlus,
+  Loader2,
+  RefreshCcw,
+  Sparkles,
+  Square,
+  Trash2,
+  Video,
+  Workflow
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge } from '@renderer/components/ui/badge'
 import { Button } from '@renderer/components/ui/button'
@@ -24,13 +36,21 @@ export interface DrawRunCardProps {
   onDeleteRun: (runId: string) => void
   onRetryGifRun: (run: DrawRun) => void
   onDownloadAsset: (image: DrawRunImage | null, fallbackName: string) => void
+  onUseAsReference?: (image: DrawRunImage) => void
+  onSendToVideo?: (image: DrawRunImage, prompt?: string) => void
+  onSendToCanvas?: (image: DrawRunImage, title?: string) => void
+  onReusePrompt?: (run: DrawRun) => void
 }
 
 export function DrawRunCard({
   run,
   onDeleteRun,
   onRetryGifRun,
-  onDownloadAsset
+  onDownloadAsset,
+  onUseAsReference,
+  onSendToVideo,
+  onSendToCanvas,
+  onReusePrompt
 }: DrawRunCardProps): React.JSX.Element {
   const { t } = useTranslation('layout')
   const gifAssets = run.mode === 'gif' ? getGifAssets(run) : { grid: null, gif: null, frames: [] }
@@ -44,8 +64,62 @@ export function DrawRunCard({
       ? buildNoImageOutputDetails(run, t)
       : undefined)
 
+  const renderImageActions = (image: DrawRunImage, index: number): React.JSX.Element => (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      {onUseAsReference && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 px-2 text-[11px]"
+          onClick={() => onUseAsReference(image)}
+        >
+          <ImagePlus className="size-3" />
+          {t('drawPage.studio.useAsReference')}
+        </Button>
+      )}
+      {onSendToVideo && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 px-2 text-[11px]"
+          onClick={() => onSendToVideo(image, run.prompt)}
+        >
+          <Video className="size-3" />
+          {t('drawPage.studio.imageToVideo')}
+        </Button>
+      )}
+      {onSendToCanvas && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 px-2 text-[11px]"
+          onClick={() => onSendToCanvas(image, run.prompt.slice(0, 32))}
+        >
+          <Workflow className="size-3" />
+          {t('drawPage.studio.sendToCanvas')}
+        </Button>
+      )}
+      {image.filePath && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 px-2 text-[11px]"
+          onClick={() => onDownloadAsset(image, `draw-${run.id}-${index + 1}.png`)}
+        >
+          <Download className="size-3" />
+          {t('drawPage.studio.download')}
+        </Button>
+      )}
+    </div>
+  )
+
   return (
-    <div className="rounded-2xl border bg-background/70 p-4 shadow-sm">
+    <div
+      className={cn(
+        'rounded-2xl border bg-background/70 p-4 shadow-sm',
+        run.isGenerating && 'border-primary/40 ring-1 ring-primary/15'
+      )}
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium leading-relaxed">{run.prompt}</p>
@@ -62,10 +136,10 @@ export function DrawRunCard({
             <span>{formatTime(run.createdAt)}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div
             className={cn(
-              'flex items-center gap-2 rounded-full px-2.5 py-1 text-[11px] font-medium',
+              'flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium',
               run.isGenerating
                 ? 'bg-primary/10 text-primary'
                 : run.error
@@ -82,6 +156,17 @@ export function DrawRunCard({
             )}
             {getRunStatusLabel(run, t)}
           </div>
+          {onReusePrompt && run.mode === 'image' && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={() => onReusePrompt(run)}
+              aria-label={t('drawPage.studio.reuseParams')}
+              title={t('drawPage.studio.reuseParams')}
+            >
+              <CopyPlus className="size-3.5" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon-xs"
@@ -217,13 +302,11 @@ export function DrawRunCard({
             !gifAssets.grid &&
             gifAssets.frames.length === 0 && (
               <div className="mt-4 grid gap-3 lg:grid-cols-2">
-                {gifFallbackImages.map((image) => (
-                  <ImagePreview
-                    key={image.id}
-                    src={image.src}
-                    alt={run.prompt}
-                    filePath={image.filePath}
-                  />
+                {gifFallbackImages.map((image, index) => (
+                  <div key={image.id}>
+                    <ImagePreview src={image.src} alt={run.prompt} filePath={image.filePath} />
+                    {renderImageActions(image, index)}
+                  </div>
                 ))}
               </div>
             )}
@@ -231,13 +314,11 @@ export function DrawRunCard({
       ) : (
         run.images.length > 0 && (
           <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            {run.images.map((image) => (
-              <ImagePreview
-                key={image.id}
-                src={image.src}
-                alt={run.prompt}
-                filePath={image.filePath}
-              />
+            {run.images.map((image, index) => (
+              <div key={image.id}>
+                <ImagePreview src={image.src} alt={run.prompt} filePath={image.filePath} />
+                {renderImageActions(image, index)}
+              </div>
             ))}
           </div>
         )

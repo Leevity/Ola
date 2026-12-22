@@ -178,11 +178,23 @@ export function ChatHomePage(): React.JSX.Element {
   const { sendMessage } = useChatActions()
   const [folderDialogOpen, setFolderDialogOpen] = React.useState(false)
   const [createProjectDialogOpen, setCreateProjectDialogOpen] = React.useState(false)
+  const [defaultOlaFolder, setDefaultOlaFolder] = React.useState<string | null>(null)
   const [homeGitSummary, setHomeGitSummary] = React.useState<{
     branch: string
     changedCount: number
   } | null>(null)
   const [terminalLayoutWidth, setTerminalLayoutWidth] = React.useState(0)
+
+  React.useEffect(() => {
+    if (homeWorkingFolder || homeSshConnectionId) return
+    let cancelled = false
+    void ensureDefaultChatWorkingFolder().then((folder) => {
+      if (!cancelled && folder) setDefaultOlaFolder(folder)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [homeWorkingFolder, homeSshConnectionId])
 
   React.useEffect(() => {
     if (!homeWorkingFolder) {
@@ -288,34 +300,28 @@ export function ChatHomePage(): React.JSX.Element {
       ) {
         throw new Error('SCENARIO_PROJECT_REQUIRED')
       }
+      const resolvedProjectId = projectIdForSession ?? activeProject?.id ?? null
       const chatWorkingFolder =
-        taskProfile === 'work' &&
-        !projectIdForSession &&
-        pendingScenarioPolicy !== 'materials-no-tools'
+        !resolvedProjectId && pendingScenarioPolicy !== 'materials-no-tools'
           ? await ensureDefaultChatWorkingFolder()
           : undefined
       const modeParams = mapConversationModeToSendParams(homeConversationMode)
       const effectiveTaskProfile = modeParams.taskProfile ?? taskProfile
       const effectiveProfileConfig =
         effectiveTaskProfile === 'code' ? codeProfileConfig : workProfileConfig
-      const sessionId =
-        effectiveTaskProfile === 'work' && !projectIdForSession
-          ? chatStore.createSession(modeParams.appMode, null, {
-              preserveProjectless: true,
-              workingFolder: chatWorkingFolder,
-              taskProfile: effectiveTaskProfile,
-              profileConfigSnapshot: effectiveProfileConfig as TaskProfileConfig,
-              scenarioPolicy: pendingScenarioPolicy ?? undefined
-            })
-          : chatStore.createSession(
-              modeParams.appMode,
-              projectIdForSession ?? activeProject?.id ?? undefined,
-              {
-                taskProfile: effectiveTaskProfile,
-                profileConfigSnapshot: effectiveProfileConfig as TaskProfileConfig,
-                scenarioPolicy: pendingScenarioPolicy ?? undefined
-              }
-            )
+      const sessionId = !resolvedProjectId
+        ? chatStore.createSession(modeParams.appMode, null, {
+            preserveProjectless: true,
+            workingFolder: chatWorkingFolder,
+            taskProfile: effectiveTaskProfile,
+            profileConfigSnapshot: effectiveProfileConfig as TaskProfileConfig,
+            scenarioPolicy: pendingScenarioPolicy ?? undefined
+          })
+        : chatStore.createSession(modeParams.appMode, resolvedProjectId, {
+            taskProfile: effectiveTaskProfile,
+            profileConfigSnapshot: effectiveProfileConfig as TaskProfileConfig,
+            scenarioPolicy: pendingScenarioPolicy ?? undefined
+          })
       try {
         await awaitPendingSessionCreate(sessionId)
       } catch (error) {
@@ -361,35 +367,28 @@ export function ChatHomePage(): React.JSX.Element {
   const updateHomeProjectDirectory = React.useCallback(
     async (patch: { workingFolder: string; sshConnectionId: string | null }): Promise<void> => {
       const chatStore = useChatStore.getState()
-      let projectId: string | null =
+      const projectId: string | null =
         selectedProject?.id ?? activeProject?.id ?? activeProjectId ?? null
       if (!projectId) {
-        const ensured = await chatStore.ensureDefaultProject()
-        projectId = ensured?.id ?? null
+        await handleCreateProjectWithDirectory(patch.workingFolder, patch.sshConnectionId)
+        return
       }
-      if (!projectId) return
       chatStore.setActiveProjectHome(projectId)
       setSelectedProjectId(projectId)
       await chatStore.updateProjectDirectory(projectId, patch)
     },
-    [activeProject?.id, activeProjectId, selectedProject?.id]
+    [activeProject?.id, activeProjectId, handleCreateProjectWithDirectory, selectedProject?.id]
   )
 
-  const title =
-    taskProfile === 'work'
-      ? t('messageList.homeTitleChatQuestion')
-      : homeWorkingFolder
-        ? t('messageList.homeTitleBuildQuestion', {
-            name: homeProject?.name ?? t('messageList.thisWorkspace')
-          })
-        : t('messageList.startCoding')
+  const title = homeWorkingFolder
+    ? t('messageList.homeTitleBuildQuestion', {
+        name: homeProject?.name ?? t('messageList.thisWorkspace')
+      })
+    : t('messageList.homeTitleChatQuestion')
 
-  const description =
-    taskProfile === 'work'
-      ? t('messageList.startConversationDesc')
-      : homeWorkingFolder
-        ? t('messageList.startCodingDesc')
-        : t('input.noWorkingFolder', { mode: 'code' })
+  const description = homeWorkingFolder
+    ? t('messageList.startCodingDesc')
+    : t('messageList.startConversationDesc')
 
   const openTasksPage = useUIStore((s) => s.openTasksPage)
   const homeSshAlias = useSshStore((state) =>
@@ -401,12 +400,12 @@ export function ChatHomePage(): React.JSX.Element {
     ? 'ssh'
     : homeWorkingFolder
       ? 'local'
-      : 'unbound'
+      : 'default'
   const environmentLabel = homeSshConnectionId
     ? (homeSshAlias ?? t('sessionStatus.ssh'))
     : homeWorkingFolder
       ? t('sessionStatus.local')
-      : t('sessionStatus.unbound')
+      : t('sessionStatus.defaultSpace')
   const [tsRuntimeAvailable, setTsRuntimeAvailable] = React.useState(true)
   React.useEffect(() => {
     let cancelled = false
@@ -536,7 +535,14 @@ export function ChatHomePage(): React.JSX.Element {
               <SessionStatusRow
                 environmentKind={environmentKind}
                 environmentLabel={environmentLabel}
-                environmentTooltip={homeWorkingFolder ?? null}
+                environmentTooltip={
+                  homeWorkingFolder ?? defaultOlaFolder ?? t('sessionStatus.defaultSpaceHint')
+                }
+                onEnvironmentClick={
+                  !homeWorkingFolder && !homeSshConnectionId
+                    ? () => setCreateProjectDialogOpen(true)
+                    : undefined
+                }
                 modeLabel={homeModeLabel}
                 modeControl={
                   <ConversationModeMenu

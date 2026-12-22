@@ -636,15 +636,9 @@ export function createChatMessageWindowSlice(
           })
         ])
         if (!isCurrentLoad()) return
-        let projects = projectRows
+        const projects = projectRows
           .filter((row) => (row.workspace_id ?? 'local-personal') === workspaceId)
           .map(rowToProject)
-
-        if (projects.length === 0) {
-          const ensured = await get().ensureDefaultProject()
-          if (!isCurrentLoad()) return
-          projects = ensured ? [ensured] : []
-        }
 
         const projectMap = new Map(projects.map((project) => [project.id, project]))
 

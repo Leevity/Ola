@@ -27,6 +27,7 @@ import {
 import { useChatStore, type SessionModelSelectionMode } from '@renderer/stores/chat-store'
 import { useChannelStore } from '@renderer/stores/channel-store'
 import { useQuotaStore } from '@renderer/stores/quota-store'
+import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 
 import { useTranslation } from 'react-i18next'
@@ -49,6 +50,7 @@ import type {
 import { isResponsesImageGenerationEnabled } from '@renderer/lib/api/responses-image-generation'
 import { resolveSessionModelSelection } from '@renderer/lib/session-model-resolution'
 import { ReasoningEffortSlider } from './ReasoningEffortSlider'
+import { AccountUsageQuotaBadge } from './model-switcher/AccountUsageQuotaBadge'
 
 function formatContextLength(length?: number): string | null {
   if (!length) return null
@@ -182,6 +184,16 @@ function ModelCapabilityTags({
   const ctx = formatContextLength(model.contextLength)
   return (
     <div className="flex items-center gap-1 flex-wrap">
+      {model.managedBy === 'platform' && (
+        <span className="inline-flex items-center rounded-sm bg-sky-500/10 px-1 py-px text-[9px] font-medium text-sky-600 dark:text-sky-400">
+          平台默认
+        </span>
+      )}
+      {(model.requestWeight ?? 1) > 1 && (
+        <span className="inline-flex items-center rounded-sm bg-amber-500/15 px-1 py-px text-[9px] font-semibold text-amber-700 dark:text-amber-300">
+          ×{model.requestWeight}
+        </span>
+      )}
       {modelSupportsVision(model, providerType) && (
         <span className="inline-flex items-center gap-0.5 rounded-sm bg-emerald-500/10 px-1 py-px text-[9px] font-medium text-emerald-600 dark:text-emerald-400">
           <Eye className="size-2.5" />
@@ -744,6 +756,8 @@ export function ModelSwitcher({
     modelId: fastConfig?.model ?? ''
   }
   const quotaByKey = useQuotaStore((s) => s.quotaByKey)
+  const remoteAccount = useRemoteAccountStore((s) => s.account)
+  const accountUsage = useRemoteAccountStore((s) => s.usage)
   const fallbackActiveSessionId = useChatStore((s) => s.activeSessionId)
   const activeSessionId = sessionId !== undefined ? sessionId : fallbackActiveSessionId
   const activeSession = useChatStore(
@@ -1344,6 +1358,9 @@ export function ModelSwitcher({
       </Popover>
 
       {/* Quota Indicator */}
+      {remoteAccount && accountUsage && !accountUsage.unlimited && (
+        <AccountUsageQuotaBadge accountUsage={accountUsage} />
+      )}
       {codexQuota && (
         <Tooltip>
           <TooltipTrigger asChild>
