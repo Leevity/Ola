@@ -14,6 +14,10 @@ import {
 import bundledManifest from '../../../src/shared/local-llm/models-manifest.json'
 import { detectHighRiskButlerIntent } from '../../../src/shared/local-llm/system-butler'
 import { generateLlamaApiToken, LlamaLauncher } from '../../../src/main/local-llm/llama-launcher'
+import {
+  resetHubCredentialVaultForTests,
+  stageHubCredential
+} from '../../../src/main/local-llm/hub-credential-vault'
 import { LocalModelManager } from '../../../src/main/local-llm/model-manager'
 import { LocalLlmService } from '../../../src/main/local-llm/service'
 import {
@@ -555,5 +559,107 @@ describe('LocalLlmService P1 hooks (importGguf SHA-256, remote endpoint, bindHub
     expect(remoteRes.status.endpointSource).toBe('remote')
     expect(remoteRes.status.endpoint).toBe(remoteUrl)
     expect(service.getActiveEndpointInfo()?.token).toBe('mesh-token-123')
+  })
+
+  it('consumes a main-process staged hub apiKey on remote bind without exposing it in status', async () => {
+    resetHubCredentialVaultForTests()
+    try {
+      const modelsDir = makeTempDir()
+      const service = new LocalLlmService({ modelManagerOptions: { modelsDir } })
+      const remoteUrl = ['http:', '//', '10.0.0.88', ':8090/v1'].join('')
+      const stagedSecret = 'staged-hub-token-789'
+      const staged = stageHubCredential({
+        endpoint: `${remoteUrl}/`,
+        modelId: 'ola-admin-remote',
+        apiKey: stagedSecret
+      })
+      expect(staged.hasApiKey).toBe(true)
+
+      const res = await service.bindHubManifest({
+        id: 'ola-admin-remote',
+        displayName: 'Ola Admin Remote',
+        mode: 'remote',
+        endpoint: remoteUrl,
+        hasApiKey: true,
+        contextLength: 8192
+      })
+      expect(res.mode).toBe('remote')
+      expect(res.status.endpointSource).toBe('remote')
+      expect(service.getActiveEndpointInfo()?.token).toBe(stagedSecret)
+      expect(JSON.stringify(res.status)).not.toContain(stagedSecret)
+    } finally {
+      resetHubCredentialVaultForTests()
+    }
+  })
+
+  it('preserves the running llama-server activeModelId when binding a local manifest with startEngine: false', async () => {
+    const modelsDir = makeTempDir()
+    const srcDir = makeTempDir()
+    const fakeBin = path.join(srcDir, 'llama-server')
+    fs.writeFileSync(fakeBin, '#!/bin/sh\n', 'utf8')
+    const runningSource = path.join(srcDir, 'running-a.gguf')
+    const incomingSource = path.join(srcDir, 'incoming-b.gguf')
+    fs.writeFileSync(runningSource, 'gguf-running-model-a')
+    fs.writeFileSync(incomingSource, 'gguf-incoming-model-b')
+
+    class FakeChild extends EventEmitter {
+      pid = 4321
+      exitCode: number | null = null
+      killed = false
+      stderr = new EventEmitter()
+      kill = (): boolean => {
+        this.killed = true
+        this.exitCode = 0
+        setImmediate(() => this.emit('exit', 0, null))
+        return true
+      }
+    }
+
+    const launcher = new LlamaLauncher({
+      binaryPathOverride: fakeBin,
+      findFreePortFn: async () => 49153,
+      healthPollMs: 5,
+      healthTimeoutMs: 500,
+      idleUnloadMs: 0,
+      fetchFn: (async () =>
+        new Response(JSON.stringify({ status: 'ok' }), { status: 200 })) as typeof fetch,
+      spawnFn: (() => new FakeChild()) as never
+    })
+    const service = new LocalLlmService({
+      launcher,
+      modelManagerOptions: { modelsDir }
+    })
+
+    const running = await service.importGguf(runningSource, 'Running A')
+    await launcher.start({
+      modelId: running.id,
+      modelPath: running.filePath,
+      contextLength: 4096
+    })
+    expect(launcher.engineState).toBe('running')
+    expect(service.modelManager.getActiveModelId()).toBe(running.id)
+
+    try {
+      const res = await service.bindHubManifest(
+        {
+          id: 'incoming-b',
+          displayName: 'Incoming B',
+          mode: 'local',
+          filePath: incomingSource,
+          contextLength: 4096
+        },
+        { startEngine: false }
+      )
+
+      expect(res.mode).toBe('local')
+      expect(res.model?.id).toBe('incoming-b')
+      expect(service.modelManager.getInstalledModel('incoming-b')).not.toBeNull()
+      expect(service.modelManager.getActiveModelId()).toBe(running.id)
+      expect(res.status.activeModelId).toBe(running.id)
+      expect(launcher.engineState).toBe('running')
+      expect(launcher.getEndpointInfo()?.modelId).toBe(running.id)
+    } finally {
+      await launcher.stop()
+    }
   })
 })

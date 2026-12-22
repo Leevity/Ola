@@ -1,5 +1,6 @@
 import { hasCapability } from '../../shared/extension-capabilities'
 import type { ExtensionCapabilityKind } from '../../shared/extension-types'
+import { stageHubCredential } from '../local-llm/hub-credential-vault'
 import type { ExtensionFilesBridge } from './extension-files-bridge'
 
 export class CapabilityDeniedError extends Error {
@@ -107,7 +108,22 @@ export interface HostNotifyParams {
   urgency?: 'normal' | 'critical' | 'low'
 }
 
+export interface StageHubEndpointCredentialParams {
+  endpoint: string
+  apiKey?: string
+  modelId?: string
+}
+
 export interface ExtensionHostBridge {
+  localLlm: {
+    /**
+     * Hand a Hub llama-server bearer token to Main so it can be consumed internally when the
+     * resulting manifest binds a remote endpoint. The token is never returned to the sandbox.
+     */
+    stageHubEndpointCredential(
+      params: StageHubEndpointCredentialParams
+    ): Promise<{ ok: boolean; hasApiKey: boolean }>
+  }
   credentials: {
     list(filter?: { domain?: string }): Promise<SanitizedCredentialItem[]>
     fillPassword(params: FillPasswordParams): Promise<FillPasswordResult>
@@ -258,6 +274,24 @@ export function createExtensionHostBridge(deps: ExtensionHostBridgeDeps): Extens
   }
 
   return {
+    localLlm: {
+      async stageHubEndpointCredential(
+        params: StageHubEndpointCredentialParams
+      ): Promise<{ ok: boolean; hasApiKey: boolean }> {
+        assertCapability(granted, 'network.request', 'ctx.host.localLlm.stageHubEndpointCredential')
+        const endpoint = typeof params?.endpoint === 'string' ? params.endpoint.trim() : ''
+        if (!endpoint) {
+          throw new Error('Hub endpoint is required to stage a credential.')
+        }
+        const result = stageHubCredential({
+          endpoint,
+          ...(typeof params.apiKey === 'string' ? { apiKey: params.apiKey } : {}),
+          ...(typeof params.modelId === 'string' ? { modelId: params.modelId } : {})
+        })
+        return { ok: true, hasApiKey: result.hasApiKey }
+      }
+    },
+
     credentials: {
       async list(filter?: { domain?: string }): Promise<SanitizedCredentialItem[]> {
         assertCapability(granted, 'secret.read', 'ctx.host.credentials.list')

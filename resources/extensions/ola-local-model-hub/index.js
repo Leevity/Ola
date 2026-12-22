@@ -817,6 +817,9 @@
     }
     if (filePath) manifest.filePath = filePath
     if (endpoint) manifest.endpoint = endpoint
+    const apiKey = asText(info.api_key || info.apiKey)
+    // Never expose the llama-server bearer token in model/renderer-facing manifests.
+    manifest.hasApiKey = Boolean(apiKey)
     if (sha256 && HEX_SHA256_RE.test(sha256)) manifest.sha256 = sha256.toLowerCase()
     if (typeof info.size_bytes === 'number') manifest.sizeBytes = info.size_bytes
     if (mode === 'local') {
@@ -831,6 +834,28 @@
       }
     }
     return manifest
+  }
+
+  function sanitizeServeInfo(serveInfo) {
+    if (!isRecord(serveInfo)) return {}
+    const safe = {}
+    for (const [key, value] of Object.entries(serveInfo)) {
+      if (key === 'api_key' || key === 'apiKey') continue
+      safe[key] = value
+    }
+    return safe
+  }
+
+  async function stageEndpointCredential(ctx, endpoint, modelId, apiKey) {
+    if (!apiKey || !endpoint) return false
+    const bridge = ctx && ctx.host ? ctx.host.localLlm : null
+    if (!bridge || typeof bridge.stageHubEndpointCredential !== 'function') return false
+    const result = await bridge.stageHubEndpointCredential({
+      endpoint,
+      modelId,
+      apiKey
+    })
+    return Boolean(result && result.hasApiKey)
   }
 
   async function localHubServeModel(input, ctx) {
@@ -862,6 +887,8 @@
 
     const data = await hubFetch(ctx, 'POST', '/api/v1/serve/start', body)
     const info = isRecord(data) ? data : {}
+    const endpoint = asText(info.endpoint || info.openai_base_url || info.baseUrl)
+    const apiKey = asText(info.api_key || info.apiKey)
     const localLlmManifest = buildLocalLlmManifest(
       modelId,
       mode,
@@ -869,6 +896,9 @@
       contextLength,
       skipChatParsing
     )
+    if (apiKey && endpoint) {
+      await stageEndpointCredential(ctx, endpoint, localLlmManifest.id, apiKey)
+    }
     if (ctx && ctx.storage && typeof ctx.storage.set === 'function') {
       await ctx.storage.set('last_served_model_id', localLlmManifest.id)
     }
@@ -881,7 +911,7 @@
     return {
       text: '已启动模型推理：' + localLlmManifest.id + '（mode=' + mode + '）。' + modeHint,
       data: {
-        serve: info,
+        serve: sanitizeServeInfo(info),
         localLlmManifest
       },
       ui: {

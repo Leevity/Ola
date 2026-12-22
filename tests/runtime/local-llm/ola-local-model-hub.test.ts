@@ -80,9 +80,11 @@ function makeMockCtx(
 ) {
   const calls: ExtensionFetchCall[] = []
   const store = new Map<string, unknown>()
+  const stagedCredentials: Array<{ endpoint: string; modelId?: string; apiKey?: string }> = []
   return {
     calls,
     store,
+    stagedCredentials,
     ctx: {
       config: {
         endpoint: 'http://127.0.0.1:8787',
@@ -109,6 +111,18 @@ function makeMockCtx(
         },
         delete: async (key: string) => {
           store.delete(key)
+        }
+      },
+      host: {
+        localLlm: {
+          stageHubEndpointCredential: async (params: {
+            endpoint: string
+            modelId?: string
+            apiKey?: string
+          }) => {
+            stagedCredentials.push(params)
+            return { ok: true, hasApiKey: Boolean(params.apiKey) }
+          }
         }
       }
     }
@@ -321,7 +335,8 @@ describe('ola-local-model-hub handlers behavior', () => {
 
   it('builds validated LocalLlmService manifest on serve and clears state on stop', async () => {
     const validSha = 'a'.repeat(64)
-    const { ctx, calls, store } = makeMockCtx((call) => {
+    const serveSecret = 'serve-secret-token-xyz'
+    const { ctx, calls, store, stagedCredentials } = makeMockCtx((call) => {
       if (call.url.endsWith('/api/v1/serve/start')) {
         return {
           ok: true,
@@ -334,7 +349,8 @@ describe('ola-local-model-hub handlers behavior', () => {
               sha256: validSha,
               size_bytes: 420_000_000,
               model_path: '/models/ola-admin-brain-q4.gguf',
-              endpoint: fakeServeEndpoint
+              endpoint: fakeServeEndpoint,
+              api_key: serveSecret
             }
           }
         }
@@ -357,11 +373,20 @@ describe('ola-local-model-hub handlers behavior', () => {
     expect(localManifest.filePath).toBe('/models/ola-admin-brain-q4.gguf')
     expect(localManifest.sha256).toBe(validSha)
     expect(localManifest.skipChatParsing).toBe(true)
+    expect(localManifest.hasApiKey).toBe(true)
+    expect(localManifest.apiKey).toBeUndefined()
     expect(localManifest.bindHint).toEqual({
       ipcChannel: 'local-llm:import-gguf',
       targetDir: '~/.ola/models/'
     })
     expect(store.get('last_served_model_id')).toBe('ola-admin-brain-q4')
+    expect(JSON.stringify(localServed)).not.toContain(serveSecret)
+    expect(JSON.stringify(localServed.data.serve)).not.toMatch(/api_?key/i)
+    expect(stagedCredentials).toContainEqual({
+      endpoint: fakeServeEndpoint,
+      modelId: 'ola-admin-brain-q4',
+      apiKey: serveSecret
+    })
 
     const remoteServed = await handlers.localHubServeModel(
       { modelId: 'ola-admin-brain-q4', mode: 'remote', contextLength: 8192 },
@@ -369,10 +394,15 @@ describe('ola-local-model-hub handlers behavior', () => {
     )
     const remoteManifest = remoteServed.data.localLlmManifest as Record<string, unknown>
     expect(remoteManifest.contextLength).toBe(8192)
+    expect(remoteManifest.hasApiKey).toBe(true)
+    expect(remoteManifest.apiKey).toBeUndefined()
     expect(remoteManifest.bindHint).toEqual({
       providerProtocol: 'openai-compatible',
       endpoint: fakeServeEndpoint
     })
+    expect(JSON.stringify(remoteServed)).not.toContain(serveSecret)
+    expect(JSON.stringify(remoteServed.data.serve)).not.toMatch(/api_?key/i)
+    expect(stagedCredentials).toHaveLength(2)
 
     await handlers.localHubStopModel({}, ctx)
     expect(store.has('last_served_model_id')).toBe(false)

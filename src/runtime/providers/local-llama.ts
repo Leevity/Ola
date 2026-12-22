@@ -10,6 +10,7 @@
  */
 
 import type { LocalLlmEndpointInfo, LocalRoutingDecision } from '../../shared/local-llm/contracts'
+import { ROUTER_SYSTEM_PROMPT, ROUTER_TOOLS } from '../../shared/local-llm/router-contract'
 import type { RunSpec } from '../../shared/runtime/contracts'
 import type { ModelDelta, ModelInput, ProviderAdapter } from '../../shared/runtime/model'
 import { OpenAIChatAdapter } from './openai-chat'
@@ -224,13 +225,10 @@ export class LocalLlamaProvider implements ProviderAdapter {
           max_tokens: 256,
           cache_prompt: true,
           messages: [
-            {
-              role: 'system',
-              content:
-                'You are Ola System Butler router. Reply ONLY with JSON: {"tool":"<name>|ask_user|unknown","args":{},"confidence":0.0}'
-            },
+            { role: 'system', content: ROUTER_SYSTEM_PROMPT },
             { role: 'user', content: input.prompt }
-          ]
+          ],
+          tools: ROUTER_TOOLS
         }),
         signal: controller.signal
       })

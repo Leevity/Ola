@@ -16,6 +16,7 @@ import {
   type LocalModelListItem,
   type RemoteLocalLlmEndpointPublicInfo
 } from '../../shared/local-llm/contracts'
+import { resolveHubCredential } from './hub-credential-vault'
 import { LlamaLauncher, type LlamaLauncherOptions } from './llama-launcher'
 import { LocalModelManager, type ModelManagerOptions } from './model-manager'
 
@@ -252,9 +253,11 @@ export class LocalLlmService extends EventEmitter {
   async importGguf(
     sourcePath: string,
     displayName?: string,
-    options?: { expectedSha256?: string; startEngine?: boolean }
+    options?: { expectedSha256?: string; startEngine?: boolean; preserveActiveModel?: boolean }
   ): Promise<InstalledLocalModel> {
-    const imported = await this.modelManager.importGguf(sourcePath, displayName)
+    const imported = await this.modelManager.importGguf(sourcePath, displayName, {
+      activate: options?.preserveActiveModel !== true
+    })
     const expectedSha = options?.expectedSha256?.trim()
     if (expectedSha) {
       if (!HEX_SHA256_RE.test(expectedSha)) {
@@ -301,9 +304,10 @@ export class LocalLlmService extends EventEmitter {
       if (!manifest.endpoint || !manifest.endpoint.trim()) {
         throw new Error('Remote hub manifest requires a non-empty endpoint.')
       }
+      const stagedToken = resolveHubCredential(manifest.endpoint)
       const status = await this.bindRemoteEndpoint({
         baseUrl: manifest.endpoint,
-        token: manifest.apiKey,
+        token: manifest.apiKey?.trim() || stagedToken || undefined,
         modelId: manifest.id,
         displayName: manifest.displayName,
         contextLength: manifest.contextLength
@@ -314,9 +318,16 @@ export class LocalLlmService extends EventEmitter {
       if (!manifest.filePath || !manifest.filePath.trim()) {
         throw new Error('Local hub manifest requires a non-empty filePath.')
       }
+      const runningModelId =
+        this.launcher.engineState === 'running'
+          ? (this.launcher.getEndpointInfo()?.modelId ?? null)
+          : null
+      const preserveActiveModel =
+        options?.startEngine !== true && Boolean(runningModelId) && runningModelId !== manifest.id
       const model = await this.importGguf(manifest.filePath, manifest.displayName || manifest.id, {
         expectedSha256: manifest.sha256,
-        startEngine: options?.startEngine
+        startEngine: options?.startEngine,
+        preserveActiveModel
       })
       return { mode: 'local', model, status: this.getStatus() }
     }

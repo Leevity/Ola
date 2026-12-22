@@ -131,6 +131,7 @@ export interface LocalLlmHubBindManifest {
   filePath?: string
   endpoint?: string
   apiKey?: string
+  hasApiKey?: boolean
   sha256?: string
   contextLength?: number
   skipChatParsing?: boolean

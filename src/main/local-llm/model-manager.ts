@@ -509,7 +509,11 @@ export class LocalModelManager extends EventEmitter {
     }
   }
 
-  async importGguf(sourcePath: string, displayName?: string): Promise<InstalledLocalModel> {
+  async importGguf(
+    sourcePath: string,
+    displayName?: string,
+    options?: { activate?: boolean }
+  ): Promise<InstalledLocalModel> {
     if (!sourcePath || !sourcePath.toLowerCase().endsWith('.gguf')) {
       throw new Error('Only .gguf model files can be imported.')
     }
@@ -542,7 +546,9 @@ export class LocalModelManager extends EventEmitter {
 
     const registry = this.loadRegistry()
     registry.models[modelId] = installed
-    registry.activeModelId = modelId
+    if (options?.activate !== false || !registry.activeModelId) {
+      registry.activeModelId = modelId
+    }
     this.saveRegistry(registry)
     return installed
   }

@@ -30,6 +30,8 @@ const DEFAULT_HEALTH_POLL_MS = 250
 
 export interface LlamaLauncherOptions {
   binaryPathOverride?: string
+  /** Optional explicit path to the router chat template (which strips empty tool `parameters`). */
+  routerTemplatePathOverride?: string
   resourcesPath?: string
   repoRoot?: string
   idleUnloadMs?: number
@@ -50,6 +52,43 @@ export interface LlamaStartParams {
 
 export function generateLlamaApiToken(): string {
   return randomBytes(24).toString('base64url')
+}
+
+export const ROUTER_CHAT_TEMPLATE_RELATIVE = path.join(
+  'resources',
+  'local-llm',
+  'qwen-tool-router.jinja'
+)
+
+/**
+ * Resolves the router chat template that matches the v4 training/GGUF-smoke prompt layout
+ * (drops empty `parameters: {}` injected by llama-server's built-in Qwen template).
+ */
+export function resolveRouterChatTemplatePath(
+  options: Pick<
+    LlamaLauncherOptions,
+    'routerTemplatePathOverride' | 'resourcesPath' | 'repoRoot'
+  > = {}
+): string | null {
+  const candidates: string[] = []
+  if (options.routerTemplatePathOverride) candidates.push(options.routerTemplatePathOverride)
+  const resourcesPath =
+    options.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resourcesPath) {
+    candidates.push(path.join(resourcesPath, 'local-llm', 'qwen-tool-router.jinja'))
+  }
+  const root = options.repoRoot ?? process.cwd()
+  candidates.push(path.join(root, ROUTER_CHAT_TEMPLATE_RELATIVE))
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate
+      }
+    } catch {
+      // ignore unreadable entries
+    }
+  }
+  return null
 }
 
 export function resolveLlamaServerBinaryPath(
@@ -133,13 +172,14 @@ export class LlamaLauncher extends EventEmitter {
   private readonly findFreePortFn: () => Promise<number>
   private readonly binaryOptions: Pick<
     LlamaLauncherOptions,
-    'binaryPathOverride' | 'resourcesPath' | 'repoRoot'
+    'binaryPathOverride' | 'routerTemplatePathOverride' | 'resourcesPath' | 'repoRoot'
   >
 
   constructor(options: LlamaLauncherOptions = {}) {
     super()
     this.binaryOptions = {
       binaryPathOverride: options.binaryPathOverride,
+      routerTemplatePathOverride: options.routerTemplatePathOverride,
       resourcesPath: options.resourcesPath,
       repoRoot: options.repoRoot
     }
@@ -178,6 +218,10 @@ export class LlamaLauncher extends EventEmitter {
 
   getBinaryPath(): string | null {
     return resolveLlamaServerBinaryPath(this.binaryOptions)
+  }
+
+  getRouterTemplatePath(): string | null {
+    return resolveRouterChatTemplatePath(this.binaryOptions)
   }
 
   getEndpointInfo(): LocalLlmEndpointInfo | null {
@@ -236,6 +280,10 @@ export class LlamaLauncher extends EventEmitter {
       token,
       '--skip-chat-parsing'
     ]
+    const routerTemplatePath = this.getRouterTemplatePath()
+    if (routerTemplatePath) {
+      args.push('--jinja', '--chat-template-file', routerTemplatePath)
+    }
     if (params.threads && params.threads > 0) {
       args.push('--threads', String(Math.floor(params.threads)))
     }
