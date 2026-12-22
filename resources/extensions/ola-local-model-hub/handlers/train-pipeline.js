@@ -80,7 +80,11 @@
             : '请求失败'
       throw new Error('ola-llm API 错误（HTTP ' + status + '）：' + detail)
     }
-    if (isRecord(payload) && payload.ok === true && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+    if (
+      isRecord(payload) &&
+      payload.ok === true &&
+      Object.prototype.hasOwnProperty.call(payload, 'data')
+    ) {
       return payload.data
     }
     return payload
@@ -151,9 +155,7 @@
     const data = await hubFetch(ctx, 'POST', '/api/v1/projects/' + safeProjectId + '/check', {})
     const info = isRecord(data) ? data : {}
     const verdict = asText(info.verdict).toLowerCase()
-    const passed = verdict
-      ? verdict !== 'block'
-      : info.passed !== false && info.ok !== false
+    const passed = verdict ? verdict !== 'block' : info.passed !== false && info.ok !== false
     const sampleCount = info.dataset_rows ?? info.sample_count
     return {
       text:
@@ -281,10 +283,11 @@
           step,
           totalSteps,
           loss,
-          evalComparison:
-            info.eval_comparison ?? info.evalComparison ?? (evalObj ? evalObj : null),
+          evalComparison: info.eval_comparison ?? info.evalComparison ?? (evalObj ? evalObj : null),
           releaseGate:
-            info.release_gate ?? info.releaseGate ?? (evalObj ? evalObj.release_gate ?? null : null),
+            info.release_gate ??
+            info.releaseGate ??
+            (evalObj ? (evalObj.release_gate ?? null) : null),
           artifacts: Array.isArray(info.artifacts)
             ? info.artifacts
             : Array.isArray(info.files)

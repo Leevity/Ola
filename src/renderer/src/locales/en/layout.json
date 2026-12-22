@@ -2285,7 +2285,24 @@
       "active": "Active",
       "use": "Use",
       "delete": "Uninstall model",
-      "download": "Install"
+      "download": "Install",
+      "remoteRequired": "Endpoint URL and Model ID are required.",
+      "manifestInvalidJson": "Invalid JSON. Paste the localLlmManifest object from Model Hub.",
+      "manifestInvalidShape": "Manifest must be a JSON object with id and mode (\"local\" or \"remote\").",
+      "dismissError": "Dismiss",
+      "remoteBadge": "Remote",
+      "disconnectRemote": "Disconnect",
+      "remoteEndpoint": "Remote",
+      "bindManifest": "Hub Manifest",
+      "remoteFormTitle": "Bind Remote OpenAI-Compatible Endpoint",
+      "remoteModelId": "Model ID",
+      "remoteDisplayName": "Display name (optional)",
+      "remoteToken": "Bearer token (optional)",
+      "cancelBtn": "Cancel",
+      "connectRemoteBtn": "Connect",
+      "manifestFormTitle": "One-Click Bind Hub Manifest (Local GGUF or Remote)",
+      "autoStartEngine": "Auto-start local engine",
+      "bindManifestBtn": "Bind"
     }
   }
 }

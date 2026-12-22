@@ -54,7 +54,8 @@
         typeof raw.playbookId === 'string' && raw.playbookId.trim()
           ? raw.playbookId.trim()
           : detectPlaybookForJob(canonicalUrl, raw.domHints)
-      const channel = typeof raw.channel === 'string' && raw.channel.trim() ? raw.channel.trim() : playbookId
+      const channel =
+        typeof raw.channel === 'string' && raw.channel.trim() ? raw.channel.trim() : playbookId
       const matchScore = Number.isFinite(Number(raw.matchScore)) ? Number(raw.matchScore) : 80
 
       // Cross-channel dedup: exact dedupKey OR same company+title already in ledger
@@ -154,7 +155,9 @@
       items = items.filter((j) => j.status === params.status.trim())
     }
     if (typeof params.channel === 'string' && params.channel.trim() && params.channel !== 'all') {
-      items = items.filter((j) => j.channel === params.channel.trim() || j.playbookId === params.channel.trim())
+      items = items.filter(
+        (j) => j.channel === params.channel.trim() || j.playbookId === params.channel.trim()
+      )
     }
     if (typeof params.company === 'string' && params.company.trim()) {
       const q = normalizeText(params.company)
@@ -162,7 +165,10 @@
     }
 
     items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-    const limit = Number.isInteger(Number(params.limit)) && Number(params.limit) > 0 ? Number(params.limit) : 100
+    const limit =
+      Number.isInteger(Number(params.limit)) && Number(params.limit) > 0
+        ? Number(params.limit)
+        : 100
     const sliced = items.slice(0, limit)
 
     return makeResult(

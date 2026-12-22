@@ -8,12 +8,20 @@
   "domFingerprints": ["form", "input[type='file']"],
   "loginCheck": {
     "loggedInSelectors": [".user-avatar", ".user-profile", "[data-testid='user-avatar']"],
-    "loginRequiredSelectors": ["input[type='password']", "button:has-text('登录')", "a:has-text('登录')"]
+    "loginRequiredSelectors": [
+      "input[type='password']",
+      "button:has-text('登录')",
+      "a:has-text('登录')"
+    ]
   },
   "anchors": {
     "applyButton": ["button:has-text('申请')", "button:has-text('投递')", "a:has-text('立即申请')"],
     "resumeUploadInput": ["input[type='file']"],
-    "submitButton": ["button[type='submit']", "button:has-text('提交')", "button:has-text('Submit')"]
+    "submitButton": [
+      "button[type='submit']",
+      "button:has-text('提交')",
+      "button:has-text('Submit')"
+    ]
   },
   "interceptionPatterns": ["验证码", "滑块", "微信扫码", "短信验证", "CAPTCHA"],
   "preflight": {

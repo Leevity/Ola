@@ -2468,7 +2468,24 @@
       "active": "当前使用",
       "use": "启用",
       "delete": "卸载模型",
-      "download": "安装"
+      "download": "安装",
+      "remoteRequired": "请填写端点地址和模型 ID。",
+      "manifestInvalidJson": "JSON 格式无效，请粘贴来自 Model Hub 的 localLlmManifest 对象。",
+      "manifestInvalidShape": "Manifest 必须为包含 id 与 mode（\"local\" 或 \"remote\"）的 JSON 对象。",
+      "dismissError": "关闭",
+      "remoteBadge": "远端",
+      "disconnectRemote": "断开连接",
+      "remoteEndpoint": "远端端点",
+      "bindManifest": "Hub 清单",
+      "remoteFormTitle": "绑定远端 OpenAI 兼容端点",
+      "remoteModelId": "模型 ID",
+      "remoteDisplayName": "显示名称（可选）",
+      "remoteToken": "Bearer Token（可选）",
+      "cancelBtn": "取消",
+      "connectRemoteBtn": "连接",
+      "manifestFormTitle": "一键绑定 Hub 清单（本地 GGUF 或远端）",
+      "autoStartEngine": "自动启动本地引擎",
+      "bindManifestBtn": "绑定"
     }
   }
 }

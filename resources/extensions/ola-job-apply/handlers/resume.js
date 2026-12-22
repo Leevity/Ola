@@ -82,9 +82,10 @@
       if (!base64Content) {
         throw new Error('upload action requires base64Content')
       }
-      const id = typeof params.resumeId === 'string' && params.resumeId.trim()
-        ? params.resumeId.trim().replace(/[^a-zA-Z0-9_-]/g, '_')
-        : generateResumeId(label)
+      const id =
+        typeof params.resumeId === 'string' && params.resumeId.trim()
+          ? params.resumeId.trim().replace(/[^a-zA-Z0-9_-]/g, '_')
+          : generateResumeId(label)
       const relPath = `resumes/${id}/${fileName}`
       const profileRelPath = `resumes/${id}/profile.json`
       const written = await ctx.files.writeBase64(relPath, base64Content)
@@ -97,7 +98,9 @@
         mimeType: typeof params.mimeType === 'string' ? params.mimeType : 'application/pdf',
         sizeBytes: written.size,
         sha256: written.sha256,
-        tags: Array.isArray(params.tags) ? params.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+        tags: Array.isArray(params.tags)
+          ? params.tags.map((t) => String(t).trim()).filter(Boolean)
+          : [],
         profileRelPath,
         createdAt: now,
         updatedAt: now

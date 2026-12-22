@@ -79,7 +79,11 @@ function verifyRealPathBoundary(realRoot: string, targetAbs: string): void {
   }
 }
 
-function normalizeRelPath(rootDir: string, relPath: string, allowEmpty = false): {
+function normalizeRelPath(
+  rootDir: string,
+  relPath: string,
+  allowEmpty = false
+): {
   rel: string
   abs: string
 } {

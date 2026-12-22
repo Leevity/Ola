@@ -54,7 +54,9 @@
     const orderedIds = BUILTIN_PLAYBOOK_IDS.filter((id) => id !== 'generic-career-portal')
     for (const id of orderedIds) {
       const pb = loadBuiltinPlaybook(id)
-      const urlMatched = (pb.urlPatterns || []).some((pat) => lowerUrl.includes(String(pat).toLowerCase()))
+      const urlMatched = (pb.urlPatterns || []).some((pat) =>
+        lowerUrl.includes(String(pat).toLowerCase())
+      )
       if (urlMatched) return pb.id
       const domMatched =
         lowerHints &&
@@ -110,7 +112,8 @@
         ? params.executor
         : resolveExecutorForSite(config, pb.id, pb.defaultExecutor)
 
-    const probeUrl = targetUrl || (pb.urlPatterns && pb.urlPatterns[0] ? `https://${pb.urlPatterns[0]}` : '')
+    const probeUrl =
+      targetUrl || (pb.urlPatterns && pb.urlPatterns[0] ? `https://${pb.urlPatterns[0]}` : '')
     const probe = await ctx.host.executor.probeAnchors({
       executor,
       url: probeUrl,
@@ -125,7 +128,9 @@
       status = 'needs_refresh'
       lastError =
         probe.error ||
-        (missingAnchors.length > 0 ? `缺少关键锚点: ${missingAnchors.join(', ')}` : 'Preflight 探针失败')
+        (missingAnchors.length > 0
+          ? `缺少关键锚点: ${missingAnchors.join(', ')}`
+          : 'Preflight 探针失败')
     } else if (probe.loginRequired && !probe.loggedIn) {
       status = 'login_required'
       lastError = '目标站点尚未登录'
@@ -235,7 +240,9 @@
       const trimmedHistory = history.slice(0, 10)
       const nextVersion = bumpPatchVersion(pb.version)
       const nextAnchors = isRecord(params.patch.anchors) ? params.patch.anchors : pb.anchors
-      const nextLoginCheck = isRecord(params.patch.loginCheck) ? params.patch.loginCheck : pb.loginCheck
+      const nextLoginCheck = isRecord(params.patch.loginCheck)
+        ? params.patch.loginCheck
+        : pb.loginCheck
       const diff = computeAnchorsDiff(pb.anchors, nextAnchors)
 
       const updated = {

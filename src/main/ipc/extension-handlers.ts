@@ -9,7 +9,6 @@ import {
 } from '../extensions/extension-runtime'
 import { readExtensionAsset } from '../extensions/extension-assets'
 import { executeExtensionJsTool } from '../extensions/extension-js-tool'
-import { createLiveExtensionHostBridgeDeps } from '../extensions/extension-live-host-bridge'
 
 type MutationResult = {
   success: boolean
@@ -159,6 +158,9 @@ export function registerExtensionHandlers(): void {
       try {
         const { granted } = await manager.describe(args.id)
         const storage = getExtensionStorage()
+        const { createLiveExtensionHostBridgeDeps } = await import(
+          '../extensions/extension-live-host-bridge'
+        )
         return await executeExtensionJsTool({
           manifest: runtime.manifest,
           enabled: runtime.enabled,

@@ -49,16 +49,25 @@
     if (isRecord(patch.preferences)) {
       const p = patch.preferences
       if (p.targetKeywords !== undefined) {
-        next.preferences.targetKeywords = sanitizeStringArray(p.targetKeywords, next.preferences.targetKeywords)
+        next.preferences.targetKeywords = sanitizeStringArray(
+          p.targetKeywords,
+          next.preferences.targetKeywords
+        )
       }
       if (p.excludeKeywords !== undefined) {
-        next.preferences.excludeKeywords = sanitizeStringArray(p.excludeKeywords, next.preferences.excludeKeywords)
+        next.preferences.excludeKeywords = sanitizeStringArray(
+          p.excludeKeywords,
+          next.preferences.excludeKeywords
+        )
       }
       if (p.cities !== undefined) {
         next.preferences.cities = sanitizeStringArray(p.cities, next.preferences.cities)
       }
       if (p.companyBlacklist !== undefined) {
-        next.preferences.companyBlacklist = sanitizeStringArray(p.companyBlacklist, next.preferences.companyBlacklist)
+        next.preferences.companyBlacklist = sanitizeStringArray(
+          p.companyBlacklist,
+          next.preferences.companyBlacklist
+        )
       }
       if (p.minSalaryK !== undefined) {
         const val = Number(p.minSalaryK)
@@ -202,7 +211,8 @@
   }
 
   async function jobCredentialsList(input, ctx) {
-    const domain = isRecord(input) && typeof input.domain === 'string' ? input.domain.trim() : undefined
+    const domain =
+      isRecord(input) && typeof input.domain === 'string' ? input.domain.trim() : undefined
     const items = await ctx.host.credentials.list(domain ? { domain } : undefined)
     return makeResult(`共找到 ${items.length} 条可用脱敏凭据。`, { credentials: items })
   }

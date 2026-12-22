@@ -83,7 +83,11 @@
             : '请求失败'
       throw new Error('ola-llm API 错误（HTTP ' + status + '）：' + detail)
     }
-    if (isRecord(payload) && payload.ok === true && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+    if (
+      isRecord(payload) &&
+      payload.ok === true &&
+      Object.prototype.hasOwnProperty.call(payload, 'data')
+    ) {
       return payload.data
     }
     return payload

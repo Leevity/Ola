@@ -7,13 +7,25 @@
   "urlPatterns": ["myworkdayjobs.com", "workday.com"],
   "domFingerprints": ["data-automation-id='applyManually'", "wd-popup", "workday"],
   "loginCheck": {
-    "loggedInSelectors": ["[data-automation-id='utilityButtonSignOut']", "[data-automation-id='candidateHome']"],
-    "loginRequiredSelectors": ["[data-automation-id='signInSubmitButton']", "input[data-automation-id='password']"]
+    "loggedInSelectors": [
+      "[data-automation-id='utilityButtonSignOut']",
+      "[data-automation-id='candidateHome']"
+    ],
+    "loginRequiredSelectors": [
+      "[data-automation-id='signInSubmitButton']",
+      "input[data-automation-id='password']"
+    ]
   },
   "anchors": {
     "applyButton": ["[data-automation-id='adventureButton']", "a:has-text('Apply')"],
-    "resumeUploadInput": ["input[data-automation-id='file-upload-input-ref']", "input[type='file']"],
-    "submitButton": ["[data-automation-id='bottom-navigation-next-button']", "button:has-text('Submit')"]
+    "resumeUploadInput": [
+      "input[data-automation-id='file-upload-input-ref']",
+      "input[type='file']"
+    ],
+    "submitButton": [
+      "[data-automation-id='bottom-navigation-next-button']",
+      "button:has-text('Submit')"
+    ]
   },
   "interceptionPatterns": ["CAPTCHA", "验证码", "Verify", "Security Check"],
   "preflight": {

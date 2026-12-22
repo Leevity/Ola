@@ -289,7 +289,11 @@ export class LocalLlmService extends EventEmitter {
   async bindHubManifest(
     manifest: LocalLlmHubBindManifest,
     options?: { startEngine?: boolean }
-  ): Promise<{ mode: 'local' | 'remote'; model?: InstalledLocalModel; status: LocalLlmStatusSnapshot }> {
+  ): Promise<{
+    mode: 'local' | 'remote'
+    model?: InstalledLocalModel
+    status: LocalLlmStatusSnapshot
+  }> {
     if (!manifest || typeof manifest !== 'object') {
       throw new Error('Hub manifest must be an object.')
     }
@@ -316,7 +320,9 @@ export class LocalLlmService extends EventEmitter {
       })
       return { mode: 'local', model, status: this.getStatus() }
     }
-    throw new Error(`Unsupported hub manifest mode: ${String((manifest as { mode?: unknown }).mode)}`)
+    throw new Error(
+      `Unsupported hub manifest mode: ${String((manifest as { mode?: unknown }).mode)}`
+    )
   }
 
   async deleteModel(modelId: string): Promise<boolean> {

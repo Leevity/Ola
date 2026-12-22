@@ -207,7 +207,19 @@
           "jobId": { "type": "string" },
           "status": {
             "type": "string",
-            "enum": ["discovered", "queued", "preflight_ok", "in_progress", "paused_for_human", "submitted", "viewed", "interview", "rejected", "failed", "skipped"]
+            "enum": [
+              "discovered",
+              "queued",
+              "preflight_ok",
+              "in_progress",
+              "paused_for_human",
+              "submitted",
+              "viewed",
+              "interview",
+              "rejected",
+              "failed",
+              "skipped"
+            ]
           },
           "note": { "type": "string" }
         },

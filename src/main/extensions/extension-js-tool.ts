@@ -116,17 +116,14 @@ async function executeSandboxedFetch(
   fetcher: ExtensionFetch,
   signal?: AbortSignal
 ): Promise<ExtensionFetchResponse> {
-  const reqObj: ExtensionJsFetchRequest =
-    typeof request === 'string' ? { url: request } : request
+  const reqObj: ExtensionJsFetchRequest = typeof request === 'string' ? { url: request } : request
   if (!isObject(reqObj) || typeof reqObj.url !== 'string') {
     throw new Error('Invalid ctx.fetch request: url is required')
   }
   let url = reqObj.url
   let method = (typeof reqObj.method === 'string' ? reqObj.method : 'GET').toUpperCase()
   const headers: Record<string, string> = isObject(reqObj.headers)
-    ? Object.fromEntries(
-        Object.entries(reqObj.headers).map(([key, value]) => [key, String(value)])
-      )
+    ? Object.fromEntries(Object.entries(reqObj.headers).map(([key, value]) => [key, String(value)]))
     : {}
   const body =
     reqObj.body === undefined || reqObj.body === null
@@ -302,7 +299,10 @@ export async function executeExtensionJsTool(args: {
     encodeURIComponent,
     decodeURIComponent,
     __olaSha256: (text: string) =>
-      crypto.createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex'),
+      crypto
+        .createHash('sha256')
+        .update(String(text ?? ''), 'utf8')
+        .digest('hex'),
     __olaReadLocalJson: (relPath: string) => {
       const target = resolveLocalExtensionAsset(extensionRoot, relPath)
       if (!target.endsWith('.json')) {

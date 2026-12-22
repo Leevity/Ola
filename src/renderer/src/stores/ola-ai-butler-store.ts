@@ -271,7 +271,10 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       bindRemoteEndpoint: async (input) => {
         set({ isBusy: true, error: null })
         try {
-          const status = (await ipcClient.invoke(IPC.LOCAL_LLM_BIND_REMOTE, input)) as LocalLlmStatusSnapshot
+          const status = (await ipcClient.invoke(
+            IPC.LOCAL_LLM_BIND_REMOTE,
+            input
+          )) as LocalLlmStatusSnapshot
           set({ status, isBusy: false })
           return true
         } catch (err) {
@@ -283,7 +286,9 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       clearRemoteEndpoint: async () => {
         set({ isBusy: true, error: null })
         try {
-          const status = (await ipcClient.invoke(IPC.LOCAL_LLM_CLEAR_REMOTE)) as LocalLlmStatusSnapshot
+          const status = (await ipcClient.invoke(
+            IPC.LOCAL_LLM_CLEAR_REMOTE
+          )) as LocalLlmStatusSnapshot
           set({ status, isBusy: false })
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err), isBusy: false })

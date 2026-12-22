@@ -1,13 +1,7 @@
 // handlers/report.js — funnel statistics, channel conversion, failure grouping & CSV export
 ;(() => {
   const ns = (globalThis.olaJobApply = globalThis.olaJobApply || {})
-  const {
-    isRecord,
-    todayDateKey,
-    loadLedger,
-    countTodaySubmitted,
-    makeResult
-  } = ns.store
+  const { isRecord, todayDateKey, loadLedger, countTodaySubmitted, makeResult } = ns.store
   const { loadConfig } = ns.config
 
   function csvEscape(value) {
@@ -88,7 +82,15 @@
       }
       const ch = item.channel || item.playbookId || 'unknown'
       if (!byChannel[ch]) {
-        byChannel[ch] = { channel: ch, total: 0, submitted: 0, viewed: 0, interview: 0, failed: 0, skipped: 0 }
+        byChannel[ch] = {
+          channel: ch,
+          total: 0,
+          submitted: 0,
+          viewed: 0,
+          interview: 0,
+          failed: 0,
+          skipped: 0
+        }
       }
       byChannel[ch].total += 1
       if (['submitted', 'viewed', 'interview', 'rejected'].includes(item.status)) {

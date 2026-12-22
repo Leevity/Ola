@@ -19,17 +19,33 @@
     const p = isRecord(profile) ? profile : {}
     const defaults = isRecord(p.formFieldDefaults) ? p.formFieldDefaults : {}
     const fields = []
-    if (p.name) fields.push({ label: '姓名', selector: "input[name='name']", value: String(p.name) })
-    if (p.phone) fields.push({ label: '手机号', selector: "input[name='phone']", value: String(p.phone) })
-    if (p.email) fields.push({ label: '邮箱', selector: "input[name='email']", value: String(p.email) })
-    if (p.city) fields.push({ label: '城市', selector: "input[name='city']", value: String(p.city) })
+    if (p.name)
+      fields.push({ label: '姓名', selector: "input[name='name']", value: String(p.name) })
+    if (p.phone)
+      fields.push({ label: '手机号', selector: "input[name='phone']", value: String(p.phone) })
+    if (p.email)
+      fields.push({ label: '邮箱', selector: "input[name='email']", value: String(p.email) })
+    if (p.city)
+      fields.push({ label: '城市', selector: "input[name='city']", value: String(p.city) })
     if (p.expectedSalary) {
-      fields.push({ label: '期望薪资', selector: "input[name='expectedSalary']", value: String(p.expectedSalary) })
+      fields.push({
+        label: '期望薪资',
+        selector: "input[name='expectedSalary']",
+        value: String(p.expectedSalary)
+      })
     }
     if (job && job.pitch) {
-      fields.push({ label: '自我介绍', selector: "textarea[name='intro']", value: String(job.pitch) })
+      fields.push({
+        label: '自我介绍',
+        selector: "textarea[name='intro']",
+        value: String(job.pitch)
+      })
     } else if (p.selfIntro) {
-      fields.push({ label: '自我介绍', selector: "textarea[name='intro']", value: String(p.selfIntro) })
+      fields.push({
+        label: '自我介绍',
+        selector: "textarea[name='intro']",
+        value: String(p.selfIntro)
+      })
     }
     for (const [k, v] of Object.entries(defaults)) {
       if (v !== undefined && v !== null && String(v).trim() !== '') {
@@ -55,10 +71,12 @@
     const ledger = await loadLedger(ctx)
     const { item: resumeItem, profile } = await getResumeByIdOrDefault(ctx, params.resumeId)
 
-    const targetIds = Array.isArray(params.jobIds) && params.jobIds.length
-      ? new Set(params.jobIds.map(String))
-      : null
-    const limit = Number.isInteger(Number(params.limit)) && Number(params.limit) > 0 ? Number(params.limit) : 10
+    const targetIds =
+      Array.isArray(params.jobIds) && params.jobIds.length
+        ? new Set(params.jobIds.map(String))
+        : null
+    const limit =
+      Number.isInteger(Number(params.limit)) && Number(params.limit) > 0 ? Number(params.limit) : 10
 
     const candidates = ledger.items
       .filter((job) => {
@@ -103,8 +121,14 @@
             selectors: pb.anchors,
             loginCheck: pb.loginCheck
           })
-          if (!probe.ok || (Array.isArray(probe.missingAnchors) && probe.missingAnchors.length > 0)) {
-            throw new Error(probe.error || `Preflight failed: missing anchors ${(probe.missingAnchors || []).join(', ')}`)
+          if (
+            !probe.ok ||
+            (Array.isArray(probe.missingAnchors) && probe.missingAnchors.length > 0)
+          ) {
+            throw new Error(
+              probe.error ||
+                `Preflight failed: missing anchors ${(probe.missingAnchors || []).join(', ')}`
+            )
           }
           if (probe.loginRequired && !probe.loggedIn) {
             const credId = findBoundCredentialId(config, pb.id, targetDomain)
@@ -202,7 +226,9 @@
         }
 
         // 6. Click submit
-        const submitSelector = (pb.anchors && pb.anchors.submitButton && pb.anchors.submitButton[0]) || "button[type='submit']"
+        const submitSelector =
+          (pb.anchors && pb.anchors.submitButton && pb.anchors.submitButton[0]) ||
+          "button[type='submit']"
         await ctx.host.executor.click({ executor, selector: submitSelector })
 
         job.status = 'submitted'
@@ -286,7 +312,9 @@
       })
     }
 
-    const submitSelector = (pb.anchors && pb.anchors.submitButton && pb.anchors.submitButton[0]) || "button[type='submit']"
+    const submitSelector =
+      (pb.anchors && pb.anchors.submitButton && pb.anchors.submitButton[0]) ||
+      "button[type='submit']"
     await ctx.host.executor.click({ executor, selector: submitSelector })
 
     job.status = 'submitted'

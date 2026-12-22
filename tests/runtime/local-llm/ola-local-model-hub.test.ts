@@ -400,7 +400,11 @@ describe('ola-local-model-hub handlers behavior', () => {
         const body = JSON.parse(call.body || '{}')
         expect(body.auto_vram).toBe(true)
         expect(body.hyperparams).toEqual({ epochs: 3, lora_rank: 16 })
-        return { ok: true, status: 200, json: { ok: true, data: { run_id: 'run-9', status: 'queued' } } }
+        return {
+          ok: true,
+          status: 200,
+          json: { ok: true, data: { run_id: 'run-9', status: 'queued' } }
+        }
       }
       if (call.url.includes('/api/v1/runs/run-9?tail=')) {
         return {

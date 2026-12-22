@@ -113,10 +113,17 @@ export interface ExtensionHostBridge {
     fillPassword(params: FillPasswordParams): Promise<FillPasswordResult>
   }
   executor: {
-    openUrl(params: ExecutorOpenUrlParams): Promise<{ ok: boolean; executor: JobExecutorKind; url: string; tabId?: string }>
+    openUrl(
+      params: ExecutorOpenUrlParams
+    ): Promise<{ ok: boolean; executor: JobExecutorKind; url: string; tabId?: string }>
     probeAnchors(params: ExecutorProbeAnchorsParams): Promise<ExecutorProbeAnchorsResult>
     captureSnapshot(params: ExecutorCaptureSnapshotParams): Promise<ExecutorCaptureSnapshotResult>
-    fillFields(params: ExecutorFillFieldsParams): Promise<{ ok: boolean; executor: JobExecutorKind; filledCount: number; uploadedFilePath?: string }>
+    fillFields(params: ExecutorFillFieldsParams): Promise<{
+      ok: boolean
+      executor: JobExecutorKind
+      filledCount: number
+      uploadedFilePath?: string
+    }>
     click(params: ExecutorClickParams): Promise<{ ok: boolean; executor: JobExecutorKind }>
     detectInterception(params: { executor: JobExecutorKind }): Promise<ExecutorInterceptionResult>
   }
@@ -125,7 +132,9 @@ export interface ExtensionHostBridge {
 
 export interface CredentialsProviderDeps {
   listRaw(filter?: { domain?: string }): Promise<Array<Record<string, unknown>>>
-  getCredentialById(credentialId: string): Promise<{ id: string; domain: string; username?: string } | null>
+  getCredentialById(
+    credentialId: string
+  ): Promise<{ id: string; domain: string; username?: string } | null>
   getActivePageDomain(tabId?: string): Promise<string | null>
   injectPasswordIntoPage(params: {
     credentialId: string
@@ -136,9 +145,15 @@ export interface CredentialsProviderDeps {
 }
 
 export interface SingleExecutorAdapter {
-  openUrl(params: Omit<ExecutorOpenUrlParams, 'executor'>): Promise<{ ok: boolean; url: string; tabId?: string }>
-  probeAnchors(params: Omit<ExecutorProbeAnchorsParams, 'executor'>): Promise<Omit<ExecutorProbeAnchorsResult, 'executor'>>
-  captureSnapshot(params: Omit<ExecutorCaptureSnapshotParams, 'executor'>): Promise<Omit<ExecutorCaptureSnapshotResult, 'executor'>>
+  openUrl(
+    params: Omit<ExecutorOpenUrlParams, 'executor'>
+  ): Promise<{ ok: boolean; url: string; tabId?: string }>
+  probeAnchors(
+    params: Omit<ExecutorProbeAnchorsParams, 'executor'>
+  ): Promise<Omit<ExecutorProbeAnchorsResult, 'executor'>>
+  captureSnapshot(
+    params: Omit<ExecutorCaptureSnapshotParams, 'executor'>
+  ): Promise<Omit<ExecutorCaptureSnapshotResult, 'executor'>>
   fillFields(params: {
     fields: Array<{ selector?: string; label?: string; value: string }>
     resolvedUploadPath?: string
@@ -183,7 +198,12 @@ function sanitizeCredentialRecord(raw: Record<string, unknown>): SanitizedCreden
       : typeof raw.notes === 'string' && raw.notes.trim()
         ? raw.notes.trim()
         : domain || id
-  const usernameRaw = typeof raw.username === 'string' ? raw.username : typeof raw.usernameHint === 'string' ? raw.usernameHint : ''
+  const usernameRaw =
+    typeof raw.username === 'string'
+      ? raw.username
+      : typeof raw.usernameHint === 'string'
+        ? raw.usernameHint
+        : ''
   const usernameHint = usernameRaw
     ? usernameRaw.length > 4
       ? `${usernameRaw.slice(0, 2)}***${usernameRaw.slice(-2)}`

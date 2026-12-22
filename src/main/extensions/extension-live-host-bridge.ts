@@ -21,7 +21,6 @@ import {
   touchCredential
 } from '../credentials/secret-vault'
 import { getDesktopEngineService } from '../desktop-engine/engine'
-import { showSystemNotification } from '../ipc/notify-handlers'
 import type {
   CredentialsProviderDeps,
   ExecutorInterceptionResult,
@@ -88,7 +87,11 @@ function createLiveCredentialsProvider(): CredentialsProviderDeps {
     async getCredentialById(credentialId) {
       const ref = getCredentialRef(credentialId)
       if (!ref) return null
-      return { id: ref.id, domain: ref.domain, ...(ref.usernameHint ? { username: ref.usernameHint } : {}) }
+      return {
+        id: ref.id,
+        domain: ref.domain,
+        ...(ref.usernameHint ? { username: ref.usernameHint } : {})
+      }
     },
 
     async getActivePageDomain(tabId) {
@@ -411,6 +414,7 @@ export function createLiveExtensionHostBridgeDeps(): Omit<
     browserExecutor: createLiveBrowserExecutor(),
     freefallExecutor: createLiveFreefallExecutor(),
     notifier: async ({ title, body }) => {
+      const { showSystemNotification } = await import('../ipc/notify-handlers')
       const status = await showSystemNotification(title, body)
       return { delivered: status === 'shown' }
     }

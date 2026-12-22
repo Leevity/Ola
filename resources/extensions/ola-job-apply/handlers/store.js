@@ -41,9 +41,20 @@
     try {
       const u = new URL(s)
       const params = new URLSearchParams(u.search)
-      const drop = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'from', 'ka', 'spm']
+      const drop = [
+        'utm_source',
+        'utm_medium',
+        'utm_campaign',
+        'utm_term',
+        'utm_content',
+        'from',
+        'ka',
+        'spm'
+      ]
       for (const k of drop) params.delete(k)
-      const sorted = new URLSearchParams([...params.entries()].sort((a, b) => a[0].localeCompare(b[0])))
+      const sorted = new URLSearchParams(
+        [...params.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+      )
       const query = sorted.toString()
       const pathname = u.pathname.replace(/\/+$/, '') || '/'
       return `${u.protocol}//${u.hostname.toLowerCase()}${pathname}${query ? '?' + query : ''}`
@@ -156,7 +167,8 @@
   }
 
   function recordExecutionOutcome(ledger, config, ok) {
-    const maxConsecutiveFailures = Number(config && config.riskControl && config.riskControl.maxConsecutiveFailures) || 3
+    const maxConsecutiveFailures =
+      Number(config && config.riskControl && config.riskControl.maxConsecutiveFailures) || 3
     if (!isRecord(ledger.circuitBreaker)) {
       ledger.circuitBreaker = { consecutiveFailures: 0, tripped: false, lastFailureAt: null }
     }

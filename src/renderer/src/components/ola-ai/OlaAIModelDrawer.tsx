@@ -184,9 +184,7 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                   {t('olaAi.models.remoteBadge', { defaultValue: 'Remote' })}
                 </span>
               ) : status?.binaryAvailable === false ? (
-                <span>
-                  ({t('olaAi.models.binaryMissing', { defaultValue: 'binary missing' })})
-                </span>
+                <span>({t('olaAi.models.binaryMissing', { defaultValue: 'binary missing' })})</span>
               ) : null}
             </div>
             {isRemoteActive && status?.remoteEndpoint ? (
