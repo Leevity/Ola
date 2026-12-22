@@ -39,6 +39,7 @@ const CHAT_SURFACE_NAV_RESET = {
   resourcesPageOpen: false,
   translatePageOpen: false,
   drawPageOpen: false,
+  ziweiPageOpen: false,
   tasksPageOpen: false,
   pendingInsertText: null
 } as const
@@ -252,6 +253,18 @@ export function createNavigationSessionSlice(
     closeDrawPage: (() => {
       if (get().activeSurface === 'draw') get().returnFromToolSurface()
     }) as UIStore['closeDrawPage'],
+    ziweiPageOpen: false,
+    openZiweiPage: (() => {
+      get().captureNavigationReturnTarget()
+      set({
+        activeNavItem: 'ziwei',
+        ...activeSurfacePatch('ziwei'),
+        ...closeRightSidePanels()
+      })
+    }) as UIStore['openZiweiPage'],
+    closeZiweiPage: (() => {
+      if (get().activeSurface === 'ziwei') get().returnFromToolSurface()
+    }) as UIStore['closeZiweiPage'],
     tasksPageOpen: false,
     tasksSurface: 'schedule' as UIStore['tasksSurface'],
     tasksActiveTab: 'tasks' as UIStore['tasksActiveTab'],

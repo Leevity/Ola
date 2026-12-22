@@ -26,7 +26,8 @@ function activeSurfacePatch(activeSurface: ActiveSurface): Partial<UIStore> {
     soulsPageOpen: activeSurface === 'personalization',
     resourcesPageOpen: activeSurface === 'resources',
     drawPageOpen: activeSurface === 'draw',
-    translatePageOpen: activeSurface === 'translate'
+    translatePageOpen: activeSurface === 'translate',
+    ziweiPageOpen: activeSurface === 'ziwei'
   }
 }
 

@@ -6,6 +6,7 @@ import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@renderer/components/ui/dialog'
 import { TooltipProvider } from '@renderer/components/ui/tooltip'
 import { TitleBar } from './TitleBar'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { WorkspaceSidebar } from './WorkspaceSidebar'
 import {
   initializeWorkbenchRegistry,
@@ -90,6 +91,11 @@ const ResourcesPage = lazy(async () => {
 const TranslatePage = lazy(async () => {
   const mod = await import('@renderer/components/translate/TranslatePage')
   return { default: mod.TranslatePage }
+})
+
+const ZiweiFortunePage = lazy(async () => {
+  const mod = await import('@renderer/components/ziwei/ZiweiFortunePage')
+  return { default: mod.ZiweiFortunePage }
 })
 
 const DrawPage = lazy(async () => {
@@ -665,6 +671,16 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
   const resourcesPageOpen = activeSurface === 'resources'
   const drawPageOpen = activeSurface === 'draw'
   const translatePageOpen = activeSurface === 'translate'
+  const ziweiPageOpen = activeSurface === 'ziwei'
+
+  useEffect(() => {
+    const off = ipcClient.on('ziwei:open-conversation', () => {
+      useUIStore.getState().openZiweiPage()
+    })
+    return () => {
+      off?.()
+    }
+  }, [])
   const activeWorkspaceSessionIds = useChatStore(
     useShallow((s) =>
       s.sessions
@@ -703,6 +719,9 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     }
     if (translatePageOpen) {
       return { title: t('navRail.translate', { defaultValue: 'Translate' }), subtitle: null }
+    }
+    if (ziweiPageOpen) {
+      return { title: t('sidebar.ziweiFortune', { defaultValue: 'Ziwei Fortune' }), subtitle: null }
     }
     if (chatView === 'project') {
       return {
@@ -762,7 +781,8 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     splitSession,
     t,
     tasksPageOpen,
-    translatePageOpen
+    translatePageOpen,
+    ziweiPageOpen
   ])
 
   useEffect(() => {
@@ -1583,6 +1603,21 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
                   <TranslatePage />
                 </Suspense>
               </PageTransition>
+            ) : ziweiPageOpen ? (
+              <PageTransition
+                key="ziwei-page"
+                className="flex-1 min-w-0 bg-background overflow-hidden"
+              >
+                <Suspense
+                  fallback={
+                    <LazyPageFallback
+                      label={t('sidebar.ziweiFortune', { defaultValue: 'Ziwei Fortune' })}
+                    />
+                  }
+                >
+                  <ZiweiFortunePage />
+                </Suspense>
+              </PageTransition>
             ) : chatView === 'home' || chatView === 'project' ? (
               <PageTransition
                 key="workspace-home"
@@ -1838,6 +1873,7 @@ export function Layout({ updateInfo, onOpenUpdateDialog }: LayoutProps): React.J
     !soulsPageOpen &&
     !drawPageOpen &&
     !translatePageOpen &&
+    !ziweiPageOpen &&
     chatView !== 'home' &&
     chatView !== 'project' &&
     chatView !== 'archive' &&

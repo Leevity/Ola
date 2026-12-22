@@ -227,6 +227,11 @@ export const IPC = {
 
   // Cron Scheduler (v2)
   CRON_ADD: 'cron:add',
+  ZIWEI_GET_STATE: 'ziwei:get-state',
+  ZIWEI_SAVE_PROFILE: 'ziwei:save-profile',
+  ZIWEI_RESOLVE_CITY: 'ziwei:resolve-city',
+  ZIWEI_PUSH_NOW: 'ziwei:push-now',
+  ZIWEI_OPEN_CONVERSATION: 'ziwei:open-conversation',
   CRON_UPDATE: 'cron:update',
   CRON_REMOVE: 'cron:remove',
   CRON_DELETE: 'cron:delete',

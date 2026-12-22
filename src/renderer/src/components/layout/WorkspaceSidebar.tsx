@@ -23,6 +23,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   UserCircle2
 } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
@@ -171,6 +172,7 @@ export function WorkspaceSidebar({
   const resourcesPageOpen = useUIStore((state) => state.resourcesPageOpen)
   const drawPageOpen = useUIStore((state) => state.drawPageOpen)
   const translatePageOpen = useUIStore((state) => state.translatePageOpen)
+  const ziweiPageOpen = useUIStore((state) => state.ziweiPageOpen)
   const tasksPageOpen = useUIStore((state) => state.tasksPageOpen)
   const leftSidebarWidth = useUIStore((state) => state.leftSidebarWidth)
   const olaAiOpen = useOlaAIButlerStore((state) => state.isOpen)
@@ -298,6 +300,7 @@ export function WorkspaceSidebar({
     !resourcesPageOpen &&
     !drawPageOpen &&
     !translatePageOpen &&
+    !ziweiPageOpen &&
     !tasksPageOpen
 
   const scopedProjectId = useMemo<string | null>(() => {
@@ -307,6 +310,44 @@ export function WorkspaceSidebar({
     }
     return activeProjectId ?? null
   }, [activeProjectId, activeSessionId, chatView, sessions])
+
+  const ziweiSession = useMemo(
+    () =>
+      sessions.find(
+        (session) =>
+          (session.title === '紫微运势' || session.title === 'Ziwei Fortune') && !session.projectId
+      ) ?? null,
+    [sessions]
+  )
+  const ziweiUnread = Boolean(ziweiSession && pendingActionSessionIds.includes(ziweiSession.id))
+  const ziweiActive =
+    ziweiPageOpen ||
+    Boolean(
+      ziweiSession &&
+        chatSurfaceActive &&
+        chatView === 'session' &&
+        activeSessionId === ziweiSession.id
+    )
+
+  const handleOpenZiweiFortune = useCallback(
+    (_quickAction?: 'edit_profile' | 'daily_fortune') => {
+      const store = useChatStore.getState()
+      let targetId = ziweiSession?.id ?? null
+      if (!targetId) {
+        targetId = store.createSession('chat', null, {
+          preserveProjectless: true,
+          workingFolder: undefined
+        })
+        store.updateSessionTitle(targetId, '紫微运势')
+      }
+      store.setActiveSession(targetId)
+      useUIStore.getState().openZiweiPage()
+      if (placement === 'drawer' && onCloseDrawer) {
+        onCloseDrawer()
+      }
+    },
+    [onCloseDrawer, placement, ziweiSession]
+  )
 
   const historyItems = useMemo<ConversationHistoryItem[]>(
     () =>
@@ -526,6 +567,57 @@ export function WorkspaceSidebar({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="space-y-1 px-2 py-1.5">
           {navItems.map(renderNavItem)}
+
+          <div
+            data-testid="sidebar-ziwei-fortune"
+            className={cn(
+              'group flex h-8 w-full items-center gap-1.5 px-2.5 text-[13px] font-medium transition-colors',
+              SIDEBAR_TREE_ROW_CLASS,
+              ziweiActive ? SIDEBAR_TREE_ACTIVE_CLASS : SIDEBAR_TREE_HOVER_CLASS
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => handleOpenZiweiFortune()}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              title={t('sidebar.ziweiFortune', { defaultValue: 'Ziwei Fortune' })}
+            >
+              <Sparkles className="size-4 shrink-0 text-violet-500" />
+              <span className="truncate">
+                {t('sidebar.ziweiFortune', { defaultValue: 'Ziwei Fortune' })}
+              </span>
+              {ziweiUnread ? (
+                <span
+                  aria-label={t('sidebar.unread', { defaultValue: 'Unread' })}
+                  className="size-2 shrink-0 rounded-full bg-red-500"
+                />
+              ) : null}
+            </button>
+            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  handleOpenZiweiFortune('edit_profile')
+                }}
+                className="rounded p-1 text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                title={t('sidebar.ziweiEditProfile', { defaultValue: 'Edit birth profile' })}
+              >
+                <Pencil className="size-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  handleOpenZiweiFortune('daily_fortune')
+                }}
+                className="rounded p-1 text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                title={t('sidebar.ziweiToday', { defaultValue: "Today's fortune" })}
+              >
+                <Sparkles className="size-3" />
+              </button>
+            </div>
+          </div>
 
           <ToolLibrary onOpenRemoteWindow={openRemoteWindow} />
         </div>

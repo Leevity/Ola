@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "id": "ola-ziwei",
+  "name": "紫微运势",
+  "version": "0.1.0",
+  "description": "离线紫微斗数排盘、个人生辰档案管理与每日流日运势推送扩展（生辰数据仅存本地）。",
+  "entry": "index.js",
+  "configSchema": [
+    {
+      "key": "calendarType",
+      "label": "历法类型",
+      "type": "text",
+      "required": false,
+      "defaultValue": "solar",
+      "enum": ["solar", "lunar"],
+      "placeholder": "solar | lunar",
+      "description": "出生日期历法：solar（公历）或 lunar（农历）。"
+    },
+    {
+      "key": "birthDate",
+      "label": "出生日期",
+      "type": "text",
+      "required": false,
+      "placeholder": "1995-08-15",
+      "description": "格式 YYYY-MM-DD（仅存设备本地，不上传云端）。"
+    },
+    {
+      "key": "birthTime",
+      "label": "出生时间",
+      "type": "text",
+      "required": false,
+      "placeholder": "14:30（留空表示未知时辰）",
+      "description": "24小时制 HH:mm，留空则按未知时辰降级排盘。"
+    },
+    {
+      "key": "isLeapMonth",
+      "label": "农历闰月",
+      "type": "boolean",
+      "required": false,
+      "defaultValue": false,
+      "description": "仅在历法类型为 lunar 且出生在闰月时开启。"
+    },
+    {
+      "key": "gender",
+      "label": "性别",
+      "type": "text",
+      "required": false,
+      "defaultValue": "male",
+      "enum": ["male", "female"],
+      "description": "紫微排盘顺逆大限所需：male（男）或 female（女）。"
+    },
+    {
+      "key": "birthCity",
+      "label": "出生城市",
+      "type": "text",
+      "required": false,
+      "defaultValue": "上海",
+      "placeholder": "例如：上海、北京、纽约",
+      "description": "用于自动匹配经纬度与时区以计算真太阳时。"
+    },
+    {
+      "key": "longitude",
+      "label": "出生地经度（可选微调）",
+      "type": "number",
+      "required": false,
+      "placeholder": "121.4737",
+      "description": "东经为正、西经为负，范围 [-180, 180]；留空则按出生城市自动匹配。"
+    },
+    {
+      "key": "timezoneOffsetMinutes",
+      "label": "时区偏移（分钟）",
+      "type": "number",
+      "required": false,
+      "defaultValue": 480,
+      "description": "东八区为 480，UTC-5（纽约）为 -300。"
+    },
+    {
+      "key": "useTrueSolarTime",
+      "label": "启用真太阳时校正",
+      "type": "boolean",
+      "required": false,
+      "defaultValue": true,
+      "description": "按出生地经度与均时差校正地方真太阳时。"
+    },
+    {
+      "key": "dailyPushEnabled",
+      "label": "开启每日运势推送",
+      "type": "boolean",
+      "required": false,
+      "defaultValue": false,
+      "description": "开启后每天按设定时间自动生成今日紫微运势并发送桌面通知。"
+    },
+    {
+      "key": "dailyPushTime",
+      "label": "每日推送时间",
+      "type": "text",
+      "required": false,
+      "defaultValue": "08:00",
+      "placeholder": "08:00",
+      "description": "24小时制 HH:mm，默认每天 08:00。"
+    }
+  ],
+  "permissions": {
+    "network": []
+  },
+  "tools": [
+    {
+      "name": "ziwei_get_profile",
+      "description": "读取当前本地保存的个人生辰档案与每日推送设置；若未配置则返回引导提示。",
+      "kind": "js",
+      "handler": "ziweiGetProfile",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "ziwei_set_profile",
+      "description": "校验并保存个人生辰档案（公历/农历、日期、时间、性别、城市/经度、真太阳时与每日推送开关）到本地存储。",
+      "kind": "js",
+      "handler": "ziweiSetProfile",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nickname": { "type": "string", "description": "可选昵称" },
+          "calendarType": {
+            "type": "string",
+            "enum": ["solar", "lunar"],
+            "description": "公历或农历"
+          },
+          "birthDate": { "type": "string", "description": "出生日期 YYYY-MM-DD" },
+          "birthTime": { "type": "string", "description": "出生时间 HH:mm，空字符串表示未知时辰" },
+          "isLeapMonth": { "type": "boolean", "description": "是否农历闰月" },
+          "gender": { "type": "string", "enum": ["male", "female"], "description": "性别" },
+          "birthCity": { "type": "string", "description": "出生城市" },
+          "longitude": { "type": "number", "description": "经度 [-180, 180]" },
+          "latitude": { "type": "number", "description": "纬度 [-90, 90]" },
+          "timezoneOffsetMinutes": { "type": "number", "description": "时区偏移（分钟）" },
+          "useTrueSolarTime": { "type": "boolean", "description": "是否启用真太阳时" },
+          "dailyPushEnabled": { "type": "boolean", "description": "是否开启每日推送" },
+          "dailyPushTime": { "type": "string", "description": "每日推送时间 HH:mm" }
+        },
+        "required": ["birthDate", "gender"]
+      }
+    },
+    {
+      "name": "ziwei_natal_chart",
+      "description": "基于当前本地生辰档案（或临时传入参数）计算完整紫微斗数本命盘、十二宫主星、四化与格局。",
+      "kind": "js",
+      "handler": "ziweiNatalChart",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "object",
+            "description": "可选临时生辰档案；省略时自动读取本地已保存档案"
+          }
+        }
+      }
+    },
+    {
+      "name": "ziwei_daily_fortune",
+      "description": "计算指定日期（默认今日）的大限、流年、流月与流日结构化紫微星盘 JSON。",
+      "kind": "js",
+      "handler": "ziweiDailyFortune",
+      "readOnly": true,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targetDate": {
+            "type": "string",
+            "description": "目标公历日期 YYYY-MM-DD，默认今日"
+          },
+          "profile": {
+            "type": "object",
+            "description": "可选临时生辰档案；省略时自动读取本地已保存档案"
+          }
+        }
+      }
+    },
+    {
+      "name": "ziwei_daily_push_now",
+      "description": "手动立即计算今日紫微运势并触发一次桌面通知预览（用于调试与立即体验）。",
+      "kind": "js",
+      "handler": "ziweiDailyPushNow",
+      "readOnly": false,
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "targetDate": {
+            "type": "string",
+            "description": "可选目标日期 YYYY-MM-DD，默认今日"
+          }
+        }
+      }
+    }
+  ],
+  "renderers": [
+    {
+      "name": "ziwei_dashboard",
+      "type": "html",
+      "entry": "renderers/ziwei-dashboard.html"
+    }
+  ]
+}

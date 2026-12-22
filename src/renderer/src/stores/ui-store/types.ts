@@ -31,6 +31,7 @@ export type ActiveSurface =
   | 'resources'
   | 'draw'
   | 'translate'
+  | 'ziwei'
   | 'usage'
   | 'petStudio'
 
@@ -43,6 +44,7 @@ export type NavItem =
   | 'remote'
   | 'draw'
   | 'translate'
+  | 'ziwei'
   | 'tasks'
 
 export type ChatView = 'home' | 'project' | 'archive' | 'channels' | 'git' | 'session'
@@ -368,6 +370,9 @@ export interface UIStore {
   drawPageOpen: boolean
   openDrawPage: () => void
   closeDrawPage: () => void
+  ziweiPageOpen: boolean
+  openZiweiPage: () => void
+  closeZiweiPage: () => void
   tasksPageOpen: boolean
   tasksSurface: 'schedule' | 'board' | 'runs' | 'attention' | 'results'
   tasksActiveTab: 'tasks' | 'runs'

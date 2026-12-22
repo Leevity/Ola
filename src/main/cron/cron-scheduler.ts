@@ -460,3 +460,32 @@ export function beginCronWorkspaceSwitch(): () => void {
 export function isCronWorkspaceSwitchPending(): boolean {
   return workspaceSwitchPending
 }
+
+export {
+  ZIWEI_DAILY_CRON_JOB_ID,
+  buildZiweiCronExpression,
+  buildZiweiDailyFingerprint,
+  buildZiweiDailyPrompt,
+  hasZiweiDailyPushed,
+  markZiweiDailyPushed,
+  notifyZiweiDailyFortune,
+  resetZiweiDailyPushFingerprints,
+  syncZiweiDailyCronJob
+} from './ziwei-daily-push'
+import {
+  syncZiweiDailyCronJob as syncZiweiDailyCronJobInternal,
+  type ZiweiDailyPushSyncResult
+} from './ziwei-daily-push'
+
+export function registerZiweiDailyFortuneJob(options: {
+  enabled: boolean
+  pushTime?: string
+  sessionId?: string | null
+  workspaceId?: string
+}): ZiweiDailyPushSyncResult {
+  return syncZiweiDailyCronJobInternal({
+    ...options,
+    scheduleJobFn: scheduleJob,
+    cancelJobFn: cancelJob
+  })
+}

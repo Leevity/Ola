@@ -58,6 +58,7 @@ import { autoStartChannels } from './ipc/channel-handlers'
 import { ChannelManager } from './channels/channel-manager'
 import { autoConnectMcpServers, stopMcpOAuthFlows } from './ipc/mcp-handlers'
 import { registerCronHandlers } from './ipc/cron-handlers'
+import { registerZiweiHandlers } from './ipc/ziwei-handlers'
 import { registerInputDraftHandlers } from './ipc/input-draft-handlers'
 import { registerHooksHandlers } from './ipc/hooks-handlers'
 import { closeAllRemoteSessions } from './ipc/remote-handlers'
@@ -748,6 +749,7 @@ if (gotSingleInstanceLock) {
         register: registerCronHandlers,
         dispose: cancelAllJobs
       })
+      .register({ id: 'ziwei', category: 'peripheral', register: registerZiweiHandlers })
       .register({ id: 'screenshot', category: 'peripheral', register: registerScreenshotHandlers })
       .register({
         id: 'desktop-automation',

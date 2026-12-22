@@ -1,0 +1,333 @@
+<section class="zw-root">
+  <header class="zw-header">
+    <div>
+      <div class="zw-eyebrow">Ola 紫微运势 · 本地离线排盘</div>
+      <h1 id="zw-title">个人生辰档案与今日流日</h1>
+    </div>
+    <div class="zw-actions">
+      <button type="button" id="btn-push-now" class="zw-btn zw-btn-secondary">立即试推</button>
+      <button type="button" id="btn-open-chat" class="zw-btn zw-btn-primary">打开紫微运势对话</button>
+    </div>
+  </header>
+
+  <form id="zw-profile-form" class="zw-card">
+    <div class="zw-card-title">个人生辰档案（仅存本机）</div>
+    <div class="zw-grid">
+      <label class="zw-field">
+        <span>历法</span>
+        <select id="f-calendarType" name="calendarType">
+          <option value="solar">公历</option>
+          <option value="lunar">农历</option>
+        </select>
+      </label>
+      <label class="zw-field">
+        <span>出生日期</span>
+        <input id="f-birthDate" name="birthDate" type="date" required />
+      </label>
+      <label class="zw-field">
+        <span>出生时间（留空=未知时辰）</span>
+        <input id="f-birthTime" name="birthTime" type="time" />
+      </label>
+      <label class="zw-field">
+        <span>性别</span>
+        <select id="f-gender" name="gender">
+          <option value="male">男</option>
+          <option value="female">女</option>
+        </select>
+      </label>
+      <label class="zw-field">
+        <span>出生城市</span>
+        <input id="f-birthCity" name="birthCity" type="text" placeholder="如：上海 / 北京 / 纽约" />
+      </label>
+      <label class="zw-field">
+        <span>经度（可选微调）</span>
+        <input id="f-longitude" name="longitude" type="number" step="0.0001" min="-180" max="180" placeholder="自动匹配" />
+      </label>
+      <label class="zw-field">
+        <span>每日推送时间</span>
+        <input id="f-dailyPushTime" name="dailyPushTime" type="time" value="08:00" />
+      </label>
+      <div class="zw-switches">
+        <label class="zw-check">
+          <input id="f-isLeapMonth" name="isLeapMonth" type="checkbox" />
+          <span>农历闰月</span>
+        </label>
+        <label class="zw-check">
+          <input id="f-useTrueSolarTime" name="useTrueSolarTime" type="checkbox" checked />
+          <span>真太阳时校正</span>
+        </label>
+        <label class="zw-check">
+          <input id="f-dailyPushEnabled" name="dailyPushEnabled" type="checkbox" />
+          <span>开启每日运势推送</span>
+        </label>
+      </div>
+    </div>
+    <div class="zw-form-footer">
+      <span id="zw-status" class="zw-status"></span>
+      <button type="submit" class="zw-btn zw-btn-primary">保存生辰档案</button>
+    </div>
+  </form>
+
+  <section id="zw-daily-card" class="zw-card" hidden>
+    <div class="zw-card-title">今日流日运势概览</div>
+    <div id="zw-daily-meta" class="zw-meta"></div>
+    <div id="zw-daily-tags" class="zw-tags"></div>
+    <div id="zw-daily-sihua" class="zw-sihua"></div>
+    <div id="zw-daily-hours" class="zw-hours"></div>
+  </section>
+
+  <section id="zw-palaces-card" class="zw-card" hidden>
+    <div class="zw-card-title">本命十二宫简盘</div>
+    <div id="zw-palaces-grid" class="zw-palaces"></div>
+  </section>
+
+  <footer class="zw-disclaimer">传统文化趣味参考，不构成医疗、投资或重大决策建议。</footer>
+</section>
+
+<style>
+  .zw-root {
+    margin: 0;
+    padding: 14px;
+    border-radius: 12px;
+    background: #f8fafc;
+    color: #0f172a;
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .zw-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .zw-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    color: #7c3aed;
+    letter-spacing: 0.04em;
+  }
+  h1 {
+    margin: 2px 0 0;
+    font-size: 16px;
+  }
+  .zw-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .zw-card {
+    background: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .zw-card-title {
+    font-size: 13px;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .zw-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 10px;
+  }
+  .zw-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: #475569;
+  }
+  .zw-field input,
+  .zw-field select {
+    padding: 6px 8px;
+    border: 1px solid rgba(15, 23, 42, 0.16);
+    border-radius: 6px;
+    font-size: 12px;
+    background: #fff;
+    color: #0f172a;
+  }
+  .zw-switches {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .zw-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .zw-form-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
+  }
+  .zw-status {
+    font-size: 12px;
+    color: #475569;
+  }
+  .zw-btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    cursor: pointer;
+  }
+  .zw-btn-primary {
+    background: #7c3aed;
+    color: #fff;
+  }
+  .zw-btn-secondary {
+    background: #f1f5f9;
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.12);
+  }
+  .zw-meta,
+  .zw-sihua,
+  .zw-hours {
+    font-size: 12px;
+    color: #334155;
+    margin-bottom: 6px;
+  }
+  .zw-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .zw-tag {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #ede9fe;
+    color: #5b21b6;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .zw-palaces {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+  }
+  .zw-palace {
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 11px;
+  }
+  .zw-palace.is-ming {
+    border-color: #7c3aed;
+    background: #faf5ff;
+  }
+  .zw-disclaimer {
+    font-size: 11px;
+    color: #64748b;
+    text-align: center;
+  }
+</style>
+
+<script>
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+  }
+
+  function postAction(action, payload) {
+    window.parent?.postMessage({ type: 'ola-extension-action', extensionId: 'ola-ziwei', action, payload }, '*')
+  }
+
+  function renderDaily(daily) {
+    const card = document.getElementById('zw-daily-card')
+    if (!daily || !daily.daily) {
+      card.hidden = true
+      return
+    }
+    card.hidden = false
+    document.getElementById('zw-daily-meta').textContent =
+      daily.targetDate + ' · ' + (daily.lunarDateLabel || '') + ' · 流日' + daily.daily.palace + '宫（' + (daily.daily.stemBranch || '') + '）'
+    const tags = Array.isArray(daily.daily.focusTags) ? daily.daily.focusTags : []
+    document.getElementById('zw-daily-tags').innerHTML = tags
+      .map((t) => '<span class="zw-tag">' + escapeHtml(t) + '</span>')
+      .join('')
+    document.getElementById('zw-daily-sihua').textContent =
+      '流日四化：' + (Array.isArray(daily.daily.siHua) ? daily.daily.siHua.join(' / ') : '-')
+    document.getElementById('zw-daily-hours').textContent =
+      '吉时提醒：' + (Array.isArray(daily.daily.luckyHours) ? daily.daily.luckyHours.join('、') : '-')
+  }
+
+  function renderPalaces(natal) {
+    const card = document.getElementById('zw-palaces-card')
+    if (!natal || !Array.isArray(natal.palaces)) {
+      card.hidden = true
+      return
+    }
+    card.hidden = false
+    document.getElementById('zw-palaces-grid').innerHTML = natal.palaces
+      .map((p) => {
+        const stars = (p.mainStars && p.mainStars.length ? p.mainStars : p.borrowedStars || []).join(' ')
+        return (
+          '<div class="zw-palace' + (p.isMingGong ? ' is-ming' : '') + '">' +
+          '<div><strong>' + escapeHtml(p.name) + '</strong> (' + escapeHtml(p.stemBranch) + ')</div>' +
+          '<div>' + escapeHtml(stars || '空宫') + '</div>' +
+          '</div>'
+        )
+      })
+      .join('')
+  }
+
+  window.addEventListener('extension-props', (event) => {
+    const props = event.detail || {}
+    const profile = props.profile || {}
+    const push = props.pushSettings || {}
+    if (profile.calendarType) document.getElementById('f-calendarType').value = profile.calendarType
+    if (profile.birthDate) document.getElementById('f-birthDate').value = profile.birthDate
+    if (typeof profile.birthTime === 'string') document.getElementById('f-birthTime').value = profile.birthTime
+    if (profile.gender) document.getElementById('f-gender').value = profile.gender
+    if (profile.birthCity) document.getElementById('f-birthCity').value = profile.birthCity
+    if (typeof profile.longitude === 'number') document.getElementById('f-longitude').value = String(profile.longitude)
+    document.getElementById('f-isLeapMonth').checked = Boolean(profile.isLeapMonth)
+    document.getElementById('f-useTrueSolarTime').checked = profile.useTrueSolarTime !== false
+    document.getElementById('f-dailyPushEnabled').checked = Boolean(push.dailyPushEnabled)
+    if (push.dailyPushTime) document.getElementById('f-dailyPushTime').value = push.dailyPushTime
+
+    renderDaily(props.daily)
+    renderPalaces(props.natal)
+  })
+
+  document.getElementById('zw-profile-form').addEventListener('submit', (e) => {
+    e.preventDefault()
+    const lonRaw = document.getElementById('f-longitude').value.trim()
+    const payload = {
+      calendarType: document.getElementById('f-calendarType').value,
+      birthDate: document.getElementById('f-birthDate').value,
+      birthTime: document.getElementById('f-birthTime').value,
+      isLeapMonth: document.getElementById('f-isLeapMonth').checked,
+      gender: document.getElementById('f-gender').value,
+      birthCity: document.getElementById('f-birthCity').value.trim(),
+      longitude: lonRaw ? Number(lonRaw) : undefined,
+      useTrueSolarTime: document.getElementById('f-useTrueSolarTime').checked,
+      dailyPushEnabled: document.getElementById('f-dailyPushEnabled').checked,
+      dailyPushTime: document.getElementById('f-dailyPushTime').value || '08:00'
+    }
+    document.getElementById('zw-status').textContent = '正在保存生辰档案...'
+    postAction('ziwei_set_profile', payload)
+  })
+
+  document.getElementById('btn-push-now').addEventListener('click', () => {
+    document.getElementById('zw-status').textContent = '正在生成今日紫微运势试推...'
+    postAction('ziwei_daily_push_now', {})
+  })
+
+  document.getElementById('btn-open-chat').addEventListener('click', () => {
+    postAction('open_ziwei_chat', {})
+  })
+</script>
