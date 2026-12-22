@@ -2242,32 +2242,47 @@
     "desktopWorkflowBadge": "Desktop Workflow"
   },
   "olaAi": {
-    "title": "Ola-AI",
-    "badge": "System Butler",
-    "shortcutHint": "Ola-AI System Butler (Cmd/Ctrl+Shift+O)",
+    "title": "Ola Core",
+    "badge": "Diagnostics",
+    "shortcutHint": "Local small model engine, env check, MCP diagnostics & daily briefing (⌘⇧O)",
     "popOut": "Open in detached window",
-    "close": "Close Ola-AI",
+    "close": "Close Ola Core",
     "dismiss": "Dismiss",
     "engine": {
       "local": "Local 0.5B",
-      "cloudFallback": "Cloud fallback"
+      "localRunning": "Local running",
+      "cloudFallback": "Cloud fallback",
+      "unconfigured": "Not configured",
+      "switchToModels": "Manage local models"
+    },
+    "source": {
+      "system": "Local diagnostics",
+      "local": "Local 0.5B",
+      "cloud": "Cloud analysis"
     },
     "tabs": {
-      "chat": "Assistant",
+      "chat": "Diagnostics",
       "models": "Models"
     },
     "quick": {
       "envCheck": "Env check",
+      "envCheckDesc": "Inspect hardware, local engine & MCP status",
       "diagnoseErrors": "Diagnose errors",
+      "diagnoseErrorsDesc": "Analyze recent runtime issues & safe fixes",
       "diagnoseErrorsPrompt": "Check recent runtime errors and suggest safe fixes",
       "mcpStatus": "MCP status",
+      "mcpStatusDesc": "Check connected MCP servers and health",
       "dailyBriefing": "Daily briefing",
-      "scheduleBriefing": "Schedule 18:00"
+      "dailyBriefingDesc": "Generate today’s redacted system summary",
+      "scheduleBriefing": "Schedule 18:00 daily",
+      "scheduleMenuTitle": "Daily briefing schedule"
     },
     "chat": {
-      "empty": "Ola-AI runs isolated from your main chats. Ask for an environment check, MCP diagnostics, or a daily briefing.",
+      "emptyTitle": "Ola Core",
+      "empty": "Runs isolated from your main chats for environment checks, error diagnostics, MCP status, and daily briefings.",
       "escalateCloud": "Escalate to cloud",
-      "placeholder": "Ask System Butler…"
+      "commands": "Commands",
+      "placeholder": "Ask Ola Core…"
     },
     "confirm": {
       "deny": "Deny",

@@ -454,6 +454,44 @@ describe('butler-inference real local routing & cloud escalation', () => {
     expect(sentBody).not.toContain('sk-1234567890abcdef')
     expect(sentBody).toContain('[REDACTED_API_KEY]')
   })
+
+  it('falls back to logged-in Ola platform default managed model when no local cloud provider is configured', async () => {
+    let sentEndpoint = ''
+    let sentBody = ''
+    const result = await runCloudButlerEscalation('排查报错：token sk-1234567890abcdef 连接超时', {
+      resolveCloudModel: () => null,
+      loadManagedWorkspaceIds: async () => new Set(['ws-personal-1']),
+      loadManagedModelResources: async () => [
+        {
+          id: 'res-default-chat',
+          model: 'ola-default-chat',
+          providerName: 'Ola Platform',
+          enabled: true,
+          isDefault: true,
+          category: 'chat',
+          protocol: 'openai-chat'
+        }
+      ],
+      openManagedModelRequest: async (input) => {
+        sentEndpoint = input.endpoint
+        sentBody = new TextDecoder().decode(input.body)
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '已完成报错分析：建议检查网络代理与凭据配置。' } }]
+          }),
+          { status: 200 }
+        )
+      }
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.providerName).toBe('Ola Platform')
+    expect(result.modelId).toBe('ola-default-chat')
+    expect(result.text).toContain('已完成报错分析')
+    expect(sentEndpoint).toBe('chat/completions')
+    expect(sentBody).not.toContain('sk-1234567890abcdef')
+    expect(sentBody).toContain('[REDACTED_API_KEY]')
+  })
 })
 
 describe('LocalLlmService P1 hooks (importGguf SHA-256, remote endpoint, bindHubManifest)', () => {

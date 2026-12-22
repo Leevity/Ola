@@ -38,11 +38,33 @@ export interface ButlerCloudEscalateResult {
   latencyMs: number
 }
 
+export interface ManagedButlerModelResource {
+  id: string
+  model: string
+  providerName?: string
+  displayName?: string
+  enabled?: boolean
+  isDefault?: boolean
+  category?: string
+  protocol?: 'openai-chat' | 'openai-responses'
+}
+
 export interface ButlerInferenceDeps {
   fetchFn?: typeof fetch
   resolveCloudModel?: typeof resolveMainFastProviderModel
   resolveCloudAuth?: typeof resolveMainProviderRuntimeAuth
   resolveCloudHeaders?: typeof resolveMainProviderRuntimeHeaders
+  loadManagedWorkspaceIds?: () => Promise<Set<string>>
+  loadManagedModelResources?: (workspaceId: string) => Promise<unknown[]>
+  openManagedModelRequest?: (input: {
+    workspaceId: string
+    resourceId: string
+    sessionId: string
+    endpoint: string
+    body: Uint8Array
+    contentType: string
+    signal: AbortSignal
+  }) => Promise<Response>
   timeoutMs?: number
 }
 
@@ -281,6 +303,157 @@ export async function runLocalButlerInference(
   }
 }
 
+function pickDefaultManagedChatModel(resources: unknown[]): ManagedButlerModelResource | null {
+  const candidates: ManagedButlerModelResource[] = []
+  for (const item of resources) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    if (typeof rec.id !== 'string' || !rec.id || typeof rec.model !== 'string' || !rec.model) {
+      continue
+    }
+    if (rec.enabled === false) continue
+    const category = typeof rec.category === 'string' ? rec.category : 'chat'
+    if (category !== 'chat') continue
+    candidates.push({
+      id: rec.id,
+      model: rec.model,
+      providerName: typeof rec.providerName === 'string' ? rec.providerName : 'Ola Platform',
+      displayName: typeof rec.displayName === 'string' ? rec.displayName : undefined,
+      enabled: rec.enabled !== false,
+      isDefault: rec.isDefault === true,
+      category,
+      protocol:
+        rec.protocol === 'openai-responses' || rec.protocol === 'openai-chat'
+          ? rec.protocol
+          : 'openai-chat'
+    })
+  }
+  return candidates.find((c) => c.isDefault) ?? candidates[0] ?? null
+}
+
+async function resolveManagedAccountFallback(
+  safePrompt: string,
+  timeoutMs: number,
+  startedAt: number,
+  deps: ButlerInferenceDeps
+): Promise<ButlerCloudEscalateResult | null> {
+  let loadWorkspaceIds = deps.loadManagedWorkspaceIds
+  let loadResources = deps.loadManagedModelResources
+  let openManagedRequest = deps.openManagedModelRequest
+
+  if (!loadWorkspaceIds || !loadResources || !openManagedRequest) {
+    try {
+      const accountClient = await import('../remote/account-client')
+      loadWorkspaceIds = loadWorkspaceIds ?? accountClient.loadManagedWorkspaceIds
+      loadResources = loadResources ?? accountClient.loadManagedModelResources
+      openManagedRequest = openManagedRequest ?? accountClient.openManagedModelRequest
+    } catch {
+      return null
+    }
+  }
+
+  let workspaceIds: Set<string>
+  try {
+    workspaceIds = await loadWorkspaceIds()
+  } catch {
+    return null
+  }
+  if (!workspaceIds || workspaceIds.size === 0) return null
+
+  let chosen: { workspaceId: string; resource: ManagedButlerModelResource } | null = null
+  for (const workspaceId of workspaceIds) {
+    try {
+      const resources = await loadResources(workspaceId)
+      const resource = pickDefaultManagedChatModel(resources)
+      if (resource) {
+        chosen = { workspaceId, resource }
+        break
+      }
+    } catch {
+      // Try next workspace
+    }
+  }
+  if (!chosen) return null
+
+  const protocol = chosen.resource.protocol ?? 'openai-chat'
+  const endpoint = protocol === 'openai-responses' ? 'responses' : 'chat/completions'
+  const payloadObj =
+    protocol === 'openai-responses'
+      ? {
+          model: chosen.resource.model,
+          instructions: SYSTEM_BUTLER_PROMPT,
+          input: safePrompt,
+          max_output_tokens: 1024,
+          temperature: 0.3
+        }
+      : {
+          model: chosen.resource.model,
+          max_tokens: 1024,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: SYSTEM_BUTLER_PROMPT },
+            { role: 'user', content: safePrompt }
+          ]
+        }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await openManagedRequest({
+      workspaceId: chosen.workspaceId,
+      resourceId: chosen.resource.id,
+      sessionId: 'system-butler',
+      endpoint,
+      body: new TextEncoder().encode(JSON.stringify(payloadObj)),
+      contentType: 'application/json',
+      signal: controller.signal
+    })
+    if (!response.ok) {
+      return {
+        ok: false,
+        providerName: chosen.resource.providerName ?? 'Ola Platform',
+        modelId: chosen.resource.model,
+        error: `Cloud provider "${chosen.resource.providerName ?? 'Ola Platform'}" returned HTTP ${response.status}.`,
+        latencyMs: Date.now() - startedAt
+      }
+    }
+    const payload = (await response.json()) as unknown
+    const text = extractCloudText(protocol, payload)
+    if (!text) {
+      return {
+        ok: false,
+        providerName: chosen.resource.providerName ?? 'Ola Platform',
+        modelId: chosen.resource.model,
+        error: `Cloud provider "${chosen.resource.providerName ?? 'Ola Platform'}" returned an empty response.`,
+        latencyMs: Date.now() - startedAt
+      }
+    }
+    return {
+      ok: true,
+      text,
+      providerName: chosen.resource.providerName ?? 'Ola Platform',
+      modelId: chosen.resource.model,
+      latencyMs: Date.now() - startedAt
+    }
+  } catch (error) {
+    const message =
+      error instanceof Error && error.name === 'AbortError'
+        ? `Cloud request timed out after ${Math.round(timeoutMs / 1000)}s.`
+        : error instanceof Error
+          ? error.message
+          : String(error)
+    return {
+      ok: false,
+      providerName: chosen.resource.providerName ?? 'Ola Platform',
+      modelId: chosen.resource.model,
+      error: message,
+      latencyMs: Date.now() - startedAt
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function runCloudButlerEscalation(
   prompt: string,
   deps: ButlerInferenceDeps = {}
@@ -291,9 +464,17 @@ export async function runCloudButlerEscalation(
   const resolveHeaders = deps.resolveCloudHeaders ?? resolveMainProviderRuntimeHeaders
   const fetchFn = deps.fetchFn ?? fetch
   const timeoutMs = deps.timeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS
+  const safePrompt = redactBriefingSecrets(prompt)
 
   const resolved = resolveModel()
   if (!resolved) {
+    const managedResult = await resolveManagedAccountFallback(
+      safePrompt,
+      timeoutMs,
+      startedAt,
+      deps
+    )
+    if (managedResult) return managedResult
     return {
       ok: false,
       error: 'No cloud AI provider is configured. Add one in Settings → Models.',
@@ -309,7 +490,6 @@ export async function runCloudButlerEscalation(
     ? { ...provider, baseUrl: auth.copilotApiUrl }
     : provider
 
-  const safePrompt = redactBriefingSecrets(prompt)
   const req = buildCloudRequest(
     effectiveProvider,
     model.id,
@@ -319,6 +499,13 @@ export async function runCloudButlerEscalation(
     safePrompt
   )
   if (!req) {
+    const managedResult = await resolveManagedAccountFallback(
+      safePrompt,
+      timeoutMs,
+      startedAt,
+      deps
+    )
+    if (managedResult) return managedResult
     return {
       ok: false,
       providerName: provider.name,

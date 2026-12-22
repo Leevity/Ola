@@ -1,20 +1,88 @@
-import { useState } from 'react'
-import { ArrowUpRight, Send, ShieldAlert } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUpRight, Send, ShieldAlert, ShieldCheck, Slash } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { cn } from '@renderer/lib/utils'
-import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
+import {
+  useOlaAIButlerStore,
+  type OlaAIButlerCardAction,
+  type OlaAIButlerMessage
+} from '@renderer/stores/ola-ai-butler-store'
+import { useUIStore } from '@renderer/stores/ui-store'
+import { OlaAIQuickActions, useOlaAIQuickActions } from './OlaAIQuickActions'
+
+function getSourceBadgeLabel(
+  msg: OlaAIButlerMessage,
+  t: (key: string, opts?: { defaultValue?: string }) => string
+): string {
+  if (msg.engine === 'local') {
+    return t('olaAi.source.local', { defaultValue: 'Local 0.5B' })
+  }
+  if (msg.engine === 'cloud') {
+    return t('olaAi.source.cloud', { defaultValue: 'Cloud analysis' })
+  }
+  return t('olaAi.source.system', { defaultValue: 'Local diagnostics' })
+}
+
+function getStatusDotClass(status: 'ok' | 'warn' | 'error'): string {
+  if (status === 'ok') return 'bg-emerald-500'
+  if (status === 'warn') return 'bg-amber-500'
+  return 'bg-rose-500'
+}
 
 export function OlaAIChatPane(): React.JSX.Element {
   const { t } = useTranslation('layout')
   const [draft, setDraft] = useState('')
+  const [commandMenuOpen, setCommandMenuOpen] = useState(false)
+  const commandMenuRef = useRef<HTMLDivElement>(null)
   const messages = useOlaAIButlerStore((s) => s.messages)
   const pendingConfirmation = useOlaAIButlerStore((s) => s.pendingConfirmation)
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const sendPrompt = useOlaAIButlerStore((s) => s.sendPrompt)
+  const runPlaybook = useOlaAIButlerStore((s) => s.runPlaybook)
   const escalateMessageToCloud = useOlaAIButlerStore((s) => s.escalateMessageToCloud)
   const confirmPendingAction = useOlaAIButlerStore((s) => s.confirmPendingAction)
+  const setActiveTab = useOlaAIButlerStore((s) => s.setActiveTab)
+  const setOpen = useOlaAIButlerStore((s) => s.setOpen)
+
+  const quickActions = useOlaAIQuickActions({
+    onRunPlaybook: (id) => {
+      setCommandMenuOpen(false)
+      void runPlaybook(id)
+    },
+    onQuickPrompt: (prompt) => {
+      setCommandMenuOpen(false)
+      void sendPrompt(prompt)
+    }
+  })
+
+  useEffect(() => {
+    if (!commandMenuOpen) return
+    const handleOutside = (event: MouseEvent): void => {
+      if (commandMenuRef.current && !commandMenuRef.current.contains(event.target as Node)) {
+        setCommandMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [commandMenuOpen])
+
+  const handleCardAction = (kind: OlaAIButlerCardAction): void => {
+    if (kind === 'open-models') {
+      setActiveTab('models')
+      return
+    }
+    if (kind === 'open-mcp-settings') {
+      setOpen(false)
+      useUIStore.getState().openSettingsPage('mcp')
+      return
+    }
+    if (kind === 'open-provider-settings') {
+      setOpen(false)
+      useUIStore.getState().openSettingsPage('provider')
+    }
+  }
 
   const handleSubmit = (): void => {
     if (!draft.trim()) return
@@ -25,96 +93,213 @@ export function OlaAIChatPane(): React.JSX.Element {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         {messages.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border/80 bg-muted/20 p-4 text-center text-xs text-muted-foreground">
-            {t('olaAi.chat.empty', {
-              defaultValue:
-                'Ola-AI runs isolated from your main chats. Ask for an environment check, MCP diagnostics, or a daily briefing.'
-            })}
+          <div className="flex h-full flex-col items-center justify-center gap-6 py-6">
+            <div className="flex flex-col items-center text-center">
+              <div className="mb-3 flex size-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <ShieldCheck className="size-6" />
+              </div>
+              <h2 className="text-base font-semibold text-foreground">
+                {t('olaAi.chat.emptyTitle', { defaultValue: 'Ola Core Assistant' })}
+              </h2>
+              <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                {t('olaAi.chat.empty', {
+                  defaultValue:
+                    'Runs isolated from your main chats for environment checks, error diagnostics, MCP status, and daily briefings.'
+                })}
+              </p>
+            </div>
+            <OlaAIQuickActions
+              disabled={isBusy}
+              onRunPlaybook={(id) => void runPlaybook(id)}
+              onQuickPrompt={(prompt) => void sendPrompt(prompt)}
+            />
           </div>
         ) : (
-          messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={cn(
-                'max-w-[92%] rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap',
-                msg.role === 'user'
-                  ? 'ml-auto bg-primary text-primary-foreground'
-                  : 'border border-border/70 bg-muted/40 text-foreground'
-              )}
-            >
-              <div>{msg.text}</div>
-              {msg.role === 'assistant' ? (
-                <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-border/40 pt-1 text-[10px] text-muted-foreground">
-                  <span>{msg.engine}</span>
-                  {!msg.escalated ? (
-                    <button
-                      type="button"
-                      onClick={() => void escalateMessageToCloud(msg.id)}
-                      className="inline-flex items-center gap-0.5 hover:text-foreground"
-                    >
-                      <ArrowUpRight className="size-3" />
-                      {t('olaAi.chat.escalateCloud', { defaultValue: 'Escalate to cloud' })}
-                    </button>
-                  ) : null}
+          <div className="mx-auto flex max-w-3xl flex-col gap-4">
+            {messages.map((msg) => {
+              if (msg.role === 'user') {
+                return (
+                  <div
+                    key={msg.id}
+                    className="ml-auto max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-[13px] leading-relaxed text-primary-foreground whitespace-pre-wrap"
+                  >
+                    {msg.text}
+                  </div>
+                )
+              }
+
+              return (
+                <div key={msg.id} className="w-full space-y-2">
+                  {msg.card ? (
+                    <div className="rounded-xl border border-border/80 bg-muted/20 p-4">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <h3 className="text-xs font-semibold text-foreground">{msg.card.title}</h3>
+                        {msg.card.summary ? (
+                          <span className="text-[11px] text-muted-foreground">
+                            {msg.card.summary}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-3 divide-y divide-border/50">
+                        {msg.card.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                          >
+                            <div className="flex min-w-0 items-start gap-2.5">
+                              <span
+                                className={cn(
+                                  'mt-1.5 size-2 shrink-0 rounded-full',
+                                  getStatusDotClass(item.status)
+                                )}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-xs font-medium text-foreground">
+                                  {item.label}
+                                </div>
+                                <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                                  {item.detail}
+                                </div>
+                              </div>
+                            </div>
+                            {item.action ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-7 shrink-0 px-2.5 text-[11px]"
+                                onClick={() => handleCardAction(item.action!.kind)}
+                              >
+                                {item.action.label}
+                              </Button>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[13px] leading-relaxed text-foreground whitespace-pre-wrap">
+                      {msg.text}
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+                    <span className="inline-flex items-center rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {getSourceBadgeLabel(msg, t)}
+                    </span>
+                    {!msg.escalated && msg.card?.kind !== 'cloud-unconfigured' ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void escalateMessageToCloud(msg.id)}
+                        className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+                      >
+                        <ArrowUpRight className="size-3" />
+                        {t('olaAi.chat.escalateCloud', { defaultValue: 'Escalate to cloud' })}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              )
+            })}
+
+            {pendingConfirmation ? (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                  <ShieldAlert className="size-4 shrink-0" />
+                  <span>{pendingConfirmation.title}</span>
+                </div>
+                <p className="mt-1 text-[11px] text-foreground/85">{pendingConfirmation.summary}</p>
+                <div className="mt-3 flex items-center justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px]"
+                    onClick={() => void confirmPendingAction(false)}
+                  >
+                    {t('olaAi.confirm.deny', { defaultValue: 'Deny' })}
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="h-7 text-[11px]"
+                    onClick={() => void confirmPendingAction(true)}
+                  >
+                    {t('olaAi.confirm.approve', { defaultValue: 'Approve & Continue' })}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-border/60 bg-background/80 px-5 py-3">
+        <div className="mx-auto flex max-w-3xl items-center gap-2">
+          {messages.length > 0 ? (
+            <div className="relative" ref={commandMenuRef}>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => setCommandMenuOpen((open) => !open)}
+                className="h-9 gap-1 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <Slash className="size-3.5" />
+                <span>{t('olaAi.chat.commands', { defaultValue: 'Commands' })}</span>
+              </Button>
+              {commandMenuOpen ? (
+                <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+                  {quickActions.map((action) => {
+                    const Icon = action.icon
+                    return (
+                      <button
+                        key={action.key}
+                        type="button"
+                        onClick={action.onClick}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted"
+                      >
+                        <Icon className="size-3.5 shrink-0 text-primary" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-popover-foreground">
+                            {action.label}
+                          </div>
+                          <div className="truncate text-[10px] text-muted-foreground">
+                            {action.description}
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })}
                 </div>
               ) : null}
             </div>
-          ))
-        )}
+          ) : null}
 
-        {pendingConfirmation ? (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
-            <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
-              <ShieldAlert className="size-4 shrink-0" />
-              <span>{pendingConfirmation.title}</span>
-            </div>
-            <p className="mt-1 text-[11px] text-foreground/85">{pendingConfirmation.summary}</p>
-            <div className="mt-2.5 flex items-center justify-end gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 text-[11px]"
-                onClick={() => void confirmPendingAction(false)}
-              >
-                {t('olaAi.confirm.deny', { defaultValue: 'Deny' })}
-              </Button>
-              <Button
-                size="sm"
-                className="h-7 text-[11px]"
-                onClick={() => void confirmPendingAction(true)}
-              >
-                {t('olaAi.confirm.approve', { defaultValue: 'Approve & Continue' })}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex items-center gap-2 border-t border-border/60 p-2.5">
-        <Input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              handleSubmit()
-            }
-          }}
-          placeholder={t('olaAi.chat.placeholder', {
-            defaultValue: 'Ask System Butler…'
-          })}
-          className="h-8 text-xs"
-        />
-        <Button
-          size="icon"
-          className="size-8 shrink-0"
-          disabled={isBusy || !draft.trim()}
-          onClick={handleSubmit}
-        >
-          <Send className="size-3.5" />
-        </Button>
+          <Input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                handleSubmit()
+              }
+            }}
+            placeholder={t('olaAi.chat.placeholder', {
+              defaultValue: 'Ask Ola Core…'
+            })}
+            className="h-9 text-xs"
+          />
+          <Button
+            size="icon"
+            className="size-9 shrink-0"
+            disabled={isBusy || !draft.trim()}
+            onClick={handleSubmit}
+          >
+            <Send className="size-3.5" />
+          </Button>
+        </div>
       </div>
     </div>
   )

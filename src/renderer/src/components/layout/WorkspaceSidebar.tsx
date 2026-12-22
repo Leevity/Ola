@@ -641,11 +641,12 @@ export function WorkspaceSidebar({
             olaAiOpen ? SIDEBAR_TREE_ACTIVE_CLASS : SIDEBAR_TREE_HOVER_CLASS
           )}
           title={t('olaAi.shortcutHint', {
-            defaultValue: 'Ola-AI System Butler (Cmd/Ctrl+Shift+O)'
+            defaultValue:
+              'Local small model engine, env check, MCP diagnostics & daily briefing (⌘⇧O)'
           })}
         >
           <ShieldCheck className="size-4 shrink-0 text-primary" />
-          <span className="truncate">{t('olaAi.title', { defaultValue: 'Ola-AI' })}</span>
+          <span className="truncate">{t('olaAi.title', { defaultValue: 'Ola Core' })}</span>
           <span
             className={cn(
               'ml-auto size-2 shrink-0 rounded-full',

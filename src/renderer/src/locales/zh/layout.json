@@ -2425,32 +2425,47 @@
     "desktopWorkflowBadge": "桌面工作流"
   },
   "olaAi": {
-    "title": "Ola-AI 管家",
-    "badge": "系统管家",
-    "shortcutHint": "Ola-AI 系统管家 (Cmd/Ctrl+Shift+O)",
+    "title": "小欧助理",
+    "badge": "智能诊断",
+    "shortcutHint": "本地小模型引擎、环境体检、MCP 诊断与每日简报（⌘⇧O）",
     "popOut": "在独立窗口中打开",
-    "close": "关闭 Ola-AI",
+    "close": "关闭小欧助理",
     "dismiss": "关闭",
     "engine": {
       "local": "本地 0.5B",
-      "cloudFallback": "云端兜底"
+      "localRunning": "本地运行中",
+      "cloudFallback": "云端兜底",
+      "unconfigured": "未配置",
+      "switchToModels": "点击切换至模型管理"
+    },
+    "source": {
+      "system": "本地诊断",
+      "local": "本地 0.5B",
+      "cloud": "云端分析"
     },
     "tabs": {
-      "chat": "管家对话",
+      "chat": "智能诊断",
       "models": "模型管理"
     },
     "quick": {
       "envCheck": "环境体检",
+      "envCheckDesc": "检测硬件配置、本地引擎与 MCP 状态",
       "diagnoseErrors": "排查报错",
+      "diagnoseErrorsDesc": "分析近期运行报错并给出安全修复建议",
       "diagnoseErrorsPrompt": "检查最近的运行报错并给出安全修复建议",
       "mcpStatus": "MCP 状态",
+      "mcpStatusDesc": "检查已配置的 MCP 扩展连接健康度",
       "dailyBriefing": "生成今日日报",
-      "scheduleBriefing": "定时 18:00"
+      "dailyBriefingDesc": "自动脱敏并汇总今日系统与任务简报",
+      "scheduleBriefing": "每天 18:00 定时简报",
+      "scheduleMenuTitle": "定时日报设置"
     },
     "chat": {
-      "empty": "Ola-AI 与普通会话完全隔离。可随时进行环境体检、MCP 断连诊断或生成每日日报。",
+      "emptyTitle": "小欧助理",
+      "empty": "与主对话完全隔离。可随时进行环境体检、排查报错、MCP 诊断或生成每日简报。",
       "escalateCloud": "转交云端深度分析",
-      "placeholder": "向系统管家提问…"
+      "commands": "指令",
+      "placeholder": "向小欧助理提问，或点击左侧选择诊断指令…"
     },
     "confirm": {
       "deny": "拒绝",

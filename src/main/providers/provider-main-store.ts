@@ -250,7 +250,7 @@ export function resolveMainProviderRuntimeHeaders(
   return Object.keys(headers).length > 0 ? headers : undefined
 }
 
-/** Resolves the configured fast model (falling back to the active main chat model). */
+/** Resolves the configured fast model (falling back to the active main chat model or any enabled model). */
 export function resolveMainFastProviderModel(): {
   provider: SharedProviderRecord
   model: SharedProviderRecord['models'][number]
@@ -259,17 +259,35 @@ export function resolveMainFastProviderModel(): {
     typeof mirroredState.activeFastProviderId === 'string' &&
     mirroredState.activeFastProviderId.trim()
       ? mirroredState.activeFastProviderId
-      : typeof mirroredState.activeProviderId === 'string'
-        ? mirroredState.activeProviderId
-        : undefined
+      : undefined
   const fastModelId =
     typeof mirroredState.activeFastModelId === 'string' && mirroredState.activeFastModelId.trim()
       ? mirroredState.activeFastModelId
-      : typeof mirroredState.activeModelId === 'string'
-        ? mirroredState.activeModelId
-        : undefined
-  if (!fastProviderId || !fastModelId) return null
-  return resolveMainProviderModel(fastProviderId, fastModelId)
+      : undefined
+  if (fastProviderId && fastModelId) {
+    const fastResolved = resolveMainProviderModel(fastProviderId, fastModelId)
+    if (fastResolved) return fastResolved
+  }
+
+  const activeProviderId =
+    typeof mirroredState.activeProviderId === 'string' && mirroredState.activeProviderId.trim()
+      ? mirroredState.activeProviderId
+      : undefined
+  const activeModelId =
+    typeof mirroredState.activeModelId === 'string' && mirroredState.activeModelId.trim()
+      ? mirroredState.activeModelId
+      : undefined
+  if (activeProviderId && activeModelId) {
+    const activeResolved = resolveMainProviderModel(activeProviderId, activeModelId)
+    if (activeResolved) return activeResolved
+  }
+
+  for (const provider of mirroredState.providers) {
+    if (!provider.enabled) continue
+    const model = provider.models.find((candidate) => candidate.enabled !== false)
+    if (model) return { provider, model }
+  }
+  return null
 }
 
 /** Resolves the separately configured image model without borrowing the chat model. */

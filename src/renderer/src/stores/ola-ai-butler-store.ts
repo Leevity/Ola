@@ -29,6 +29,26 @@ import { detectHighRiskButlerIntent } from '../../../shared/local-llm/system-but
 const MAX_PERSISTED_MESSAGES = 100
 export const OLA_AI_BUTLER_STORAGE_KEY = 'ola-ai-system-butler-session'
 
+export type OlaAIButlerCardAction = 'open-models' | 'open-mcp-settings' | 'open-provider-settings'
+
+export interface OlaAIButlerStatusItem {
+  id: string
+  label: string
+  detail: string
+  status: 'ok' | 'warn' | 'error'
+  action?: {
+    label: string
+    kind: OlaAIButlerCardAction
+  }
+}
+
+export interface OlaAIButlerCard {
+  kind: 'env-check' | 'mcp-diagnostics' | 'cloud-unconfigured'
+  title: string
+  summary?: string
+  items: OlaAIButlerStatusItem[]
+}
+
 export interface OlaAIButlerMessage {
   id: string
   sessionKind: typeof SYSTEM_BUTLER_SESSION_KIND
@@ -40,6 +60,7 @@ export interface OlaAIButlerMessage {
   riskReason?: string | null
   escalated?: boolean
   routingReason?: string
+  card?: OlaAIButlerCard
 }
 
 export interface OlaAIMcpSummary {
@@ -129,6 +150,190 @@ interface OlaAIButlerState {
   scheduleDailyBriefingCron: (cronExpr?: string) => Promise<void>
   confirmPendingAction: (approved: boolean) => Promise<void>
   popOutDetachedWindow: () => void
+}
+
+export function isCloudUnconfiguredError(error?: string | null): boolean {
+  if (!error) return false
+  return (
+    /No cloud AI provider/i.test(error) ||
+    /missing a valid endpoint or API key/i.test(error) ||
+    /No local or cloud model/i.test(error)
+  )
+}
+
+export function buildCloudUnconfiguredCard(detail?: string): OlaAIButlerCard {
+  return {
+    kind: 'cloud-unconfigured',
+    title: '未检测到可用云端模型',
+    summary: '本地引擎未启动，且当前未配置可用的云端 AI 模型或未登录 Ola 账号。',
+    items: [
+      {
+        id: 'cloud-provider',
+        label: '云端 AI 模型',
+        detail: detail || '请前往「设置 → 模型」添加 API Key，或登录 Ola 账号使用默认额度模型',
+        status: 'error',
+        action: {
+          label: '前往模型设置 →',
+          kind: 'open-provider-settings'
+        }
+      },
+      {
+        id: 'local-engine-alt',
+        label: '本地小模型引擎（可选）',
+        detail: '也可安装 0.5B 本地推理模型，离线秒级响应系统诊断',
+        status: 'warn',
+        action: {
+          label: '前往安装',
+          kind: 'open-models'
+        }
+      }
+    ]
+  }
+}
+
+export function buildEnvironmentCheckCard(
+  hw: HardwareProbeResult | null,
+  st: LocalLlmStatusSnapshot | null,
+  servers: OlaAIMcpSummary[]
+): { card: OlaAIButlerCard; text: string } {
+  const connectedCount = servers.filter((s) => s.status === 'connected').length
+  const items: OlaAIButlerStatusItem[] = []
+
+  if (hw) {
+    items.push({
+      id: 'hardware',
+      label: '设备硬件环境',
+      detail: `${hw.totalRamGB} GB 内存 · ${hw.availableDiskGB} GB 可用磁盘 · 推荐 ${hw.recommendedTier.toUpperCase()} (${hw.recommendedModelId})`,
+      status: 'ok'
+    })
+  } else {
+    items.push({
+      id: 'hardware',
+      label: '设备硬件环境',
+      detail: '暂未获取到硬件信息',
+      status: 'warn'
+    })
+  }
+
+  if (!st) {
+    items.push({
+      id: 'local-engine',
+      label: '本地推理引擎',
+      detail: '无法读取本地引擎状态',
+      status: 'error',
+      action: { label: '前往安装', kind: 'open-models' }
+    })
+  } else if (!st.binaryAvailable || !st.activeModelId) {
+    items.push({
+      id: 'local-engine',
+      label: '本地推理引擎',
+      detail: !st.binaryAvailable
+        ? '缺少本地推理内核，安装模型后即可离线运行'
+        : '尚未安装或启用本地模型，当前将自动回退至云端分析',
+      status: 'warn',
+      action: { label: '前往安装', kind: 'open-models' }
+    })
+  } else if (st.engineState === 'running') {
+    items.push({
+      id: 'local-engine',
+      label: '本地推理引擎',
+      detail: `运行中 · 当前模型 ${st.activeModelId}`,
+      status: 'ok'
+    })
+  } else {
+    items.push({
+      id: 'local-engine',
+      label: '本地推理引擎',
+      detail: `已安装 (${st.activeModelId})，当前未启动`,
+      status: 'warn',
+      action: { label: '前往安装', kind: 'open-models' }
+    })
+  }
+
+  if (servers.length === 0) {
+    items.push({
+      id: 'mcp',
+      label: 'MCP 扩展连接',
+      detail: '尚未配置任何 MCP 服务',
+      status: 'warn',
+      action: { label: '配置 MCP', kind: 'open-mcp-settings' }
+    })
+  } else if (connectedCount === servers.length) {
+    items.push({
+      id: 'mcp',
+      label: 'MCP 扩展连接',
+      detail: `已配置 ${servers.length} 个服务，全部连接正常`,
+      status: 'ok'
+    })
+  } else {
+    items.push({
+      id: 'mcp',
+      label: 'MCP 扩展连接',
+      detail: `已连接 ${connectedCount}/${servers.length} 个服务，存在异常连接`,
+      status: 'warn',
+      action: { label: '配置 MCP', kind: 'open-mcp-settings' }
+    })
+  }
+
+  const card: OlaAIButlerCard = {
+    kind: 'env-check',
+    title: '系统环境体检报告',
+    summary: `共检测 ${items.length} 项核心能力`,
+    items
+  }
+  const text = [card.title, ...items.map((item) => `- ${item.label}：${item.detail}`)].join('\n')
+  return { card, text }
+}
+
+export function buildMcpDiagnosticsCard(servers: OlaAIMcpSummary[]): {
+  card: OlaAIButlerCard
+  text: string
+} {
+  if (servers.length === 0) {
+    const card: OlaAIButlerCard = {
+      kind: 'mcp-diagnostics',
+      title: 'MCP 连接诊断',
+      summary: '当前尚未配置 MCP 扩展服务',
+      items: [
+        {
+          id: 'mcp-empty',
+          label: '未配置 MCP 服务',
+          detail: '配置 MCP 后可让小欧助理与主对话直接调用外部工具与数据源',
+          status: 'warn',
+          action: { label: '配置 MCP', kind: 'open-mcp-settings' }
+        }
+      ]
+    }
+    return { card, text: 'MCP 连接诊断：尚未配置任何 MCP 服务。' }
+  }
+
+  const connectedCount = servers.filter((s) => s.status === 'connected').length
+  const items: OlaAIButlerStatusItem[] = servers.map((s) => ({
+    id: `mcp-${s.id}`,
+    label: s.name,
+    detail:
+      s.status === 'connected'
+        ? '已连接'
+        : s.error
+          ? `${s.status}（${s.error}）`
+          : `未连接（${s.status}）`,
+    status: s.status === 'connected' ? 'ok' : s.error ? 'error' : 'warn',
+    ...(s.status !== 'connected'
+      ? { action: { label: '配置 MCP', kind: 'open-mcp-settings' as const } }
+      : {})
+  }))
+
+  const card: OlaAIButlerCard = {
+    kind: 'mcp-diagnostics',
+    title: 'MCP 连接诊断',
+    summary: `已连接 ${connectedCount}/${servers.length} 个服务`,
+    items
+  }
+  const text = [
+    `MCP 连接诊断（已连接 ${connectedCount}/${servers.length}）：`,
+    ...items.map((item) => `- ${item.label}：${item.detail}`)
+  ].join('\n')
+  return { card, text }
 }
 
 function makeMessage(
@@ -471,18 +676,25 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 )
               }))
             } else {
+              const errMsg = cloudResult.error ?? '云端分析调用失败。'
+              const isUnconfigured = isCloudUnconfiguredError(errMsg)
               set({
-                error: cloudResult.error ?? 'Cloud escalation failed.'
+                error: isUnconfigured ? null : errMsg
               })
               set((state) => ({
                 messages: appendMessage(
                   state.messages,
                   makeMessage({
                     role: 'assistant',
-                    text: `Local model escalated (${localResult.decision.reason}), but cloud call failed: ${cloudResult.error ?? 'unknown error'}`,
+                    text: isUnconfigured
+                      ? '未检测到可用云端模型，请前往「设置 → 模型」添加或登录 Ola 账号。'
+                      : `本地模型已升级至云端，但调用失败：${errMsg}`,
                     engine: 'cloud',
                     escalated: true,
-                    routingReason: localResult.decision.reason
+                    routingReason: isUnconfigured
+                      ? 'cloud_provider_unconfigured'
+                      : localResult.decision.reason,
+                    ...(isUnconfigured ? { card: buildCloudUnconfiguredCard() } : {})
                   })
                 )
               }))
@@ -509,16 +721,22 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             }))
           } else {
             const errMsg = cloudResult.error ?? 'No local or cloud model is currently available.'
-            set({ error: errMsg })
+            const isUnconfigured = isCloudUnconfiguredError(errMsg)
+            set({ error: isUnconfigured ? null : errMsg })
             set((state) => ({
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
-                  text: errMsg,
+                  text: isUnconfigured
+                    ? '未检测到可用云端模型，请前往「设置 → 模型」添加或登录 Ola 账号。'
+                    : errMsg,
                   engine: 'cloud',
                   escalated: true,
-                  routingReason: 'local_model_not_running'
+                  routingReason: isUnconfigured
+                    ? 'cloud_provider_unconfigured'
+                    : 'local_model_not_running',
+                  ...(isUnconfigured ? { card: buildCloudUnconfiguredCard() } : {})
                 })
               )
             }))
@@ -554,17 +772,23 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               )
             }))
           } else {
-            const errMsg = cloudResult.error ?? 'Cloud escalation failed.'
-            set({ error: errMsg })
+            const errMsg = cloudResult.error ?? '云端分析调用失败。'
+            const isUnconfigured = isCloudUnconfiguredError(errMsg)
+            set({ error: isUnconfigured ? null : errMsg })
             set((state) => ({
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
-                  text: errMsg,
+                  text: isUnconfigured
+                    ? '未检测到可用云端模型，请前往「设置 → 模型」添加或登录 Ola 账号。'
+                    : errMsg,
                   engine: 'cloud',
                   escalated: true,
-                  routingReason: 'manual_escalation'
+                  routingReason: isUnconfigured
+                    ? 'cloud_provider_unconfigured'
+                    : 'manual_escalation',
+                  ...(isUnconfigured ? { card: buildCloudUnconfiguredCard() } : {})
                 })
               )
             }))
@@ -583,22 +807,17 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           if (playbookId === 'onboarding-check') {
             await get().refreshAll()
             const servers = await get().refreshMcpStatus()
-            const hw = get().hardware
-            const st = get().status
-            const report = [
-              'Environment Check Report:',
-              hw
-                ? `- Hardware: ${hw.totalRamGB} GB RAM, ${hw.availableDiskGB} GB free disk -> Recommended: ${hw.recommendedTier.toUpperCase()} (${hw.recommendedModelId})`
-                : '- Hardware: unavailable',
-              st
-                ? `- Local engine: ${st.engineState} (binary: ${st.binaryAvailable ? 'found' : 'not found'}, active model: ${st.activeModelId ?? 'none'})`
-                : '- Local engine: unavailable',
-              `- MCP integrations: ${servers.length} configured (${servers.filter((s) => s.status === 'connected').length} connected)`
-            ].join('\n')
+            const { card, text } = buildEnvironmentCheckCard(get().hardware, get().status, servers)
             set((state) => ({
               messages: appendMessage(
                 state.messages,
-                makeMessage({ role: 'assistant', text: report, engine: 'system', playbookId })
+                makeMessage({
+                  role: 'assistant',
+                  text,
+                  engine: 'system',
+                  playbookId,
+                  card
+                })
               )
             }))
             return
@@ -606,24 +825,16 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
           if (playbookId === 'mcp-diagnostics') {
             const servers = await get().refreshMcpStatus()
-            const disconnected = servers.filter((s) => s.status !== 'connected')
-            const lines =
-              servers.length === 0
-                ? ['MCP Diagnostics: No MCP servers configured yet.']
-                : [
-                    `MCP Diagnostics (${servers.length - disconnected.length}/${servers.length} connected):`,
-                    ...servers.map(
-                      (s) => `- ${s.name}: ${s.status}${s.error ? ` (${s.error})` : ''}`
-                    )
-                  ]
+            const { card, text } = buildMcpDiagnosticsCard(servers)
             set((state) => ({
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
-                  text: lines.join('\n'),
+                  text,
                   engine: 'system',
-                  playbookId
+                  playbookId,
+                  card
                 })
               )
             }))
@@ -634,19 +845,18 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             const servers = await get().refreshMcpStatus()
             const st = get().status
             const rawDraft = [
-              `Daily Briefing (${new Date().toISOString().slice(0, 10)})`,
-              `- Connected MCP apps: ${servers.filter((s) => s.status === 'connected').length}/${servers.length}`,
-              `- Local LLM engine: ${st?.engineState ?? 'stopped'}${st?.activeModelId ? ` (${st.activeModelId})` : ''}`,
-              '- Highlights: Review pending tasks, diagnostics, and scheduled automations.'
+              `今日系统简报（${new Date().toISOString().slice(0, 10)}）`,
+              `- 已连接 MCP 服务：${servers.filter((s) => s.status === 'connected').length}/${servers.length}`,
+              `- 本地推理引擎：${st?.engineState === 'running' ? '运行中' : '未启动'}${st?.activeModelId ? `（${st.activeModelId}）` : ''}`,
+              '- 关注事项：检查待办任务、运行诊断与定时自动化任务状态。'
             ].join('\n')
             const safeDraft = redactBriefingSecrets(rawDraft)
             set((state) => ({
               pendingConfirmation: {
                 id: `briefing-${Date.now()}`,
                 kind: 'briefing_send',
-                title: 'Confirm Daily Briefing Delivery',
-                summary:
-                  'Secrets have been redacted. Approve to send via configured messaging channels.',
+                title: '确认发送今日简报',
+                summary: '敏感信息已自动脱敏。确认后将通过已启用的消息渠道推送。',
                 payloadText: safeDraft,
                 createdAt: Date.now()
               },
@@ -654,7 +864,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
-                  text: `${safeDraft}\n\n[Waiting for explicit ask_user confirmation before sending.]`,
+                  text: safeDraft,
                   engine: st?.engineState === 'running' ? 'local' : 'system',
                   playbookId
                 })
