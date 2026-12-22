@@ -48,8 +48,10 @@ import { createSubAgentRuntimeTool } from './sub-agent-runtime-tool'
 import {
   assertConversationModeAvailable,
   createAcpCoordinatorExecutor,
+  createPlanConversationExecutor,
   createReadOnlyConversationExecutor,
   isAcpDelegationConversation,
+  isPlanConversation,
   isReadOnlyConversation
 } from './conversation-mode-policy'
 import { AgentCatalog } from '../user-content/agent-catalog'
@@ -451,6 +453,25 @@ export class DesktopRuntime {
               : undefined
           const executor = createReadOnlyConversationExecutor(run, root, authorizeTool)
           // Hooks can execute commands and are also policy gates: neither execute nor bypass them.
+          if (
+            executor.catalog().length > 0 &&
+            scenarioPolicy === null &&
+            (await hasActiveToolHooks(hookProjectPath))
+          )
+            throw new RuntimeError('READ_ONLY_HOOKS_UNAVAILABLE')
+          return executor
+        }
+        if (isPlanConversation(run)) {
+          const root =
+            scenarioPolicy !== 'materials-no-tools' && !run.sshConnectionId && run.workingDirectory
+              ? await approvedLocalWorkingDirectory(run)
+              : undefined
+          const subAgents = scenarioPolicy ? [] : await agentCatalog.list()
+          const executor = createPlanConversationExecutor(run, {
+            root,
+            subAgents,
+            authorize: authorizeTool
+          })
           if (
             executor.catalog().length > 0 &&
             scenarioPolicy === null &&

@@ -1,5 +1,5 @@
 export interface AcpDelegationRecord {
-  role: 'implement' | 'verify'
+  role: 'research' | 'implement' | 'verify'
   status: 'completed' | 'failed' | 'cancelled' | 'running' | 'queued'
   report?: string
 }
@@ -18,6 +18,9 @@ const VERIFY_SUBAGENT_RE =
   /\b(verify|verifier|review|reviewer|audit|qa|test|tester|check|validate)\b/i
 const VERIFY_DESCRIPTION_RE =
   /(verify|verification|validate|review|audit|regression|test|check|验证|验收|核验|回归|测试|复核)/i
+const RESEARCH_SUBAGENT_RE = /\b(explore|research|analyst|search|inspect|read)\b/i
+const RESEARCH_DESCRIPTION_RE =
+  /(调研|分析|排查|阅读|只读|research|explore|investigate|analyze|inspect)/i
 
 function isDelegationStatus(value: unknown): value is AcpDelegationRecord['status'] {
   return (
@@ -29,11 +32,11 @@ function isDelegationStatus(value: unknown): value is AcpDelegationRecord['statu
   )
 }
 
-export function inferAcpDelegationRole(input: unknown): 'implement' | 'verify' {
+export function inferAcpDelegationRole(input: unknown): 'research' | 'implement' | 'verify' {
   if (input && typeof input === 'object' && !Array.isArray(input)) {
     const record = input as Record<string, unknown>
     const explicit = record.delegation_role ?? record.delegationRole
-    if (explicit === 'verify' || explicit === 'implement') {
+    if (explicit === 'research' || explicit === 'verify' || explicit === 'implement') {
       return explicit
     }
     const subagentType = typeof record.subagent_type === 'string' ? record.subagent_type : ''
@@ -43,6 +46,9 @@ export function inferAcpDelegationRole(input: unknown): 'implement' | 'verify' {
     const description = typeof record.description === 'string' ? record.description : ''
     if (VERIFY_DESCRIPTION_RE.test(description)) {
       return 'verify'
+    }
+    if (RESEARCH_SUBAGENT_RE.test(subagentType) || RESEARCH_DESCRIPTION_RE.test(description)) {
+      return 'research'
     }
   }
   return 'implement'
@@ -77,7 +83,11 @@ export function extractAcpDelegationRecord(
   }
 
   if (parsed) {
-    if (parsed.delegationRole === 'verify' || parsed.delegationRole === 'implement') {
+    if (
+      parsed.delegationRole === 'research' ||
+      parsed.delegationRole === 'verify' ||
+      parsed.delegationRole === 'implement'
+    ) {
       role = parsed.delegationRole
     }
     if (isDelegationStatus(parsed.status)) {
@@ -96,18 +106,34 @@ export function extractAcpDelegationRecord(
 }
 
 /**
- * Verifies that an ACP coordinator run has completed both implementation and post-implementation
- * verification delegations before reporting overall success.
+ * Verifies that an ACP coordinator run satisfies post-implementation verification requirements:
+ * - Pure Q&A (0 delegations) or research/verify-only delegations succeed unless a delegation failed/cancelled.
+ * - Any run containing an `implement` delegation must have a completed `verify` delegation after
+ *   the last completed `implement`.
  */
 export function evaluateAcpDelegationEvidence(
   records: readonly AcpDelegationRecord[]
 ): AcpDelegationEvidenceResult {
+  if (records.length === 0) {
+    return { ok: true, status: 'completed' }
+  }
   const lastRecord = records.at(-1)
   if (lastRecord?.status === 'cancelled') {
     return { ok: false, status: 'failed', reason: 'DELEGATION_CANCELLED' }
   }
   if (lastRecord?.status === 'failed') {
     return { ok: false, status: 'failed', reason: 'DELEGATION_FAILED' }
+  }
+
+  const hasImplement = records.some((record) => record.role === 'implement')
+  if (!hasImplement) {
+    if (records.some((record) => record.status === 'cancelled')) {
+      return { ok: false, status: 'failed', reason: 'DELEGATION_CANCELLED' }
+    }
+    if (records.some((record) => record.status === 'failed')) {
+      return { ok: false, status: 'failed', reason: 'DELEGATION_FAILED' }
+    }
+    return { ok: true, status: 'completed' }
   }
 
   let lastCompletedImplementIndex = -1

@@ -274,6 +274,13 @@
     "readOnlyModel": "Sub-agent model: {{model}}",
     "sendTooltipWhileRunning": "Send after current run",
     "fileSuggestions": "File suggestions",
+    "mentionSuggestions": "Agents & files",
+    "noMentionsFound": "No matching agents or files",
+    "mentionGroupAcp": "External ACP Agents",
+    "mentionGroupSubagents": "Internal SubAgents",
+    "mentionGroupFiles": "Project Files",
+    "mentionBlockedInChat": "Chat mode is read-only. Switch to Execute, Code, or ACP Orchestrator mode to dispatch @agents.",
+    "mentionAcpBlockedInPlan": "Plan mode does not allow external ACP agents to modify the workspace. Switch to ACP Orchestrator, Code, or Execute mode first.",
     "loadingFiles": "Searching files...",
     "noFilesFound": "No matching files",
     "queueHeader": "Queued ({{count}})",
@@ -1476,6 +1483,8 @@
     "imageEditSourceRequired": "Select an image to edit first.",
     "agentError": "The agent encountered an error.",
     "agentFailed": "The agent failed to complete the request.",
+    "acpHooksUnavailable": "ACP Orchestrator mode cannot run while trusted preToolUse/postToolUse hooks are active. Switch to Execute/Code mode or disable tool hooks in Settings.",
+    "readOnlyHooksUnavailable": "Read-only/Plan mode cannot run while trusted preToolUse/postToolUse hooks are active. Switch to Execute/Code mode or disable tool hooks in Settings.",
     "chatError": "Something went wrong in this conversation.",
     "retryFailed": "Failed to retry message",
     "editResendFailed": "Failed to resend edited message",
@@ -1668,8 +1677,8 @@
       "description": "Investigate, clarify, and produce a reviewable plan first"
     },
     "acp": {
-      "label": "ACP (Delegate)",
-      "description": "Coordinator reads only and delegates edits and verification to sub-agents",
+      "label": "ACP Orchestrator",
+      "description": "Ola orchestrator investigates read-only and delegates edits and verification to external ACP agents and internal sub-agents",
       "unavailable": "Delegation is unavailable in this session",
       "unavailableRuntime": "TS Runtime is unavailable; ACP delegation cannot be enabled",
       "unavailableScenario": "The active scenario policy disables sub-agent delegation"

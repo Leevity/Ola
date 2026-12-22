@@ -25,6 +25,8 @@ export interface ToolContext {
   requestInteraction?: (
     interaction: Omit<PendingRuntimeInteraction, 'runId' | 'workspaceId' | 'createdAt'>
   ) => Promise<unknown>
+  /** Optional lightweight progress emitter for long-running delegated tools (e.g. external ACP). */
+  emitProgress?: (payload: Record<string, unknown>) => void
   runNested?: (input: unknown) => Promise<RunSnapshot>
   submitNested?: (
     input: unknown,
@@ -516,7 +518,18 @@ export class ToolExecutor implements AgentToolExecutor {
       let result: ToolResult
       let cause: string | null = null
       try {
-        const rawOutput = await tool.execute(input, { ...context, toolCallId: call.id })
+        const emitProgress =
+          context.emitProgress ??
+          ((payload: Record<string, unknown>) => {
+            void record('tool.progress', { id: call.id, name: call.name, ...payload }).catch(
+              () => undefined
+            )
+          })
+        const rawOutput = await tool.execute(input, {
+          ...context,
+          toolCallId: call.id,
+          emitProgress
+        })
         // A policy hook's post-processing is model-visible output, so it must
         // run before the result is recorded and before artifacts are derived.
         const output = tool.after

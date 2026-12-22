@@ -12,8 +12,34 @@ import type { AgentInfo } from '../user-content/agent-catalog'
 import {
   assertConversationModeAvailable,
   isAcpDelegationConversation,
+  isPlanConversation,
   isReadOnlyConversation
 } from './conversation-mode-policy'
+
+const PLAN_SUBAGENT_READ_ONLY_TOOLS = new Set([
+  'Read',
+  'read_text_file',
+  'LS',
+  'list_directory',
+  'Glob',
+  'glob_files',
+  'Find',
+  'find_files',
+  'Grep',
+  'git_status',
+  'WebSearch',
+  'web_search',
+  'WebFetch',
+  'web_fetch',
+  'MemoryList',
+  'MemoryRead',
+  'MemorySearch',
+  'desktop_observe',
+  'desktop_guide',
+  'desktop_stop',
+  'visualize_show_widget',
+  'CodeGraphExplore'
+])
 
 const MAX_DESCRIPTION_LENGTH = 256
 const MAX_PROMPT_LENGTH = 128 * 1024
@@ -40,7 +66,7 @@ function validateTaskInput(value: unknown): {
   prompt: string
   subagentType: string
   background: boolean
-  delegationRole?: 'implement' | 'verify'
+  delegationRole?: 'research' | 'implement' | 'verify'
   externalAgentId?: string
   teamName?: string
   name?: string
@@ -50,7 +76,12 @@ function validateTaskInput(value: unknown): {
   if (input.run_in_background !== undefined && input.run_in_background !== true)
     throw new RuntimeError('INVALID_TOOL_INPUT')
   const rawRole = input.delegation_role
-  if (rawRole !== undefined && rawRole !== 'implement' && rawRole !== 'verify') {
+  if (
+    rawRole !== undefined &&
+    rawRole !== 'research' &&
+    rawRole !== 'implement' &&
+    rawRole !== 'verify'
+  ) {
     throw new RuntimeError('INVALID_TOOL_INPUT')
   }
   return {
@@ -128,7 +159,7 @@ export function createSubAgentRuntimeTool(
         subagent_type: agents
           ? { type: 'string', enum: [...agentsByName.keys(), 'custom'] }
           : { type: 'string', minLength: 1, maxLength: 128 },
-        delegation_role: { type: 'string', enum: ['implement', 'verify'] },
+        delegation_role: { type: 'string', enum: ['research', 'implement', 'verify'] },
         external_agent_id: { type: 'string', minLength: 1, maxLength: 64 },
         run_in_background: { type: 'boolean', const: true },
         name: { type: 'string', minLength: 1, maxLength: 128 },
@@ -150,11 +181,20 @@ export function createSubAgentRuntimeTool(
       assertConversationModeAvailable(context.run)
       if (isReadOnlyConversation(context.run)) throw new RuntimeError('SUBAGENT_FORBIDDEN')
       const input = rawInput as ReturnType<typeof validateTaskInput>
+      const isPlanMode = isPlanConversation(context.run)
+      if (isPlanMode && (input.background || input.externalAgentId)) {
+        throw new RuntimeError('PLAN_DELEGATION_FORBIDDEN')
+      }
       if (isAcpDelegationConversation(context.run) && input.background) {
         throw new RuntimeError('ACP_BACKGROUND_DELEGATION_FORBIDDEN')
       }
       if (context.run.unattended) throw new RuntimeError('UNATTENDED_SUBAGENT_FORBIDDEN')
 
+      // Delegation routing priority:
+      // 1. Explicit `external_agent_id` -> external ACP agent (allowed in execute/code/acp).
+      // 2. Explicit non-'custom' `subagent_type` -> internal SubAgent from catalog.
+      // 3. In `acp` mode with `subagent_type === 'custom'` -> default external ACP backend if configured,
+      //    otherwise fall back to internal 'custom' SubAgent.
       let targetExternalAgentId = input.externalAgentId
       if (
         !targetExternalAgentId &&
@@ -196,12 +236,14 @@ export function createSubAgentRuntimeTool(
       // Sub-agents in ACP delegation may inherit desktop_observe/desktop_act/desktop_open/
       // desktop_guide/desktop_stop (serialized by DesktopEngineService's global ACP mutex and
       // gated by TsSafetyGate + parent approval cards). Recursive Task/Agent/Plan tools remain excluded.
+      // In Plan mode, sub-agents are strictly confined to read-only investigation tools.
       const childToolNames = (context.run.toolNames ?? []).filter(
         (toolName) =>
           toolName !== 'Task' &&
           toolName !== 'Agent' &&
           toolName !== 'EnterPlanMode' &&
           toolName !== 'ExitPlanMode' &&
+          (!isPlanMode || PLAN_SUBAGENT_READ_ONLY_TOOLS.has(toolName)) &&
           (!selectedAgent ||
             // `*` means "every tool the parent run already has". The renderer has honoured it
             // all along; matching it here stops an agent written with a wildcard from getting
@@ -257,6 +299,7 @@ export function createSubAgentRuntimeTool(
         sessionId: randomUUID(),
         workspaceId: context.run.workspaceId,
         environmentId: context.run.environmentId,
+        ...(isPlanMode ? { conversationMode: 'chat' as const } : {}),
         ...(context.run.workingDirectory ? { workingDirectory: context.run.workingDirectory } : {}),
         ...(context.run.extensionIds?.length ? { extensionIds: context.run.extensionIds } : {}),
         ...(childToolNames.length ? { toolNames: childToolNames } : {}),

@@ -1,5 +1,11 @@
 import { nanoid } from 'nanoid'
-import { createSelectFileTag, createSelectPluginTag, parseSelectFileText } from './select-file-tags'
+import {
+  createSelectAgentTag,
+  createSelectFileTag,
+  createSelectPluginTag,
+  parseSelectFileText,
+  type SelectAgentTargetKind
+} from './select-file-tags'
 
 export interface SelectedFileItem {
   id: string
@@ -31,7 +37,19 @@ export interface EditorPluginNode {
   prompt: string
 }
 
-export type EditorDocumentNode = EditorTextNode | EditorFileNode | EditorPluginNode
+export interface EditorAgentNode {
+  type: 'agent'
+  id: string
+  targetKind: SelectAgentTargetKind
+  targetId: string
+  label: string
+}
+
+export type EditorDocumentNode =
+  | EditorTextNode
+  | EditorFileNode
+  | EditorPluginNode
+  | EditorAgentNode
 
 interface SerializeOptions {
   appendUnreferencedFiles?: boolean
@@ -97,6 +115,20 @@ function createPluginNode(pluginId: string, label: string, prompt: string): Edit
     pluginId,
     label,
     prompt
+  }
+}
+
+export function createAgentReferenceNode(
+  targetKind: SelectAgentTargetKind,
+  targetId: string,
+  label: string
+): EditorAgentNode {
+  return {
+    type: 'agent',
+    id: nanoid(),
+    targetKind,
+    targetId,
+    label: label.trim() || targetId
   }
 }
 
@@ -202,6 +234,7 @@ export function getFilePlainText(node: EditorFileNode, files: SelectedFileItem[]
 export function getNodePlainText(node: EditorDocumentNode, files: SelectedFileItem[]): string {
   if (node.type === 'text') return node.text
   if (node.type === 'file') return getFilePlainText(node, files)
+  if (node.type === 'agent') return `@${node.label || node.targetId}`
   return node.label || node.pluginId
 }
 
@@ -234,6 +267,13 @@ export function serializeEditorDocument(
           pluginId: node.pluginId,
           label: node.label,
           prompt: node.prompt
+        })
+      }
+      if (node.type === 'agent') {
+        return createSelectAgentTag({
+          targetKind: node.targetKind,
+          targetId: node.targetId,
+          label: node.label
         })
       }
       const file = files.find((item) => item.id === node.fileId)
@@ -277,6 +317,11 @@ export function deserializeEditorState(
 
     if (segment.type === 'plugin') {
       document.push(createPluginNode(segment.pluginId, segment.label, segment.prompt))
+      continue
+    }
+
+    if (segment.type === 'agent') {
+      document.push(createAgentReferenceNode(segment.targetKind, segment.targetId, segment.label))
       continue
     }
 

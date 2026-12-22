@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { FileCode2, Puzzle } from 'lucide-react'
+import { Bot, FileCode2, Puzzle, Terminal } from 'lucide-react'
 import { Badge } from '@renderer/components/ui/badge'
 import { cn } from '@renderer/lib/utils'
 import { parseSelectFileText } from '@renderer/lib/select-file-tags'
@@ -24,15 +24,21 @@ export function SelectFileInlineText({
           return <React.Fragment key={`${segment.raw}-${index}`}>{segment.text}</React.Fragment>
         }
         const isPlugin = segment.type === 'plugin'
-        const Icon = isPlugin ? Puzzle : FileCode2
+        const isAgent = segment.type === 'agent'
+        const isAcpAgent = isAgent && segment.targetKind === 'acp'
+        const Icon = isPlugin ? Puzzle : isAcpAgent ? Terminal : isAgent ? Bot : FileCode2
         const badgeClassName = isPlugin
           ? 'border-violet-500/20 bg-violet-500/10 text-violet-700 dark:text-violet-300'
-          : 'border-blue-500/20 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+          : isAcpAgent
+            ? 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+            : isAgent
+              ? 'border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+              : 'border-blue-500/20 bg-blue-500/10 text-blue-700 dark:text-blue-300'
 
         if (overlay) {
           return (
             <span key={`${segment.raw}-${index}`} className="relative inline-block align-baseline">
-              <span className="invisible">{isPlugin ? segment.text : segment.raw}</span>
+              <span className="invisible">{isPlugin || isAgent ? segment.text : segment.raw}</span>
               <Badge
                 variant="secondary"
                 className={cn(

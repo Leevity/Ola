@@ -3,7 +3,7 @@ import { isImeCommitKey } from '@renderer/lib/keyboard-composition'
 import { arbitrateComposerKey } from '@renderer/lib/recommendation/assist-policy'
 import type { SelectedFileItem } from '@renderer/lib/select-file-editor'
 import type { FileAwareEditorHandle } from '../FileAwareEditor'
-import type { FileSearchItem, SlashSuggestionItem } from './input-area-helpers'
+import type { MentionSuggestionItem, SlashSuggestionItem } from './input-area-helpers'
 
 export function useInputAreaKeyDown({
   compositionEndedAtRef,
@@ -13,14 +13,14 @@ export function useInputAreaKeyDown({
   slashMenuOpen,
   hotFileHint,
   hintRef,
-  fileSearchResults,
+  flatMentionItems,
   selectedFileSearchIndex,
   setSelectedFileSearchIndex,
   filteredSlashSuggestions,
   selectedSlashIndex,
   setSelectedSlashIndex,
   activeFileMention,
-  insertSelectedFile,
+  applyMentionSuggestion,
   applySlashSuggestion,
   dismissHint,
   acceptSuggestion,
@@ -42,14 +42,14 @@ export function useInputAreaKeyDown({
     acceptCurrentCandidate: () => boolean
   }
   hintRef: React.RefObject<unknown>
-  fileSearchResults: FileSearchItem[]
+  flatMentionItems: MentionSuggestionItem[]
   selectedFileSearchIndex: number
   setSelectedFileSearchIndex: React.Dispatch<React.SetStateAction<number>>
   filteredSlashSuggestions: SlashSuggestionItem[]
   selectedSlashIndex: number
   setSelectedSlashIndex: React.Dispatch<React.SetStateAction<number>>
   activeFileMention: { start: number; end: number; query: string } | null
-  insertSelectedFile: (filePath: string) => void
+  applyMentionSuggestion: (item: MentionSuggestionItem) => void
   applySlashSuggestion: (item: SlashSuggestionItem) => void
   dismissHint: () => void
   acceptSuggestion: () => string | null
@@ -82,24 +82,24 @@ export function useInputAreaKeyDown({
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowDown') {
           e.preventDefault()
           setSelectedFileSearchIndex((prev) =>
-            fileSearchResults.length === 0 ? 0 : (prev + 1) % fileSearchResults.length
+            flatMentionItems.length === 0 ? 0 : (prev + 1) % flatMentionItems.length
           )
           return
         }
         if (!e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowUp') {
           e.preventDefault()
           setSelectedFileSearchIndex((prev) =>
-            fileSearchResults.length === 0
+            flatMentionItems.length === 0
               ? 0
-              : (prev - 1 + fileSearchResults.length) % fileSearchResults.length
+              : (prev - 1 + flatMentionItems.length) % flatMentionItems.length
           )
           return
         }
         if (!e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 'Tab' || e.key === 'Enter')) {
-          const selectedFile = fileSearchResults[selectedFileSearchIndex]
-          if (selectedFile) {
+          const selectedItem = flatMentionItems[selectedFileSearchIndex]
+          if (selectedItem) {
             e.preventDefault()
-            insertSelectedFile(selectedFile.path)
+            applyMentionSuggestion(selectedItem)
             return
           }
         }
@@ -194,14 +194,14 @@ export function useInputAreaKeyDown({
       slashMenuOpen,
       hotFileHint,
       hintRef,
-      fileSearchResults,
+      flatMentionItems,
       selectedFileSearchIndex,
       setSelectedFileSearchIndex,
       filteredSlashSuggestions,
       selectedSlashIndex,
       setSelectedSlashIndex,
       activeFileMention,
-      insertSelectedFile,
+      applyMentionSuggestion,
       applySlashSuggestion,
       dismissHint,
       acceptSuggestion,

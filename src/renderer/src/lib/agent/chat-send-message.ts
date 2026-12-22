@@ -88,10 +88,15 @@ import {
 import {
   buildChatModePromptContextCacheKey,
   buildChatModeSystemPrompt,
+  filterAcpCoordinatorToolDefinitions,
   filterChatModeToolDefinitions,
   sortToolDefinitionsForTaskProfile,
   hasChatModePluginTools
 } from '@renderer/lib/chat-mode-tools'
+import { IPC } from '@renderer/lib/ipc/channels'
+import { resolveAgentMentionDispatch } from '@renderer/lib/select-file-tags'
+import { resolveAvailableExternalAcpAgents } from '../../../../shared/acp/config'
+import type { AcpOrchestratorCatalogContext } from './system-prompt'
 import { ensureDefaultChatWorkingFolder } from '@renderer/lib/chat-working-folder'
 import { ensureRequestToolCatalogFresh } from '@renderer/lib/tools/dynamic-tool-catalog'
 import { validateGoalObjective } from '@renderer/lib/agent/goal-context'
@@ -307,6 +312,34 @@ export async function sendChatMessage(
       {
         description: resolvedCommand.error
       }
+    )
+    return
+  }
+
+  const preflightSession = chatStore.sessions.find((item) => item.id === sessionId)
+  const preflightPlanMode =
+    Boolean(options?.enablePlanMode) || useUIStore.getState().isPlanModeEnabled(sessionId)
+  const preflightConversationMode: ConversationMode | undefined =
+    options?.conversationMode ??
+    (preflightSession?.mode === 'chat' ? 'chat' : preflightPlanMode ? 'plan' : undefined)
+  const agentMentionDispatch = resolveAgentMentionDispatch(text, preflightConversationMode)
+  if (agentMentionDispatch.blockedReason === 'chat-readonly') {
+    toast.error(
+      i18n.t('input.mentionBlockedInChat', {
+        ns: 'chat',
+        defaultValue:
+          'Chat mode is read-only. Switch to Execute, Code, or ACP Orchestrator mode to dispatch @agents.'
+      })
+    )
+    return
+  }
+  if (agentMentionDispatch.blockedReason === 'plan-acp-forbidden') {
+    toast.error(
+      i18n.t('input.mentionAcpBlockedInPlan', {
+        ns: 'chat',
+        defaultValue:
+          'Plan mode does not allow external ACP agents to modify the workspace. Switch to ACP Orchestrator, Code, or Execute mode first.'
+      })
     )
     return
   }
@@ -1135,6 +1168,41 @@ export async function sendChatMessage(
         session?.taskProfile ?? 'work'
       )
 
+      const effectiveConversationMode: ConversationMode | undefined =
+        options?.conversationMode ?? (isPlanMode ? 'plan' : undefined)
+
+      let acpCatalog: AcpOrchestratorCatalogContext | null = null
+      let acpCatalogDigest: string | null = null
+      if (effectiveConversationMode === 'acp') {
+        const [catalogPayload, subAgentsPayload] = await Promise.all([
+          ipcClient.invoke(IPC.ACP_CATALOG_LIST).catch(() => null),
+          ipcClient.invoke('agents:list').catch(() => null)
+        ])
+        const { defaultDelegationBackend, externalAgents } =
+          resolveAvailableExternalAcpAgents(catalogPayload)
+        const subAgents = Array.isArray(subAgentsPayload)
+          ? (subAgentsPayload as Array<{ name?: unknown; description?: unknown }>)
+              .filter(
+                (item): item is { name: string; description?: string } =>
+                  typeof item?.name === 'string'
+              )
+              .map((item) => ({
+                name: item.name,
+                ...(typeof item.description === 'string' ? { description: item.description } : {})
+              }))
+          : []
+        acpCatalog = {
+          defaultDelegationBackend,
+          externalAgents,
+          subAgents
+        }
+        acpCatalogDigest = JSON.stringify({
+          defaultDelegationBackend,
+          externalAgentIds: externalAgents.map((a) => `${a.id}:${a.permissionMode ?? ''}`).sort(),
+          subAgentNames: subAgents.map((s) => s.name).sort()
+        })
+      }
+
       const requestCandidateToolDefs = isPlanMode
         ? promptCandidateToolDefs.filter((t) => PLAN_MODE_ALLOWED_TOOLS.has(t.name))
         : promptCandidateToolDefs
@@ -1144,7 +1212,11 @@ export async function sendChatMessage(
         providerResolution.autoSelection?.target === 'fast' &&
         providerResolution.autoSelection.toolsAllowed === false &&
         source !== 'continue'
-      const promptToolDefs = autoSelectedFastWithoutTools ? [] : promptCandidateToolDefs
+      const promptToolDefs = autoSelectedFastWithoutTools
+        ? []
+        : effectiveConversationMode === 'acp'
+          ? filterAcpCoordinatorToolDefinitions(promptCandidateToolDefs)
+          : promptCandidateToolDefs
       const promptAllowsToolContext = !autoSelectedFastWithoutTools
       const requestToolDefs = autoSelectedFastWithoutTools ? [] : requestCandidateToolDefs
 
@@ -1153,6 +1225,9 @@ export async function sendChatMessage(
         sessionId,
         session,
         mode,
+        conversationMode: effectiveConversationMode,
+        acpCatalog,
+        acpCatalogDigest,
         isPlanMode,
         language: settings.language,
         baseSystemPrompt: settings.systemPrompt || '',
@@ -1453,8 +1528,6 @@ export async function sendChatMessage(
           flushRuntimeForegroundMutations()
         }
 
-        const effectiveConversationMode: ConversationMode | undefined =
-          options?.conversationMode ?? (isPlanMode ? 'plan' : undefined)
         if (
           effectiveConversationMode === 'acp' &&
           !effectiveToolDefs.some((tool) => tool.name === 'Task' || tool.name === 'Agent')
@@ -1481,7 +1554,9 @@ export async function sendChatMessage(
                   : {}),
                 modelSource: tsAgentModelSource,
                 ...(imageModelSource ? { imageModelSource } : {}),
-                prompt: tsAgentEligibility.prompt,
+                prompt: agentMentionDispatch.dispatchInstructions
+                  ? `${tsAgentEligibility.prompt}\n\n${agentMentionDispatch.dispatchInstructions}`
+                  : tsAgentEligibility.prompt,
                 ...(tsAgentEligibility.promptImages.length
                   ? { promptImages: tsAgentEligibility.promptImages }
                   : {}),

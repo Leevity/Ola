@@ -152,3 +152,69 @@ export function normalizeAcpAgentsConfig(raw: unknown): AcpAgentsUserConfig {
     customAgents
   }
 }
+
+export interface ResolvedExternalAcpCatalogItem {
+  id: string
+  name: string
+  permissionMode?: AcpPermissionMode
+  description?: string
+}
+
+export interface AcpCatalogListPayloadLike {
+  catalog?: Array<{
+    id: string
+    name: string
+    acp?: boolean
+    description?: string
+  }>
+  scan?: {
+    entries?: Record<string, { found?: boolean; acpAvailable?: boolean }>
+  }
+  config?: Partial<AcpAgentsUserConfig> | null
+}
+
+/**
+ * Resolves enabled & available external ACP agents from an `ACP_CATALOG_LIST` payload,
+ * applying `config.overrides` and merging enabled `config.customAgents`.
+ */
+export function resolveAvailableExternalAcpAgents(payload: unknown): {
+  defaultDelegationBackend: string
+  externalAgents: ResolvedExternalAcpCatalogItem[]
+} {
+  const data = (
+    payload && typeof payload === 'object' ? payload : null
+  ) as AcpCatalogListPayloadLike | null
+  const config = data?.config ?? undefined
+  const overrides = config?.overrides ?? {}
+  const seen = new Set<string>()
+  const externalAgents: ResolvedExternalAcpCatalogItem[] = []
+
+  for (const entry of data?.catalog ?? []) {
+    const scanEntry = data?.scan?.entries?.[entry.id]
+    const override = overrides[entry.id]
+    const isAvailable = Boolean(entry.acp && scanEntry?.found && scanEntry.acpAvailable !== false)
+    if (!isAvailable || override?.enabled === false) continue
+    seen.add(entry.id)
+    externalAgents.push({
+      id: entry.id,
+      name: entry.name,
+      ...(override?.permissionMode ? { permissionMode: override.permissionMode } : {}),
+      ...(entry.description ? { description: entry.description } : {})
+    })
+  }
+
+  for (const custom of config?.customAgents ?? []) {
+    if (!custom?.enabled || !custom.id || seen.has(custom.id)) continue
+    seen.add(custom.id)
+    externalAgents.push({
+      id: custom.id,
+      name: custom.name || custom.id,
+      ...(custom.permissionMode ? { permissionMode: custom.permissionMode } : {})
+    })
+  }
+
+  return {
+    defaultDelegationBackend: config?.defaultDelegationBackend || 'subagent',
+    externalAgents
+  }
+}

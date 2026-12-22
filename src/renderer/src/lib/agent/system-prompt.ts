@@ -177,9 +177,79 @@ export interface SystemPromptPart {
   text: string
 }
 
+export interface AcpOrchestratorExternalAgentInfo {
+  id: string
+  name: string
+  permissionMode?: string
+  description?: string
+}
+
+export interface AcpOrchestratorSubAgentInfo {
+  name: string
+  description?: string
+}
+
+export interface AcpOrchestratorCatalogContext {
+  defaultDelegationBackend?: string
+  externalAgents: AcpOrchestratorExternalAgentInfo[]
+  subAgents: AcpOrchestratorSubAgentInfo[]
+}
+
+export function buildAcpOrchestratorSection(params: {
+  acpCatalog?: AcpOrchestratorCatalogContext | null
+}): string {
+  const catalog = params.acpCatalog
+  const lines: string[] = [
+    '\n## Mode: ACP Orchestrator (ACTIVE)',
+    'You are the top-level **Task Orchestrator**. You do NOT directly edit files or run mutating shell commands.',
+    '- Use read-only investigation tools (`Read`, `Grep`, `Glob`, `LS`, `WebSearch`, `WebFetch`, `Memory*`) to gather context before delegating.',
+    '- Use `AskUserQuestion` when requirements are ambiguous.',
+    '- Delegate execution through the `Task` (or `Agent`) tool with an explicit `delegation_role`:',
+    '  - `delegation_role: "research"`: read-only investigation or codebase analysis (does NOT require a follow-up `verify` delegation).',
+    '  - `delegation_role: "implement"`: code edits, file changes, or mutating tasks. Whenever any `implement` delegation completes, you MUST run a follow-up `delegation_role: "verify"` delegation before finishing.',
+    '  - `delegation_role: "verify"`: tests, lint/typecheck, code review, or regression verification after `implement`.',
+    '- To dispatch to an external ACP agent, pass `external_agent_id: "<id>"`.',
+    '- To dispatch to an internal SubAgent, pass `subagent_type: "<name>"`.'
+  ]
+
+  if (catalog?.defaultDelegationBackend) {
+    lines.push(`- Default delegation backend: \`${catalog.defaultDelegationBackend}\``)
+  }
+
+  lines.push('\n### Available External ACP Agents')
+  if (catalog && catalog.externalAgents.length > 0) {
+    for (const agent of catalog.externalAgents) {
+      const details = [
+        `external_agent_id: \`${agent.id}\``,
+        agent.permissionMode ? `permissionMode: ${agent.permissionMode}` : '',
+        agent.description?.trim() ? agent.description.trim() : ''
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      lines.push(`- **${agent.name}** (${details})`)
+    }
+  } else {
+    lines.push('- None currently enabled/available. Delegate to internal SubAgents instead.')
+  }
+
+  lines.push('\n### Available Internal SubAgents')
+  if (catalog && catalog.subAgents.length > 0) {
+    for (const sub of catalog.subAgents) {
+      const desc = sub.description?.trim() ? `: ${sub.description.trim()}` : ''
+      lines.push(`- \`${sub.name}\`${desc}`)
+    }
+  } else {
+    lines.push('- `custom`: General-purpose internal sub-agent')
+  }
+
+  return lines.join('\n')
+}
+
 export interface BuildSystemPromptOptions {
   taskProfile?: TaskProfile
   mode: 'clarify' | 'execute'
+  conversationMode?: import('../conversation-mode').ConversationMode
+  acpCatalog?: AcpOrchestratorCatalogContext | null
   workingFolder?: string
   sessionId?: string
   userRules?: string
@@ -514,6 +584,10 @@ export function buildSystemPromptParts(options: BuildSystemPromptOptions): Syste
         `</user_rules>`
       )
     }
+  }
+
+  if (options.conversationMode === 'acp') {
+    push('instructions', buildAcpOrchestratorSection({ acpCatalog: options.acpCatalog }))
   }
 
   return parts

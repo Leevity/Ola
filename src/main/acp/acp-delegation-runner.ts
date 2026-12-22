@@ -78,6 +78,20 @@ export async function runExternalAcpDelegation(
     stdio: ['pipe', 'pipe', 'pipe']
   })
 
+  let rejectSpawnError: ((error: Error) => void) | null = null
+  const spawnErrorPromise = new Promise<never>((_resolve, reject) => {
+    rejectSpawnError = reject
+  })
+  // Prevent unhandled rejection if spawn succeeds or fails after race settles.
+  spawnErrorPromise.catch(() => undefined)
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    const message =
+      error.code === 'ENOENT'
+        ? `ACP_CLI_NOT_FOUND: ${agent.command}`
+        : `ACP_CLI_SPAWN_FAILED: ${error.message || agent.command}`
+    rejectSpawnError?.(new Error(message))
+  })
+
   const sanitizedStdout = sanitizeNdjson(child.stdout, () => undefined)
   const webOut = Writable.toWeb(child.stdin) as WritableStream<Uint8Array>
   const webIn = Readable.toWeb(sanitizedStdout) as ReadableStream<Uint8Array>
@@ -90,13 +104,60 @@ export async function runExternalAcpDelegation(
     stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000)
   })
 
+  let pendingProgressText = ''
+  let progressTimer: ReturnType<typeof setTimeout> | null = null
+  const flushProgressDelta = (): void => {
+    if (progressTimer) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+    }
+    if (!pendingProgressText) return
+    const text = pendingProgressText
+    pendingProgressText = ''
+    input.context.emitProgress?.({
+      backend: 'external-acp',
+      agentId: agent.id,
+      agentName: agent.name,
+      kind: 'delta',
+      text
+    })
+  }
+
   const client = new ClientApp({ name: 'Ola' })
   client.onNotification('session/update', ({ params }) => {
     if (!acpSessionId || params.sessionId !== acpSessionId) return
-    const update = params.update
+    const update = params.update as Record<string, unknown>
     if (update.sessionUpdate === 'agent_message_chunk') {
       const text = extractTextContent(update.content)
-      if (text) chunks.push(text)
+      if (text) {
+        chunks.push(text)
+        pendingProgressText += text
+        if (pendingProgressText.length >= 256) {
+          flushProgressDelta()
+        } else if (!progressTimer) {
+          progressTimer = setTimeout(flushProgressDelta, 250)
+        }
+      }
+    } else if (
+      update.sessionUpdate === 'tool_call' ||
+      update.sessionUpdate === 'tool_call_update'
+    ) {
+      flushProgressDelta()
+      const title =
+        typeof update.title === 'string'
+          ? update.title
+          : typeof update.name === 'string'
+            ? update.name
+            : 'tool'
+      const status = typeof update.status === 'string' ? update.status : update.sessionUpdate
+      input.context.emitProgress?.({
+        backend: 'external-acp',
+        agentId: agent.id,
+        agentName: agent.name,
+        kind: 'tool_call',
+        title,
+        status
+      })
     }
   })
 
@@ -166,32 +227,42 @@ export async function runExternalAcpDelegation(
 
   try {
     const appVersion = typeof app?.getVersion === 'function' ? app.getVersion() : '1.0.0'
-    await connection.agent.request(
-      'initialize',
-      {
-        protocolVersion: 1,
-        clientInfo: { name: 'Ola', version: appVersion },
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
-      },
-      { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true }
-    )
+    await Promise.race([
+      connection.agent.request(
+        'initialize',
+        {
+          protocolVersion: 1,
+          clientInfo: { name: 'Ola', version: appVersion },
+          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
+        },
+        { cancellationSignal: AbortSignal.timeout(15_000), stopWaitingOnCancel: true }
+      ),
+      spawnErrorPromise
+    ])
 
-    const sessionResponse = await connection.agent.request(
-      'session/new',
-      { cwd, mcpServers: (mcpConfigPath ? [] : mcpServers) as never },
-      { cancellationSignal: AbortSignal.timeout(30_000), stopWaitingOnCancel: true }
-    )
+    const sessionResponse = await Promise.race([
+      connection.agent.request(
+        'session/new',
+        { cwd, mcpServers: (mcpConfigPath ? [] : mcpServers) as never },
+        { cancellationSignal: AbortSignal.timeout(30_000), stopWaitingOnCancel: true }
+      ),
+      spawnErrorPromise
+    ])
     acpSessionId = sessionResponse.sessionId
 
-    await connection.agent.request(
-      'session/prompt',
-      {
-        sessionId: acpSessionId,
-        prompt: [{ type: 'text', text: input.prompt }]
-      },
-      { cancellationSignal: input.context.signal, stopWaitingOnCancel: true }
-    )
+    await Promise.race([
+      connection.agent.request(
+        'session/prompt',
+        {
+          sessionId: acpSessionId,
+          prompt: [{ type: 'text', text: input.prompt }]
+        },
+        { cancellationSignal: input.context.signal, stopWaitingOnCancel: true }
+      ),
+      spawnErrorPromise
+    ])
 
+    flushProgressDelta()
     const report = chunks.join('').trim()
     return {
       runId,
@@ -201,6 +272,7 @@ export async function runExternalAcpDelegation(
       ...(report ? { report } : {})
     }
   } catch (error) {
+    flushProgressDelta()
     if (input.context.signal.aborted) {
       return {
         runId,
@@ -211,14 +283,23 @@ export async function runExternalAcpDelegation(
       }
     }
     const detail = error instanceof Error ? error.message : String(error)
+    const trimmedStderr = stderrTail.trim().slice(-500)
+    const reason =
+      detail && trimmedStderr && !detail.includes(trimmedStderr)
+        ? `${detail} (stderr: ${trimmedStderr})`
+        : detail || trimmedStderr || 'EXTERNAL_ACP_EXECUTION_FAILED'
     return {
       runId,
       agentId: agent.id,
       agentName: agent.name,
       status: 'failed',
-      reason: detail || stderrTail || 'EXTERNAL_ACP_EXECUTION_FAILED'
+      reason
     }
   } finally {
+    if (progressTimer) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+    }
     input.context.signal.removeEventListener('abort', onAbort)
     connection.close()
     killProcessTree(child, 'SIGTERM')

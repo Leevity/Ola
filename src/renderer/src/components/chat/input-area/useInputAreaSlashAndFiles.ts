@@ -6,7 +6,12 @@ import { useShallow } from 'zustand/react/shallow'
 import { listCommands, type CommandCatalogItem } from '@renderer/lib/commands/command-loader'
 import { useHotFileHint } from '@renderer/lib/recommendation/use-hot-file-hint'
 import { APP_PLUGIN_DESCRIPTORS, type AppPluginId } from '@renderer/lib/app-plugin/types'
-import { createSelectFileToken, getSelectFileMentionQuery } from '@renderer/lib/select-file-tags'
+import {
+  createSelectAgentTag,
+  createSelectFileToken,
+  getSelectFileMentionQuery,
+  type SelectAgentTargetKind
+} from '@renderer/lib/select-file-tags'
 import {
   createPluginReferenceNode,
   createTextReplacementNode,
@@ -15,7 +20,9 @@ import {
   type EditorDocumentNode,
   type SelectedFileItem
 } from '@renderer/lib/select-file-editor'
+import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { resolveAvailableExternalAcpAgents } from '../../../../../shared/acp/config'
 import type { FileAwareEditorHandle } from '../FileAwareEditor'
 import {
   BUILTIN_SLASH_COMMANDS,
@@ -25,6 +32,7 @@ import {
   scoreSlashCommand,
   type AppPluginPromptItem,
   type FileSearchItem,
+  type MentionSuggestionItem,
   type SlashSuggestionItem
 } from './input-area-helpers'
 
@@ -81,6 +89,13 @@ export function useInputAreaSlashAndFiles({
   const [fileSearchResults, setFileSearchResults] = React.useState<FileSearchItem[]>([])
   const [fileSearchLoading, setFileSearchLoading] = React.useState(false)
   const [selectedFileSearchIndex, setSelectedFileSearchIndex] = React.useState(0)
+  const [acpAgents, setAcpAgents] = React.useState<
+    Array<{ id: string; name: string; permissionMode?: string; description?: string }>
+  >([])
+  const [subAgents, setSubAgents] = React.useState<Array<{ name: string; description?: string }>>(
+    []
+  )
+  const [agentsLoading, setAgentsLoading] = React.useState(false)
 
   const { installedSkills, skillsLoading, loadSkills } = useSkillsStore(
     useShallow((s) => ({
@@ -100,7 +115,7 @@ export function useInputAreaSlashAndFiles({
   }, [editorSelection.end, editorSelection.start, text])
 
   const fileQuery = activeFileMention?.query.trim() ?? ''
-  const fileMenuOpen = projectScoped && Boolean(activeFileMention)
+  const fileMenuOpen = Boolean(activeFileMention)
   const slashQuery = React.useMemo(() => getSlashCommandQuery(text), [text])
 
   const availableAppPlugins = React.useMemo<AppPluginPromptItem[]>(() => {
@@ -239,7 +254,43 @@ export function useInputAreaSlashAndFiles({
   }, [filteredSlashSuggestions.length, rootRef, selectedSlashIndex, slashMenuOpen])
 
   React.useEffect(() => {
-    if (!fileMenuOpen || !workingFolder) {
+    if (!fileMenuOpen) {
+      setAgentsLoading(false)
+      return
+    }
+    let cancelled = false
+    setAgentsLoading(true)
+    void Promise.all([
+      ipcClient.invoke(IPC.ACP_CATALOG_LIST).catch(() => null),
+      ipcClient.invoke('agents:list').catch(() => null)
+    ])
+      .then(([catalogPayload, subAgentsPayload]) => {
+        if (cancelled) return
+        const { externalAgents: nextAcp } = resolveAvailableExternalAcpAgents(catalogPayload)
+        const nextSubAgents = Array.isArray(subAgentsPayload)
+          ? (subAgentsPayload as Array<{ name?: unknown; description?: unknown }>)
+              .filter(
+                (item): item is { name: string; description?: string } =>
+                  typeof item?.name === 'string'
+              )
+              .map((item) => ({
+                name: item.name,
+                ...(typeof item.description === 'string' ? { description: item.description } : {})
+              }))
+          : []
+        setAcpAgents(nextAcp)
+        setSubAgents(nextSubAgents)
+      })
+      .finally(() => {
+        if (!cancelled) setAgentsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [fileMenuOpen])
+
+  React.useEffect(() => {
+    if (!fileMenuOpen || !projectScoped || !workingFolder) {
       setFileSearchResults([])
       setFileSearchLoading(false)
       return
@@ -450,12 +501,92 @@ export function useInputAreaSlashAndFiles({
     [insertPluginPrompt, insertSlashCommand, selectSlashSkill]
   )
 
+  const flatMentionItems = React.useMemo<MentionSuggestionItem[]>(() => {
+    const q = fileQuery.toLowerCase()
+    const matches = (...fields: Array<string | undefined>): boolean =>
+      !q || fields.some((field) => field?.toLowerCase().includes(q))
+
+    const items: MentionSuggestionItem[] = []
+    for (const agent of acpAgents) {
+      if (matches(agent.name, agent.id, agent.description)) {
+        items.push({
+          kind: 'acp',
+          key: `acp:${agent.id}`,
+          targetId: agent.id,
+          label: agent.name,
+          permissionMode: agent.permissionMode,
+          description: agent.description
+        })
+      }
+    }
+    for (const sub of subAgents) {
+      if (matches(sub.name, sub.description)) {
+        items.push({
+          kind: 'subagent',
+          key: `subagent:${sub.name}`,
+          targetId: sub.name,
+          label: sub.name,
+          description: sub.description
+        })
+      }
+    }
+    if (projectScoped && workingFolder) {
+      for (const file of fileSearchResults) {
+        items.push({
+          kind: 'file',
+          key: `file:${file.path}`,
+          name: file.name,
+          path: file.path
+        })
+      }
+    }
+    return items
+  }, [acpAgents, fileQuery, fileSearchResults, projectScoped, subAgents, workingFolder])
+
+  const insertSelectedAgent = React.useCallback(
+    (targetKind: SelectAgentTargetKind, targetId: string, label: string) => {
+      setSelectedSkill(null)
+      const mention = activeFileMention ?? {
+        start: editorSelection.start,
+        end: editorSelection.end
+      }
+      const suffix =
+        text.slice(mention.end).startsWith(' ') || text.slice(mention.end).startsWith('\n')
+          ? ''
+          : ' '
+      const tag = createSelectAgentTag({ targetKind, targetId, label })
+      if (!tag) return
+      replaceSelectionWithText(`${tag}${suffix}`, mention, 0)
+    },
+    [
+      activeFileMention,
+      editorSelection.end,
+      editorSelection.start,
+      replaceSelectionWithText,
+      setSelectedSkill,
+      text
+    ]
+  )
+
+  const applyMentionSuggestion = React.useCallback(
+    (item: MentionSuggestionItem) => {
+      if (item.kind === 'file') {
+        insertSelectedFile(item.path)
+        return
+      }
+      insertSelectedAgent(item.kind, item.targetId, item.label)
+    },
+    [insertSelectedAgent, insertSelectedFile]
+  )
+
   return {
     activeFileMention,
     fileQuery,
     fileMenuOpen,
     fileSearchResults,
     fileSearchLoading,
+    agentsLoading,
+    flatMentionItems,
     selectedFileSearchIndex,
     setSelectedFileSearchIndex,
     slashQuery,
@@ -466,6 +597,8 @@ export function useInputAreaSlashAndFiles({
     setSelectedSlashIndex,
     hotFileHint,
     insertSelectedFile,
+    insertSelectedAgent,
+    applyMentionSuggestion,
     insertSlashCommand,
     selectSlashSkill,
     insertPluginPrompt,

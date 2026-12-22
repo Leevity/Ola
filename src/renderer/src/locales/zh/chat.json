@@ -274,6 +274,13 @@
     "readOnlyModel": "子 Agent 模型：{{model}}",
     "sendTooltipWhileRunning": "当前运行结束后发送",
     "fileSuggestions": "文件建议",
+    "mentionSuggestions": "代理与文件",
+    "noMentionsFound": "未找到匹配的代理或文件",
+    "mentionGroupAcp": "ACP 外部代理",
+    "mentionGroupSubagents": "内部 SubAgent",
+    "mentionGroupFiles": "项目文件",
+    "mentionBlockedInChat": "当前为只读 Chat 模式，@代理 调度需切换到通用执行、编程或 ACP 编排模式。",
+    "mentionAcpBlockedInPlan": "计划模式不允许外部 ACP 代理修改工作区，请先切换到 ACP 编排、编程或通用执行模式。",
     "loadingFiles": "正在搜索文件...",
     "noFilesFound": "未找到匹配文件",
     "queueHeader": "排队中（{{count}}）",
@@ -1473,6 +1480,8 @@
     "imageEditSourceRequired": "图像编辑需要提供至少一张源图片。",
     "agentError": "运行出错",
     "agentFailed": "执行失败",
+    "acpHooksUnavailable": "项目启用了受信 preToolUse/postToolUse Hook，无法在 ACP 编排模式下运行。请切换到通用执行/编程模式，或在设置中关闭工具 Hook。",
+    "readOnlyHooksUnavailable": "项目启用了受信 preToolUse/postToolUse Hook，无法在只读/计划模式下运行。请切换到通用执行/编程模式，或在设置中关闭工具 Hook。",
     "chatError": "对话请求出错",
     "cannotContinueSafely": "无法安全继续执行",
     "cannotContinueSafelyDesc": "缺少此前 {{count}} 次工具调用的结果{{tools}}。请重新发送该轮对话，避免重复执行工具。",
@@ -1668,8 +1677,8 @@
       "description": "先调研澄清并产出可审阅计划，不直接改代码"
     },
     "acp": {
-      "label": "ACP（委派）",
-      "description": "主代理仅只读调研并委派子代理实施与验证",
+      "label": "ACP 编排",
+      "description": "由 Ola 总控只读调研并调度外部 ACP 代理与内部子代理完成实施与验收",
       "unavailable": "当前会话缺少子代理委派能力，暂不可用",
       "unavailableRuntime": "当前 TS Runtime 不可用，暂无法启用 ACP 委派模式",
       "unavailableScenario": "当前场景策略禁用了子代理委派，暂不可用"

@@ -97,6 +97,24 @@ export function filterChatModeToolDefinitions(toolDefs: ToolDefinition[]): ToolD
   return toolDefs.filter((tool) => isChatModeToolName(tool.name))
 }
 
+const ACP_COORDINATOR_TOOL_NAMES = new Set([
+  ...CHAT_MODE_CORE_TOOL_NAMES,
+  'Find',
+  'read_text_file',
+  'list_directory',
+  'find_files',
+  'glob_files',
+  'git_status',
+  'web_search',
+  'web_fetch',
+  'Task',
+  'Agent'
+])
+
+export function filterAcpCoordinatorToolDefinitions(toolDefs: ToolDefinition[]): ToolDefinition[] {
+  return toolDefs.filter((tool) => ACP_COORDINATOR_TOOL_NAMES.has(tool.name))
+}
+
 const TASK_PROFILE_TOOL_GROUPS: Record<'work' | 'code', string[]> = {
   work: ['WebSearch', 'WebFetch', 'Browser', 'BrowserOpen', 'Document', 'Spreadsheet', 'Channel'],
   code: [
@@ -158,6 +176,8 @@ export function haveSameToolDefinitions(
 
 export function buildSystemPromptContextCacheKey(options: {
   taskProfile?: TaskProfile
+  conversationMode?: string
+  acpCatalogDigest?: string | null
   language?: string
   userRules?: string
   environmentContext?: PromptCacheEnvironmentContext
@@ -166,6 +186,8 @@ export function buildSystemPromptContextCacheKey(options: {
 }): string {
   return stableSerializePromptCacheValue({
     taskProfile: options.taskProfile ?? 'work',
+    conversationMode: options.conversationMode ?? null,
+    acpCatalogDigest: options.acpCatalogDigest ?? null,
     language: normalizeLanguageCode(options.language),
     userRules: normalizeUserRules(options.userRules),
     memorySnapshot: options.memorySnapshot ?? null,

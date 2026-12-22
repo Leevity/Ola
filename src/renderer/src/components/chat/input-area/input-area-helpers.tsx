@@ -40,6 +40,29 @@ export interface FileSearchItem {
   path: string
 }
 
+export type MentionSuggestionItem =
+  | {
+      kind: 'acp'
+      key: string
+      targetId: string
+      label: string
+      permissionMode?: string
+      description?: string
+    }
+  | {
+      kind: 'subagent'
+      key: string
+      targetId: string
+      label: string
+      description?: string
+    }
+  | {
+      kind: 'file'
+      key: string
+      name: string
+      path: string
+    }
+
 export interface SlashSuggestionItem {
   key: string
   name: string

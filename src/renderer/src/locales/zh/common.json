@@ -327,8 +327,8 @@
     }
   },
   "acp": {
-    "open": "打开外部智能体",
-    "title": "外部智能体",
+    "open": "外部 ACP 直连会话",
+    "title": "外部 ACP 直连会话",
     "agent": "智能体",
     "selectAgent": "选择智能体",
     "workspace": "工作区",

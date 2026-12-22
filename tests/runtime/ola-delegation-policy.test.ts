@@ -1,12 +1,14 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   assertConversationModeAvailable,
   createAcpCoordinatorExecutor,
+  createPlanConversationExecutor,
   createReadOnlyConversationExecutor,
-  evaluateAcpDelegationEvidence
+  evaluateAcpDelegationEvidence,
+  inferAcpDelegationRole
 } from '../../src/main/runtime/conversation-mode-policy'
 import { createSubAgentRuntimeTool } from '../../src/main/runtime/sub-agent-runtime-tool'
 import { createAgentExecutor } from '../../src/runtime/core/agent'
@@ -113,7 +115,7 @@ async function directory(): Promise<string> {
 }
 
 describe('Main conversation mode execution boundary', () => {
-  it.each(['chat', 'plan'] as const)(
+  it.each(['chat'] as const)(
     '%s excludes writes, shells, plugins, MCP and delegation at catalog and dispatch',
     async (mode) => {
       const root = await directory()
@@ -173,7 +175,7 @@ describe('Main conversation mode execution boundary', () => {
     }
   )
 
-  it.each(['chat', 'plan'] as const)(
+  it.each(['chat'] as const)(
     '%s denies reads when authorization rejects or is missing',
     async (mode) => {
       const root = await directory()
@@ -469,9 +471,8 @@ describe('Main conversation mode execution boundary', () => {
 
   it('blocks success reporting when implementation or verification evidence is missing or failed', () => {
     expect(evaluateAcpDelegationEvidence([])).toEqual({
-      ok: false,
-      status: 'partial',
-      reason: 'MISSING_IMPLEMENTATION_EVIDENCE'
+      ok: true,
+      status: 'completed'
     })
     expect(
       evaluateAcpDelegationEvidence([{ role: 'implement', status: 'completed', report: 'edited' }])
@@ -603,9 +604,7 @@ describe('Main conversation mode execution boundary', () => {
       scriptedProvider([[{ type: 'text', text: 'I finished everything directly.' }]]),
       executorFactory
     )
-    await expect(noDelegationRun(spec, makeContext([]))).rejects.toThrow(
-      'MISSING_IMPLEMENTATION_EVIDENCE'
-    )
+    await expect(noDelegationRun(spec, makeContext([]))).resolves.toBeUndefined()
 
     // 2. Finishing after implement-only delegation must fail with MISSING_VERIFICATION_EVIDENCE
     const implementOnlyRun = createAgentExecutor(
@@ -785,5 +784,235 @@ describe('Main conversation mode execution boundary', () => {
     })
     expect(normalized.customAgents).toHaveLength(1)
     expect(normalized.customAgents[0].id).toBe('my-agent')
+  })
+
+  it('registers expanded read-only tools in chat mode while keeping writes/Task blocked', async () => {
+    const root = await directory()
+    const spec = run('chat', root, {
+      toolNames: [
+        'Grep',
+        'WebSearch',
+        'WebFetch',
+        'MemoryList',
+        'MemoryRead',
+        'MemorySearch',
+        'visualize_show_widget',
+        'Write',
+        'Edit',
+        'Bash',
+        'Task'
+      ]
+    })
+    const executor = createReadOnlyConversationExecutor(spec, root, async () => true)
+    const names = executor.catalog().map((tool) => tool.name)
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'Grep',
+        'WebSearch',
+        'WebFetch',
+        'MemoryList',
+        'MemoryRead',
+        'MemorySearch',
+        'visualize_show_widget'
+      ])
+    )
+    expect(names).not.toContain('Write')
+    expect(names).not.toContain('Edit')
+    expect(names).not.toContain('Bash')
+    expect(names).not.toContain('Task')
+  })
+
+  it('confines plan mode Write/Edit to .plan/*.md and restricts plan Task sub-agents to read-only', async () => {
+    const root = await directory()
+    await mkdir(join(root, '.plan'), { recursive: true })
+    const spec = run('plan', root, {
+      toolNames: ['Grep', 'Read', 'EnterPlanMode', 'ExitPlanMode', 'Write', 'Edit', 'Bash', 'Task']
+    })
+    const authorize = vi.fn(async () => true)
+    const executor = createPlanConversationExecutor(spec, { root, authorize })
+    const catalogNames = executor.catalog().map((tool) => tool.name)
+    expect(catalogNames).toEqual(
+      expect.arrayContaining([
+        'Grep',
+        'Read',
+        'EnterPlanMode',
+        'ExitPlanMode',
+        'Write',
+        'Edit',
+        'Task'
+      ])
+    )
+    expect(catalogNames).not.toContain('Bash')
+
+    const planFile = join(root, '.plan', 'session-plan.md')
+    const okWrite = await executor.executeAll(
+      [
+        {
+          id: 'ok',
+          name: 'Write',
+          input: { file_path: '.plan/session-plan.md', content: '# My Plan\nSteps...' }
+        }
+      ],
+      { run: spec, signal: new AbortController().signal },
+      async () => {}
+    )
+    expect(okWrite[0].isError).toBeUndefined()
+    expect(await readFile(planFile, 'utf8')).toBe('# My Plan\nSteps...')
+
+    await expect(
+      executor.executeAll(
+        [
+          {
+            id: 'outside-repo',
+            name: 'Write',
+            input: { file_path: join(root, 'file.txt'), content: 'pwn' }
+          }
+        ],
+        { run: spec, signal: new AbortController().signal },
+        async () => {}
+      )
+    ).rejects.toThrow('PLAN_FILE_FORBIDDEN')
+
+    await expect(
+      executor.executeAll(
+        [
+          {
+            id: 'escape',
+            name: 'Write',
+            input: { file_path: join(root, '.plan', '..', 'escape.md'), content: 'pwn' }
+          }
+        ],
+        { run: spec, signal: new AbortController().signal },
+        async () => {}
+      )
+    ).rejects.toThrow('PLAN_FILE_FORBIDDEN')
+    expect(await readFile(join(root, 'file.txt'), 'utf8')).toBe('original')
+
+    // Task in plan mode: rejects external_agent_id & run_in_background, and forces child to chat read-only
+    const nestedSpecs: RunSpec[] = []
+    const runNested = vi.fn(async (input: unknown) => {
+      const childSpec = input as RunSpec
+      nestedSpecs.push(childSpec)
+      return childSnapshot(childSpec, 'completed', 'Investigated')
+    })
+    const taskResults = await executor.executeAll(
+      [
+        {
+          id: 'ext',
+          name: 'Task',
+          input: { description: 'ext', prompt: 'run', external_agent_id: 'codex' }
+        },
+        {
+          id: 'bg',
+          name: 'Task',
+          input: { description: 'bg', prompt: 'run', run_in_background: true }
+        },
+        {
+          id: 'ok-research',
+          name: 'Task',
+          input: { description: 'inspect repo', prompt: 'Read files' }
+        }
+      ],
+      { run: spec, signal: new AbortController().signal, runNested },
+      async () => {}
+    )
+    expect(taskResults[0]).toMatchObject({ isError: true })
+    expect(taskResults[1]).toMatchObject({ isError: true })
+    expect(taskResults[2].isError).toBeUndefined()
+    expect(nestedSpecs).toHaveLength(1)
+    expect(nestedSpecs[0].conversationMode).toBe('chat')
+    expect(nestedSpecs[0].toolNames).toEqual(['Grep', 'Read'])
+    const planTask = createSubAgentRuntimeTool()
+    await expect(
+      planTask.execute(
+        planTask.validate({ description: 'ext', prompt: 'run', external_agent_id: 'codex' }),
+        { run: spec, signal: new AbortController().signal, runNested }
+      )
+    ).rejects.toThrow('PLAN_DELEGATION_FORBIDDEN')
+  })
+
+  it('evaluates conditional ACP delegation evidence for Q&A, research, implement, and verify', () => {
+    expect(inferAcpDelegationRole({ delegation_role: 'research' })).toBe('research')
+    expect(inferAcpDelegationRole({ subagent_type: 'explore' })).toBe('research')
+    expect(inferAcpDelegationRole({ description: '调研代码结构' })).toBe('research')
+    expect(inferAcpDelegationRole({ description: 'verify tests' })).toBe('verify')
+    expect(inferAcpDelegationRole({ description: 'edit file' })).toBe('implement')
+
+    expect(evaluateAcpDelegationEvidence([])).toEqual({ ok: true, status: 'completed' })
+    expect(
+      evaluateAcpDelegationEvidence([{ role: 'research', status: 'completed', report: 'Done' }])
+    ).toEqual({ ok: true, status: 'completed' })
+    expect(
+      evaluateAcpDelegationEvidence([{ role: 'implement', status: 'completed', report: 'Edited' }])
+    ).toEqual({ ok: false, status: 'partial', reason: 'MISSING_VERIFICATION_EVIDENCE' })
+    expect(
+      evaluateAcpDelegationEvidence([
+        { role: 'implement', status: 'completed' },
+        { role: 'verify', status: 'completed' }
+      ])
+    ).toEqual({ ok: true, status: 'completed' })
+    expect(
+      evaluateAcpDelegationEvidence([
+        { role: 'implement', status: 'completed' },
+        { role: 'verify', status: 'completed' },
+        { role: 'implement', status: 'completed' }
+      ])
+    ).toEqual({ ok: false, status: 'partial', reason: 'MISSING_VERIFICATION_EVIDENCE' })
+    expect(evaluateAcpDelegationEvidence([{ role: 'research', status: 'failed' }])).toEqual({
+      ok: false,
+      status: 'failed',
+      reason: 'DELEGATION_FAILED'
+    })
+    expect(evaluateAcpDelegationEvidence([{ role: 'implement', status: 'cancelled' }])).toEqual({
+      ok: false,
+      status: 'failed',
+      reason: 'DELEGATION_CANCELLED'
+    })
+  })
+
+  it('keeps ACP parent coordinator read-only while letting delegated internal SubAgent inherit Write/Edit/Bash', async () => {
+    const root = await directory()
+    const spec = run('acp', root, {
+      toolNames: ['Read', 'Grep', 'Write', 'Edit', 'Bash', 'Task', 'Agent']
+    })
+    const authorize = vi.fn(async () => true)
+    const executor = createAcpCoordinatorExecutor(spec, { root, authorize })
+    const parentCatalog = executor.catalog().map((tool) => tool.name)
+    expect(parentCatalog).toEqual(expect.arrayContaining(['Read', 'Grep', 'Task', 'Agent']))
+    expect(parentCatalog).not.toContain('Write')
+    expect(parentCatalog).not.toContain('Edit')
+    expect(parentCatalog).not.toContain('Bash')
+
+    const nestedSpecs: RunSpec[] = []
+    const runNested = vi.fn(async (input: unknown) => {
+      const childSpec = input as RunSpec
+      nestedSpecs.push(childSpec)
+      return childSnapshot(childSpec, 'completed', 'Implemented via subagent')
+    })
+
+    const results = await executor.executeAll(
+      [
+        { id: 'direct-write', name: 'Write', input: { file_path: 'file.txt', content: 'nope' } },
+        { id: 'direct-bash', name: 'Bash', input: { command: 'echo nope' } },
+        {
+          id: 'delegate-impl',
+          name: 'Task',
+          input: {
+            description: 'implement change',
+            prompt: 'Update file.txt',
+            delegation_role: 'implement'
+          }
+        }
+      ],
+      { run: spec, signal: new AbortController().signal, runNested },
+      async () => {}
+    )
+    expect(results[0]).toMatchObject({ isError: true, output: 'UNKNOWN_TOOL' })
+    expect(results[1]).toMatchObject({ isError: true, output: 'UNKNOWN_TOOL' })
+    expect(results[2].isError).toBeUndefined()
+    expect(nestedSpecs).toHaveLength(1)
+    expect(nestedSpecs[0].toolNames).toEqual(expect.arrayContaining(['Write', 'Edit', 'Bash']))
+    expect(nestedSpecs[0].toolNames).not.toContain('Task')
+    expect(nestedSpecs[0].toolNames).not.toContain('Agent')
   })
 })

@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Command, FileCode2, FolderOpen, Puzzle, Sparkles, X } from 'lucide-react'
+import { Bot, Command, FileCode2, FolderOpen, Puzzle, Sparkles, Terminal, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Spinner } from '@renderer/components/ui/spinner'
 import { Dialog, DialogContent, DialogTitle } from '@renderer/components/ui/dialog'
@@ -15,7 +15,7 @@ import {
 } from '@renderer/components/ui/alert-dialog'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import type { ImageAttachment } from '@renderer/lib/image-attachments'
-import type { FileSearchItem, SlashSuggestionItem } from './input-area-helpers'
+import type { MentionSuggestionItem, SlashSuggestionItem } from './input-area-helpers'
 
 export function AttachedImagesStrip({
   images,
@@ -97,89 +97,204 @@ export function ImagePreviewDialog({
 
 export function FileMentionPopover({
   fileQuery,
+  projectScoped,
   workingFolder,
   fileSearchLoading,
-  fileSearchResults,
+  agentsLoading,
+  flatMentionItems,
   selectedFileSearchIndex,
   onSelectFolder,
-  onSelectFile
+  onSelectMention
 }: {
   fileQuery: string
+  projectScoped: boolean
   workingFolder?: string
   fileSearchLoading: boolean
-  fileSearchResults: FileSearchItem[]
+  agentsLoading: boolean
+  flatMentionItems: MentionSuggestionItem[]
   selectedFileSearchIndex: number
   onSelectFolder?: () => void
-  onSelectFile: (filePath: string) => void
+  onSelectMention: (item: MentionSuggestionItem) => void
 }): React.JSX.Element {
   const { t } = useTranslation('chat')
+
+  const indexed = flatMentionItems.map((item, flatIndex) => ({ item, flatIndex }))
+  const acpItems = indexed.filter((entry) => entry.item.kind === 'acp')
+  const subagentItems = indexed.filter((entry) => entry.item.kind === 'subagent')
+  const fileItems = indexed.filter((entry) => entry.item.kind === 'file')
+  const isLoading = fileSearchLoading || agentsLoading
+  const isEmpty = flatMentionItems.length === 0
 
   return (
     <div className="composer-flyout absolute inset-x-0 bottom-full z-30 mb-2 overflow-hidden rounded-[18px]">
       <div className="composer-flyout-header flex items-center gap-2 px-3 py-2 text-[11px] text-muted-foreground">
         <Command className="size-3.5" />
-        <span>{t('input.fileSuggestions', { defaultValue: 'File suggestions' })}</span>
+        <span>{t('input.mentionSuggestions', { defaultValue: 'Agents & files' })}</span>
         <span className="composer-status-pill ml-auto rounded-full px-1.5 py-0.5 text-[10px]">
           @{fileQuery || ''}
         </span>
       </div>
       <div className="max-h-64 overflow-y-auto p-1.5">
-        {!workingFolder ? (
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-3 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400"
-            onMouseDown={(event) => {
-              event.preventDefault()
-              onSelectFolder?.()
-            }}
-          >
-            <FolderOpen className="size-3.5 shrink-0" />
-            <span>
-              {t('input.noWorkingFolderSelected', {
-                defaultValue: 'Please select a working directory first'
-              })}
-            </span>
-          </button>
-        ) : fileSearchLoading ? (
+        {isLoading && isEmpty ? (
           <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
-            <span>{t('input.loadingFiles', { defaultValue: 'Searching files...' })}</span>
+            <span>{t('input.loadingFiles', { defaultValue: 'Searching...' })}</span>
           </div>
-        ) : fileSearchResults.length === 0 ? (
+        ) : isEmpty ? (
           <div className="px-2 py-3 text-xs text-muted-foreground">
-            {t('input.noFilesFound', { defaultValue: 'No matching files' })}
+            {t('input.noMentionsFound', { defaultValue: 'No matching agents or files' })}
           </div>
         ) : (
-          fileSearchResults.map((file, index) => {
-            const isSelected = index === selectedFileSearchIndex
-            return (
-              <button
-                key={file.path}
-                type="button"
-                data-file-suggestion-index={index}
-                className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                  isSelected
-                    ? 'bg-accent text-accent-foreground'
-                    : 'hover:bg-muted/50 text-foreground'
-                }`}
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  onSelectFile(file.path)
-                }}
-                onClick={(event) => {
-                  event.preventDefault()
-                }}
-              >
-                <FileCode2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{file.name}</div>
-                  <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                    {file.path}
-                  </div>
+          <div className="space-y-1.5">
+            {acpItems.length > 0 && (
+              <div>
+                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {t('input.mentionGroupAcp', { defaultValue: 'External ACP Agents' })}
                 </div>
-              </button>
-            )
-          })
+                {acpItems.map(({ item, flatIndex }) => {
+                  if (item.kind !== 'acp') return null
+                  const isSelected = flatIndex === selectedFileSearchIndex
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      data-file-suggestion-index={flatIndex}
+                      className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        isSelected
+                          ? 'bg-accent text-accent-foreground'
+                          : 'hover:bg-muted/50 text-foreground'
+                      }`}
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        onSelectMention(item)
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault()
+                      }}
+                    >
+                      <Terminal className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-medium">{item.label}</span>
+                          <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                            {item.targetId}
+                          </span>
+                          {item.permissionMode && (
+                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              {item.permissionMode}
+                            </span>
+                          )}
+                        </div>
+                        {item.description && (
+                          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            {item.description}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {subagentItems.length > 0 && (
+              <div>
+                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {t('input.mentionGroupSubagents', { defaultValue: 'Internal SubAgents' })}
+                </div>
+                {subagentItems.map(({ item, flatIndex }) => {
+                  if (item.kind !== 'subagent') return null
+                  const isSelected = flatIndex === selectedFileSearchIndex
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      data-file-suggestion-index={flatIndex}
+                      className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        isSelected
+                          ? 'bg-accent text-accent-foreground'
+                          : 'hover:bg-muted/50 text-foreground'
+                      }`}
+                      onMouseDown={(event) => {
+                        event.preventDefault()
+                        onSelectMention(item)
+                      }}
+                      onClick={(event) => {
+                        event.preventDefault()
+                      }}
+                    >
+                      <Bot className="mt-0.5 size-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium">{item.label}</div>
+                        {item.description && (
+                          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            {item.description}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
+            {projectScoped && (
+              <div>
+                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {t('input.mentionGroupFiles', { defaultValue: 'Project Files' })}
+                </div>
+                {!workingFolder ? (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-amber-600 transition-colors hover:bg-amber-500/10 dark:text-amber-400"
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                      onSelectFolder?.()
+                    }}
+                  >
+                    <FolderOpen className="size-3.5 shrink-0" />
+                    <span>
+                      {t('input.noWorkingFolderSelected', {
+                        defaultValue: 'Please select a working directory first'
+                      })}
+                    </span>
+                  </button>
+                ) : fileItems.length > 0 ? (
+                  fileItems.map(({ item, flatIndex }) => {
+                    if (item.kind !== 'file') return null
+                    const isSelected = flatIndex === selectedFileSearchIndex
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        data-file-suggestion-index={flatIndex}
+                        className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-accent text-accent-foreground'
+                            : 'hover:bg-muted/50 text-foreground'
+                        }`}
+                        onMouseDown={(event) => {
+                          event.preventDefault()
+                          onSelectMention(item)
+                        }}
+                        onClick={(event) => {
+                          event.preventDefault()
+                        }}
+                      >
+                        <FileCode2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium">{item.name}</div>
+                          <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                            {item.path}
+                          </div>
+                        </div>
+                      </button>
+                    )
+                  })
+                ) : null}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

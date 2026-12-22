@@ -649,8 +649,9 @@ export function InputArea({
     activeFileMention,
     fileQuery,
     fileMenuOpen,
-    fileSearchResults,
     fileSearchLoading,
+    agentsLoading,
+    flatMentionItems,
     selectedFileSearchIndex,
     setSelectedFileSearchIndex,
     slashQuery,
@@ -660,7 +661,7 @@ export function InputArea({
     selectedSlashIndex,
     setSelectedSlashIndex,
     hotFileHint,
-    insertSelectedFile,
+    applyMentionSuggestion,
     insertSlashCommand,
     insertPluginPrompt,
     applySlashSuggestion
@@ -1091,14 +1092,14 @@ export function InputArea({
     slashMenuOpen,
     hotFileHint,
     hintRef,
-    fileSearchResults,
+    flatMentionItems,
     selectedFileSearchIndex,
     setSelectedFileSearchIndex,
     filteredSlashSuggestions,
     selectedSlashIndex,
     setSelectedSlashIndex,
     activeFileMention,
-    insertSelectedFile,
+    applyMentionSuggestion,
     applySlashSuggestion,
     dismissHint,
     acceptSuggestion,
@@ -1432,12 +1433,14 @@ export function InputArea({
               {fileMenuOpen && (
                 <FileMentionPopover
                   fileQuery={fileQuery}
+                  projectScoped={projectScoped}
                   workingFolder={workingFolder}
                   fileSearchLoading={fileSearchLoading}
-                  fileSearchResults={fileSearchResults}
+                  agentsLoading={agentsLoading}
+                  flatMentionItems={flatMentionItems}
                   selectedFileSearchIndex={selectedFileSearchIndex}
                   onSelectFolder={onSelectFolder}
-                  onSelectFile={insertSelectedFile}
+                  onSelectMention={applyMentionSuggestion}
                 />
               )}
               {slashMenuOpen && (

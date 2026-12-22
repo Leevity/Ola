@@ -7,8 +7,10 @@ import {
 import type { LayeredMemorySnapshot, SessionMemoryScope } from '@renderer/lib/agent/memory-files'
 import {
   buildSystemPrompt,
+  type AcpOrchestratorCatalogContext,
   type resolvePromptEnvironmentContext
 } from '@renderer/lib/agent/system-prompt'
+import type { ConversationMode } from '@renderer/lib/conversation-mode'
 import type { ToolDefinition } from '@renderer/lib/api/types'
 import { IMAGE_GENERATE_TOOL_NAME } from '@renderer/lib/app-plugin/types'
 import { getDefaultPluginToolNamesForType } from '@renderer/lib/channel/plugin-tools'
@@ -38,6 +40,9 @@ export interface ResolveAgentPromptContextParams {
   sessionId: string
   session: SessionRecord | undefined
   mode: SessionRecord['mode']
+  conversationMode?: ConversationMode
+  acpCatalog?: AcpOrchestratorCatalogContext | null
+  acpCatalogDigest?: string | null
   isPlanMode: boolean
   language: string
   baseSystemPrompt: string
@@ -70,6 +75,9 @@ export function resolveAgentPromptContext(
     sessionId,
     session,
     mode,
+    conversationMode,
+    acpCatalog,
+    acpCatalogDigest,
     isPlanMode,
     language,
     baseSystemPrompt,
@@ -195,6 +203,8 @@ export function resolveAgentPromptContext(
         })
       : buildSystemPromptContextCacheKey({
           taskProfile: session?.taskProfile,
+          conversationMode,
+          acpCatalogDigest,
           language,
           userRules: userPrompt || undefined,
           environmentContext,
@@ -206,6 +216,7 @@ export function resolveAgentPromptContext(
     !!cachedPromptSnapshot &&
     cachedPromptSnapshot.mode === mode &&
     (cachedPromptSnapshot.planMode ?? false) === isPlanMode &&
+    (cachedPromptSnapshot.contextCacheKey ?? null) === promptContextCacheKey &&
     (cachedPromptSnapshot.projectId ?? null) === (session?.projectId ?? null) &&
     (cachedPromptSnapshot.workingFolder ?? null) === (sessionWorkingFolder ?? null) &&
     (cachedPromptSnapshot.sshConnectionId ?? null) === (session?.sshConnectionId ?? null) &&
@@ -256,6 +267,8 @@ export function resolveAgentPromptContext(
         : buildSystemPrompt({
             taskProfile: session?.taskProfile,
             mode: mode as 'clarify' | 'execute',
+            conversationMode,
+            acpCatalog,
             workingFolder: sessionWorkingFolder,
             sessionId,
             userRules: userPrompt || undefined,

@@ -356,8 +356,8 @@
   },
   "somethingWrong": "Commit failed",
   "acp": {
-    "open": "Open external agent",
-    "title": "External agents",
+    "open": "Direct ACP Sessions",
+    "title": "Direct ACP Sessions",
     "agent": "Agent",
     "selectAgent": "Select an agent",
     "workspace": "Workspace",

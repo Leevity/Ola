@@ -130,9 +130,20 @@ export function reportAgentLoopException(params: {
   let runErrorMessage: string | null = null
   if (!abortController.signal.aborted) {
     runErrorMessage = err instanceof Error ? err.message : String(err)
-    const errMsg = normalizeContinuationErrorMessage(
-      err instanceof Error ? err.message : String(err)
-    )
+    const rawErrMsg = normalizeContinuationErrorMessage(runErrorMessage)
+    const errMsg = rawErrMsg.includes('ACP_HOOKS_UNAVAILABLE')
+      ? i18n.t('error.acpHooksUnavailable', {
+          ns: 'chat',
+          defaultValue:
+            'ACP Orchestrator mode cannot run while trusted preToolUse/postToolUse hooks are active. Switch to Execute/Code mode or disable tool hooks in Settings.'
+        })
+      : rawErrMsg.includes('READ_ONLY_HOOKS_UNAVAILABLE')
+        ? i18n.t('error.readOnlyHooksUnavailable', {
+            ns: 'chat',
+            defaultValue:
+              'Read-only/Plan mode cannot run while trusted preToolUse/postToolUse hooks are active. Switch to Execute/Code mode or disable tool hooks in Settings.'
+          })
+        : rawErrMsg
     console.error('[Agent Loop Exception]', err)
     if (!shouldSuppressTransientRuntimeError(errMsg)) {
       if (isSessionForeground(sessionId)) {

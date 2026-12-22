@@ -2,6 +2,7 @@ import * as React from 'react'
 import { cn } from '@renderer/lib/utils'
 import {
   editorDocumentToPlainText,
+  type EditorAgentNode,
   type EditorDocumentNode,
   type EditorFileNode,
   type EditorPluginNode,
@@ -206,6 +207,60 @@ function buildPluginChip(
   return wrapper
 }
 
+function buildAgentChip(
+  node: EditorAgentNode,
+  handlers: Pick<FileAwareEditorProps, 'onReferenceDelete'>
+): HTMLElement {
+  const isAcp = node.targetKind === 'acp'
+  const wrapper = document.createElement('span')
+  wrapper.setAttribute('data-agent-ref', 'true')
+  wrapper.setAttribute('data-node-id', node.id)
+  wrapper.setAttribute('data-target-kind', node.targetKind)
+  wrapper.setAttribute('data-target-id', node.targetId)
+  wrapper.setAttribute('data-label', node.label)
+  wrapper.setAttribute('data-fallback-text', `@${node.label || node.targetId}`)
+  wrapper.setAttribute('contenteditable', 'false')
+  wrapper.className = cn(
+    'composer-file-ref group/file-ref mx-0.5 inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 align-baseline text-[12px] font-medium',
+    isAcp
+      ? 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+      : 'border-indigo-500/25 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+  )
+  wrapper.title = `${isAcp ? 'ACP' : 'SubAgent'}: ${node.targetId}`
+
+  const icon = document.createElement('span')
+  icon.className = 'pointer-events-none inline-flex items-center'
+  icon.innerHTML = isAcp
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>'
+
+  const label = document.createElement('span')
+  label.className = 'truncate max-w-[240px]'
+  label.textContent = `@${node.label || node.targetId}`
+
+  wrapper.append(icon, label)
+
+  if (handlers.onReferenceDelete) {
+    const deleteBtn = document.createElement('button')
+    deleteBtn.type = 'button'
+    deleteBtn.className =
+      'composer-file-ref-action hidden size-4 items-center justify-center rounded-sm group-hover/file-ref:inline-flex'
+    deleteBtn.title = 'Delete agent reference'
+    deleteBtn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+    })
+    deleteBtn.addEventListener('click', (event) => {
+      event.preventDefault()
+      handlers.onReferenceDelete?.(node.id)
+    })
+    deleteBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>'
+    wrapper.append(deleteBtn)
+  }
+
+  return wrapper
+}
+
 function renderDocument(
   root: HTMLDivElement,
   documentNodes: EditorDocumentNode[],
@@ -229,6 +284,11 @@ function renderDocument(
         buildFileChip(node, file, props, props.highlightedFileId),
         document.createTextNode('')
       )
+      continue
+    }
+
+    if (node.type === 'agent') {
+      root.append(buildAgentChip(node, props), document.createTextNode(''))
       continue
     }
 
@@ -259,6 +319,10 @@ function collectTextContent(node: Node): string {
   }
 
   if (element.matches('[data-plugin-ref="true"]')) {
+    return element.dataset.fallbackText || ''
+  }
+
+  if (element.matches('[data-agent-ref="true"]')) {
     return element.dataset.fallbackText || ''
   }
 
@@ -298,6 +362,17 @@ function isSameDocument(left: EditorDocumentNode[], right: EditorDocumentNode[])
         leftNode.pluginId !== rightNode.pluginId ||
         leftNode.label !== rightNode.label ||
         leftNode.prompt !== rightNode.prompt
+      ) {
+        return false
+      }
+    }
+
+    if (leftNode?.type === 'agent' && rightNode?.type === 'agent') {
+      if (
+        leftNode.id !== rightNode.id ||
+        leftNode.targetKind !== rightNode.targetKind ||
+        leftNode.targetId !== rightNode.targetId ||
+        leftNode.label !== rightNode.label
       ) {
         return false
       }
@@ -356,6 +431,23 @@ function parseDomToDocument(root: HTMLDivElement): EditorDocumentNode[] {
           pluginId,
           label,
           prompt
+        })
+      }
+      return
+    }
+
+    if (element.matches('[data-agent-ref="true"]')) {
+      const nodeId = element.dataset.nodeId
+      const targetKind = element.dataset.targetKind === 'acp' ? 'acp' : 'subagent'
+      const targetId = element.dataset.targetId
+      const label = element.dataset.label || targetId || ''
+      if (nodeId && targetId) {
+        nextDocument.push({
+          type: 'agent',
+          id: nodeId,
+          targetKind,
+          targetId,
+          label
         })
       }
       return
@@ -469,7 +561,11 @@ function setSelectionOffsets(root: HTMLDivElement, start: number, end: number): 
 
       if (current.nodeType === Node.ELEMENT_NODE) {
         const element = current as HTMLElement
-        if (element.matches('[data-file-ref="true"], [data-plugin-ref="true"]')) {
+        if (
+          element.matches(
+            '[data-file-ref="true"], [data-plugin-ref="true"], [data-agent-ref="true"]'
+          )
+        ) {
           const fallbackText = element.dataset.fallbackText || ''
           const nextCursor = cursor + fallbackText.length
           const parent = element.parentNode || root
