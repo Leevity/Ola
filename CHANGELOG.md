@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.3] - 2026-12-23
+
+### Five conversation modes, `@agent` mentions and ACP orchestration
+
+- Aligns the runtime and composer around five explicit conversation modes (`chat`, `execute`,
+  `code`, `plan`, `acp`) with strict capability gating (`plan` writes confined to `.plan/*.md`,
+  `acp` coordinator restricted to read-only investigation plus Main-owned delegation).
+- Refactors the ACP delegation runner and adds inline `@agent` mentions in the chat input to
+  dispatch work directly to internal sub-agents and external ACP CLI agents.
+
+### Ola Core (小欧助理) modal redesign and managed cloud fallback
+
+- Redesigns the system assistant as a centered blurred-backdrop modal (`⌘⇧O`) with a single-row
+  header, segmented `Diagnostics / Models` switcher, `18:00` daily briefing menu, 2×2 empty-state
+  cards, and `/` command popover.
+- Replaces raw text diagnostics with localized structured status cards (hardware, local 0.5B engine,
+  MCP health, cloud setup guidance) with one-click jumps to Models, MCP, and Provider settings.
+- Fixes false `"No cloud AI provider is configured"` errors by cascading fast-model resolution to
+  active/enabled providers and logged-in Ola managed workspace models (`resolveManagedAccountFallback`);
+  hardens local model hub `apiKey` staging and aligns router prompts.
+
+### Extension host bridges and built-in workbench plugins
+
+- Wires live extension host bridges and workbench tool invocation (`extension-ipc`), shipping
+  built-in plugins including `ola-job-apply` and `ola-ziwei` (standalone Ziwei Fortune chart &
+  anti-flattery advisor page isolated to the personal space with daily push notifications).
+- Updates `README.md` and `README.zh.md` with full v1.1.3 feature coverage and compressed
+  product screenshots under `docs/screenshots/`.
+
+### Packaging and release reliability
+
+- Fixes macOS bundled desktop helper placement under `Contents/Helpers`, syncs `sherpa-onnx-node`
+  lockfile metadata, installs Electron runtime prior to desktop-engine CI tests, and resolves
+  cross-platform packaging and SBOM verification gaps.
+
 ## [1.1.2] - 2026-12-18
 
 ### Freefall desktop engine and unified desktop tools
