@@ -20,6 +20,14 @@ import {
   resolveMainProviderRuntimeHeaders
 } from '../providers/provider-main-store'
 import type { LocalLlmService } from './service'
+import { readPersistedSettingsState } from '../ipc/settings-handlers'
+import {
+  containsToolCallMarkup,
+  executeButlerLocalTool,
+  stripToolCallMarkup
+} from './butler-local-tools'
+import fs from 'node:fs'
+import { homedir } from 'node:os'
 
 export interface ButlerLocalInferResult {
   engine: 'local' | 'cloud'
@@ -27,6 +35,17 @@ export interface ButlerLocalInferResult {
   text?: string
   modelId?: string
   latencyMs: number
+  /**
+   * Set when a local tool route (e.g. file_list) was executed by the host. The text is a
+   * formatted result, never raw tool-call markup.
+   */
+  toolExecuted?: boolean
+  toolName?: string
+  /**
+   * Direct local chat answer (no routing prompt) produced when the router escalated
+   * (e.g. returned unknown for ordinary Q&A) while the local engine is running.
+   */
+  localAnswer?: string
 }
 
 export interface ButlerCloudEscalateResult {
@@ -278,9 +297,31 @@ export async function runLocalButlerInference(
   service.recordMetrics({ ttftMs: latencyMs })
 
   if (decision.outcome === 'escalated' || decision.outcome === 'unavailable') {
+    // Ordinary conversation is routed to "unknown" by the 0.5B router. Answer it directly
+    // with the local model instead of forcing a cloud escalation that may fail (e.g. HTTP 402).
+    const localAnswer =
+      decision.outcome === 'escalated' ? await runLocalButlerChat(endpoint, prompt, deps) : null
     return {
       engine: 'cloud',
       decision,
+      modelId: endpoint.modelId,
+      latencyMs: Date.now() - startedAt,
+      ...(localAnswer ? { localAnswer } : {})
+    }
+  }
+
+  if (decision.outcome === 'acted' && decision.toolName) {
+    const execution = await executeButlerLocalTool(
+      decision.toolName,
+      decision.toolArgs,
+      resolveButlerWorkspace()
+    )
+    return {
+      engine: 'local',
+      decision,
+      text: execution.text,
+      toolExecuted: execution.handled,
+      toolName: decision.toolName,
       modelId: endpoint.modelId,
       latencyMs
     }
@@ -294,12 +335,87 @@ export async function runLocalButlerInference(
     summaryParts.push(`args=${JSON.stringify(decision.toolArgs)}`)
   }
 
+  const rawText = decision.rawOutput?.trim() || ''
   return {
     engine: 'local',
     decision,
-    text: decision.rawOutput?.trim() || summaryParts.join(' · '),
+    text: rawText && !containsToolCallMarkup(rawText) ? rawText : summaryParts.join(' · '),
     modelId: endpoint.modelId,
     latencyMs
+  }
+}
+
+const LOCAL_CHAT_TIMEOUT_MS = 30_000
+const TOOL_CALL_MARKUP_RE = /<\/?tool_call>/i
+
+/** Current workspace for read-only butler tools: last used project directory, else home. */
+export function resolveButlerWorkspace(): string {
+  try {
+    const settings = readPersistedSettingsState()
+    for (const key of ['lastProjectDirectory', 'projectDefaultDirectory']) {
+      const value = settings[key]
+      if (typeof value === 'string' && value.trim() && fs.existsSync(value.trim())) {
+        return value.trim()
+      }
+    }
+  } catch {
+    // Settings unavailable; fall back to the home directory.
+  }
+  return homedir()
+}
+
+/**
+ * Direct chat completion against the running local llama-server, without the router
+ * system prompt or tools. Returns null when the local engine cannot answer.
+ */
+export async function runLocalButlerChat(
+  endpoint: { baseUrl: string; token: string; modelId: string },
+  prompt: string,
+  deps: Pick<ButlerInferenceDeps, 'fetchFn'> = {}
+): Promise<string | null> {
+  const fetchFn = deps.fetchFn ?? fetch
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), LOCAL_CHAT_TIMEOUT_MS)
+  try {
+    const base = endpoint.baseUrl.replace(/\/+$/, '')
+    const url = base.endsWith('/v1') ? base + '/chat/completions' : base + '/v1/chat/completions'
+    const response = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + endpoint.token
+      },
+      body: JSON.stringify({
+        model: endpoint.modelId,
+        temperature: 0.3,
+        max_tokens: 512,
+        messages: [
+          {
+            role: 'system',
+            content:
+              SYSTEM_BUTLER_PROMPT +
+              '\n你是 Ola 的内置助理「小欧」。请直接回答用户的问题；使用用户使用的语言（默认简体中文），简洁友好。不要输出工具调用或 XML 标签。'
+          },
+          { role: 'user', content: prompt }
+        ]
+      }),
+      signal: controller.signal
+    })
+    if (!response.ok) return null
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+    const text = payload.choices?.[0]?.message?.content?.trim() ?? ''
+    if (!text) return null
+    if (containsToolCallMarkup(text) || TOOL_CALL_MARKUP_RE.test(text)) {
+      const stripped = stripToolCallMarkup(text)
+      return stripped && !/^\{[\s\S]*\}$/.test(stripped) ? stripped : null
+    }
+    return text
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
   }
 }
 

@@ -86,6 +86,9 @@ interface LocalInferIpcResult {
   text?: string
   modelId?: string
   latencyMs: number
+  toolExecuted?: boolean
+  toolName?: string
+  localAnswer?: string
 }
 
 interface CloudEscalateIpcResult {
@@ -159,6 +162,79 @@ export function isCloudUnconfiguredError(error?: string | null): boolean {
     /missing a valid endpoint or API key/i.test(error) ||
     /No local or cloud model/i.test(error)
   )
+}
+
+/** Turns raw cloud/provider failures into a short Chinese explanation (never a bare English HTTP error). */
+export function describeCloudFailure(error?: string | null): string {
+  const raw = (error ?? '').trim()
+  const status = raw.match(/HTTP (\d{3})/i)?.[1]
+  if (status === '402') {
+    return '云端模型服务返回 402（账户余额不足或额度已用完），请检查该服务商的余额或更换可用的云端模型。'
+  }
+  if (status === '401' || status === '403') {
+    return (
+      '云端模型服务拒绝了请求（' +
+      status +
+      '，API Key 无效或无权限），请在「设置 → AI 服务商」检查密钥。'
+    )
+  }
+  if (status === '404') {
+    return '云端模型服务返回 404，请检查 API 地址或模型名称是否正确。'
+  }
+  if (status === '429') {
+    return '云端模型服务返回 429（请求过于频繁或额度受限），请稍后重试。'
+  }
+  if (status && status.startsWith('5')) {
+    return '云端模型服务暂时不可用（' + status + '），请稍后重试。'
+  }
+  if (/timed out/i.test(raw)) return '云端模型请求超时，请检查网络后重试。'
+  if (/fetch failed|ECONNREFUSED|ENOTFOUND|network/i.test(raw)) {
+    return '无法连接云端模型服务，请检查网络或代理设置。'
+  }
+  return raw ? '云端模型调用失败：' + raw : '云端模型调用失败。'
+}
+
+/** Never show raw "<tool_call>" markup to the user. */
+export function sanitizeButlerDisplayText(text: string): string {
+  if (!/<\/?tool_call>/i.test(text)) return text
+  const cleaned = text
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
+    .replace(/<\/?tool_call>/gi, '')
+    .trim()
+  return cleaned || '本地模型返回了工具调用，但没有可显示的结果。'
+}
+
+export function buildLocalEngineMissingBinaryCard(): OlaAIButlerCard {
+  return {
+    kind: 'cloud-unconfigured',
+    title: '本地推理内核不存在，无法启动本地模型',
+    summary:
+      '未找到 llama-server 可执行文件。请将 llama.cpp 的 llama-server（Windows 为 llama-server.exe 及其 DLL）放到以下任一位置后重启小欧助理。',
+    items: [
+      {
+        id: 'binary-locations',
+        label: '可放置位置',
+        detail:
+          '用户目录 ~/.ola/bin/ 或 ~/.ola/local-llm/；或设置环境变量 OLA_LLAMA_SERVER_PATH 指向 llama-server 可执行文件（或其目录）；也可加入系统 PATH。开发模式下还可放到仓库 build/local-llm/<平台-架构>/ 或 resources/bin/。',
+        status: 'error',
+        action: { label: '查看模型管理 →', kind: 'open-models' }
+      },
+      {
+        id: 'remote-alt',
+        label: '或者绑定远程 llama-server',
+        detail: '在「模型管理」中绑定局域网/远程 OpenAI 兼容的 llama-server 地址，无需本机二进制。',
+        status: 'warn',
+        action: { label: '前往模型管理 →', kind: 'open-models' }
+      },
+      {
+        id: 'cloud-alt',
+        label: '或者配置云端模型',
+        detail: '前往「设置 → AI 服务商」添加可用的云端模型。',
+        status: 'warn',
+        action: { label: '前往服务商设置 →', kind: 'open-provider-settings' }
+      }
+    ]
+  }
 }
 
 export function buildCloudUnconfiguredCard(detail?: string): OlaAIButlerCard {
@@ -647,9 +723,10 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                   state.messages,
                   makeMessage({
                     role: 'assistant',
-                    text:
+                    text: sanitizeButlerDisplayText(
                       localResult.text ||
-                      `Matched local tool: ${localResult.decision.toolName ?? 'direct'}`,
+                        `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
+                    ),
                     engine: 'local',
                     routingReason: localResult.decision.reason
                   })
@@ -658,7 +735,24 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               return
             }
 
-            // Local model escalated (`unknown`, low confidence, invalid JSON, timeout) -> real cloud call.
+            // Router escalated (`unknown` for ordinary Q&A, low confidence, invalid JSON, timeout).
+            // Prefer the direct local answer computed by Main while the local engine is running.
+            if (localResult.localAnswer?.trim()) {
+              set((state) => ({
+                messages: appendMessage(
+                  state.messages,
+                  makeMessage({
+                    role: 'assistant',
+                    text: sanitizeButlerDisplayText(localResult.localAnswer ?? ''),
+                    engine: 'local',
+                    routingReason: localResult.decision.reason
+                  })
+                )
+              }))
+              return
+            }
+
+            // No local answer -> real cloud call.
             const cloudResult = (await ipcClient.invoke(IPC.LOCAL_LLM_CLOUD_ESCALATE, {
               prompt: text
             })) as CloudEscalateIpcResult
@@ -679,7 +773,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               const errMsg = cloudResult.error ?? '云端分析调用失败。'
               const isUnconfigured = isCloudUnconfiguredError(errMsg)
               set({
-                error: isUnconfigured ? null : errMsg
+                error: isUnconfigured ? null : describeCloudFailure(errMsg)
               })
               set((state) => ({
                 messages: appendMessage(
@@ -687,8 +781,8 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                   makeMessage({
                     role: 'assistant',
                     text: isUnconfigured
-                      ? '未检测到可用云端模型，请前往「设置 → 模型」添加或登录 Ola 账号。'
-                      : `本地模型已升级至云端，但调用失败：${errMsg}`,
+                      ? '本地模型未能直接回答，且未检测到可用云端模型。请前往「设置 → AI 服务商」添加或登录 Ola 账号。'
+                      : `本地模型未能直接回答，转为云端后调用失败：${describeCloudFailure(errMsg)}`,
                     engine: 'cloud',
                     escalated: true,
                     routingReason: isUnconfigured
@@ -703,6 +797,12 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           }
 
           // Local engine is not running -> route directly to configured cloud provider.
+          const engineStatus = get().status ?? activeStatus
+          const binaryMissing = Boolean(
+            engineStatus &&
+              !engineStatus.binaryAvailable &&
+              engineStatus.endpointSource !== 'remote'
+          )
           const cloudResult = (await ipcClient.invoke(IPC.LOCAL_LLM_CLOUD_ESCALATE, {
             prompt: text
           })) as CloudEscalateIpcResult
@@ -722,21 +822,32 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           } else {
             const errMsg = cloudResult.error ?? 'No local or cloud model is currently available.'
             const isUnconfigured = isCloudUnconfiguredError(errMsg)
-            set({ error: isUnconfigured ? null : errMsg })
+            const localHint = binaryMissing
+              ? '未检测到本地推理内核 llama-server，本地模型无法启动。'
+              : engineStatus?.activeModelId
+                ? '本地模型引擎当前未运行，可在「模型管理」中启动。'
+                : '本地模型尚未安装或启用。'
+            set({ error: isUnconfigured ? null : describeCloudFailure(errMsg) })
             set((state) => ({
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
                   text: isUnconfigured
-                    ? '未检测到可用云端模型，请前往「设置 → 模型」添加或登录 Ola 账号。'
-                    : errMsg,
+                    ? `${localHint}同时也未检测到可用云端模型，请按下方提示完成配置。`
+                    : `${localHint}已尝试云端模型，但调用失败：${describeCloudFailure(errMsg)}`,
                   engine: 'cloud',
                   escalated: true,
-                  routingReason: isUnconfigured
-                    ? 'cloud_provider_unconfigured'
-                    : 'local_model_not_running',
-                  ...(isUnconfigured ? { card: buildCloudUnconfiguredCard() } : {})
+                  routingReason: binaryMissing
+                    ? 'local_binary_missing'
+                    : isUnconfigured
+                      ? 'cloud_provider_unconfigured'
+                      : 'local_model_not_running',
+                  ...(binaryMissing
+                    ? { card: buildLocalEngineMissingBinaryCard() }
+                    : isUnconfigured
+                      ? { card: buildCloudUnconfiguredCard() }
+                      : {})
                 })
               )
             }))
@@ -774,15 +885,15 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           } else {
             const errMsg = cloudResult.error ?? '云端分析调用失败。'
             const isUnconfigured = isCloudUnconfiguredError(errMsg)
-            set({ error: isUnconfigured ? null : errMsg })
+            set({ error: isUnconfigured ? null : describeCloudFailure(errMsg) })
             set((state) => ({
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
                   text: isUnconfigured
-                    ? '未检测到可用云端模型，请前往「设置 → 模型」添加或登录 Ola 账号。'
-                    : errMsg,
+                    ? '未检测到可用云端模型，请前往「设置 → AI 服务商」添加或登录 Ola 账号。'
+                    : describeCloudFailure(errMsg),
                   engine: 'cloud',
                   escalated: true,
                   routingReason: isUnconfigured

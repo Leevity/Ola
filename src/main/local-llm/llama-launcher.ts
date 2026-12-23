@@ -20,6 +20,7 @@ import {
   type LocalLlmEndpointInfo
 } from '../../shared/local-llm/contracts'
 import { createLogger } from '../../shared/logger'
+import { olaDataRoot } from '../lib/ola-data-root'
 
 const log = createLogger('local-llm:launcher')
 
@@ -91,14 +92,33 @@ export function resolveRouterChatTemplatePath(
   return null
 }
 
-export function resolveLlamaServerBinaryPath(
-  options: Pick<LlamaLauncherOptions, 'binaryPathOverride' | 'resourcesPath' | 'repoRoot'> = {}
-): string | null {
-  if (options.binaryPathOverride && fs.existsSync(options.binaryPathOverride)) {
-    return options.binaryPathOverride
+/**
+ * Environment variable pointing at a llama-server executable (or a directory that
+ * contains it). Lets developers and users use an existing llama.cpp build without
+ * copying it into the app bundle.
+ */
+export const LLAMA_SERVER_PATH_ENV = 'OLA_LLAMA_SERVER_PATH'
+
+function isFile(candidate: string): boolean {
+  try {
+    return fs.existsSync(candidate) && fs.statSync(candidate).isFile()
+  } catch {
+    return false
   }
+}
+
+/** Ordered list of locations probed for the local llama-server binary. */
+export function listLlamaServerBinaryCandidates(
+  options: Pick<LlamaLauncherOptions, 'binaryPathOverride' | 'resourcesPath' | 'repoRoot'> = {}
+): string[] {
   const binaryName = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
   const candidates: string[] = []
+  if (options.binaryPathOverride) candidates.push(options.binaryPathOverride)
+  const envPath = process.env[LLAMA_SERVER_PATH_ENV]?.trim().replace(/^"|"$/g, '')
+  if (envPath) {
+    candidates.push(envPath)
+    candidates.push(path.join(envPath, binaryName))
+  }
   const resourcesPath =
     options.resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   if (resourcesPath) {
@@ -111,20 +131,35 @@ export function resolveLlamaServerBinaryPath(
   )
   candidates.push(path.join(root, 'resources', 'bin', binaryName))
 
+  // User-managed install locations under the Ola data root (~/.ola).
+  try {
+    const dataRoot = olaDataRoot()
+    candidates.push(path.join(dataRoot, 'bin', binaryName))
+    candidates.push(path.join(dataRoot, 'local-llm', binaryName))
+    candidates.push(
+      path.join(dataRoot, 'local-llm', process.platform + '-' + process.arch, binaryName)
+    )
+  } catch {
+    // Invalid isolated data root override; skip user-managed locations.
+  }
+
   // Also check standard PATH locations
   const pathEnv = process.env.PATH ?? ''
   for (const dir of pathEnv.split(path.delimiter)) {
     if (dir) candidates.push(path.join(dir, binaryName))
   }
 
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        return candidate
-      }
-    } catch {
-      // ignore unreadable entries
-    }
+  return candidates
+}
+
+export function resolveLlamaServerBinaryPath(
+  options: Pick<LlamaLauncherOptions, 'binaryPathOverride' | 'resourcesPath' | 'repoRoot'> = {}
+): string | null {
+  if (options.binaryPathOverride && isFile(options.binaryPathOverride)) {
+    return options.binaryPathOverride
+  }
+  for (const candidate of listLlamaServerBinaryCandidates(options)) {
+    if (isFile(candidate)) return candidate
   }
   return null
 }

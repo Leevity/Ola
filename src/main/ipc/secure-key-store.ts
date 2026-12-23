@@ -76,23 +76,134 @@ async function hydrateAndMigrateProviderState(raw: unknown): Promise<unknown> {
   return hydrateProviderCredentials(raw, bundles, { allowMissingCredentials: store.isPersistent() })
 }
 
+type AnyRecord = Record<string, unknown>
+
+function asRecord(value: unknown): AnyRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as AnyRecord) : null
+}
+
+function providerRecords(raw: unknown): AnyRecord[] {
+  const decoded = decodePersistedStoreState<PersistedProviderState>(raw)
+  if (!Array.isArray(decoded?.providers)) return []
+  return decoded.providers.flatMap((p) => {
+    const rec = asRecord(p)
+    return rec ? [rec] : []
+  })
+}
+
+const CREDENTIAL_MARKERS = [
+  ['apiKeyStored', 'apiKey'],
+  ['oauthStored', 'oauth'],
+  ['channelStored', 'channel']
+] as const
+
+/**
+ * Provider metadata (~/.ola/config.json) is shared, but the encrypted vault lives under
+ * Electron's userData, which differs between dev (Ola-dev) and installed (ola) builds.
+ * When this process's vault has no bundle for a provider marked as having stored
+ * credentials, the renderer only ever saw an empty key, so a save must not be read as
+ * "the user deleted the credential": keep the persisted marker so the credential is
+ * restored once the vault that owns it is available again.
+ */
+function preserveUnavailableCredentialMarkers(
+  publicState: unknown,
+  current: unknown,
+  bundles: Record<string, StoredProviderCredentials>,
+  incoming: unknown
+): unknown {
+  const root = asRecord(publicState)
+  if (!root) return publicState
+  const state = 'state' in root ? asRecord(root.state) : root
+  if (!state || !Array.isArray(state.providers)) return publicState
+  const currentById = new Map<string, AnyRecord>()
+  for (const provider of providerRecords(current)) {
+    if (typeof provider.id === 'string') currentById.set(provider.id, provider)
+  }
+  const incomingById = new Map<string, AnyRecord>()
+  for (const provider of providerRecords(incoming)) {
+    if (typeof provider.id === 'string') incomingById.set(provider.id, provider)
+  }
+  const providers = state.providers.map((item) => {
+    const provider = asRecord(item)
+    if (!provider || typeof provider.id !== 'string') return item
+    const saved = currentById.get(provider.id)
+    if (!saved) return item
+    const bundle = bundles[provider.id]
+    const sent = incomingById.get(provider.id)
+    const next: AnyRecord = { ...provider }
+    for (const [marker, field] of CREDENTIAL_MARKERS) {
+      if (saved[marker] !== true || next[marker] === true) continue
+      if (bundle?.[field]) continue
+      // A non-empty value from the renderer is a newly entered credential; otherwise keep marker.
+      const sentValue = sent?.[field]
+      if (field === 'apiKey' ? typeof sentValue === 'string' && sentValue : asRecord(sentValue)) {
+        continue
+      }
+      next[marker] = true
+    }
+    if (Array.isArray(saved.oauthAccounts) && Array.isArray(next.oauthAccounts)) {
+      const savedAccounts = new Map<string, AnyRecord>()
+      for (const account of saved.oauthAccounts) {
+        const rec = asRecord(account)
+        if (rec && typeof rec.id === 'string') savedAccounts.set(rec.id, rec)
+      }
+      next.oauthAccounts = next.oauthAccounts.map((account) => {
+        const rec = asRecord(account)
+        if (!rec || typeof rec.id !== 'string' || rec.oauthStored === true) return account
+        const savedAccount = savedAccounts.get(rec.id)
+        if (savedAccount?.oauthStored !== true) return account
+        if (bundle?.accounts?.[rec.id]) return account
+        return { ...rec, oauthStored: true }
+      })
+    }
+    return next
+  })
+  const nextState = { ...state, providers }
+  return root === state ? nextState : { ...root, state: nextState }
+}
+
+function hasStoredCredentialMarkers(raw: unknown): boolean {
+  return providerRecords(raw).some(
+    (provider) =>
+      CREDENTIAL_MARKERS.some(([marker]) => provider[marker] === true) ||
+      (Array.isArray(provider.oauthAccounts) &&
+        provider.oauthAccounts.some((account) => asRecord(account)?.oauthStored === true))
+  )
+}
+
 async function commitProviderState(
   raw: unknown,
   commit: (publicState: unknown) => Promise<ConfigMutationResult>
 ): Promise<ConfigMutationResult> {
   const store = getProviderSecretStore()
   const current = await configStore.get(PROVIDER_STORE_KEY)
+  let currentBundles: Record<string, StoredProviderCredentials> = Object.create(null)
   if (current !== null && current !== undefined) {
     // The renderer can send an empty initial snapshot before hydration. Never
     // let it replace persisted providers when their vault cannot be opened.
     try {
-      hydrateProviderCredentials(current, await readAuthBundles(current))
+      currentBundles = await readAuthBundles(current)
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
+    try {
+      hydrateProviderCredentials(current, currentBundles)
+    } catch {
+      // Stored markers whose bundles are absent from this vault (e.g. a dev build whose
+      // userData vault differs from the one that saved the credentials). Metadata edits
+      // stay allowed, but an empty snapshot must not wipe persisted providers.
+      if (providerRecords(raw).length === 0 && providerRecords(current).length > 0) {
+        return {
+          success: false,
+          error:
+            'Refusing to replace persisted providers with an empty snapshot while their credentials are unavailable'
+        }
+      }
+    }
   }
   const previous = await readAuthBundles(raw)
-  const hydrated = hydrateProviderCredentials(raw, previous)
+  // Missing bundles are tolerated here; credential markers are reconciled against the vault below.
+  const hydrated = hydrateProviderCredentials(raw, previous, { allowMissingCredentials: true })
   const split = splitProviderCredentials(hydrated)
   const ids = providerIds(split.publicState)
   if (ids.some((id) => split.credentials[id] || previous[id]) && !store.isPersistent()) {
@@ -106,7 +217,11 @@ async function commitProviderState(
         await store.setAuthBundle(id, JSON.stringify(split.credentials[id] ?? {}))
       }
     }
-    const result = await commit(split.publicState)
+    const publicState =
+      current !== null && current !== undefined && hasStoredCredentialMarkers(current)
+        ? preserveUnavailableCredentialMarkers(split.publicState, current, currentBundles, hydrated)
+        : split.publicState
+    const result = await commit(publicState)
     if (!result.success) throw new Error(result.error)
     updateProviderMainMirror(PROVIDER_STORE_KEY, hydrated)
     return result

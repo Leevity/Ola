@@ -185,7 +185,9 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                   {t('olaAi.models.remoteBadge', { defaultValue: 'Remote' })}
                 </span>
               ) : status?.binaryAvailable === false ? (
-                <span>({t('olaAi.models.binaryMissing', { defaultValue: 'binary missing' })})</span>
+                <span className="text-amber-600 dark:text-amber-400">
+                  ({t('olaAi.models.binaryMissing', { defaultValue: '未检测到 llama-server' })})
+                </span>
               ) : null}
             </div>
             {isRemoteActive && status?.remoteEndpoint ? (
@@ -220,6 +222,29 @@ export function OlaAIModelDrawer(): React.JSX.Element {
             ) : null}
           </div>
         </div>
+        {!isRemoteActive && status?.binaryAvailable === false ? (
+          <div className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-relaxed text-foreground/90">
+            <p className="font-medium">未找到本地推理内核 llama-server，本地模型无法启动。</p>
+            <p className="mt-1 text-muted-foreground">
+              请将 llama.cpp 的 llama-server（Windows 为 llama-server.exe，需连同同目录 DLL
+              一起复制）放到以下任一位置，然后重新打开本页面：
+            </p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
+              <li>
+                用户目录 <code>~/.ola/bin/</code> 或 <code>~/.ola/local-llm/</code>
+              </li>
+              <li>
+                设置环境变量 <code>OLA_LLAMA_SERVER_PATH</code> 指向 llama-server
+                可执行文件或其目录，或将其加入系统 PATH
+              </li>
+              <li>
+                开发模式：仓库 <code>build/local-llm/&lt;平台-架构&gt;/</code> 或{' '}
+                <code>resources/bin/</code>
+              </li>
+              <li>或在下方绑定远程 / 局域网 llama-server 地址</li>
+            </ul>
+          </div>
+        ) : null}
       </div>
 
       {isDownloading && downloadProgress ? (
