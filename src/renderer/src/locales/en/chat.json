@@ -1,4 +1,8 @@
 {
+  "imageClickToEnlarge": {
+    "loading": "Loading image...",
+    "label": "Click to enlarge"
+  },
   "firstSuccess": {
     "configureProject": "Select or create a project folder",
     "configureSsh": "Manage SSH connections",

@@ -269,12 +269,12 @@ export function ImagePreview({
           />
         ) : (
           <div className="flex aspect-square w-full items-center justify-center bg-muted/20 text-xs text-muted-foreground">
-            Loading image...
+            {t('imageClickToEnlarge.loading', { defaultValue: 'Loading image...' })}
           </div>
         )}
         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center">
           <div className="opacity-0 group-hover:opacity-100 transition-opacity text-white text-sm font-medium bg-black/50 px-3 py-1.5 rounded-full">
-            Click to enlarge
+            {t('imageClickToEnlarge.label', { defaultValue: 'Click to enlarge' })}
           </div>
         </div>
       </div>

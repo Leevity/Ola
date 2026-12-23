@@ -1480,6 +1480,12 @@
     "downloadFailed": "下载失败",
     "imageSize": "尺寸比例",
     "imageSizeHint": "控制输出图片的宽高比",
+    "imageSizeOption": {
+      "auto": "自动",
+      "1024x1024": "1:1 (1024x1024)",
+      "1536x1024": "3:2 (1536x1024)",
+      "1024x1536": "2:3 (1024x1536)"
+    },
     "studio": {
       "singleGenerate": "单次生成",
       "modeImageShort": "图片",

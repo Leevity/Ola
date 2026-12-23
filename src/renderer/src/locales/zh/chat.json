@@ -1,4 +1,8 @@
 {
+  "imageClickToEnlarge": {
+    "loading": "图片加载中…",
+    "label": "点击放大"
+  },
   "firstSuccess": {
     "configureProject": "选择或创建项目目录",
     "configureSsh": "管理 SSH 连接",

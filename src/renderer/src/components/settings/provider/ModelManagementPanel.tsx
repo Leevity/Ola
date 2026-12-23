@@ -47,6 +47,7 @@ import {
 import { inferModelVendor, MODEL_VENDORS, type ModelVendorId } from './provider-catalog'
 import { ModelFormDialog } from './ModelFormDialog'
 import { ThinkingConfigDialog } from './ThinkingConfigDialog'
+import { isSeedanceVideoModelId } from '../../../../../shared/seedance-video-endpoint'
 
 type ModalityFilter = 'all' | ModelCategory
 
@@ -101,7 +102,12 @@ export function ModelManagementPanel({
         sources.map((s) => s.builtinId)
       )
       const hasConfiguredSource = sources.some((s) => s.configured && s.enabled !== false)
-      const category: ModelCategory = model.category ?? 'chat'
+      const category: ModelCategory =
+        model.category && model.category !== 'chat'
+          ? model.category
+          : isSeedanceVideoModelId(model.id)
+            ? 'video'
+            : (model.category ?? 'chat')
       return {
         model,
         sources,

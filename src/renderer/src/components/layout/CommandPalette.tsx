@@ -1,3 +1,4 @@
+import { localizeSessionTitle } from '@renderer/lib/session-display'
 import {
   CONVERSATION_MODES,
   getPaletteModeBlockReason,
@@ -520,7 +521,10 @@ export function CommandPalette(): React.JSX.Element {
             )}
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate">
-                <HighlightedText text={row.title} query={query} />
+                <HighlightedText
+                  text={localizeSessionTitle(row.title, (key: string) => t(key))}
+                  query={query}
+                />
               </span>
               {row.snippet ? (
                 <span className="truncate text-[12px] text-(--desk-muted)">

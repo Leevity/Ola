@@ -351,7 +351,12 @@ const MODEL_SAFE_RUNTIME_ERROR_HINTS: Readonly<Record<string, string>> = {
   NOTEBOOK_CELL_NOT_FOUND:
     'NOTEBOOK_CELL_NOT_FOUND: specified cell_id or cell_index is out of bounds. Read the notebook first to inspect cells.',
   INVALID_REGEX:
-    'INVALID_REGEX: invalid regular expression pattern. Escape special regex characters or pass literal: true.'
+    'INVALID_REGEX: invalid regular expression pattern. Escape special regex characters or pass literal: true.',
+  IMAGE_PROVIDER_FAILED:
+    '生图失败：图像服务商拒绝了本次请求或返回错误。请检查图像模型是否可用、API Key 是否有效，以及服务商是否支持当前参数，然后重试。',
+  IMAGE_RESPONSE_INVALID:
+    '生图失败：图像服务商返回的数据中没有可用的图片（既没有 base64 图片，也没有可下载的图片链接）。',
+  IMAGE_RESPONSE_TOO_LARGE: '生图失败：图像服务商返回的数据超过大小限制。'
 }
 
 const MODEL_SAFE_FS_ERRNO_HINTS: Readonly<Record<string, string>> = {

@@ -8,6 +8,7 @@ import {
 } from '../../shared/provider-contract'
 import { decodePersistedStoreState } from '../ipc/settings-handlers'
 import { getProviderSecretStore } from './provider-secret-store'
+import { resolveVideoRequestType } from '../../shared/seedance-video-endpoint'
 
 let mirroredState: PersistedProviderState = { providers: [] }
 let revision = revisionOf(mirroredState)
@@ -324,7 +325,17 @@ export async function listMainProviderModels(requestType: string): Promise<
   return configured.flatMap(({ provider, secret }) => {
     if (!secret) return []
     return provider.models
-      .filter((model) => model.enabled !== false && (model.type ?? provider.type) === requestType)
+      .filter(
+        (model) =>
+          model.enabled !== false &&
+          (requestType === 'seedance-video'
+            ? resolveVideoRequestType({
+                modelId: model.id,
+                modelType: model.type,
+                providerType: provider.type
+              })
+            : (model.type ?? provider.type)) === requestType
+      )
       .map((model) => ({
         providerId: provider.id,
         providerName: provider.name,

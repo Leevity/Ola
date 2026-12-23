@@ -3,6 +3,10 @@ import net from 'node:net'
 import path from 'node:path'
 import type { SharedProviderRecord } from '../../shared/provider-contract'
 import {
+  isMissingRouteResponse,
+  seedanceTaskCollectionUrls
+} from '../../shared/seedance-video-endpoint'
+import {
   MEDIA_FILE_MAX_BYTES,
   type VideoGenerationRequest,
   type VideoTaskState
@@ -20,17 +24,40 @@ export interface VideoProviderStatus {
   error?: string
 }
 
-function apiRoot(baseUrl: string): string {
-  const normalized = baseUrl.trim().replace(/\/+$/, '')
-  if (!normalized) throw new Error('Video provider base URL is required')
-  const url = new URL(normalized)
-  if (
-    url.protocol !== 'https:' &&
-    !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(url.hostname))
-  ) {
-    throw new Error('Video provider API must use HTTPS')
+/**
+ * Collection URLs that accepted a task, keyed by remote task id, so status and cancel
+ * requests reuse the route that created the task. Lost on restart; then candidates are retried.
+ */
+const taskCollectionUrls = new Map<string, string>()
+
+function orderedCollectionUrls(baseUrl: string, remoteTaskId?: string): string[] {
+  const candidates = seedanceTaskCollectionUrls(baseUrl)
+  const known = remoteTaskId ? taskCollectionUrls.get(remoteTaskId) : undefined
+  if (!known) return candidates
+  return [known, ...candidates.filter((url) => url !== known)]
+}
+
+async function requestTaskRoute(
+  baseUrl: string,
+  remoteTaskId: string | undefined,
+  send: (collectionUrl: string) => Promise<Response>
+): Promise<{ response: Response; collectionUrl: string }> {
+  const candidates = orderedCollectionUrls(baseUrl, remoteTaskId)
+  let response: Response | undefined
+  for (let index = 0; index < candidates.length; index += 1) {
+    const collectionUrl = candidates[index]
+    response = await send(collectionUrl)
+    if (response.ok || index === candidates.length - 1) {
+      if (response.ok && remoteTaskId) taskCollectionUrls.set(remoteTaskId, collectionUrl)
+      return { response, collectionUrl }
+    }
+    const text = await response
+      .clone()
+      .text()
+      .catch(() => '')
+    if (!isMissingRouteResponse(response.status, text)) return { response, collectionUrl }
   }
-  return normalized.replace(/\/(chat\/completions|responses)$/, '')
+  return { response: response as Response, collectionUrl: candidates[candidates.length - 1] }
 }
 
 function authorization(provider: SharedProviderRecord): Record<string, string> {
@@ -81,16 +108,23 @@ export async function createSeedanceTask(
     content.push({ type: 'image_url', image_url: { url }, role })
   }
 
-  const response = await fetch(`${apiRoot(provider.baseUrl)}/contents/generations/tasks`, {
-    method: 'POST',
-    headers: authorization(provider),
-    body: JSON.stringify({ model: request.model, content }),
-    signal
-  })
+  const { response, collectionUrl: createdAt } = await requestTaskRoute(
+    provider.baseUrl,
+    undefined,
+    (collectionUrl) =>
+      fetch(collectionUrl, {
+        method: 'POST',
+        headers: authorization(provider),
+        body: JSON.stringify({ model: request.model, content }),
+        signal
+      })
+  )
   if (!response.ok) throw new Error(`Video task creation failed: ${await readError(response)}`)
-  const body = (await response.json()) as { id?: string }
-  if (!body.id) throw new Error('Video provider returned no task identifier')
-  return body.id
+  const body = (await response.json()) as { id?: string; task_id?: string }
+  const taskId = body.id || body.task_id
+  if (!taskId) throw new Error('Video provider returned no task identifier')
+  taskCollectionUrls.set(taskId, createdAt)
+  return taskId
 }
 
 export async function getSeedanceTaskStatus(
@@ -98,9 +132,14 @@ export async function getSeedanceTaskStatus(
   remoteTaskId: string,
   signal: AbortSignal
 ): Promise<VideoProviderStatus> {
-  const response = await fetch(
-    `${apiRoot(context.provider.baseUrl)}/contents/generations/tasks/${encodeURIComponent(remoteTaskId)}`,
-    { headers: authorization(context.provider), signal }
+  const { response } = await requestTaskRoute(
+    context.provider.baseUrl,
+    remoteTaskId,
+    (collectionUrl) =>
+      fetch(`${collectionUrl}/${encodeURIComponent(remoteTaskId)}`, {
+        headers: authorization(context.provider),
+        signal
+      })
   )
   if (!response.ok) throw new Error(`Video status query failed: ${await readError(response)}`)
   const body = (await response.json()) as {
@@ -131,9 +170,15 @@ export async function cancelSeedanceTask(
   remoteTaskId: string,
   signal: AbortSignal
 ): Promise<void> {
-  const response = await fetch(
-    `${apiRoot(context.provider.baseUrl)}/contents/generations/tasks/${encodeURIComponent(remoteTaskId)}`,
-    { method: 'DELETE', headers: authorization(context.provider), signal }
+  const { response } = await requestTaskRoute(
+    context.provider.baseUrl,
+    remoteTaskId,
+    (collectionUrl) =>
+      fetch(`${collectionUrl}/${encodeURIComponent(remoteTaskId)}`, {
+        method: 'DELETE',
+        headers: authorization(context.provider),
+        signal
+      })
   )
   if (!response.ok && response.status !== 404) {
     throw new Error(`Video task cancellation failed: ${await readError(response)}`)

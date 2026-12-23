@@ -4,6 +4,10 @@ import {
   normalizeModelKey,
   type ManagedModelConfig
 } from '@renderer/stores/provider-store'
+import {
+  isSeedanceVideoModelId,
+  resolveVideoRequestType
+} from '../../../../../shared/seedance-video-endpoint'
 
 export interface ImportModelRow {
   /** Canonical model ID (trimmed). */
@@ -148,6 +152,17 @@ export function applySelectedImportModels(
     // Newly imported models should be enabled by default so they are immediately usable.
     if (!row.existingModel) {
       snapshot.enabled = true
+    }
+    // Seedance models pulled from an OpenAI-compatible provider carry no category or protocol,
+    // so classify them as video and select the Seedance protocol unless the user set one.
+    if (!row.existingModel && isSeedanceVideoModelId(snapshot.id)) {
+      if (!snapshot.category || snapshot.category === 'chat') snapshot.category = 'video'
+      const videoType = resolveVideoRequestType({
+        modelId: snapshot.id,
+        modelType: snapshot.type,
+        providerType: 'openai-chat'
+      })
+      if (!snapshot.type && videoType === 'seedance-video') snapshot.type = 'seedance-video'
     }
     result.push(snapshot)
   }

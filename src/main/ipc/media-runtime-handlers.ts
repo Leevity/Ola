@@ -17,6 +17,7 @@ import {
   type VideoTask
 } from '../../shared/media-runtime'
 import { listMainProviderModels, resolveMainProviderModel } from '../providers/provider-main-store'
+import { resolveVideoRequestType } from '../../shared/seedance-video-endpoint'
 import {
   cancelSeedanceTask,
   createSeedanceTask,
@@ -142,7 +143,11 @@ async function persistTasks(): Promise<void> {
 function resolveTaskProvider(task: PersistedVideoTask) {
   const resolved = resolveMainProviderModel(task.providerId, task.model)
   if (!resolved) throw new Error('Configured video provider or model is unavailable')
-  const requestType = resolved.model.type ?? resolved.provider.type
+  const requestType = resolveVideoRequestType({
+    modelId: resolved.model.id,
+    modelType: resolved.model.type,
+    providerType: resolved.provider.type
+  })
   if (task.provider !== 'seedance' || requestType !== 'seedance-video') {
     throw new Error('Configured model does not support Seedance video generation')
   }

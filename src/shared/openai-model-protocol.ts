@@ -1,3 +1,5 @@
+import { seedanceTaskCollectionUrls } from './seedance-video-endpoint'
+
 const OPENAI_RESPONSES_HOST_PATTERN = /(^|\.)openai\.com$|(^|\.)openai\.azure\.com$/i
 const GPT5_OR_GPT6_PATTERN = /^gpt-(?:5|6)(?:[.\-_]|$)/i
 const GPT6_PATTERN = /^gpt-6(?:[.\-_]|$)/i
@@ -113,8 +115,7 @@ export function previewProviderRequestUrl(
     return `${root}/models/{model}:streamGenerateContent`
   }
   if (requestType === 'seedance-video') {
-    const root = trimmed.replace(/\/(chat\/completions|responses)$/i, '')
-    return `${root}/contents/generations/tasks`
+    return seedanceTaskCollectionUrls(trimmed)[0]
   }
   return trimmed
 }

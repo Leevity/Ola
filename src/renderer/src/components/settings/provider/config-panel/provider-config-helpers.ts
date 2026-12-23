@@ -1,3 +1,4 @@
+import { seedanceTaskCollectionUrls } from '../../../../../../shared/seedance-video-endpoint'
 import type { TFunction } from 'i18next'
 import type { AIProvider } from '@renderer/lib/api/types'
 import type { CodexQuota } from '@renderer/stores/quota-store'
@@ -223,7 +224,7 @@ export async function testProviderConnectionRequest(
   let body: string | undefined
 
   if (isSeedanceVideo) {
-    url = `${baseUrl.replace(/\/(chat\/completions|responses)$/i, '')}/contents/generations/tasks?page_size=1`
+    url = `${seedanceTaskCollectionUrls(baseUrl)[0]}?page_size=1`
     method = 'GET'
     if (authToken) headers['Authorization'] = `Bearer ${authToken}`
   } else if (isAnthropic) {
