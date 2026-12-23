@@ -7,6 +7,7 @@ import {
   Globe,
   Link2Off,
   Play,
+  RefreshCw,
   Square,
   Trash2,
   X
@@ -417,6 +418,8 @@ export function OlaAIModelDrawer(): React.JSX.Element {
       <div className="mt-2 space-y-2">
         {models.map((model) => {
           const isRec = hardware?.recommendedModelId === model.id
+          const hasUpdate = Boolean(model.installed && model.updateAvailable)
+          const isIncompatible = model.compatible === false
           return (
             <div
               key={model.id}
@@ -429,11 +432,26 @@ export function OlaAIModelDrawer(): React.JSX.Element {
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-medium text-foreground">
+                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
                     <span className="truncate">{model.displayName}</span>
+                    {model.toolContractVersion ? (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        {model.toolContractVersion}
+                      </span>
+                    ) : null}
                     {isRec ? (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                         {t('olaAi.models.recommendedBadge', { defaultValue: 'Recommended' })}
+                      </span>
+                    ) : null}
+                    {hasUpdate ? (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                        {t('olaAi.models.updateBadge', { defaultValue: 'Update available' })}
+                      </span>
+                    ) : null}
+                    {isIncompatible ? (
+                      <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                        {t('olaAi.models.incompatibleBadge', { defaultValue: 'Incompatible' })}
                       </span>
                     ) : null}
                   </div>
@@ -445,10 +463,25 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                 <div className="flex shrink-0 items-center gap-1">
                   {model.installed ? (
                     <>
+                      {hasUpdate ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isBusy || isDownloading}
+                          className="h-6 border-amber-500/40 px-2 text-[11px] text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                          onClick={() => void downloadModel(model.id)}
+                          title={t('olaAi.models.updateTitle', {
+                            defaultValue: 'Download latest verified weights and replace atomically'
+                          })}
+                        >
+                          <RefreshCw className="mr-1 size-3" />
+                          {t('olaAi.models.update', { defaultValue: 'Update' })}
+                        </Button>
+                      ) : null}
                       <Button
                         size="sm"
                         variant={model.active && !isRemoteActive ? 'secondary' : 'default'}
-                        disabled={isBusy}
+                        disabled={isBusy || isIncompatible}
                         className="h-6 px-2 text-[11px]"
                         onClick={() => void switchModel(model.id, true)}
                       >

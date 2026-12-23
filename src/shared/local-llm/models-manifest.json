@@ -1,20 +1,20 @@
 {
   "schemaVersion": 1,
-  "toolContractVersion": "v3",
+  "toolContractVersion": "v5",
   "models": [
     {
       "id": "ola-butler-0.5b-q4_k_m",
       "displayName": "Ola Butler 0.5B (Lite)",
       "tier": "lite",
       "quant": "Q4_K_M",
-      "sizeBytes": 398000000,
-      "sha256": "<verified-sha256>",
+      "toolContractVersion": "v5",
+      "sizeBytes": 397813184,
+      "sha256": "74a82cf17a68c8cfda6b0b0104ce1d09b63461197df8f3d891d6c546c4944de0",
       "minRamGB": 6,
       "minVramGB": 0,
       "supportedPlatforms": ["desktop", "ios", "android"],
       "urls": [
-        "https://releases.lbxai.cn/ola-llm/v3/ola-butler-0.5b-q4_k_m.gguf",
-        "https://mirror.lbxai.cn/ola-llm/v3/ola-butler-0.5b-q4_k_m.gguf"
+        "/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf"
       ],
       "contextLength": 4096,
       "recommended": {
@@ -28,14 +28,14 @@
       "displayName": "Ola Butler 0.5B (Standard)",
       "tier": "standard",
       "quant": "Q8_0",
-      "sizeBytes": 556000000,
-      "sha256": "<verified-sha256>",
+      "toolContractVersion": "v5",
+      "sizeBytes": 531073472,
+      "sha256": "fb98a6c40582a6a5ae71673158cb660fcd06eec2d25a6595decceca65f9b4171",
       "minRamGB": 8,
       "minVramGB": 2,
       "supportedPlatforms": ["desktop", "ios", "android"],
       "urls": [
-        "https://releases.lbxai.cn/ola-llm/v3/ola-butler-0.5b-q8_0.gguf",
-        "https://mirror.lbxai.cn/ola-llm/v3/ola-butler-0.5b-q8_0.gguf"
+        "/api/local-models/files/ola-butler-0.5b-q8_0.gguf"
       ],
       "contextLength": 4096,
       "recommended": {

@@ -1433,6 +1433,14 @@ export function getActiveRemoteNodeId(): string {
     : 'node-desktop-local'
 }
 
+export function getRemoteApiBaseUrl(): string {
+  const configured = memoryState?.apiBaseUrl?.trim()
+  if (configured) {
+    return migrateLegacyRemoteApiBaseUrl(configured).replace(/\/+$/, '')
+  }
+  return DEFAULT_REMOTE_ACCOUNT_API_BASE_URL
+}
+
 export async function acknowledgeRemoteAgentNotification(notificationId: string): Promise<boolean> {
   const state = memoryState
   if (!state?.token) return false

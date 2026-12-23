@@ -6,7 +6,8 @@
  */
 
 export const LOCAL_LLM_MANIFEST_SCHEMA_VERSION = 1 as const
-export const LOCAL_LLM_TOOL_CONTRACT_VERSION = 'v3' as const
+export const LOCAL_LLM_TOOL_CONTRACT_VERSION = 'v5' as const
+export const LOCAL_LLM_SUPPORTED_TOOL_CONTRACTS = ['v5', 'v4', 'v3'] as const
 export const LOCAL_LLM_IDLE_UNLOAD_MS = 5 * 60 * 1000
 export const SYSTEM_BUTLER_SESSION_KIND = 'system_butler' as const
 
@@ -26,6 +27,7 @@ export interface LocalModelManifestEntry {
   displayName: string
   tier: LocalModelTier
   quant: string
+  toolContractVersion?: string
   sizeBytes: number
   sha256: string
   minRamGB: number
@@ -49,6 +51,7 @@ export interface InstalledLocalModel {
   displayName: string
   tier: LocalModelTier
   quant: string
+  toolContractVersion?: string
   sizeBytes: number
   filePath: string
   sha256?: string
@@ -64,6 +67,10 @@ export interface LocalModelListItem extends LocalModelManifestEntry {
   localPath?: string
   installedSizeBytes?: number
   installedAt?: number
+  installedSha256?: string
+  installedToolContractVersion?: string
+  updateAvailable?: boolean
+  compatible?: boolean
 }
 
 export interface HardwareProbeResult {
@@ -297,12 +304,20 @@ export function validateLocalModelManifest(
       errors.push(`${prefix}.contextLength must be an integer >= 512.`)
     }
 
+    const entryContractVersion =
+      typeof entry.toolContractVersion === 'string' && entry.toolContractVersion.trim()
+        ? entry.toolContractVersion.trim()
+        : typeof toolContractVersion === 'string' && toolContractVersion.trim()
+          ? toolContractVersion.trim()
+          : undefined
+
     if (errors.length === 0 || !isRecord(entry.recommended)) {
       models.push({
         id,
         displayName,
         tier,
         quant,
+        ...(entryContractVersion ? { toolContractVersion: entryContractVersion } : {}),
         sizeBytes: sizeBytes as number,
         sha256,
         minRamGB: minRamGB as number,
@@ -330,6 +345,34 @@ export function validateLocalModelManifest(
     },
     errors: []
   }
+}
+
+/**
+ * Checks whether a model's toolContractVersion is compatible with this client.
+ * Models without an explicit contract version (e.g. legacy imported GGUFs) are treated as compatible.
+ */
+export function isToolContractCompatible(
+  contractVersion: string | undefined,
+  supported: readonly string[] = LOCAL_LLM_SUPPORTED_TOOL_CONTRACTS
+): boolean {
+  const normalized = contractVersion?.trim().toLowerCase()
+  if (!normalized) return true
+  return supported.some((candidate) => candidate.trim().toLowerCase() === normalized)
+}
+
+/**
+ * Returns true when an installed model has a verified remote SHA-256 that differs
+ * from the locally installed file's SHA-256.
+ */
+export function hasRemoteModelUpdate(
+  installedSha256: string | undefined,
+  remoteSha256: string | undefined
+): boolean {
+  const remote = remoteSha256?.trim() ?? ''
+  if (!SHA256_PATTERN.test(remote)) return false
+  const local = installedSha256?.trim() ?? ''
+  if (!SHA256_PATTERN.test(local)) return true
+  return local.toLowerCase() !== remote.toLowerCase()
 }
 
 /**

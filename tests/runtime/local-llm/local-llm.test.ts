@@ -63,14 +63,34 @@ const TEST_RUN = {
 } as unknown as RunSpec
 
 describe('local-llm contracts & manifest validation', () => {
-  it('accepts bundled models-manifest.json with placeholder sha allowance', () => {
-    const res = validateLocalModelManifest(bundledManifest, { allowPlaceholderSha: true })
+  it('accepts bundled models-manifest.json in strict mode with real v5 sha256', () => {
+    const res = validateLocalModelManifest(bundledManifest, { allowPlaceholderSha: false })
     expect(res.ok).toBe(true)
+    expect(res.manifest?.toolContractVersion).toBe('v5')
     expect(res.manifest?.models.length).toBeGreaterThanOrEqual(2)
   })
 
   it('rejects placeholder sha256 in strict mode', () => {
-    const res = validateLocalModelManifest(bundledManifest, { allowPlaceholderSha: false })
+    const placeholderManifest = {
+      schemaVersion: 1,
+      toolContractVersion: 'v5',
+      models: [
+        {
+          id: 'placeholder-model',
+          displayName: 'Placeholder',
+          tier: 'lite',
+          quant: 'Q4_K_M',
+          sizeBytes: 100,
+          sha256: '<verified-sha256>',
+          minRamGB: 6,
+          minVramGB: 0,
+          supportedPlatforms: ['desktop'],
+          urls: ['/api/local-models/files/placeholder.gguf'],
+          contextLength: 4096
+        }
+      ]
+    }
+    const res = validateLocalModelManifest(placeholderManifest, { allowPlaceholderSha: false })
     expect(res.ok).toBe(false)
     expect(res.errors.some((e) => e.includes('sha256'))).toBe(true)
   })
@@ -307,6 +327,105 @@ describe('LocalModelManager download state machine', () => {
     await expect(manager.downloadModel('ola-bad-sha')).rejects.toThrow(/SHA-256 mismatch/i)
     expect(fs.existsSync(path.join(dir, 'ola-bad-sha.gguf'))).toBe(false)
     expect(fs.existsSync(path.join(dir, 'ola-bad-sha.gguf.part'))).toBe(false)
+  })
+
+  it('fetches remote manifest, filters incompatible toolContractVersion, detects sha256 update, and updates atomically', async () => {
+    const dir = makeTempDir()
+    const payloadV5a = Buffer.from('gguf-v5-build-1')
+    const shaV5a = createHash('sha256').update(payloadV5a).digest('hex')
+    const payloadV5b = Buffer.from('gguf-v5-build-2-updated')
+    const shaV5b = createHash('sha256').update(payloadV5b).digest('hex')
+    const hostBase = ['https:', '//', 'host.test'].join('')
+
+    let currentBuild: 'a' | 'b' = 'a'
+    const fetchFn = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = String(url)
+      if (urlStr === `${hostBase}/api/local-models/manifest`) {
+        const activePayload = currentBuild === 'a' ? payloadV5a : payloadV5b
+        const activeSha = currentBuild === 'a' ? shaV5a : shaV5b
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            toolContractVersion: 'v5',
+            models: [
+              {
+                id: 'ola-butler-0.5b-q4_k_m',
+                displayName: 'Ola Butler 0.5B Lite',
+                tier: 'lite',
+                quant: 'Q4_K_M',
+                toolContractVersion: 'v5',
+                sizeBytes: activePayload.length,
+                sha256: activeSha,
+                minRamGB: 6,
+                minVramGB: 0,
+                supportedPlatforms: ['desktop'],
+                urls: ['/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf'],
+                contextLength: 4096
+              },
+              {
+                id: 'ola-butler-next-v6',
+                displayName: 'Ola Butler Next v6',
+                tier: 'standard',
+                quant: 'Q8_0',
+                toolContractVersion: 'v6',
+                sizeBytes: 999,
+                sha256: 'c'.repeat(64),
+                minRamGB: 8,
+                minVramGB: 0,
+                supportedPlatforms: ['desktop'],
+                urls: ['/api/local-models/files/ola-butler-next-v6.gguf'],
+                contextLength: 4096
+              }
+            ]
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        )
+      }
+      if (urlStr === `${hostBase}/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf`) {
+        const activePayload = currentBuild === 'a' ? payloadV5a : payloadV5b
+        return new Response(activePayload, {
+          status: 200,
+          headers: { 'content-length': String(activePayload.length) }
+        })
+      }
+      return new Response('not found', { status: 404 })
+    })
+
+    const manager = new LocalModelManager({
+      modelsDir: dir,
+      hostBaseUrl: hostBase,
+      supportedToolContracts: ['v5', 'v4', 'v3'],
+      manifestCacheTtlMs: 0,
+      fetchFn: fetchFn as typeof fetch,
+      probeDiskFreeBytesFn: () => 20 * 1024 ** 3
+    })
+
+    await manager.refreshManifest(true)
+    const initialList = manager.listModels()
+    expect(initialList.map((m) => m.id)).toEqual(['ola-butler-0.5b-q4_k_m'])
+    expect(initialList[0].urls[0]).toBe(
+      `${hostBase}/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf`
+    )
+
+    const installedA = await manager.downloadModel('ola-butler-0.5b-q4_k_m')
+    expect(installedA.sha256).toBe(shaV5a)
+    expect(installedA.toolContractVersion).toBe('v5')
+    expect(manager.listModels()[0].updateAvailable).toBe(false)
+
+    // Remote server publishes a new build with a new SHA-256 and a stale .part exists locally
+    currentBuild = 'b'
+    fs.writeFileSync(path.join(dir, 'ola-butler-0.5b-q4_k_m.gguf.part'), 'stale-part')
+    await manager.refreshManifest(true)
+    const beforeUpdate = manager.listModels()[0]
+    expect(beforeUpdate.updateAvailable).toBe(true)
+    expect(beforeUpdate.installedSha256).toBe(shaV5a)
+    expect(beforeUpdate.sha256).toBe(shaV5b)
+
+    // One-click atomic update replaces the file and clears updateAvailable
+    const installedB = await manager.downloadModel('ola-butler-0.5b-q4_k_m')
+    expect(installedB.sha256).toBe(shaV5b)
+    expect(fs.readFileSync(installedB.filePath, 'utf8')).toBe('gguf-v5-build-2-updated')
+    expect(manager.listModels()[0].updateAvailable).toBe(false)
   })
 })
 

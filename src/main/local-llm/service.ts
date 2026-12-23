@@ -19,6 +19,7 @@ import {
 import { resolveHubCredential } from './hub-credential-vault'
 import { LlamaLauncher, type LlamaLauncherOptions } from './llama-launcher'
 import { LocalModelManager, type ModelManagerOptions } from './model-manager'
+import { getRemoteApiBaseUrl } from '../remote/account-client'
 
 const HEX_SHA256_RE = /^[a-fA-F0-9]{64}$/
 
@@ -71,7 +72,12 @@ export class LocalLlmService extends EventEmitter {
   constructor(options: LocalLlmServiceOptions = {}) {
     super()
     this.launcher = options.launcher ?? new LlamaLauncher(options.launcherOptions)
-    this.modelManager = options.modelManager ?? new LocalModelManager(options.modelManagerOptions)
+    this.modelManager =
+      options.modelManager ??
+      new LocalModelManager({
+        hostBaseUrl: () => getRemoteApiBaseUrl(),
+        ...options.modelManagerOptions
+      })
 
     this.launcher.on('state-changed', () => {
       this.emit('status-changed', this.getStatus())
@@ -84,6 +90,10 @@ export class LocalLlmService extends EventEmitter {
 
   probeHardware(): HardwareProbeResult {
     return this.modelManager.probeHardware()
+  }
+
+  async refreshManifest(force = false): Promise<void> {
+    await this.modelManager.refreshManifest(force)
   }
 
   listModels(): LocalModelListItem[] {
@@ -222,7 +232,22 @@ export class LocalLlmService extends EventEmitter {
   }
 
   async downloadModel(modelId: string): Promise<InstalledLocalModel> {
+    const runningModelId =
+      this.launcher.engineState !== 'stopped'
+        ? (this.launcher.getEndpointInfo()?.modelId ?? this.modelManager.getActiveModelId())
+        : null
+    const needsRestart = runningModelId === modelId
+    if (needsRestart) {
+      await this.launcher.stop()
+    }
     const installed = await this.modelManager.downloadModel(modelId)
+    if (needsRestart && this.launcher.getBinaryPath()) {
+      await this.launcher.start({
+        modelId: installed.id,
+        modelPath: installed.filePath,
+        contextLength: installed.contextLength
+      })
+    }
     this.emit('status-changed', this.getStatus())
     return installed
   }

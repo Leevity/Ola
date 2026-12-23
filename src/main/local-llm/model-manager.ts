@@ -1,9 +1,12 @@
 /**
  * Local LLM model manager:
  * - Probes hardware (RAM, CPU, free disk, rough VRAM hint) and recommends a model tier.
- * - Lists catalog models from `models-manifest.json` merged with installed/imported `.gguf` files.
- * - Downloads models with multi-source fallback, HTTP Range resume, SHA-256 verification,
- *   and atomic rename into `~/.ola/models/<model-id>.gguf`.
+ * - Fetches `/api/local-models/manifest` from the configured Ola host first, with disk cache
+ *   and bundled `models-manifest.json` fallback when offline or unreachable.
+ * - Filters catalog models by `toolContractVersion` compatibility and detects SHA-256 updates
+ *   for already-installed models (`updateAvailable: true`).
+ * - Downloads or atomically updates models with multi-source fallback, HTTP Range resume,
+ *   SHA-256 verification, and atomic rename into `~/.ola/models/<model-id>.gguf`.
  * - Supports importing an external `.gguf` file and deleting/uninstalling models.
  */
 
@@ -15,6 +18,10 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import {
   computeDownloadPercent,
+  hasRemoteModelUpdate,
+  isToolContractCompatible,
+  LOCAL_LLM_SUPPORTED_TOOL_CONTRACTS,
+  LOCAL_LLM_TOOL_CONTRACT_VERSION,
   recommendLocalModelTier,
   validateLocalModelManifest,
   type HardwareProbeResult,
@@ -31,12 +38,19 @@ import { olaDataRoot } from '../lib/ola-data-root'
 const log = createLogger('local-llm:model-manager')
 
 const INSTALLED_REGISTRY_FILE = 'registry.json'
+const MANIFEST_CACHE_FILE = 'manifest-cache.json'
+const DEFAULT_MANIFEST_CACHE_TTL_MS = 60 * 1000
+const DEFAULT_MANIFEST_FETCH_TIMEOUT_MS = 5 * 1000
 const SAFE_MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,127}$/
 const HEX_SHA256_RE = /^[a-fA-F0-9]{64}$/
 
 export interface ModelManagerOptions {
   modelsDir?: string
   manifestOverride?: LocalModelManifest
+  manifestUrl?: string | (() => string)
+  hostBaseUrl?: string | (() => string)
+  supportedToolContracts?: readonly string[]
+  manifestCacheTtlMs?: number
   fetchFn?: typeof fetch
   probeDiskFreeBytesFn?: (dir: string) => number
 }
@@ -78,11 +92,27 @@ function sanitizeModelId(raw: string): string {
   return cleaned
 }
 
+function resolveMaybeRelativeUrl(rawUrl: string, hostBaseUrl?: string): string {
+  const trimmed = rawUrl.trim()
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  if (trimmed.startsWith('/') && hostBaseUrl) {
+    return `${hostBaseUrl.replace(/\/+$/, '')}${trimmed}`
+  }
+  return trimmed
+}
+
 export class LocalModelManager extends EventEmitter {
   readonly modelsDir: string
+  readonly supportedToolContracts: readonly string[]
   private readonly fetchFn: typeof fetch
   private readonly probeDiskFreeBytesFn: (dir: string) => number
-  private readonly manifest: LocalModelManifest
+  private readonly manifestUrlProvider?: string | (() => string)
+  private readonly hostBaseUrlProvider?: string | (() => string)
+  private readonly manifestCacheTtlMs: number
+  private readonly manifestOverridden: boolean
+  private manifest: LocalModelManifest
+  private lastManifestFetchAt = 0
+  private inflightManifestFetch: Promise<LocalModelManifest> | null = null
   private activeAbort: AbortController | null = null
   private currentDownload: LocalModelDownloadProgress | null = null
   private registryCache: InstalledRegistry | null = null
@@ -90,18 +120,180 @@ export class LocalModelManager extends EventEmitter {
   constructor(options: ModelManagerOptions = {}) {
     super()
     this.modelsDir = options.modelsDir ?? path.join(olaDataRoot(), 'models')
+    this.supportedToolContracts =
+      options.supportedToolContracts ?? LOCAL_LLM_SUPPORTED_TOOL_CONTRACTS
     this.fetchFn = options.fetchFn ?? fetch
     this.probeDiskFreeBytesFn = options.probeDiskFreeBytesFn ?? defaultFreeDiskBytes
+    this.manifestUrlProvider = options.manifestUrl
+    this.hostBaseUrlProvider = options.hostBaseUrl
+    this.manifestCacheTtlMs = options.manifestCacheTtlMs ?? DEFAULT_MANIFEST_CACHE_TTL_MS
+    this.manifestOverridden = Boolean(options.manifestOverride)
 
     if (options.manifestOverride) {
       this.manifest = options.manifestOverride
     } else {
-      const validated = validateLocalModelManifest(bundledManifest, { allowPlaceholderSha: true })
-      this.manifest =
-        validated.ok && validated.manifest
-          ? validated.manifest
-          : { schemaVersion: 1, toolContractVersion: 'v3', models: [] }
+      const cached = this.loadCachedManifest()
+      if (cached) {
+        this.manifest = cached
+      } else {
+        const validated = validateLocalModelManifest(bundledManifest, {
+          allowPlaceholderSha: true
+        })
+        this.manifest =
+          validated.ok && validated.manifest
+            ? validated.manifest
+            : { schemaVersion: 1, toolContractVersion: LOCAL_LLM_TOOL_CONTRACT_VERSION, models: [] }
+      }
     }
+  }
+
+  private resolveHostBaseUrl(): string | undefined {
+    const raw =
+      typeof this.hostBaseUrlProvider === 'function'
+        ? this.hostBaseUrlProvider()
+        : this.hostBaseUrlProvider
+    if (raw && raw.trim()) return raw.trim().replace(/\/+$/, '')
+    const manifestUrl = this.resolveManifestUrl()
+    if (!manifestUrl) return undefined
+    try {
+      return new URL(manifestUrl).origin
+    } catch {
+      return undefined
+    }
+  }
+
+  private resolveManifestUrl(): string | undefined {
+    if (typeof this.manifestUrlProvider === 'function') {
+      const value = this.manifestUrlProvider().trim()
+      return value || undefined
+    }
+    if (typeof this.manifestUrlProvider === 'string' && this.manifestUrlProvider.trim()) {
+      return this.manifestUrlProvider.trim()
+    }
+    const base =
+      typeof this.hostBaseUrlProvider === 'function'
+        ? this.hostBaseUrlProvider().trim()
+        : this.hostBaseUrlProvider?.trim()
+    if (base) {
+      return `${base.replace(/\/+$/, '')}/api/local-models/manifest`
+    }
+    return undefined
+  }
+
+  private get manifestCachePath(): string {
+    return path.join(this.modelsDir, MANIFEST_CACHE_FILE)
+  }
+
+  private loadCachedManifest(): LocalModelManifest | null {
+    try {
+      if (!fs.existsSync(this.manifestCachePath)) return null
+      const raw = JSON.parse(fs.readFileSync(this.manifestCachePath, 'utf8'))
+      const validated = validateLocalModelManifest(raw)
+      if (!validated.ok || !validated.manifest) return null
+      const compatibleModels = this.filterCompatibleModels(validated.manifest)
+      if (compatibleModels.length === 0) return null
+      return {
+        ...validated.manifest,
+        models: compatibleModels
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private saveCachedManifest(manifest: LocalModelManifest): void {
+    try {
+      fs.mkdirSync(this.modelsDir, { recursive: true })
+      const tmp = `${this.manifestCachePath}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2), 'utf8')
+      fs.renameSync(tmp, this.manifestCachePath)
+    } catch (err) {
+      log.warn('Failed to persist remote local-models manifest cache', { err })
+    }
+  }
+
+  private filterCompatibleModels(manifest: LocalModelManifest): LocalModelManifestEntry[] {
+    const hostBase = this.resolveHostBaseUrl()
+    return manifest.models
+      .filter((entry) => {
+        const contract = entry.toolContractVersion ?? manifest.toolContractVersion
+        return isToolContractCompatible(contract, this.supportedToolContracts)
+      })
+      .map((entry) => ({
+        ...entry,
+        toolContractVersion: entry.toolContractVersion ?? manifest.toolContractVersion,
+        urls: entry.urls.map((u) => resolveMaybeRelativeUrl(u, hostBase))
+      }))
+  }
+
+  /**
+   * Refreshes the model catalog from the configured Ola host (`/api/local-models/manifest`),
+   * filtering entries by `toolContractVersion` compatibility. Falls back silently to the
+   * last cached or bundled manifest when offline or when the host has no compatible models.
+   */
+  async refreshManifest(force = false): Promise<LocalModelManifest> {
+    if (this.manifestOverridden) return this.manifest
+    const manifestUrl = this.resolveManifestUrl()
+    if (!manifestUrl) return this.manifest
+
+    const now = Date.now()
+    if (!force && this.lastManifestFetchAt > 0 && now - this.lastManifestFetchAt < this.manifestCacheTtlMs) {
+      return this.manifest
+    }
+    if (this.inflightManifestFetch) {
+      return await this.inflightManifestFetch
+    }
+
+    let pending: Promise<LocalModelManifest> | null = null
+    pending = (async (): Promise<LocalModelManifest> => {
+      try {
+        const res = await this.fetchFn(manifestUrl, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          signal: AbortSignal.timeout(DEFAULT_MANIFEST_FETCH_TIMEOUT_MS)
+        })
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`)
+        }
+        const raw = (await res.json()) as unknown
+        const validated = validateLocalModelManifest(raw)
+        if (!validated.ok || !validated.manifest) {
+          log.warn('Remote local-models manifest failed validation; keeping current manifest', {
+            errors: validated.errors
+          })
+          return this.manifest
+        }
+        const compatibleModels = this.filterCompatibleModels(validated.manifest)
+        if (compatibleModels.length === 0) {
+          log.info('Remote local-models manifest has no compatible models; keeping current manifest', {
+            supportedToolContracts: this.supportedToolContracts
+          })
+          return this.manifest
+        }
+        const nextManifest: LocalModelManifest = {
+          schemaVersion: validated.manifest.schemaVersion,
+          toolContractVersion: validated.manifest.toolContractVersion,
+          models: compatibleModels
+        }
+        this.manifest = nextManifest
+        this.lastManifestFetchAt = Date.now()
+        this.saveCachedManifest(nextManifest)
+        return this.manifest
+      } catch (err) {
+        log.warn('Failed to refresh remote local-models manifest; using fallback', {
+          manifestUrl,
+          error: err instanceof Error ? err.message : String(err)
+        })
+        return this.manifest
+      } finally {
+        if (this.inflightManifestFetch === pending) {
+          this.inflightManifestFetch = null
+        }
+      }
+    })()
+
+    this.inflightManifestFetch = pending
+    return await pending
   }
 
   getManifest(): LocalModelManifest {
@@ -161,11 +353,12 @@ export class LocalModelManager extends EventEmitter {
     const vramGB = isAppleSilicon ? Math.round(totalRamGB * 0.65 * 10) / 10 : 0
     const gpuName = isAppleSilicon ? 'Apple Silicon (Unified Memory / Metal)' : undefined
 
+    const compatibleModels = this.filterCompatibleModels(this.manifest)
     const rec = recommendLocalModelTier({
       totalRamGB,
       vramGB,
       availableDiskGB,
-      models: this.manifest.models
+      models: compatibleModels
     })
 
     return {
@@ -216,11 +409,17 @@ export class LocalModelManager extends EventEmitter {
     const activeId = this.getActiveModelId()
     const items: LocalModelListItem[] = []
     const seen = new Set<string>()
+    const compatibleCatalog = this.filterCompatibleModels(this.manifest)
 
-    for (const entry of this.manifest.models) {
+    for (const entry of compatibleCatalog) {
+      if (!entry.supportedPlatforms.includes('desktop')) continue
       seen.add(entry.id)
       const installed = registry.models[entry.id]
       const exists = Boolean(installed && fs.existsSync(installed.filePath))
+      const updateAvailable = exists && hasRemoteModelUpdate(installed?.sha256, entry.sha256)
+      const installedCompatible = exists
+        ? isToolContractCompatible(installed?.toolContractVersion, this.supportedToolContracts)
+        : true
       items.push({
         ...entry,
         installed: exists,
@@ -228,7 +427,11 @@ export class LocalModelManager extends EventEmitter {
         source: installed?.source ?? 'catalog',
         localPath: exists ? installed?.filePath : undefined,
         installedSizeBytes: exists ? installed?.sizeBytes : undefined,
-        installedAt: exists ? installed?.installedAt : undefined
+        installedAt: exists ? installed?.installedAt : undefined,
+        installedSha256: exists ? installed?.sha256 : undefined,
+        installedToolContractVersion: exists ? installed?.toolContractVersion : undefined,
+        updateAvailable,
+        compatible: installedCompatible
       })
     }
 
@@ -241,6 +444,9 @@ export class LocalModelManager extends EventEmitter {
         displayName: installed.displayName,
         tier: installed.tier,
         quant: installed.quant,
+        ...(installed.toolContractVersion
+          ? { toolContractVersion: installed.toolContractVersion }
+          : {}),
         sizeBytes: installed.sizeBytes,
         sha256: installed.sha256 ?? '',
         minRamGB: 0,
@@ -250,10 +456,17 @@ export class LocalModelManager extends EventEmitter {
         contextLength: installed.contextLength,
         installed: true,
         active: activeId === installed.id,
-        source: 'imported',
+        source: installed.source,
         localPath: installed.filePath,
         installedSizeBytes: installed.sizeBytes,
-        installedAt: installed.installedAt
+        installedAt: installed.installedAt,
+        installedSha256: installed.sha256,
+        installedToolContractVersion: installed.toolContractVersion,
+        updateAvailable: false,
+        compatible: isToolContractCompatible(
+          installed.toolContractVersion,
+          this.supportedToolContracts
+        )
       })
     }
 
@@ -276,9 +489,11 @@ export class LocalModelManager extends EventEmitter {
   }
 
   async downloadModel(modelId: string): Promise<InstalledLocalModel> {
-    const entry = this.manifest.models.find((m) => m.id === modelId)
+    await this.refreshManifest(false)
+    const compatibleCatalog = this.filterCompatibleModels(this.manifest)
+    const entry = compatibleCatalog.find((m) => m.id === modelId)
     if (!entry) {
-      throw new Error(`Unknown model id in manifest: ${modelId}`)
+      throw new Error(`Unknown or incompatible model id in manifest: ${modelId}`)
     }
     if (this.activeAbort) {
       throw new Error('Another local model download is already in progress.')
@@ -287,6 +502,15 @@ export class LocalModelManager extends EventEmitter {
     fs.mkdirSync(this.modelsDir, { recursive: true })
     const finalPath = path.join(this.modelsDir, `${entry.id}.gguf`)
     const partPath = `${finalPath}.part`
+    const existingInstalled = this.getInstalledModel(entry.id)
+    const isUpdate = Boolean(
+      existingInstalled && hasRemoteModelUpdate(existingInstalled.sha256, entry.sha256)
+    )
+    // When performing an update, discard any stale `.part` file from a previous version.
+    if (isUpdate && fs.existsSync(partPath)) {
+      fs.rmSync(partPath, { force: true })
+    }
+
     const controller = new AbortController()
     this.activeAbort = controller
 
@@ -352,6 +576,7 @@ export class LocalModelManager extends EventEmitter {
             displayName: entry.displayName,
             tier: entry.tier,
             quant: entry.quant,
+            toolContractVersion: entry.toolContractVersion ?? this.manifest.toolContractVersion,
             sizeBytes: stats.size,
             filePath: finalPath,
             sha256: digest || undefined,

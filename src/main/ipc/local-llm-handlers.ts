@@ -66,6 +66,7 @@ export function registerLocalLlmHandlers(): void {
 
   ipcMain.handle(IPC.LOCAL_LLM_LIST_MODELS, async (event) => {
     assertTrustedSender(event)
+    await service.refreshManifest(false)
     return service.listModels()
   })
 
