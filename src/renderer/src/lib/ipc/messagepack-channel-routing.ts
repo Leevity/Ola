@@ -90,6 +90,7 @@ const MESSAGEPACK_INVOKE_CHANNELS = new Set<string>([
   'media:task-create',
   'media:task-cancel',
   'media:task-delete',
+  'media:task-download',
   'media:cache-cleanup',
   'notify:desktop',
   'notify:session',

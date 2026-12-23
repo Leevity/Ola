@@ -581,6 +581,7 @@ export const IPC = {
   MEDIA_TASK_CANCEL: 'media:task-cancel',
   MEDIA_TASK_CREATE: 'media:task-create',
   MEDIA_TASK_DELETE: 'media:task-delete',
+  MEDIA_TASK_DOWNLOAD: 'media:task-download',
   MEDIA_TASKS_LIST: 'media:tasks-list',
   NOTIFY_SESSION_MESSAGE: 'notify:session-message',
   PET_WINDOW_CLOSE: 'pet-window:close',

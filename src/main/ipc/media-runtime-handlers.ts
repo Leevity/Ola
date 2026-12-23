@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, protocol, type IpcMainInvokeEvent } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -668,6 +668,48 @@ export function registerMediaRuntimeHandlers(): void {
       await fs.rm(path.join(cacheDir(), path.basename(task.outputUrl)), { force: true })
     await persistTasks()
     return { success }
+  })
+  registerMessagePackHandler<{ id: string }>('media:task-download', async (args, event) => {
+    await loadTasks()
+    const workspaceId = await workspace(event)
+    const id = args?.id
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Video task id is required')
+    const task = tasks.get(id)
+    // Never resolve files outside the calling window's workspace.
+    if (
+      !task ||
+      task.workspaceId !== workspaceId ||
+      task.state !== 'completed' ||
+      !task.outputUrl
+    ) {
+      throw new Error('Completed video is unavailable')
+    }
+    const root = path.resolve(cacheDir())
+    const sourcePath = path.resolve(root, path.basename(task.outputUrl))
+    if (!sourcePath.startsWith(`${root}${path.sep}`)) {
+      throw new Error('Completed video is unavailable')
+    }
+    const sourceStat = await fs.lstat(sourcePath).catch(() => null)
+    if (!sourceStat?.isFile() || sourceStat.isSymbolicLink()) {
+      throw new Error('Completed video file is missing')
+    }
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed()) throw new Error('Media workspace is not registered')
+    const extension = path.extname(sourcePath) === '.webm' ? 'webm' : 'mp4'
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: `ola-video-${task.id.replace(/[^A-Za-z0-9_-]/g, '_')}.${extension}`,
+      filters: [{ name: 'Video', extensions: [extension] }]
+    })
+    if (result.canceled || !result.filePath) return { canceled: true }
+    if (
+      (await workspace(event)) !== workspaceId ||
+      getRegisteredWindowWorkspace(win) !== workspaceId
+    ) {
+      throw new Error('Media workspace changed')
+    }
+    const destination = path.resolve(result.filePath)
+    if (destination !== sourcePath) await fs.copyFile(sourcePath, destination)
+    return { success: true, path: destination }
   })
   registerMessagePackHandler('media:cache-cleanup', async (_args, event) =>
     cleanupCache(await workspace(event))

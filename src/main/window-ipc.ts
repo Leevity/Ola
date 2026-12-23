@@ -32,12 +32,35 @@ function invalidateWindowWorkspace(win: BrowserWindow): number {
   return version
 }
 
+function isReloadOfCurrentDocument(win: BrowserWindow, url: unknown): boolean {
+  if (typeof url !== 'string') return true
+  try {
+    const current = new URL(win.webContents.getURL())
+    const next = new URL(url)
+    return (
+      current.protocol === next.protocol &&
+      current.host === next.host &&
+      current.pathname === next.pathname
+    )
+  } catch {
+    return true
+  }
+}
+
 function bindWindowWorkspaceLifecycle(win: BrowserWindow): void {
   if (workspaceLifecycleBound.has(win)) return
   workspaceLifecycleBound.add(win)
-  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) invalidateWindowWorkspace(win)
+  win.webContents.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+    if (!isMainFrame || isInPlace) return
+    // Only a navigation that reloads the current renderer document is revoked here (early, so a
+    // registration still being authorized cannot land in the reloaded document). A main-frame
+    // navigation to another URL, such as an <a download> click on ola-media://, may be turned
+    // into a download or blocked by will-navigate and never replace the document; revoking on
+    // its start left the still-mounted renderer permanently unregistered.
+    if (isReloadOfCurrentDocument(win, url)) invalidateWindowWorkspace(win)
   })
+  // Any committed main-frame navigation replaces the renderer document, so revoke there too.
+  win.webContents.on('did-navigate', () => invalidateWindowWorkspace(win))
   win.on('closed', () => invalidateWindowWorkspace(win))
 }
 

@@ -1,5 +1,7 @@
 import { Download, Film, Loader2, RotateCcw, Square, Trash2, Workflow } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { Button } from '@renderer/components/ui/button'
 import { Badge } from '@renderer/components/ui/badge'
 import { cn } from '@renderer/lib/utils'
@@ -29,13 +31,25 @@ export function VideoTaskCard({
   const statusVariant =
     task.state === 'failed' ? 'destructive' : task.state === 'completed' ? 'secondary' : 'outline'
 
-  const handleDownload = (): void => {
-    const url = task.previewUrl || task.outputUrl
-    if (!url) return
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = `ola-video-${task.id}.mp4`
-    anchor.click()
+  // Save through Main (native dialog + file copy). Clicking an <a download> on the
+  // cross-origin ola-media:// preview URL navigates the window instead of downloading.
+  const handleDownload = async (): Promise<void> => {
+    try {
+      const result = (await ipcClient.invoke('media:task-download', { id: task.id })) as {
+        success?: boolean
+        canceled?: boolean
+        error?: string
+      }
+      if (result?.canceled) return
+      if (result?.error || !result?.success) {
+        throw new Error(result?.error || 'Video download failed')
+      }
+      toast.success(t('drawPage.downloadSuccess'))
+    } catch (error) {
+      toast.error(t('drawPage.downloadFailed'), {
+        description: error instanceof Error ? error.message : String(error)
+      })
+    }
   }
 
   return (
@@ -150,7 +164,7 @@ export function VideoTaskCard({
               size="sm"
               variant="outline"
               className="h-7 gap-1 px-2.5 text-xs"
-              onClick={handleDownload}
+              onClick={() => void handleDownload()}
             >
               <Download className="size-3.5" />
               {t('drawPage.studio.download')}
