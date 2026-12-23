@@ -23,7 +23,8 @@ export function VideoTaskCard({
 }: VideoTaskCardProps): React.JSX.Element {
   const { t } = useTranslation('layout')
   const isActive = task.state === 'queued' || task.state === 'running'
-  const progressPct = Math.max(0, Math.min(100, Math.round((task.progress ?? 0) * 100)))
+  // task.progress is already a 0-100 percentage (see seedance-video-adapter).
+  const progressPct = Math.max(0, Math.min(100, Math.round(task.progress ?? 0)))
 
   const statusVariant =
     task.state === 'failed' ? 'destructive' : task.state === 'completed' ? 'secondary' : 'outline'

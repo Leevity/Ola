@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session, type Tray } from 'electron'
+import { app, BrowserWindow, ipcMain, protocol, session, type Tray } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 import { createLogger } from '../shared/logger'
@@ -675,6 +675,22 @@ app.on('before-quit', (event) => {
   })()
 })
 
+// `ola-media://` feeds <video> elements. Seedance MP4s keep the `moov` atom at the end,
+// so Chromium must seek (byte-range requests) to read metadata. Custom schemes that are
+// not registered as privileged are not treated as streaming/seekable, and the media
+// element fails with MEDIA_ERR_SRC_NOT_SUPPORTED (black player stuck at 0:00).
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'ola-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true
+    }
+  }
+])
 runLoggedStartupStep('configure_isolated_user_data', () => configureIsolatedElectronUserData(app))
 startNativeCrashReporter()
 runLoggedStartupStep('configure_chromium_cache_paths', () =>
