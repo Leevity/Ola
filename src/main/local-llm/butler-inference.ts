@@ -23,7 +23,9 @@ import type { LocalLlmService } from './service'
 import { readPersistedSettingsState } from '../ipc/settings-handlers'
 import {
   containsToolCallMarkup,
+  detectButlerWorkspaceIntent,
   executeButlerLocalTool,
+  parseButlerToolCalls,
   stripToolCallMarkup
 } from './butler-local-tools'
 import fs from 'node:fs'
@@ -263,13 +265,89 @@ function buildCloudRequest(
   }
 }
 
+/**
+ * Host-side handling of read-only workspace requests and of tool-call markup emitted by a model.
+ * Returns null when nothing could be handled.
+ */
+async function executeParsedButlerTool(
+  call: { name: string; args: Record<string, unknown> } | null
+): Promise<{ text: string; handled: boolean; toolName: string } | null> {
+  if (!call) return null
+  const execution = await executeButlerLocalTool(call.name, call.args, resolveButlerWorkspace())
+  return { text: execution.text, handled: execution.handled, toolName: call.name }
+}
+
+/** Turns model text containing tool-call markup into an executed result or markup-free text. */
+async function resolveToolCallText(
+  text: string
+): Promise<{ text: string; handled: boolean; toolName?: string }> {
+  const calls = parseButlerToolCalls(text)
+  const supported = calls.find((call) => call.name === 'file_list' || call.name === 'file_read')
+  if (supported) {
+    const execution = await executeButlerLocalTool(
+      supported.name,
+      supported.args,
+      resolveButlerWorkspace()
+    )
+    return { text: execution.text, handled: execution.handled, toolName: supported.name }
+  }
+  if (calls.length > 0) {
+    const execution = await executeButlerLocalTool(
+      calls[0].name,
+      calls[0].args,
+      resolveButlerWorkspace()
+    )
+    const lead = stripToolCallMarkup(text)
+    return {
+      text: lead ? lead + String.fromCharCode(10, 10) + execution.text : execution.text,
+      handled: false,
+      toolName: calls[0].name
+    }
+  }
+  return { text: stripToolCallMarkup(text), handled: false }
+}
+
 export async function runLocalButlerInference(
-  service: Pick<LocalLlmService, 'getActiveEndpointInfo' | 'recordMetrics'>,
+  service: Pick<LocalLlmService, 'getActiveEndpointInfo' | 'recordMetrics'> &
+    Partial<Pick<LocalLlmService, 'ensureEngineRunning'>>,
   prompt: string,
   deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs'> = {}
 ): Promise<ButlerLocalInferResult> {
   const startedAt = Date.now()
-  const endpoint = service.getActiveEndpointInfo()
+
+  // Deterministic read-only workspace requests (list directory / read file) are executed by the
+  // host directly, independent of engine state and of whichever tool-call format a model emits.
+  const intent = detectButlerWorkspaceIntent(prompt)
+  const intentResult = await executeParsedButlerTool(intent)
+  if (intentResult) {
+    return {
+      engine: 'local',
+      decision: {
+        outcome: 'acted',
+        engine: 'local',
+        toolName: intentResult.toolName,
+        toolArgs: intent?.args ?? {},
+        reason: 'host_workspace_intent',
+        latencyMs: Date.now() - startedAt
+      } as LocalRoutingDecision,
+      text: intentResult.text,
+      toolExecuted: intentResult.handled,
+      toolName: intentResult.toolName,
+      latencyMs: Date.now() - startedAt
+    }
+  }
+
+  let endpoint = service.getActiveEndpointInfo()
+  if (!endpoint && typeof service.ensureEngineRunning === 'function') {
+    // The engine is not auto-started and unloads after idle time; start the selected installed
+    // model on demand so butler requests do not silently fall back to the cloud.
+    try {
+      await service.ensureEngineRunning()
+    } catch {
+      // Start failure is reported through status; fall through to the unavailable path.
+    }
+    endpoint = service.getActiveEndpointInfo()
+  }
   if (!endpoint) {
     return {
       engine: 'cloud',
@@ -299,8 +377,39 @@ export async function runLocalButlerInference(
   if (decision.outcome === 'escalated' || decision.outcome === 'unavailable') {
     // Ordinary conversation is routed to "unknown" by the 0.5B router. Answer it directly
     // with the local model instead of forcing a cloud escalation that may fail (e.g. HTTP 402).
-    const localAnswer =
+    let localAnswer =
       decision.outcome === 'escalated' ? await runLocalButlerChat(endpoint, prompt, deps) : null
+    // The router may escalate while its raw output is an XML-style tool call (e.g. bash).
+    const rawRouter = decision.rawOutput ?? ''
+    if (containsToolCallMarkup(rawRouter)) {
+      const resolved = await resolveToolCallText(rawRouter)
+      if (resolved.handled) {
+        return {
+          engine: 'local',
+          decision: { ...decision, outcome: 'acted', engine: 'local' },
+          text: resolved.text,
+          toolExecuted: true,
+          toolName: resolved.toolName,
+          modelId: endpoint.modelId,
+          latencyMs: Date.now() - startedAt
+        }
+      }
+    }
+    if (localAnswer && containsToolCallMarkup(localAnswer)) {
+      const resolved = await resolveToolCallText(localAnswer)
+      if (resolved.handled) {
+        return {
+          engine: 'local',
+          decision: { ...decision, outcome: 'acted', engine: 'local' },
+          text: resolved.text,
+          toolExecuted: true,
+          toolName: resolved.toolName,
+          modelId: endpoint.modelId,
+          latencyMs: Date.now() - startedAt
+        }
+      }
+      localAnswer = resolved.text || null
+    }
     return {
       engine: 'cloud',
       decision,
@@ -336,10 +445,22 @@ export async function runLocalButlerInference(
   }
 
   const rawText = decision.rawOutput?.trim() || ''
+  if (containsToolCallMarkup(rawText)) {
+    const resolved = await resolveToolCallText(rawText)
+    return {
+      engine: 'local',
+      decision,
+      text: resolved.text || summaryParts.join(' · '),
+      toolExecuted: resolved.handled,
+      toolName: resolved.toolName ?? decision.toolName,
+      modelId: endpoint.modelId,
+      latencyMs
+    }
+  }
   return {
     engine: 'local',
     decision,
-    text: rawText && !containsToolCallMarkup(rawText) ? rawText : summaryParts.join(' · '),
+    text: rawText || summaryParts.join(' · '),
     modelId: endpoint.modelId,
     latencyMs
   }
@@ -408,8 +529,8 @@ export async function runLocalButlerChat(
     const text = payload.choices?.[0]?.message?.content?.trim() ?? ''
     if (!text) return null
     if (containsToolCallMarkup(text) || TOOL_CALL_MARKUP_RE.test(text)) {
-      const stripped = stripToolCallMarkup(text)
-      return stripped && !/^\{[\s\S]*\}$/.test(stripped) ? stripped : null
+      // Keep tool-call markup so runLocalButlerInference can execute supported calls.
+      return text
     }
     return text
   } catch {

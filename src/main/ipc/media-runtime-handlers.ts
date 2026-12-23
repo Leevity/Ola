@@ -30,6 +30,8 @@ interface PersistedVideoTask extends VideoTask {
   remoteTaskId?: string
   pollFailures?: number
   artifactRegistered?: boolean
+  /** Set when indexing failed with a non-retryable error, so list polling stops retrying. */
+  artifactIndexAbandoned?: boolean
 }
 
 const POLL_BASE_MS = 4_000
@@ -359,8 +361,48 @@ async function resumeTasks(): Promise<void> {
   }
 }
 
+const NON_RETRYABLE_INDEX_ERRORS = new Set([
+  'INVALID_RUN',
+  'INVALID_EXTERNAL_ARTIFACT',
+  'REQUEST_CONFLICT',
+  'SESSION_WORKSPACE_MISMATCH',
+  'WORKSPACE_FORBIDDEN'
+])
+
+function isNonRetryableIndexError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const code = (error as { code?: unknown }).code
+  const message = (error as { message?: unknown }).message
+  return (
+    (typeof code === 'string' && NON_RETRYABLE_INDEX_ERRORS.has(code)) ||
+    (typeof message === 'string' && NON_RETRYABLE_INDEX_ERRORS.has(message.trim()))
+  )
+}
+
+/** Single-line text that satisfies the runtime contract's optionalText rules. */
+function indexTitle(prompt: string | undefined): string {
+  const cleaned = (prompt ?? '')
+    .split('')
+    .map((character) => {
+      const code = character.charCodeAt(0)
+      return code < 32 || code === 127 ? ' ' : character
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
+    .trim()
+  return cleaned || 'Video result'
+}
+
 async function registerResult(task: PersistedVideoTask): Promise<void> {
-  if (task.state !== 'completed' || !task.outputUrl || task.artifactRegistered) return
+  if (
+    task.state !== 'completed' ||
+    !task.outputUrl ||
+    task.artifactRegistered ||
+    task.artifactIndexAbandoned
+  )
+    return
   try {
     const file = path.join(cacheDir(), path.basename(task.outputUrl))
     const stat = await fs.lstat(file)
@@ -377,8 +419,10 @@ async function registerResult(task: PersistedVideoTask): Promise<void> {
         workspaceId: task.workspaceId!,
         environmentId: 'local',
         modelSource: { kind: 'local', providerId: task.providerId, modelId: task.model },
-        prompt: task.prompt,
-        businessTaskTitle: (task.prompt ?? 'Video result').slice(0, 120),
+        prompt: task.prompt?.trim() ? task.prompt : 'Video result',
+        // parseRunSpec rejects a businessTaskTitle without a businessTaskId (INVALID_RUN).
+        businessTaskId: id,
+        businessTaskTitle: indexTitle(task.prompt),
         unattended: false
       },
       { path: file, mediaType: path.extname(file) === '.webm' ? 'video/webm' : 'video/mp4' }
@@ -386,6 +430,12 @@ async function registerResult(task: PersistedVideoTask): Promise<void> {
     task.artifactRegistered = true
     await persistTasks()
   } catch (error) {
+    if (isNonRetryableIndexError(error)) {
+      task.artifactIndexAbandoned = true
+      await persistTasks().catch(() => undefined)
+      console.warn('[Media] Result indexing skipped (non-retryable error)', error)
+      return
+    }
     console.warn('[Media] Result indexing will retry', error)
   }
 }
@@ -441,6 +491,28 @@ export async function createVideoTaskForWorkspace(
   return { ...task, remoteTaskId: undefined } as VideoTask
 }
 
+/** Parses a single HTTP byte range. Returns null for absent/unsupported ranges. */
+export function parseByteRange(
+  header: string | null,
+  size: number
+): { start: number; end: number } | 'unsatisfiable' | null {
+  if (!header) return null
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
+  if (!match || (match[1] === '' && match[2] === '')) return null
+  if (size <= 0) return 'unsatisfiable'
+  if (match[1] === '') {
+    const suffix = Number(match[2])
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return 'unsatisfiable'
+    return { start: Math.max(0, size - suffix), end: size - 1 }
+  }
+  const start = Number(match[1])
+  if (!Number.isSafeInteger(start) || start >= size) return 'unsatisfiable'
+  let end = match[2] === '' ? size - 1 : Number(match[2])
+  if (!Number.isSafeInteger(end) || end < start) return 'unsatisfiable'
+  end = Math.min(end, size - 1)
+  return { start, end }
+}
+
 function registerLocalMediaProtocol(): void {
   if (protocolRegistered) return
   protocolRegistered = true
@@ -466,11 +538,37 @@ function registerLocalMediaProtocol(): void {
       if (stat.size > MEDIA_FILE_MAX_BYTES)
         return new Response('Media file exceeds limit', { status: 413 })
       const mediaType = path.extname(filePath) === '.webm' ? 'video/webm' : 'video/mp4'
-      const data = await fs.readFile(filePath)
+      // <video> elements need byte-range responses to load metadata, seek and play reliably.
+      const range = parseByteRange(request.headers?.get?.('range') ?? null, stat.size)
+      if (range === 'unsatisfiable')
+        return new Response('Range not satisfiable', {
+          status: 416,
+          headers: { 'content-range': 'bytes */' + stat.size, 'accept-ranges': 'bytes' }
+        })
+      const sliceStart = range ? range.start : 0
+      const sliceEnd = range ? range.end : stat.size - 1
+      const length = Math.max(0, sliceEnd - sliceStart + 1)
+      const data = Buffer.alloc(length)
+      if (length > 0) {
+        const handle = await fs.open(filePath, 'r')
+        try {
+          await handle.read(data, 0, length, sliceStart)
+        } finally {
+          await handle.close()
+        }
+      }
       if (getRegisteredWindowWorkspace(grant.window) !== grant.workspaceId)
         return new Response('Not found', { status: 404 })
-      return new Response(data, {
-        headers: { 'content-type': mediaType, 'cache-control': 'no-store' }
+      const headers: Record<string, string> = {
+        'content-type': mediaType,
+        'cache-control': 'no-store',
+        'accept-ranges': 'bytes',
+        'content-length': String(length)
+      }
+      if (range) headers['content-range'] = 'bytes ' + sliceStart + '-' + sliceEnd + '/' + stat.size
+      return new Response(request.method === 'HEAD' ? null : data, {
+        status: range ? 206 : 200,
+        headers
       })
     } catch {
       return new Response('Not found', { status: 404 })

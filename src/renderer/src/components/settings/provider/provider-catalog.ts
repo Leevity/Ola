@@ -1,6 +1,7 @@
 import type { AIModelConfig, AIProvider, ModelCategory } from '@renderer/lib/api/types'
 import type { BuiltinProviderPreset } from '@renderer/stores/providers'
 import { previewProviderRequestUrl } from '../../../../../shared/openai-model-protocol'
+import { isSeedanceVideoModelId } from '../../../../../shared/seedance-video-endpoint'
 
 export type ModelSettingsTab =
   | 'chat'
@@ -415,7 +416,12 @@ export function getModalityProviderGroups(
   const groups: ModalityProviderGroup[] = []
   for (const provider of providers) {
     if (!provider.enabled) continue
-    const models = provider.models.filter((m) => m.category === category)
+    const models = provider.models.filter(
+      (m) =>
+        m.category === category ||
+        // Seedance models pulled from OpenAI-compatible aggregators may have no stored category.
+        (category === 'video' && !m.category && isSeedanceVideoModelId(m.id))
+    )
     if (models.length === 0) continue
     groups.push({
       provider,

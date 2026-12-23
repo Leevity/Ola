@@ -100,6 +100,41 @@ describe('provider-catalog helpers', () => {
     expect(speechGroups[0].enabledModels).toHaveLength(0)
   })
 
+  it('lists uncategorized Seedance models in the settings video tab', () => {
+    const providers = [
+      {
+        id: 'agg',
+        name: 'Aggregator',
+        type: 'openai-chat',
+        apiKey: 'k',
+        baseUrl: 'https://example.com/v1',
+        enabled: true,
+        createdAt: 1,
+        models: [
+          { id: 'doubao-seedance-2.0', name: 'a', enabled: true, category: 'video' },
+          { id: 'doubao-seedance-2.0-fast', name: 'b', enabled: true },
+          { id: 'doubao-seedance-2.0-mini', name: 'c', enabled: true },
+          { id: 'doubao-seedance-2.5', name: 'd', enabled: false },
+          { id: 'doubao-seedream-5-0-flash', name: 'e', enabled: true },
+          { id: 'deepseek-chat', name: 'f', enabled: true }
+        ]
+      }
+    ] as unknown as AIProvider[]
+    const groups = getModalityProviderGroups(providers, 'video')
+    expect(groups).toHaveLength(1)
+    expect(groups[0].models.map((m) => m.id)).toEqual([
+      'doubao-seedance-2.0',
+      'doubao-seedance-2.0-fast',
+      'doubao-seedance-2.0-mini',
+      'doubao-seedance-2.5'
+    ])
+    expect(groups[0].enabledModels.map((m) => m.id)).toEqual([
+      'doubao-seedance-2.0',
+      'doubao-seedance-2.0-fast',
+      'doubao-seedance-2.0-mini'
+    ])
+  })
+
   it('infers model vendors from prefixed ids, model families, display names, and builtin source ids', () => {
     expect(inferModelVendor('anthropic/claude-haiku-4.5', 'Claude Haiku 4.5')).toBe('anthropic')
     expect(inferModelVendor('openai/gpt-6.1-terra', 'GPT-6.1 Terra')).toBe('openai')

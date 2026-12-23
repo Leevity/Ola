@@ -37,15 +37,188 @@ const TOOL_LABELS: Record<string, string> = {
 }
 
 export function containsToolCallMarkup(text: string | undefined | null): boolean {
-  return Boolean(text && /<\/?tool_call>/i.test(text))
+  if (!text) return false
+  return TOOL_CALL_OPEN_RE.test(text) || TOOL_CALL_CLOSE_RE.test(text) || TOOL_XML_TAG_RE.test(text)
 }
 
-/** Removes tool-call markup (and bare router JSON) from text that may be shown to the user. */
+// Matches "<tool_call>" / "</tool_call>" both literally and HTML-escaped ("&lt;tool_call&gt;").
+const TOOL_CALL_OPEN_RE = /(?:<|&lt;)\s*tool_call\s*(?:>|&gt;)/i
+const TOOL_CALL_CLOSE_RE = /(?:<|&lt;)\s*\/\s*tool_call\s*(?:>|&gt;)/i
+const TOOL_CALL_BLOCK_RE =
+  /(?:<|&lt;)\s*tool_call\s*(?:>|&gt;)[\s\S]*?(?:(?:<|&lt;)\s*\/\s*tool_call\s*(?:>|&gt;)|$)/gi
+const TOOL_CALL_ANY_TAG_RE = /(?:<|&lt;)\s*\/?\s*tool_call\s*(?:>|&gt;)/gi
+const TOOL_XML_TAG_RE =
+  /(?:<|&lt;)\s*\/?\s*(?:tool_name|parameters?|arguments?|command|cmd)\s*(?:>|&gt;)/i
+
+/**
+ * Removes tool-call markup from text that may be shown to the user: JSON-style
+ * "<tool_call>{...}</tool_call>", XML-style "<tool_call><tool_name>bash</tool_name>...</tool_call>",
+ * HTML-escaped variants, unterminated blocks and stray inner XML tags.
+ */
 export function stripToolCallMarkup(text: string): string {
   return text
-    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
-    .replace(/<\/?tool_call>/gi, '')
+    .replace(TOOL_CALL_BLOCK_RE, '')
+    .replace(TOOL_CALL_ANY_TAG_RE, '')
+    .replace(
+      /(?:<|&lt;)\s*\/?\s*(?:tool_name|parameters?|arguments?|command|cmd)\s*(?:>|&gt;)[^\n]*/gi,
+      ''
+    )
+    .replace(/```(?:xml|json)?\s*```/gi, '')
     .trim()
+}
+
+export interface ParsedButlerToolCall {
+  name: string
+  args: Record<string, unknown>
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&')
+}
+
+function xmlTagValue(body: string, tag: string): string | null {
+  const re = new RegExp('<' + tag + '\\s*>([\\s\\S]*?)<\\/\\s*' + tag + '\\s*>', 'i')
+  const match = re.exec(body)
+  return match ? match[1].trim() : null
+}
+
+function xmlParams(body: string): Record<string, unknown> {
+  const args: Record<string, unknown> = {}
+  const container = xmlTagValue(body, 'parameters') ?? xmlTagValue(body, 'parameter') ?? body
+  const re = /<([A-Za-z_][\w-]*)\s*>([\s\S]*?)<\/\s*\1\s*>/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(container))) {
+    const key = match[1].toLowerCase()
+    if (key === 'tool_name') continue
+    args[key] = match[2].trim()
+  }
+  return args
+}
+
+const SHELL_TOOL_NAMES = new Set([
+  'bash',
+  'sh',
+  'shell',
+  'run_shell',
+  'run_shell_powershell',
+  'powershell',
+  'terminal',
+  'execute_command'
+])
+
+/** Maps a shell command the model wanted to run onto a safe read-only butler tool, if possible. */
+export function mapShellCommandToButlerTool(command: string): ParsedButlerToolCall | null {
+  const cmd = command.trim()
+  if (!cmd) return null
+  if (
+    /(^|[\s;&|(])(rm|del|rmdir|mv|move|cp|copy|sudo|curl|wget|chmod|kill|shutdown)\b/i.test(cmd)
+  ) {
+    return null
+  }
+  const readMatch =
+    /(?:^|[\s;&|(])(?:cat|type|gc|get-content|head|tail|more|bat)\s+(?:-[A-Za-z]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/i.exec(
+      cmd
+    )
+  if (readMatch) {
+    const file = (readMatch[1] ?? readMatch[2] ?? readMatch[3] ?? '').trim()
+    return { name: 'file_read', args: file ? { path: file } : {} }
+  }
+  if (/(?:^|[\s;&|(])(?:ls|dir|gci|get-childitem|tree)\b/i.test(cmd)) {
+    const listMatch =
+      /(?:^|[\s;&|(])(?:ls|dir|gci|get-childitem|tree)\s+(?:-[A-Za-z/]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s;&|<>-][^\s;&|<>]*))/i.exec(
+        cmd
+      )
+    const dir = (listMatch?.[1] ?? listMatch?.[2] ?? listMatch?.[3] ?? '').trim()
+    return { name: 'file_list', args: dir && dir !== '.' ? { path: dir } : {} }
+  }
+  if (/(?:^|[\s;&|(])pwd\b/i.test(cmd)) return { name: 'file_list', args: {} }
+  return null
+}
+
+/**
+ * Extracts tool calls from model output in either the router JSON format
+ * "<tool_call>{"name":...,"arguments":{...}}</tool_call>" or the XML format used by generic
+ * agent prompts "<tool_call><tool_name>bash</tool_name><parameters><command>...</command></parameters></tool_call>".
+ * Shell-style calls (bash / run_shell / powershell) are mapped to file_list / file_read when safe.
+ */
+export function parseButlerToolCalls(text: string): ParsedButlerToolCall[] {
+  if (!text) return []
+  const decoded = decodeEntities(text)
+  const calls: ParsedButlerToolCall[] = []
+  const blockRe = /<tool_call\s*>([\s\S]*?)(?:<\/\s*tool_call\s*>|$)/gi
+  let block: RegExpExecArray | null
+  while ((block = blockRe.exec(decoded))) {
+    const body = block[1].trim()
+    if (!body) continue
+    let name: string | null = null
+    let args: Record<string, unknown> = {}
+    if (body.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(body) as { name?: unknown; arguments?: unknown }
+        if (typeof parsed.name === 'string') name = parsed.name
+        if (
+          parsed.arguments &&
+          typeof parsed.arguments === 'object' &&
+          !Array.isArray(parsed.arguments)
+        ) {
+          args = parsed.arguments as Record<string, unknown>
+        }
+      } catch {
+        // fall through to XML parsing
+      }
+    }
+    if (!name) {
+      name = xmlTagValue(body, 'tool_name') ?? xmlTagValue(body, 'name')
+      if (name) args = xmlParams(body)
+    }
+    if (!name) continue
+    const normalized = name.trim().toLowerCase()
+    if (SHELL_TOOL_NAMES.has(normalized)) {
+      const command = pickString(args, ['command', 'cmd', 'script', 'input']) ?? ''
+      calls.push(mapShellCommandToButlerTool(command) ?? { name: 'run_shell', args })
+      continue
+    }
+    calls.push({ name: normalized, args })
+  }
+  return calls
+}
+
+const FILE_NAME_RE = /(?:[\w.@-]+[\\/])*[\w.@-]+\.[A-Za-z][A-Za-z0-9]{0,7}\b/
+
+/**
+ * Deterministic routing for read-only workspace requests (QA Case B), so they are executed by
+ * the host even when the local engine is stopped or a model emits unsupported tool-call formats.
+ */
+export function detectButlerWorkspaceIntent(prompt: string): ParsedButlerToolCall | null {
+  const text = prompt.trim()
+  if (!text || text.length > 300) return null
+  if (
+    /(删除|移除|写入|修改|编辑|创建|新建|重命名|移动|复制|运行|执行|\bdelete\b|\bremove\b|\bwrite\b|\bedit\b|\brename\b)/i.test(
+      text
+    )
+  ) {
+    return null
+  }
+  const wantsRead =
+    /(读取|读一下|读出|查看|打开|显示|看看|看一下|展示|输出).{0,40}内容|(?:read|show|print|display|cat)\b.{0,60}(?:content|file)/i.test(
+      text
+    ) || /(文件|file).{0,6}内容/i.test(text)
+  const fileMatch = FILE_NAME_RE.exec(text.replace(/https?:\/\/\S+/gi, ''))
+  if (wantsRead && fileMatch) {
+    return { name: 'file_read', args: { path: fileMatch[0] } }
+  }
+  const wantsList =
+    /(列出|列举|显示|查看|看看|看一下|有哪些|有什么).{0,30}(文件|目录|文件夹)|(目录|文件夹|工作区|workspace|directory|folder).{0,20}(有哪些|有什么|列表|下的文件)|(?:list|show)\b.{0,30}(?:files|directory|folder|workspace)/i.test(
+      text
+    )
+  if (wantsList && !wantsRead) {
+    return { name: 'file_list', args: {} }
+  }
+  return null
 }
 
 function pickString(args: Record<string, unknown> | undefined, keys: string[]): string | null {

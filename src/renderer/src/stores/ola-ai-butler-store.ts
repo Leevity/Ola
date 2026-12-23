@@ -194,14 +194,24 @@ export function describeCloudFailure(error?: string | null): string {
   return raw ? '云端模型调用失败：' + raw : '云端模型调用失败。'
 }
 
-/** Never show raw "<tool_call>" markup to the user. */
+/** Never show raw tool-call markup (JSON-style, XML-style, or HTML-escaped) to the user. */
 export function sanitizeButlerDisplayText(text: string): string {
-  if (!/<\/?tool_call>/i.test(text)) return text
+  const open = /(?:<|&lt;)\s*tool_call\s*(?:>|&gt;)/i
+  const close = /(?:<|&lt;)\s*\/\s*tool_call\s*(?:>|&gt;)/i
+  const inner = /(?:<|&lt;)\s*\/?\s*(?:tool_name|parameters?|arguments?|command|cmd)\s*(?:>|&gt;)/i
+  if (!open.test(text) && !close.test(text) && !inner.test(text)) return text
   const cleaned = text
-    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '')
-    .replace(/<\/?tool_call>/gi, '')
+    .replace(
+      /(?:<|&lt;)\s*tool_call\s*(?:>|&gt;)[\s\S]*?(?:(?:<|&lt;)\s*\/\s*tool_call\s*(?:>|&gt;)|$)/gi,
+      ''
+    )
+    .replace(/(?:<|&lt;)\s*\/?\s*tool_call\s*(?:>|&gt;)/gi, '')
+    .replace(
+      /(?:<|&lt;)\s*\/?\s*(?:tool_name|parameters?|arguments?|command|cmd)\s*(?:>|&gt;)[^\n]*/gi,
+      ''
+    )
     .trim()
-  return cleaned || '本地模型返回了工具调用，但没有可显示的结果。'
+  return cleaned || '模型返回了工具调用，但没有可显示的结果。请换一种说法再试。'
 }
 
 export function buildLocalEngineMissingBinaryCard(): OlaAIButlerCard {
@@ -681,128 +691,107 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
         set({ isBusy: true })
         try {
-          const activeStatus = get().status
-          if (activeStatus?.engineState === 'running') {
-            const localResult = (await ipcClient.invoke(IPC.LOCAL_LLM_INFER, {
-              prompt: text
-            })) as LocalInferIpcResult
+          // Always ask Main first: it executes read-only workspace requests itself and starts the
+          // selected local model on demand (the engine is not auto-started and unloads when idle).
+          // Main reports 'unavailable' when no local engine can run, which falls through to cloud.
+          const localResult = (await ipcClient.invoke(IPC.LOCAL_LLM_INFER, {
+            prompt: text
+          })) as LocalInferIpcResult
 
-            if (localResult.decision.outcome === 'ask_user') {
-              const reason =
-                typeof localResult.decision.toolArgs?.reason === 'string'
-                  ? localResult.decision.toolArgs.reason
-                  : 'local_safety_gate'
-              set((state) => ({
-                pendingConfirmation: {
-                  id: `confirm-local-${Date.now()}`,
-                  kind: 'high_risk_action',
-                  title: `Safety Gate: ${reason}`,
-                  summary: 'Local model requested explicit human confirmation before executing.',
-                  payloadText: text,
-                  createdAt: Date.now()
-                },
-                messages: appendMessage(
-                  state.messages,
-                  makeMessage({
-                    role: 'assistant',
-                    text:
-                      localResult.text ||
-                      `Local model requested confirmation (${reason}). Please approve or deny below.`,
-                    engine: 'local',
-                    riskReason: reason,
-                    routingReason: localResult.decision.reason
-                  })
-                )
-              }))
-              return
-            }
-
-            if (localResult.engine === 'local' && localResult.decision.outcome === 'acted') {
-              set((state) => ({
-                messages: appendMessage(
-                  state.messages,
-                  makeMessage({
-                    role: 'assistant',
-                    text: sanitizeButlerDisplayText(
-                      localResult.text ||
-                        `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
-                    ),
-                    engine: 'local',
-                    routingReason: localResult.decision.reason
-                  })
-                )
-              }))
-              return
-            }
-
-            // Router escalated (`unknown` for ordinary Q&A, low confidence, invalid JSON, timeout).
-            // Prefer the direct local answer computed by Main while the local engine is running.
-            if (localResult.localAnswer?.trim()) {
-              set((state) => ({
-                messages: appendMessage(
-                  state.messages,
-                  makeMessage({
-                    role: 'assistant',
-                    text: sanitizeButlerDisplayText(localResult.localAnswer ?? ''),
-                    engine: 'local',
-                    routingReason: localResult.decision.reason
-                  })
-                )
-              }))
-              return
-            }
-
-            // No local answer -> real cloud call.
-            const cloudResult = (await ipcClient.invoke(IPC.LOCAL_LLM_CLOUD_ESCALATE, {
-              prompt: text
-            })) as CloudEscalateIpcResult
-            if (cloudResult.ok && cloudResult.text) {
-              set((state) => ({
-                messages: appendMessage(
-                  state.messages,
-                  makeMessage({
-                    role: 'assistant',
-                    text: cloudResult.text ?? '',
-                    engine: 'cloud',
-                    escalated: true,
-                    routingReason: localResult.decision.reason
-                  })
-                )
-              }))
-            } else {
-              const errMsg = cloudResult.error ?? '云端分析调用失败。'
-              const isUnconfigured = isCloudUnconfiguredError(errMsg)
-              set({
-                error: isUnconfigured ? null : describeCloudFailure(errMsg)
-              })
-              set((state) => ({
-                messages: appendMessage(
-                  state.messages,
-                  makeMessage({
-                    role: 'assistant',
-                    text: isUnconfigured
-                      ? '本地模型未能直接回答，且未检测到可用云端模型。请前往「设置 → AI 服务商」添加或登录 Ola 账号。'
-                      : `本地模型未能直接回答，转为云端后调用失败：${describeCloudFailure(errMsg)}`,
-                    engine: 'cloud',
-                    escalated: true,
-                    routingReason: isUnconfigured
-                      ? 'cloud_provider_unconfigured'
-                      : localResult.decision.reason,
-                    ...(isUnconfigured ? { card: buildCloudUnconfiguredCard() } : {})
-                  })
-                )
-              }))
-            }
+          if (localResult.decision.outcome === 'ask_user') {
+            const reason =
+              typeof localResult.decision.toolArgs?.reason === 'string'
+                ? localResult.decision.toolArgs.reason
+                : 'local_safety_gate'
+            set((state) => ({
+              pendingConfirmation: {
+                id: `confirm-local-${Date.now()}`,
+                kind: 'high_risk_action',
+                title: `Safety Gate: ${reason}`,
+                summary: 'Local model requested explicit human confirmation before executing.',
+                payloadText: text,
+                createdAt: Date.now()
+              },
+              messages: appendMessage(
+                state.messages,
+                makeMessage({
+                  role: 'assistant',
+                  text:
+                    localResult.text ||
+                    `Local model requested confirmation (${reason}). Please approve or deny below.`,
+                  engine: 'local',
+                  riskReason: reason,
+                  routingReason: localResult.decision.reason
+                })
+              )
+            }))
             return
           }
 
-          // Local engine is not running -> route directly to configured cloud provider.
-          const engineStatus = get().status ?? activeStatus
+          if (localResult.engine === 'local' && localResult.decision.outcome === 'acted') {
+            set((state) => ({
+              messages: appendMessage(
+                state.messages,
+                makeMessage({
+                  role: 'assistant',
+                  text: sanitizeButlerDisplayText(
+                    localResult.text ||
+                      `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
+                  ),
+                  engine: 'local',
+                  routingReason: localResult.decision.reason
+                })
+              )
+            }))
+            return
+          }
+
+          // Router escalated (`unknown` for ordinary Q&A, low confidence, invalid JSON, timeout).
+          // Prefer the direct local answer computed by Main while the local engine is running.
+          if (localResult.localAnswer?.trim()) {
+            set((state) => ({
+              messages: appendMessage(
+                state.messages,
+                makeMessage({
+                  role: 'assistant',
+                  text: sanitizeButlerDisplayText(localResult.localAnswer ?? ''),
+                  engine: 'local',
+                  routingReason: localResult.decision.reason
+                })
+              )
+            }))
+            return
+          }
+
+          // No local answer -> real cloud call. If the local engine could not run at all, refresh
+          // its status so the reply can explain a missing llama-server binary or a stopped engine.
+          const localUnavailable = localResult.decision.reason === 'local_model_not_running'
+          let engineStatus = get().status
+          if (localUnavailable) {
+            try {
+              engineStatus = (await ipcClient.invoke(
+                IPC.LOCAL_LLM_STATUS
+              )) as LocalLlmStatusSnapshot
+              set({ status: engineStatus })
+            } catch {
+              // Keep the cached status.
+            }
+          }
           const binaryMissing = Boolean(
-            engineStatus &&
+            localUnavailable &&
+              engineStatus &&
               !engineStatus.binaryAvailable &&
               engineStatus.endpointSource !== 'remote'
           )
+          const localHint = !localUnavailable
+            ? ''
+            : binaryMissing
+              ? '未检测到本地推理内核 llama-server，本地模型无法启动。'
+              : engineStatus?.activeModelId
+                ? '本地模型引擎当前未运行，且无法自动启动。'
+                : '本地模型尚未安装或启用。'
+
+          // No local answer -> real cloud call.
           const cloudResult = (await ipcClient.invoke(IPC.LOCAL_LLM_CLOUD_ESCALATE, {
             prompt: text
           })) as CloudEscalateIpcResult
@@ -812,37 +801,37 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
-                  text: cloudResult.text ?? '',
+                  text: sanitizeButlerDisplayText(cloudResult.text ?? ''),
                   engine: 'cloud',
                   escalated: true,
-                  routingReason: 'local_model_not_running'
+                  routingReason: localResult.decision.reason
                 })
               )
             }))
           } else {
-            const errMsg = cloudResult.error ?? 'No local or cloud model is currently available.'
+            const errMsg = cloudResult.error ?? '云端分析调用失败。'
             const isUnconfigured = isCloudUnconfiguredError(errMsg)
-            const localHint = binaryMissing
-              ? '未检测到本地推理内核 llama-server，本地模型无法启动。'
-              : engineStatus?.activeModelId
-                ? '本地模型引擎当前未运行，可在「模型管理」中启动。'
-                : '本地模型尚未安装或启用。'
-            set({ error: isUnconfigured ? null : describeCloudFailure(errMsg) })
+            set({
+              error: isUnconfigured ? null : describeCloudFailure(errMsg)
+            })
             set((state) => ({
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
                   text: isUnconfigured
-                    ? `${localHint}同时也未检测到可用云端模型，请按下方提示完成配置。`
-                    : `${localHint}已尝试云端模型，但调用失败：${describeCloudFailure(errMsg)}`,
+                    ? localHint
+                      ? localHint + '同时也未检测到可用云端模型，请按下方提示完成配置。'
+                      : '本地模型未能直接回答，且未检测到可用云端模型。请前往「设置 → AI 服务商」添加或登录 Ola 账号。'
+                    : (localHint || '本地模型未能直接回答，') +
+                      `转为云端后调用失败：${describeCloudFailure(errMsg)}`,
                   engine: 'cloud',
                   escalated: true,
                   routingReason: binaryMissing
                     ? 'local_binary_missing'
                     : isUnconfigured
                       ? 'cloud_provider_unconfigured'
-                      : 'local_model_not_running',
+                      : localResult.decision.reason,
                   ...(binaryMissing
                     ? { card: buildLocalEngineMissingBinaryCard() }
                     : isUnconfigured
@@ -852,6 +841,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               )
             }))
           }
+          return
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err)
           set({ error: message })
@@ -875,7 +865,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
-                  text: cloudResult.text ?? '',
+                  text: sanitizeButlerDisplayText(cloudResult.text ?? ''),
                   engine: 'cloud',
                   escalated: true,
                   routingReason: 'manual_escalation'

@@ -163,6 +163,41 @@ export class LocalLlmService extends EventEmitter {
     }
   }
 
+  private engineStartPromise: Promise<void> | null = null
+
+  /**
+   * Starts the selected installed local model when the managed engine is stopped (it is not
+   * auto-started at launch and unloads after idle time). No-op when a remote endpoint is bound,
+   * when the engine is already running/starting, when no model is installed, or when the
+   * llama-server binary is missing. Never throws.
+   */
+  async ensureEngineRunning(): Promise<LocalLlmStatusSnapshot> {
+    if (this.remoteEndpoint || this.launcher.getEndpointInfo()) return this.getStatus()
+    if (this.launcher.engineState !== 'stopped') {
+      if (this.engineStartPromise) await this.engineStartPromise
+      return this.getStatus()
+    }
+    const activeId = this.modelManager.getActiveModelId()
+    const installed = activeId ? this.modelManager.getInstalledModel(activeId) : null
+    if (!installed || !this.launcher.getBinaryPath()) return this.getStatus()
+    if (!this.engineStartPromise) {
+      this.engineStartPromise = this.launcher
+        .start({
+          modelId: installed.id,
+          modelPath: installed.filePath,
+          contextLength: installed.contextLength
+        })
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          this.engineStartPromise = null
+          this.emit('status-changed', this.getStatus())
+        })
+    }
+    await this.engineStartPromise
+    return this.getStatus()
+  }
+
   recordMetrics(metrics: { ttftMs?: number; tokensPerSec?: number }): void {
     if (typeof metrics.ttftMs === 'number' && Number.isFinite(metrics.ttftMs)) {
       this.lastTtftMs = metrics.ttftMs
