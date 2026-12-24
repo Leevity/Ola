@@ -244,7 +244,6 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
   }
 
   let leaseRenewal: CronLeaseRenewalHandle | null = null
-  let activeLeaseId: string | undefined
   const activeLeaseClient = cronLeaseClient
   const activeBriefWriter = briefSyncWriter
   const useLease = Boolean(activeLeaseClient && !isLocalOnlyCronJob(job))
@@ -267,11 +266,9 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
       return
     }
     if (leaseResult.mode === 'leased') {
-      activeLeaseId = leaseResult.leaseId
       leaseRenewal = activeLeaseClient.startRenewalLoop({
         jobKey: leaseJobKey,
-        scheduledFor: firedAt,
-        leaseId: activeLeaseId
+        scheduledFor: firedAt
       })
     }
   }
@@ -348,7 +345,6 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
             .complete({
               jobKey: leaseJobKey,
               scheduledFor: firedAt,
-              leaseId: activeLeaseId,
               resultRecordId,
               status: 'completed'
             })
@@ -381,7 +377,6 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
         .complete({
           jobKey: leaseJobKey,
           scheduledFor: firedAt,
-          leaseId: activeLeaseId,
           status: 'failed'
         })
         .catch(() => undefined)

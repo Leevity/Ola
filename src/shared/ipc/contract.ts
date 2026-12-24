@@ -143,6 +143,11 @@ export const IPC = {
 
   // Sync
   SYNC_CONFIG_GET: 'sync:config:get',
+  SYNC_ACCOUNT_GET: 'sync:account:get',
+  SYNC_ACCOUNT_SET_ENABLED: 'sync:account:set-enabled',
+  SYNC_ACCOUNT_RUN: 'sync:account:run',
+  CHANNEL_ENTRY_ROUTING_GET: 'channel:entry-routing:get',
+  CHANNEL_ENTRY_ROUTING_SET: 'channel:entry-routing:set',
   SYNC_CONFIG_SET: 'sync:config:set',
   SYNC_PROVIDERS_LIST: 'sync:providers:list',
   SYNC_CONNECTION_TEST: 'sync:connection:test',

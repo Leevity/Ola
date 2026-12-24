@@ -31,6 +31,7 @@ import { IPC } from '@renderer/lib/ipc/channels'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
 import { SETTINGS_PANEL_CLASS, SettingGroup, SettingRow } from './settings-primitives'
+import { AccountSyncSettingsCard } from './AccountSyncSettingsCard'
 
 interface DataStorageStats {
   dataDir: string
@@ -135,7 +136,68 @@ function StorageMaintenanceTab(): React.JSX.Element {
   } | null>(null)
   const [executingCleanup, setExecutingCleanup] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
+  const [accountSyncState, setAccountSyncState] = useState<{
+    enabled: boolean
+    lastSyncAt: number | null
+    lastCursor: number
+  }>({ enabled: false, lastSyncAt: null, lastCursor: 0 })
+  const [accountSyncBusy, setAccountSyncBusy] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
+
+  const loadAccountSyncState = useCallback(async () => {
+    try {
+      const res = (await ipcClient.invoke('sync:account:get')) as {
+        enabled?: boolean
+        lastSyncAt?: number | null
+        lastCursor?: number
+      }
+      if (res && typeof res === 'object') {
+        setAccountSyncState({
+          enabled: Boolean(res.enabled),
+          lastSyncAt: typeof res.lastSyncAt === 'number' ? res.lastSyncAt : null,
+          lastCursor: typeof res.lastCursor === 'number' ? res.lastCursor : 0
+        })
+      }
+    } catch {
+      // Keep default OFF state when main process handler is unavailable.
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadAccountSyncState()
+  }, [loadAccountSyncState])
+
+  const handleToggleAccountSync = async (enabled: boolean): Promise<void> => {
+    setAccountSyncBusy(true)
+    try {
+      const next = (await ipcClient.invoke('sync:account:set-enabled', { enabled })) as {
+        enabled?: boolean
+        lastSyncAt?: number | null
+        lastCursor?: number
+      }
+      setAccountSyncState({
+        enabled: Boolean(next?.enabled),
+        lastSyncAt: typeof next?.lastSyncAt === 'number' ? next.lastSyncAt : null,
+        lastCursor: typeof next?.lastCursor === 'number' ? next.lastCursor : 0
+      })
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '更新账号同步状态失败')
+    } finally {
+      setAccountSyncBusy(false)
+    }
+  }
+
+  const handleRunAccountSync = async (): Promise<void> => {
+    setAccountSyncBusy(true)
+    try {
+      await ipcClient.invoke('sync:account:run', { mode: 'sync' })
+      await loadAccountSyncState()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '账号同步失败')
+    } finally {
+      setAccountSyncBusy(false)
+    }
+  }
 
   const loadStats = useCallback(async () => {
     setLoading(true)
@@ -493,6 +555,16 @@ function StorageMaintenanceTab(): React.JSX.Element {
           </Button>
         </SettingRow>
       </SettingGroup>
+
+      {/* Account Sync (E2EE, default OFF) */}
+      <AccountSyncSettingsCard
+        enabled={accountSyncState.enabled}
+        lastSyncAt={accountSyncState.lastSyncAt}
+        lastCursor={accountSyncState.lastCursor}
+        disabled={accountSyncBusy}
+        onToggle={handleToggleAccountSync}
+        onSyncNow={handleRunAccountSync}
+      />
 
       {/* Configuration Backup */}
       <SettingGroup title={t('data.backup.title')}>

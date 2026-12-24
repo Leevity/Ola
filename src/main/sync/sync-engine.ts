@@ -1,20 +1,32 @@
 import { app } from 'electron'
 import { createHash, randomUUID } from 'crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { applySyncDbMerge, captureSyncDbSnapshot, saveSyncDbMetadata } from '../db/sync-dao'
 import { flushSettingsSync, reloadSettingsCache } from '../ipc/settings-handlers'
 import { SyncFileStore } from './sync-file-store'
 import { safeSendMessagePackToAllWindows } from '../window-ipc'
-import { loadOfflineWorkspaceIds } from '../remote/account-client'
+import { getAccountSyncAuthContext, loadOfflineWorkspaceIds } from '../remote/account-client'
 import { assertLegacySyncPersonalOnly } from './legacy-sync-workspace-guard'
 import { hashSyncBundleContent } from '../../shared/sync-bundle-contract'
+import { olaDataRoot } from '../lib/ola-data-root'
 import {
   getActiveSyncProvider,
+  patchAccountSyncConfig,
   patchSyncConfig,
+  readAccountSyncConfig,
   readSyncConfig,
   writeSyncConfig
 } from './sync-config'
 import { RemoteStateChangedError, WebDavProvider, type RemoteBundleState } from './webdav-provider'
 import { SyncHandoverGate } from './sync-handover-gate'
+import {
+  AccountSyncAdapter,
+  type AccountSyncLocalStore,
+  type AccountSyncPersistedState
+} from './account-sync-adapter'
+import { AccountSyncProvider, type AccountSyncAuthContext } from './account-sync-provider'
+import { generateAccountSyncKey } from './account-sync-crypto'
 import type {
   SyncBundle,
   SyncBundleManifest,
@@ -509,12 +521,127 @@ function resolveConflicts(
   merge.conflicts = []
 }
 
+export interface AccountSyncRuntimeHooks {
+  getAuth?: () => Promise<AccountSyncAuthContext | null>
+  getSyncKey?: () => Promise<{ key: Uint8Array; keyVersion: number } | null>
+  adapterFactory?: (auth: AccountSyncAuthContext) => AccountSyncAdapter
+}
+
 export class SyncEngine {
   private readonly webdavProvider = new WebDavProvider()
+  private accountSyncHooks: AccountSyncRuntimeHooks = {}
+  private cachedAccountSyncKey: { key: Uint8Array; keyVersion: number } | null = null
   private pendingConflict: PendingConflictState | null = null
   private running = false
   private status: SyncRunStatus = 'idle'
   private readonly handoverGate = new SyncHandoverGate()
+
+  configureAccountSync(hooks: AccountSyncRuntimeHooks): void {
+    this.accountSyncHooks = { ...this.accountSyncHooks, ...hooks }
+  }
+
+  private async resolveAccountAuth(): Promise<AccountSyncAuthContext | null> {
+    if (this.accountSyncHooks.getAuth) {
+      return await this.accountSyncHooks.getAuth()
+    }
+    return await getAccountSyncAuthContext()
+  }
+
+  private async resolveAccountSyncKey(
+    keyVersion: number
+  ): Promise<{ key: Uint8Array; keyVersion: number } | null> {
+    if (this.accountSyncHooks.getSyncKey) {
+      return await this.accountSyncHooks.getSyncKey()
+    }
+    const keyPath = path.join(olaDataRoot(), 'account-sync-key.bin')
+    if (this.cachedAccountSyncKey && this.cachedAccountSyncKey.keyVersion === keyVersion) {
+      return this.cachedAccountSyncKey
+    }
+    try {
+      const raw = await fs.readFile(keyPath)
+      if (raw.byteLength === 32) {
+        this.cachedAccountSyncKey = { key: new Uint8Array(raw), keyVersion }
+        return this.cachedAccountSyncKey
+      }
+    } catch {
+      // Key does not exist yet; generate and persist locally with restricted permissions.
+    }
+    const generated = generateAccountSyncKey()
+    await fs.mkdir(path.dirname(keyPath), { recursive: true })
+    await fs.writeFile(keyPath, Buffer.from(generated), { mode: 0o600 })
+    this.cachedAccountSyncKey = { key: generated, keyVersion }
+    return this.cachedAccountSyncKey
+  }
+
+  private createDefaultAccountSyncLocalStore(
+    providerId: string,
+    deviceId: string
+  ): AccountSyncLocalStore {
+    const statePath = path.join(olaDataRoot(), 'account-sync-state.json')
+    return {
+      captureRecords: async () => {
+        const snap = await captureLocalSnapshot(providerId, deviceId)
+        return [...snap.records.values()]
+      },
+      applyMerge: async ({ recordsToApply, recordsToDelete }) => {
+        const dbApply = recordsToApply.filter((r) => r.domain.startsWith('db:'))
+        const dbDelete = recordsToDelete.filter((t) => t.domain.startsWith('db:'))
+        if (dbApply.length > 0 || dbDelete.length > 0) {
+          await applySyncDbMerge({
+            recordsToApply: dbApply,
+            recordsToDelete: dbDelete
+          })
+        }
+        const fileDelete = recordsToDelete
+          .filter((t) => t.domain === FILE_DOMAIN)
+          .map((t) => t.recordId)
+        const fileApply = recordsToApply.filter((r) => r.domain === FILE_DOMAIN)
+        await deleteSyncFileRecords(fileDelete)
+        await applySyncFileRecords(fileApply)
+      },
+      loadState: async (): Promise<AccountSyncPersistedState> => {
+        try {
+          const parsed = JSON.parse(await fs.readFile(statePath, 'utf8'))
+          return {
+            cursor: typeof parsed?.cursor === 'number' ? parsed.cursor : 0,
+            keyVersion: typeof parsed?.keyVersion === 'number' ? parsed.keyVersion : 1,
+            records: parsed?.records && typeof parsed.records === 'object' ? parsed.records : {}
+          }
+        } catch {
+          return { cursor: 0, keyVersion: 1, records: {} }
+        }
+      },
+      saveState: async (state: AccountSyncPersistedState): Promise<void> => {
+        await fs.mkdir(path.dirname(statePath), { recursive: true })
+        await fs.writeFile(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8')
+      }
+    }
+  }
+
+  private async buildAccountSyncAdapter(
+    providerId: string
+  ): Promise<{ adapter: AccountSyncAdapter; auth: AccountSyncAuthContext }> {
+    const auth = await this.resolveAccountAuth()
+    if (!auth) {
+      throw new Error('Account sync requires signing in to an Ola account')
+    }
+    if (this.accountSyncHooks.adapterFactory) {
+      return { adapter: this.accountSyncHooks.adapterFactory(auth), auth }
+    }
+    const accountSyncConfig = await readAccountSyncConfig()
+    const provider = new AccountSyncProvider({
+      getAuth: async () => auth
+    })
+    const localStore = this.createDefaultAccountSyncLocalStore(providerId, auth.deviceId)
+    const adapter = new AccountSyncAdapter({
+      accountId: auth.accountId,
+      deviceId: auth.deviceId,
+      provider,
+      localStore,
+      getSyncKey: () => this.resolveAccountSyncKey(accountSyncConfig.keyVersion)
+    })
+    return { adapter, auth }
+  }
 
   async quiesceForHandover(): Promise<void> {
     await this.handoverGate.quiesce()
@@ -552,11 +679,97 @@ export class SyncEngine {
     provider?: SyncProviderConfig
   ): Promise<{ success: boolean; error?: string }> {
     const target = provider ?? (await getActiveSyncProvider())
+    if (target.type === 'account') {
+      try {
+        const auth = await this.resolveAccountAuth()
+        if (!auth) return { success: false, error: 'Account sync requires an authenticated session' }
+        const client = new AccountSyncProvider({ getAuth: async () => auth })
+        await client.getSpace()
+        return { success: true }
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error)
+        }
+      }
+    }
     if (target.type !== 'webdav') return { success: false, error: 'Unsupported sync provider' }
     return this.webdavProvider.testConnection(target.webdav)
   }
 
+  async runAccountSync(mode: SyncRunMode = 'sync'): Promise<SyncRunSummary> {
+    if (this.running) throw new Error('A sync run is already in progress')
+    const leaveHandoverGate = this.handoverGate.enter()
+    this.running = true
+    this.status = 'running'
+    this.pendingConflict = null
+    const startedAt = Date.now()
+    const runId = randomUUID()
+    try {
+      const accountCfg = await readAccountSyncConfig()
+      if (!accountCfg.enabled) {
+        throw new Error('Account sync is disabled')
+      }
+      emitSyncEvent('sync:status-changed', await this.getStatus())
+      emitSyncEvent('sync:run-progress', { runId, phase: 'started', mode })
+      const { adapter } = await this.buildAccountSyncAdapter('account')
+      const cycle = await adapter.syncOnce(mode)
+      if (cycle.status === 'error') {
+        throw new Error(cycle.error || 'Account sync failed')
+      }
+      const finishedAt = Date.now()
+      await patchAccountSyncConfig({
+        lastCursor: cycle.nextCursor,
+        lastSyncAt: finishedAt
+      })
+      const summary: SyncRunSummary = {
+        id: runId,
+        providerId: 'account',
+        mode,
+        status: 'success',
+        startedAt,
+        finishedAt,
+        uploadedRecords: cycle.pushed,
+        downloadedRecords: cycle.pulled,
+        deletedRecords: cycle.deleted,
+        conflicts: cycle.conflictsResolved,
+        error: null
+      }
+      this.status = 'success'
+      await patchSyncConfig({ lastRun: summary })
+      emitSyncEvent('sync:run-finished', summary)
+      return summary
+    } catch (error) {
+      const summary: SyncRunSummary = {
+        id: runId,
+        providerId: 'account',
+        mode,
+        status: 'error',
+        startedAt,
+        finishedAt: Date.now(),
+        uploadedRecords: 0,
+        downloadedRecords: 0,
+        deletedRecords: 0,
+        conflicts: 0,
+        error: error instanceof Error ? error.message : String(error)
+      }
+      this.status = 'error'
+      await patchSyncConfig({ lastRun: summary })
+      emitSyncEvent('sync:run-finished', summary)
+      return summary
+    } finally {
+      this.running = false
+      leaveHandoverGate()
+      emitSyncEvent('sync:status-changed', await this.getStatus())
+    }
+  }
+
   async run(mode: SyncRunMode): Promise<SyncRunSummary> {
+    const activeProvider = await getActiveSyncProvider()
+    if (activeProvider.type === 'account') {
+      return await this.runAccountSync(mode)
+    }
+
     if (this.running) throw new Error('A sync run is already in progress')
     const leaveHandoverGate = this.handoverGate.enter()
     this.running = true
@@ -567,7 +780,7 @@ export class SyncEngine {
     let provider: SyncProviderConfig | null = null
 
     try {
-      provider = await getActiveSyncProvider()
+      provider = activeProvider
       log.info('run start', { runId, mode, providerId: provider.id })
       emitSyncEvent('sync:status-changed', await this.getStatus())
       emitSyncEvent('sync:run-progress', { runId, phase: 'started', mode })

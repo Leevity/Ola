@@ -1535,3 +1535,72 @@ export async function publishRemoteAgentNotification(
     return { ok: false, retryable: true }
   }
 }
+
+export interface RemoteAccountSyncAuthContext {
+  baseUrl: string
+  accessToken: string
+  deviceToken?: string
+  accountId: string
+  deviceId: string
+}
+
+/**
+ * Resolves authenticated account + device credentials for Account Sync and Cron Lease APIs.
+ * Returns null when the user is signed out or the device is not registered.
+ */
+export async function getAccountSyncAuthContext(): Promise<RemoteAccountSyncAuthContext | null> {
+  const state = memoryState ?? (await loadState().catch(() => null))
+  const accountId = typeof state?.account?.id === 'string' ? state.account.id.trim() : ''
+  const deviceId = typeof state?.device?.id === 'string' ? state.device.id.trim() : ''
+  if (!state?.token || !accountId || !deviceId) {
+    return null
+  }
+  const baseUrl = validateBaseUrl(state.apiBaseUrl)
+  let deviceToken: string | undefined
+  try {
+    const res = await apiRequest<{ token?: string }>(
+      baseUrl,
+      `/api/devices/${encodeURIComponent(deviceId)}/signaling-token`,
+      {},
+      state.token,
+      undefined,
+      5_000,
+      'POST'
+    )
+    if (typeof res?.token === 'string' && res.token.trim()) {
+      deviceToken = res.token.trim()
+    }
+  } catch {
+    // Allow offline callers to handle missing deviceToken cleanly.
+  }
+  return {
+    baseUrl,
+    accessToken: state.token,
+    deviceToken,
+    accountId,
+    deviceId
+  }
+}
+
+/**
+ * Authenticated JSON request helper for `/api/sync/v1/*` endpoints (including Cron Leases).
+ */
+export async function requestAccountSyncApi<T = Record<string, unknown>>(
+  method: 'GET' | 'POST' | 'PUT',
+  path: string,
+  body?: Record<string, unknown>
+): Promise<T> {
+  const auth = await getAccountSyncAuthContext()
+  if (!auth) {
+    throw new RemoteApiError('Account sync requires an authenticated device session', 401)
+  }
+  return await apiRequest<T>(
+    auth.baseUrl,
+    path,
+    body,
+    auth.accessToken,
+    auth.deviceToken,
+    10_000,
+    method
+  )
+}

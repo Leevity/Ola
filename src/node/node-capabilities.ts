@@ -64,6 +64,6 @@ export function buildHeadlessNodeCapabilities(options: {
     workspaceKeys: options.workspaceKeys ?? [],
     canCoordinate: true,
     maxConcurrentChildren: options.maxConcurrentChildren ?? 3,
-    extraTags: ['headless', 'edge-coordinator']
+    extraTags: ['coordinator', 'build', 'server-test']
   })
 }

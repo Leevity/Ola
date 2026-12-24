@@ -12,7 +12,11 @@ import { processHeavyToolOutput } from '../../src/main/runtime/heavy-output-subr
 import { validateDagPlan, selectRunnableSteps } from '../../src/main/orchestrator/dag-planner'
 import { HandoffStore } from '../../src/main/orchestrator/handoff-store'
 import { EdgeOrchestrator } from '../../src/main/orchestrator/orchestrator'
-import { buildSanitizedCapabilityTags } from '../../src/main/remote/mesh-capability-tags'
+import {
+  buildSanitizedCapabilityTags,
+  isAllowedMeshCapabilityTag,
+  MESH_REDACTED_CAPABILITY_TAGS
+} from '../../src/main/remote/mesh-capability-tags'
 import {
   redactRunnerText,
   resolveEffectivePermissionMode
@@ -156,10 +160,25 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
 
     const tags = buildSanitizedCapabilityTags({
       nodeRole: 'desktop',
-      runners: ['claude-code', 'cursor'],
-      workspaceKeys: ['/Users/secret/path/my-private-repo']
+      runners: ['claude-code', 'cursor', 'ola'],
+      workspaceKeys: ['/Users/secret/path/my-private-repo'],
+      extraTags: ['build', 'headless', 'role:desktop', 'os:darwin', 'edge-coordinator']
     })
     expect(JSON.stringify(tags)).not.toContain('my-private-repo')
+    expect(MESH_REDACTED_CAPABILITY_TAGS).toHaveLength(10)
+    expect(tags.tags.length).toBeGreaterThan(0)
+    for (const tag of tags.tags) {
+      expect(isAllowedMeshCapabilityTag(tag)).toBe(true)
+    }
+    expect(tags.tags).toContain('coordinator')
+    expect(tags.tags).toContain('cli:claude-code')
+    expect(tags.tags).toContain('cli:cursor')
+    expect(tags.tags).toContain('build')
+    expect(tags.tags).not.toContain('headless')
+    expect(tags.tags).not.toContain('edge-coordinator')
+    expect(
+      tags.tags.some((t) => t.startsWith('role:') || t.startsWith('os:') || t.startsWith('runner:'))
+    ).toBe(false)
   })
 
   it('WP-4.4: external runners enforce standard mode by default, redact secrets, and ola-node runs headless', async () => {
@@ -218,5 +237,138 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
     expect(node.capabilities.nodeRole).toBe('ola-node')
     expect(node.capabilities.canCoordinate).toBe(true)
     expect(node.capabilities.runners).toEqual(['codex'])
+    for (const tag of node.capabilities.tags) {
+      expect(isAllowedMeshCapabilityTag(tag)).toBe(true)
+    }
+    expect(node.capabilities.tags).toContain('coordinator')
+    expect(node.capabilities.tags).toContain('cli:codex')
+    expect(node.capabilities.tags).not.toContain('headless')
+  })
+
+  it('OLA-P1-3: OlaNodeRuntime registers with allowlisted tags, sends heartbeats, reconnects signaling, and stops cleanly', async () => {
+    const { OlaNodeRuntime, parseOlaNodeArgs } = await import('../../src/node/ola-node')
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ola-node-runtime-'))
+    const requests: Array<{ url: string; method?: string; body?: Record<string, unknown> }> = []
+    const sockets: Array<{
+      url: string
+      readyState: number
+      onopen: ((ev: unknown) => void) | null
+      onmessage: ((ev: { data?: unknown }) => void) | null
+      onerror: ((ev: unknown) => void) | null
+      onclose: ((ev: { code?: number; reason?: string }) => void) | null
+      send: (data: string) => void
+      close: (code?: number, reason?: string) => void
+      closed: boolean
+    }> = []
+
+    const opts = parseOlaNodeArgs([
+      '--node-id',
+      'node-dev-1',
+      '--device-id',
+      'dev-1',
+      '--api-url',
+      'https://relay.example.test',
+      '--token',
+      'acct-jwt',
+      '--data-dir',
+      tmpDir,
+      '--workspace',
+      tmpDir,
+      '--heartbeat-ms',
+      '60000',
+      '--reconnect-ms',
+      '100'
+    ])
+
+    const runtime = new OlaNodeRuntime({
+      ...opts,
+      fetchImpl: async (url, init) => {
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
+        requests.push({ url, method: init?.method, body })
+        if (url.includes('/signaling-token')) {
+          return new Response(JSON.stringify({ token: 'dev-jwt-1' }), { status: 200 })
+        }
+        if (url.endsWith('/api/mesh/v1/nodes/register')) {
+          return new Response(JSON.stringify({ node: { nodeId: 'node-dev-1' } }), { status: 200 })
+        }
+        if (url.endsWith('/heartbeat')) {
+          return new Response(JSON.stringify({ node: { nodeId: 'node-dev-1' } }), { status: 200 })
+        }
+        return new Response('{}', { status: 404 })
+      },
+      webSocketFactory: (url) => {
+        const sock = {
+          url,
+          readyState: 1,
+          onopen: null as ((ev: unknown) => void) | null,
+          onmessage: null as ((ev: { data?: unknown }) => void) | null,
+          onerror: null as ((ev: unknown) => void) | null,
+          onclose: null as ((ev: { code?: number; reason?: string }) => void) | null,
+          send: () => undefined,
+          closed: false,
+          close: () => {
+            sock.closed = true
+            sock.readyState = 3
+          }
+        }
+        sockets.push(sock)
+        return sock
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined }
+    })
+
+    await runtime.start()
+
+    const regCall = requests.find((r) => r.url.endsWith('/api/mesh/v1/nodes/register'))
+    expect(regCall).toBeTruthy()
+    expect(regCall?.body?.deviceId).toBe('dev-1')
+    expect(regCall?.body?.runtime).toBe('ola-node')
+    expect(typeof regCall?.body?.proof).toBe('string')
+    const regCaps = (regCall?.body?.capabilities as Array<{ id: string }>) ?? []
+    for (const cap of regCaps) {
+      if (!cap.id.includes('.')) {
+        expect(isAllowedMeshCapabilityTag(cap.id)).toBe(true)
+      }
+    }
+
+    const hbCall = requests.find((r) => r.url.endsWith('/api/mesh/v1/nodes/node-dev-1/heartbeat'))
+    expect(hbCall).toBeTruthy()
+    expect(sockets).toHaveLength(1)
+    expect(sockets[0].url).toContain('wss://relay.example.test/ws/signaling?')
+
+    // Trigger socket close to verify automatic reconnect loop
+    sockets[0].onclose?.({ code: 1006 })
+    await new Promise((resolve) => setTimeout(resolve, 160))
+    expect(sockets.length).toBeGreaterThanOrEqual(2)
+
+    await runtime.stop()
+    expect(runtime.isStopped).toBe(true)
+    expect(sockets[sockets.length - 1].closed).toBe(true)
+  })
+
+  it('OLA-P1-3: createDesktopAgentGateway injects EdgeOrchestrator by default and wires UI/main entrypoints', async () => {
+    const { createDesktopAgentGateway } = await import(
+      '../../src/main/remote/agents/create-desktop-agent-gateway'
+    )
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ola-gw-orch-'))
+    const bundle = createDesktopAgentGateway({
+      nodeId: 'node-desktop-test',
+      dataDir: tmpDir,
+      acpAdapter: {
+        listAgents: async () => [],
+        listSessions: async () => [],
+        createSession: async () => ({ sessionId: 's1', agentId: 'a1', cwd: tmpDir, status: 'idle' }),
+        prompt: async () => undefined,
+        cancel: async () => undefined,
+        onEvent: () => () => undefined
+      } as unknown as Parameters<typeof createDesktopAgentGateway>[0]['acpAdapter'],
+      getProjects: () => [{ id: 'p1', name: 'Demo', rootPath: tmpDir }],
+      send: () => undefined
+    })
+
+    expect(bundle.orchestrator).toBeDefined()
+    const created = bundle.ticketStore.create({ title: 'Wired Ticket', workspaceId: 'p1' })
+    expect(bundle.orchestrator.getTicket(created.ticketId)?.title).toBe('Wired Ticket')
+    bundle.dispose()
   })
 })

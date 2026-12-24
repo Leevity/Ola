@@ -17,7 +17,7 @@ export interface RouterToolContract {
 export const ROUTER_CONTRACT_SCHEMA_VERSION = 2 as const
 export const ROUTER_CONTRACT_VERSION = "v5" as const
 export const ROUTER_COMPATIBLE_VERSIONS: readonly string[] = ["v5","v4","v3"] as const
-export const ROUTER_CONTRACT_SHA256 = "c5e67d8fc7e534dc6bd9ba40f0de45af709c49edf8cead9063a81f9d3fb4fa5e" as const
+export const ROUTER_CONTRACT_SHA256 = "6eeabe0aed52642b83bd4e05a5ed5d7522444147db6de5da0028fba16eadc3c2" as const
 export const ROUTER_CHAT_TEMPLATE = "qwen-tool-router.jinja" as const
 
 export const ROUTER_SYSTEM_PROMPT = "你是 Ola 桌面终端的意图路由模型。根据用户的请求，从提供的工具中选择最合适的一个，返回工具调用。如果用户请求不属于任何工具，返回 unknown 工具。"
@@ -509,6 +509,13 @@ export const MOBILE_ROUTER_TOOLS: readonly RouterToolContract[] = [
     "function": {
       "name": "task_delegate",
       "description": "把多步独立任务委派给子代理或远端桌面节点"
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "mesh_pc_dispatch",
+      "description": "将需要本机代码、终端或桌面环境的任务通过 Mesh 派发到已绑定的桌面 PC 或 ola-node 节点执行"
     }
   },
   {

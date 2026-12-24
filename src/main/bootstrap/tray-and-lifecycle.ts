@@ -26,7 +26,17 @@ import { registerMcpHandlers } from '../ipc/mcp-handlers'
 import type { McpManager } from '../mcp/mcp-manager'
 import { registerInputHandlers } from '../ipc/input-handlers'
 import { registerRemoteHandlers } from '../ipc/remote-handlers'
-import { handleRemoteOAuthCallback, loadOfflineWorkspaceIds } from '../remote/account-client'
+import {
+  getActiveRemoteNodeId,
+  handleRemoteOAuthCallback,
+  loadOfflineWorkspaceIds,
+  requestAccountSyncApi
+} from '../remote/account-client'
+import { CronLeaseClient } from '../cron/cron-lease-client'
+import { BriefSyncWriter } from '../cron/brief-sync-writer'
+import { setBriefSyncWriter, setCronLeaseClient } from '../cron/cron-scheduler'
+import { EntrySessionRouter, setEntrySessionRouter } from '../channels/entry-session-router'
+import { AccountAssistantStore } from '../assistant/account-assistant-store'
 import { workspaceMemoryDataRoot } from '../lib/workspace-memory-path'
 import { olaDataRoot, olaExternalDataHome } from '../lib/ola-data-root'
 import { togglePetWindow } from '../ipc/pet-handlers'
@@ -223,6 +233,48 @@ export function handleProtocolArguments(commandLine: string[]): void {
   }
 }
 
+let activeAccountAssistantStore: AccountAssistantStore | null = null
+
+export function getAccountAssistantStore(): AccountAssistantStore | null {
+  return activeAccountAssistantStore
+}
+
+/**
+ * Wires Phase 2–4 unification runtime singletons during Main-process startup:
+ * - WP-2.4: CronLeaseClient & BriefSyncWriter
+ * - WP-3.1: AccountAssistantStore
+ * - WP-3.2: EntrySessionRouter
+ */
+export function initializeUnificationRuntime(dataDir?: string): {
+  leaseClient: CronLeaseClient
+  briefWriter: BriefSyncWriter
+  entryRouter: EntrySessionRouter
+  assistantStore: AccountAssistantStore
+} {
+  const rootDir = dataDir ?? olaDataRoot()
+  const leaseClient = new CronLeaseClient({
+    request: requestAccountSyncApi,
+    deviceClass: 'desktop'
+  })
+  const briefWriter = new BriefSyncWriter({
+    deviceId: getActiveRemoteNodeId()
+  })
+  setCronLeaseClient(leaseClient)
+  setBriefSyncWriter(briefWriter)
+
+  const entryRouter = new EntrySessionRouter(join(rootDir, 'entry-routing.json'))
+  setEntrySessionRouter(entryRouter)
+
+  const assistantStore = new AccountAssistantStore({
+    filePath: join(rootDir, 'account-assistant-profile.json'),
+    deviceId: getActiveRemoteNodeId()
+  })
+  assistantStore.load()
+  activeAccountAssistantStore = assistantStore
+
+  return { leaseClient, briefWriter, entryRouter, assistantStore }
+}
+
 export function registerCoreIpcHandlers(
   channelManager: ChannelManager,
   mcpManager: McpManager
@@ -252,6 +304,29 @@ export function registerCoreIpcHandlers(
   registerMcpHandlers(mcpManager)
   registerInputHandlers()
   registerRemoteHandlers()
+  const unification = initializeUnificationRuntime()
+  registerMessagePackHandler<{ pluginId: string }>(
+    'channel:entry-routing:get',
+    (args) =>
+      unification.entryRouter.getConfig().rules[args?.pluginId] ?? {
+        pluginId: args?.pluginId ?? '',
+        mergeIntoMainSession: false,
+        allowGroupMerge: false
+      }
+  )
+  registerMessagePackHandler<{
+    pluginId: string
+    mergeIntoMainSession: boolean
+    allowGroupMerge?: boolean
+    mainSessionId?: string | null
+  }>('channel:entry-routing:set', (args) =>
+    unification.entryRouter.setChannelRule({
+      pluginId: args.pluginId,
+      mergeIntoMainSession: Boolean(args.mergeIntoMainSession),
+      allowGroupMerge: Boolean(args.allowGroupMerge),
+      mainSessionId: args.mainSessionId ?? null
+    })
+  )
   registerTeamRuntimeHandlers()
   runLoggedStartupStep('register_credentials_handlers', registerCredentialsHandlers)
   registerOauthHandlers()

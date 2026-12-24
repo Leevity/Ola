@@ -1,3 +1,4 @@
+import path from 'node:path'
 import {
   AgentAuthorizationService,
   createEd25519TicketVerifier,
@@ -23,10 +24,15 @@ import type { RemoteWorkspaceProject } from '../../../shared/remote-terminal-pro
 import { isRemoteControlAllowed, subscribeRemoteControlRevoked } from '../authorization-state'
 import { onRemoteAccountCleared } from '../account-lifecycle'
 import { getGlobalRunTraceStore } from '../../../runtime/core/run-trace'
+import { TaskTicketStore } from '../../domain/task-ticket-store'
+import { HandoffStore } from '../../orchestrator/handoff-store'
+import { EdgeOrchestrator } from '../../orchestrator/orchestrator'
+import { olaDataRoot } from '../../lib/ola-data-root'
 
 export interface CreateDesktopAgentGatewayOptions {
   nodeId?: string
   getNodeId?: () => string
+  dataDir?: string
   acpAdapter: AcpAdapter
   getProjects: () => Promise<RemoteWorkspaceProject[]> | RemoteWorkspaceProject[]
   send: (connectionId: string, message: RemoteAgentRpcMessage) => void
@@ -43,6 +49,7 @@ export interface CreateDesktopAgentGatewayOptions {
   ) => void | Promise<void>
   publishNotification?: AgentNotificationTransport
   notificationPublisher?: AgentNotificationPublisher
+  orchestrator?: EdgeOrchestrator
   onStateChanged?: () => void
 }
 
@@ -54,6 +61,9 @@ export interface DesktopAgentGatewayBundle {
   taskRouter: AgentTaskRouter
   audit: RemoteAgentAuditLog
   leases: TerminalInputLeaseManager
+  orchestrator: EdgeOrchestrator
+  ticketStore: TaskTicketStore
+  handoffStore: HandoffStore
   notificationPublisher?: AgentNotificationPublisher
   dispose: () => void
 }
@@ -61,8 +71,8 @@ export interface DesktopAgentGatewayBundle {
 /**
  * Assembles the Main-process Remote Agent Hub gateway (`ola-remote-rpc/v1`)
  * with real provider registry, Ed25519 capability verification, task queue &
- * cross-node router, audit log, Run Trace instrumentation, and lifecycle
- * revocation hooks (logout + local remote-access revocation).
+ * cross-node router, edge orchestrator, audit log, Run Trace instrumentation,
+ * and lifecycle revocation hooks (logout + local remote-access revocation).
  */
 export function createDesktopAgentGateway(
   options: CreateDesktopAgentGatewayOptions
@@ -147,6 +157,17 @@ export function createDesktopAgentGateway(
     }
   })
 
+  const orchestratorDir = path.join(options.dataDir ?? olaDataRoot(), 'orchestrator')
+  const ticketStore = new TaskTicketStore(path.join(orchestratorDir, 'task-tickets.json'))
+  const handoffStore = new HandoffStore(path.join(orchestratorDir, 'handoff-tickets.json'))
+  const orchestrator =
+    options.orchestrator ??
+    new EdgeOrchestrator({
+      nodeId: resolveNodeId(),
+      ticketStore,
+      handoffStore
+    })
+
   const audit = new RemoteAgentAuditLog()
   const leases = new TerminalInputLeaseManager()
   const runTraceStore = getGlobalRunTraceStore()
@@ -158,6 +179,7 @@ export function createDesktopAgentGateway(
     taskRouter,
     audit,
     leases,
+    orchestrator,
     notificationPublisher,
     workspaces,
     send: options.send,
@@ -206,6 +228,9 @@ export function createDesktopAgentGateway(
     taskRouter,
     audit,
     leases,
+    orchestrator,
+    ticketStore,
+    handoffStore,
     notificationPublisher,
     dispose: () => {
       unsubRevoke()

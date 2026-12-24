@@ -20,33 +20,34 @@ export interface CronLeaseAcquireInput {
 export interface CronLeaseAcquireResult {
   acquired: boolean
   mode: 'leased' | 'skipped_held' | 'skipped_completed' | 'offline_fallback' | 'local_only'
-  leaseId?: string
   holderDeviceId?: string
+  holderDeviceClass?: string
   expiresAt?: number
+  resultRecordId?: string
   reason?: string
 }
 
 export interface CronLeaseRenewInput {
   jobKey: string
   scheduledFor: number
-  leaseId?: string
   ttlSeconds?: number
 }
 
 export interface CronLeaseCompleteInput {
   jobKey: string
   scheduledFor: number
-  leaseId?: string
   resultRecordId?: string
-  status?: 'completed' | 'failed'
+  status?: 'completed' | 'failed' | 'released'
 }
+
+export type CronLeaseState = 'none' | 'held' | 'completed' | 'failed' | 'expired'
 
 export interface CronLeaseStatus {
   jobKey: string
   scheduledFor: number
-  status: 'none' | 'active' | 'completed' | 'expired'
-  leaseId?: string
+  status: CronLeaseState
   holderDeviceId?: string
+  holderDeviceClass?: string
   expiresAt?: number
   resultRecordId?: string
 }
@@ -68,6 +69,35 @@ export interface CronLeaseClientOptions {
 
 export interface CronLeaseRenewalHandle {
   stop(): void
+}
+
+function toRfc3339(epochMs: number): string {
+  return new Date(epochMs).toISOString()
+}
+
+function parseRfc3339Ms(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const ms = Date.parse(value)
+  return Number.isFinite(ms) ? ms : undefined
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function normalizeLeaseStatus(rawStatus: unknown, expiresAtMs?: number): CronLeaseState {
+  if (rawStatus === 'completed' || rawStatus === 'failed' || rawStatus === 'expired') {
+    return rawStatus
+  }
+  if (rawStatus === 'held') {
+    if (typeof expiresAtMs === 'number' && expiresAtMs <= Date.now()) {
+      return 'expired'
+    }
+    return 'held'
+  }
+  return 'none'
 }
 
 /**
@@ -127,19 +157,22 @@ export class CronLeaseClient {
         '/api/sync/v1/leases/acquire',
         {
           jobKey: input.jobKey,
-          scheduledFor: input.scheduledFor,
+          scheduledFor: toRfc3339(input.scheduledFor),
           deviceClass: input.deviceClass ?? this.deviceClass,
           ttlSeconds: input.ttlSeconds ?? this.ttlSeconds
         }
       )
 
-      if (res.acquired === true) {
+      const expiresAt = parseRfc3339Ms(res.leaseExpiresAt)
+      if (res.granted === true) {
         return {
           acquired: true,
           mode: 'leased',
-          leaseId: typeof res.leaseId === 'string' ? res.leaseId : undefined,
-          holderDeviceId: typeof res.holderDeviceId === 'string' ? res.holderDeviceId : undefined,
-          expiresAt: typeof res.expiresAt === 'number' ? res.expiresAt : undefined
+          holderDeviceClass:
+            typeof res.holderDeviceClass === 'string'
+              ? res.holderDeviceClass
+              : (input.deviceClass ?? this.deviceClass),
+          expiresAt
         }
       }
 
@@ -148,7 +181,9 @@ export class CronLeaseClient {
         return {
           acquired: false,
           mode: 'skipped_completed',
-          holderDeviceId: typeof res.holderDeviceId === 'string' ? res.holderDeviceId : undefined,
+          holderDeviceClass:
+            typeof res.holderDeviceClass === 'string' ? res.holderDeviceClass : undefined,
+          resultRecordId: typeof res.resultRecordId === 'string' ? res.resultRecordId : undefined,
           reason: 'Skipped: scheduled slot already completed by another device'
         }
       }
@@ -156,8 +191,9 @@ export class CronLeaseClient {
       return {
         acquired: false,
         mode: 'skipped_held',
-        holderDeviceId: typeof res.holderDeviceId === 'string' ? res.holderDeviceId : undefined,
-        expiresAt: typeof res.expiresAt === 'number' ? res.expiresAt : undefined,
+        holderDeviceClass:
+          typeof res.holderDeviceClass === 'string' ? res.holderDeviceClass : undefined,
+        expiresAt,
         reason: 'Skipped: lease held by another device'
       }
     } catch {
@@ -178,8 +214,7 @@ export class CronLeaseClient {
         '/api/sync/v1/leases/renew',
         {
           jobKey: input.jobKey,
-          scheduledFor: input.scheduledFor,
-          ...(input.leaseId ? { leaseId: input.leaseId } : {}),
+          scheduledFor: toRfc3339(input.scheduledFor),
           ttlSeconds: input.ttlSeconds ?? this.ttlSeconds
         }
       )
@@ -197,13 +232,13 @@ export class CronLeaseClient {
         '/api/sync/v1/leases/complete',
         {
           jobKey: input.jobKey,
-          scheduledFor: input.scheduledFor,
-          ...(input.leaseId ? { leaseId: input.leaseId } : {}),
-          ...(input.resultRecordId ? { resultRecordId: input.resultRecordId } : {}),
-          status: input.status ?? 'completed'
+          scheduledFor: toRfc3339(input.scheduledFor),
+          status: input.status ?? 'completed',
+          ...(input.resultRecordId ? { resultRecordId: input.resultRecordId } : {})
         }
       )
-      return res.completed === true
+      const lease = asRecord(res.lease)
+      return Boolean(lease && typeof lease.status === 'string')
     } catch {
       return false
     }
@@ -214,24 +249,35 @@ export class CronLeaseClient {
     try {
       const query = new URLSearchParams({
         jobKey,
-        scheduledFor: String(scheduledFor)
+        scheduledFor: toRfc3339(scheduledFor)
       }).toString()
       const res = await this.request<Record<string, unknown>>(
         'GET',
         `/api/sync/v1/leases?${query}`
       )
-      const status =
-        res.status === 'active' || res.status === 'completed' || res.status === 'expired'
-          ? res.status
-          : 'none'
+      const lease =
+        asRecord(res.lease) ??
+        (Array.isArray(res.leases) && res.leases.length > 0 ? asRecord(res.leases[0]) : null)
+      if (!lease) {
+        return {
+          jobKey,
+          scheduledFor,
+          status: 'none'
+        }
+      }
+      const expiresAt = parseRfc3339Ms(lease.leaseExpiresAt)
       return {
-        jobKey,
-        scheduledFor,
-        status,
-        leaseId: typeof res.leaseId === 'string' ? res.leaseId : undefined,
-        holderDeviceId: typeof res.holderDeviceId === 'string' ? res.holderDeviceId : undefined,
-        expiresAt: typeof res.expiresAt === 'number' ? res.expiresAt : undefined,
-        resultRecordId: typeof res.resultRecordId === 'string' ? res.resultRecordId : undefined
+        jobKey: typeof lease.jobKey === 'string' ? lease.jobKey : jobKey,
+        scheduledFor: parseRfc3339Ms(lease.scheduledFor) ?? scheduledFor,
+        status: normalizeLeaseStatus(lease.status, expiresAt),
+        holderDeviceId: typeof lease.holderDeviceId === 'string' ? lease.holderDeviceId : undefined,
+        holderDeviceClass:
+          typeof lease.holderDeviceClass === 'string' ? lease.holderDeviceClass : undefined,
+        expiresAt,
+        resultRecordId:
+          typeof lease.resultRecordId === 'string' && lease.resultRecordId
+            ? lease.resultRecordId
+            : undefined
       }
     } catch {
       return null

@@ -52,6 +52,7 @@ import {
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { modelSourceSelection, type ModelSource } from '../../../../shared/runtime/model-source'
+import { ChannelMainSessionToggle } from './ChannelMainSessionToggle'
 
 // ─── Channel Icon Helper ───
 
@@ -154,6 +155,10 @@ function ChannelConfigPanelContent({
   const [localFeatures, setLocalFeatures] = useState<PluginFeatures>(
     plugin.features ?? { autoReply: true, streamingReply: true, autoStart: true }
   )
+  const [entryRouting, setEntryRouting] = useState<{
+    mergeIntoMainSession: boolean
+    allowGroupMerge: boolean
+  }>({ mergeIntoMainSession: false, allowGroupMerge: false })
   const [localTools, setLocalTools] = useState<Record<string, boolean>>(plugin.tools ?? {})
   const [localPerms, setLocalPerms] = useState<PluginPermissions>(
     plugin.permissions ?? DEFAULT_PLUGIN_PERMISSIONS
@@ -164,9 +169,21 @@ function ChannelConfigPanelContent({
   const [weixinLoginPending, setWeixinLoginPending] = useState(false)
   const [weixinLoginMessage, setWeixinLoginMessage] = useState('')
 
-  // Refresh status on mount
+  // Refresh status & entry routing rule on mount
   useEffect(() => {
     refreshStatus(plugin.id)
+    void ipcClient
+      .invoke('channel:entry-routing:get', { pluginId: plugin.id })
+      .then((res) => {
+        const rule = res as { mergeIntoMainSession?: boolean; allowGroupMerge?: boolean } | null
+        if (rule && typeof rule === 'object') {
+          setEntryRouting({
+            mergeIntoMainSession: Boolean(rule.mergeIntoMainSession),
+            allowGroupMerge: Boolean(rule.allowGroupMerge)
+          })
+        }
+      })
+      .catch(() => undefined)
   }, [plugin.id, refreshStatus])
 
   // Debounced save
@@ -721,6 +738,21 @@ function ChannelConfigPanelContent({
                     className="scale-75"
                   />
                 </div>
+                <ChannelMainSessionToggle
+                  pluginId={plugin.id}
+                  pluginName={displayName}
+                  mergeIntoMainSession={entryRouting.mergeIntoMainSession}
+                  allowGroupMerge={entryRouting.allowGroupMerge}
+                  onChange={(next) => {
+                    setEntryRouting(next)
+                    void ipcClient
+                      .invoke('channel:entry-routing:set', {
+                        pluginId: plugin.id,
+                        ...next
+                      })
+                      .catch(() => undefined)
+                  }}
+                />
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 px-4 py-3">
                   <div>
                     <p className="text-sm font-medium">

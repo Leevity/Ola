@@ -80,6 +80,7 @@
       { "type": "function", "function": { "name": "memory_read", "description": "读取指定作用域记忆文件" } },
       { "type": "function", "function": { "name": "memory_search", "description": "在 Ola 记忆库按关键词搜索" } },
       { "type": "function", "function": { "name": "task_delegate", "description": "把多步独立任务委派给子代理或远端桌面节点" } },
+      { "type": "function", "function": { "name": "mesh_pc_dispatch", "description": "将需要本机代码、终端或桌面环境的任务通过 Mesh 派发到已绑定的桌面 PC 或 ola-node 节点执行" } },
       { "type": "function", "function": { "name": "skill_load", "description": "按名称加载已安装技能的指令，仅当请求明确匹配某技能时用" } },
       { "type": "function", "function": { "name": "widget_show", "description": "在回复内联展示可视化组件/图表/仪表盘" } },
       { "type": "function", "function": { "name": "ask_user", "description": "向用户提问以澄清需求/收集偏好/请求决策" } },

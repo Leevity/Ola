@@ -105,4 +105,30 @@ export function registerSyncHandlers(): void {
     await assertWorkspaceSyncIpcOwner(event, workspaceId)
     throw createSyncRetiredError()
   })
+
+  // Phase 2 Account Sync (E2EE) IPC surface (default OFF, independent of retired WebDAV).
+  ipcMain.handle(toMessagePackChannel('sync:account:get'), async (event) => {
+    assertTrustedRendererIpcEvent(event)
+    const { readAccountSyncConfig } = await import('../sync/sync-config')
+    return encodeMessagePackPayload(await readAccountSyncConfig())
+  })
+
+  ipcMain.handle(
+    toMessagePackChannel('sync:account:set-enabled'),
+    async (event, bytes: Uint8Array) => {
+      assertTrustedRendererIpcEvent(event)
+      const args = decodeMessagePackPayload<{ enabled?: boolean }>(bytes)
+      const { patchAccountSyncConfig } = await import('../sync/sync-config')
+      return encodeMessagePackPayload(
+        await patchAccountSyncConfig({ enabled: Boolean(args?.enabled) })
+      )
+    }
+  )
+
+  ipcMain.handle(toMessagePackChannel('sync:account:run'), async (event, bytes: Uint8Array) => {
+    assertTrustedRendererIpcEvent(event)
+    const args = decodeMessagePackPayload<{ mode?: 'sync' | 'push' | 'pull' } | undefined>(bytes)
+    const mode = args?.mode === 'push' || args?.mode === 'pull' ? args.mode : 'sync'
+    return encodeMessagePackPayload(await syncEngine.runAccountSync(mode))
+  })
 }
