@@ -25,6 +25,7 @@ import {
   type OrchestratorApprovalDecision
 } from './approval-gate'
 import type { MeshSubtaskDispatcher } from './mesh-subtask-dispatcher'
+import type { FencingTermStore } from './fencing-term-store'
 
 export interface EdgeOrchestratorOptions {
   nodeId: string
@@ -32,6 +33,7 @@ export interface EdgeOrchestratorOptions {
   handoffStore: HandoffStore
   approvalGate?: OrchestratorApprovalGate
   dispatcher?: MeshSubtaskDispatcher
+  fencingTermStore?: FencingTermStore
   maxConcurrentChildren?: number
 }
 
@@ -50,6 +52,7 @@ export class EdgeOrchestrator {
   readonly handoffStore: HandoffStore
   readonly approvalGate: OrchestratorApprovalGate
   private readonly dispatcher?: MeshSubtaskDispatcher
+  private readonly fencingTermStore?: FencingTermStore
   private readonly maxConcurrentChildren: number
   private readonly leases = new Map<string, CoordinatorLease>()
   private readonly plans = new Map<string, DagPlan>()
@@ -60,16 +63,24 @@ export class EdgeOrchestrator {
     this.handoffStore = options.handoffStore
     this.approvalGate = options.approvalGate ?? new OrchestratorApprovalGate()
     this.dispatcher = options.dispatcher
+    this.fencingTermStore = options.fencingTermStore
     this.maxConcurrentChildren = Math.max(
       1,
       Math.min(options.maxConcurrentChildren ?? MAX_CONCURRENT_CHILD_STEPS, MAX_CONCURRENT_CHILD_STEPS)
     )
   }
 
-  registerPlan(plan: DagPlan): CoordinatorLease {
+  registerPlan(plan: DagPlan, initialFencingTerm = 1): CoordinatorLease {
     const check = validateDagPlan(plan)
     if (!check.valid) {
       throw new Error(`Invalid DAG plan: ${check.errors.join('; ')}`)
+    }
+    const term = Math.max(1, Math.floor(initialFencingTerm))
+    if (this.fencingTermStore) {
+      const termCheck = this.fencingTermStore.checkAndAdvanceTerm(plan.ticketId, term)
+      if (!termCheck.ok) {
+        throw new Error(`${termCheck.code}: ${termCheck.message}`)
+      }
     }
     const now = Date.now()
     const stepCheckpoints: CoordinatorLease['stepCheckpoints'] = {}
@@ -84,7 +95,7 @@ export class EdgeOrchestrator {
     const lease: CoordinatorLease = {
       ticketId: plan.ticketId,
       coordinatorNodeId: this.nodeId,
-      term: 1,
+      term,
       acquiredAt: now,
       expiresAt: now + DEFAULT_COORDINATOR_LEASE_TTL_MS,
       status: 'active',

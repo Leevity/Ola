@@ -23,6 +23,7 @@ export interface CronLeaseAcquireResult {
   holderDeviceId?: string
   holderDeviceClass?: string
   expiresAt?: number
+  fencingTerm?: number
   resultRecordId?: string
   reason?: string
 }
@@ -49,6 +50,7 @@ export interface CronLeaseStatus {
   holderDeviceId?: string
   holderDeviceClass?: string
   expiresAt?: number
+  fencingTerm?: number
   resultRecordId?: string
 }
 
@@ -164,6 +166,10 @@ export class CronLeaseClient {
       )
 
       const expiresAt = parseRfc3339Ms(res.leaseExpiresAt)
+      const fencingTerm =
+        typeof res.fencingTerm === 'number' && Number.isInteger(res.fencingTerm) && res.fencingTerm >= 1
+          ? res.fencingTerm
+          : undefined
       if (res.granted === true) {
         return {
           acquired: true,
@@ -172,7 +178,8 @@ export class CronLeaseClient {
             typeof res.holderDeviceClass === 'string'
               ? res.holderDeviceClass
               : (input.deviceClass ?? this.deviceClass),
-          expiresAt
+          expiresAt,
+          ...(fencingTerm !== undefined ? { fencingTerm } : {})
         }
       }
 
@@ -266,6 +273,12 @@ export class CronLeaseClient {
         }
       }
       const expiresAt = parseRfc3339Ms(lease.leaseExpiresAt)
+      const fencingTerm =
+        typeof lease.fencingTerm === 'number' &&
+        Number.isInteger(lease.fencingTerm) &&
+        lease.fencingTerm >= 1
+          ? lease.fencingTerm
+          : undefined
       return {
         jobKey: typeof lease.jobKey === 'string' ? lease.jobKey : jobKey,
         scheduledFor: parseRfc3339Ms(lease.scheduledFor) ?? scheduledFor,
@@ -274,6 +287,7 @@ export class CronLeaseClient {
         holderDeviceClass:
           typeof lease.holderDeviceClass === 'string' ? lease.holderDeviceClass : undefined,
         expiresAt,
+        ...(fencingTerm !== undefined ? { fencingTerm } : {}),
         resultRecordId:
           typeof lease.resultRecordId === 'string' && lease.resultRecordId
             ? lease.resultRecordId
