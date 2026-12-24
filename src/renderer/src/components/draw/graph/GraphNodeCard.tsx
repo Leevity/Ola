@@ -1,5 +1,7 @@
-import { Play, Sparkles } from 'lucide-react'
+import { Download, Play, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
 import type { DrawGraphImageOperation, DrawGraphNode } from '../../../../../shared/draw-graph'
@@ -369,7 +371,48 @@ export function GraphNodeCard({
             </div>
           )}
           {node.video?.outputUrl ? (
-            <video className="w-full rounded" controls src={node.video.outputUrl} />
+            <div className="space-y-1.5">
+              <video
+                className="w-full rounded border bg-black object-contain"
+                controls
+                preload="metadata"
+                src={node.video.outputUrl}
+              />
+              {node.video.taskId ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 gap-1 px-2 text-[10px]"
+                  onClick={() => {
+                    const taskId = node.video?.taskId
+                    if (!taskId) return
+                    void (
+                      ipcClient.invoke('media:task-download', { id: taskId }) as Promise<{
+                        success?: boolean
+                        canceled?: boolean
+                        error?: string
+                      }>
+                    )
+                      .then((res) => {
+                        if (res?.canceled) return
+                        if (res?.error || !res?.success) {
+                          throw new Error(res?.error || 'Video download failed')
+                        }
+                        toast.success(t('drawPage.downloadSuccess'))
+                      })
+                      .catch((error) => {
+                        toast.error(t('drawPage.downloadFailed'), {
+                          description: error instanceof Error ? error.message : String(error)
+                        })
+                      })
+                  }}
+                >
+                  <Download className="size-3" />
+                  {t('drawPage.studio.download', { defaultValue: '下载' })}
+                </Button>
+              ) : null}
+            </div>
           ) : null}
           {node.error ? <div className="text-destructive">{node.error}</div> : null}
           <div>

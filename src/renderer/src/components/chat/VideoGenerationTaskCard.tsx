@@ -1,5 +1,7 @@
 import * as React from 'react'
+import { Download, Loader2, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { Button } from '@renderer/components/ui/button'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
@@ -30,6 +32,7 @@ export function VideoGenerationTaskCard({
   const taskId = React.useMemo(() => parseTaskId(output), [output])
   const [task, setTask] = React.useState<VideoTask | null>(null)
   const [cancelPending, setCancelPending] = React.useState(false)
+  const [downloadPending, setDownloadPending] = React.useState(false)
   const [loadError, setLoadError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
@@ -65,6 +68,8 @@ export function VideoGenerationTaskCard({
   if (!taskId) return null
   const state = task?.state ?? 'queued'
   const active = state === 'queued' || state === 'running'
+  const progressPct = Math.max(0, Math.min(100, Math.round(task?.progress ?? 0)))
+
   const cancel = async (): Promise<void> => {
     setCancelPending(true)
     try {
@@ -74,7 +79,7 @@ export function VideoGenerationTaskCard({
       if (!result.success)
         throw new Error(
           t('executionResults.mediaCancelUnavailable', {
-            defaultValue: 'The task cannot be cancelled in the current workspace or state.'
+            defaultValue: '当前状态或工作区下无法取消该任务。'
           })
         )
       const tasks = (await ipcClient.invoke('media:tasks-list')) as VideoTask[]
@@ -86,35 +91,102 @@ export function VideoGenerationTaskCard({
     }
   }
 
+  // Save through Main native dialog IPC (G1: never use <a download> on ola-media:// URLs).
+  const handleDownload = async (): Promise<void> => {
+    if (!task) return
+    setDownloadPending(true)
+    try {
+      const result = (await ipcClient.invoke('media:task-download', { id: task.id })) as {
+        success?: boolean
+        canceled?: boolean
+        error?: string
+      }
+      if (result?.canceled) return
+      if (result?.error || !result?.success) {
+        throw new Error(result?.error || 'Video download failed')
+      }
+      toast.success(t('drawPage.downloadSuccess'))
+    } catch (error) {
+      toast.error(t('drawPage.downloadFailed'), {
+        description: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      setDownloadPending(false)
+    }
+  }
+
   return (
-    <div className="space-y-2 rounded-md border bg-muted/20 p-3 text-xs">
+    <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">
       <div className="flex items-center gap-2">
         <span className="font-medium">
-          {t('toolCall.videoGeneration.title', { defaultValue: 'Video generation' })}
+          {t('toolCall.videoGeneration.title', { defaultValue: '视频生成' })}
         </span>
-        <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-          {t(`toolCall.videoGeneration.state.${state}`, { defaultValue: state })}
+        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+          {active ? <Loader2 className="size-3 animate-spin" /> : null}
+          {t(`drawPage.video.state.${state}`, {
+            defaultValue: t(`toolCall.videoGeneration.state.${state}`, { defaultValue: state })
+          })}
         </span>
-        {task ? <span className="ml-auto text-muted-foreground">{task.progress}%</span> : null}
+        {task && active ? (
+          <span className="ml-auto text-muted-foreground">
+            {progressPct > 0 ? `${progressPct}%` : '...'}
+          </span>
+        ) : null}
       </div>
       {active ? (
-        <div className="h-1.5 overflow-hidden rounded bg-muted">
+        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div
-            className="h-full bg-primary transition-[width]"
-            style={{ width: `${Math.max(3, task?.progress ?? 0)}%` }}
+            className="h-full rounded-full bg-primary transition-[width] duration-300"
+            style={{ width: `${Math.max(3, progressPct)}%` }}
           />
         </div>
       ) : null}
       {task?.previewUrl && task.workspaceId === workspaceId && state === 'completed' ? (
-        <video className="max-h-80 w-full rounded bg-black" controls preload="metadata">
-          <source src={task.previewUrl} />
-        </video>
+        <div className="space-y-2">
+          <video
+            className="max-h-80 w-full rounded-lg border bg-black object-contain"
+            controls
+            preload="metadata"
+            src={task.previewUrl}
+          />
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-xs"
+              disabled={downloadPending}
+              onClick={() => void handleDownload()}
+            >
+              {downloadPending ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5" />
+              )}
+              {t('drawPage.studio.download', { defaultValue: '下载' })}
+            </Button>
+          </div>
+        </div>
       ) : null}
       {loadError ? <div className="text-destructive">{loadError}</div> : null}
       {task?.error ? <div className="text-destructive">{task.error}</div> : null}
       {active ? (
-        <Button size="sm" variant="outline" disabled={cancelPending} onClick={() => void cancel()}>
-          {t('toolCall.videoGeneration.cancel', { defaultValue: 'Cancel task' })}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 gap-1 px-2 text-xs"
+          disabled={cancelPending}
+          onClick={() => void cancel()}
+        >
+          {cancelPending ? (
+            <Loader2 className="size-3 animate-spin" />
+          ) : (
+            <Square className="size-3" />
+          )}
+          {t('drawPage.graph.cancel', {
+            defaultValue: t('toolCall.videoGeneration.cancel', { defaultValue: '取消生成' })
+          })}
         </Button>
       ) : null}
     </div>

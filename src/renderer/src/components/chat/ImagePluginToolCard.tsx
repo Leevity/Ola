@@ -17,6 +17,7 @@ import {
   type ImageGenerateRetryState
 } from '@renderer/lib/app-plugin/image-tool-retry'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
+import { extractOlaImageResultBlocks } from '@renderer/lib/chat-media-helpers'
 import { Button } from '@renderer/components/ui/button'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { cn } from '@renderer/lib/utils'
@@ -42,6 +43,7 @@ const ITEM_TRANSITION = {
 
 function parseErrorMessage(output: ToolResultContent | undefined): string | null {
   if (typeof output !== 'string') return null
+  if (extractOlaImageResultBlocks(output).length > 0) return null
   const parsed = decodeStructuredToolResult(output)
   if (parsed && !Array.isArray(parsed) && typeof parsed.error === 'string' && parsed.error.trim()) {
     return parsed.error
@@ -124,13 +126,16 @@ export function ImagePluginToolCard({
   const retryState = parseRetryState(input)
 
   const { images, notes } = useMemo(() => {
-    if (!Array.isArray(output)) {
-      return { images: [] as ImageBlock[], notes: [] as TextBlock[] }
+    if (Array.isArray(output)) {
+      return {
+        images: output.filter((block): block is ImageBlock => block.type === 'image'),
+        notes: output.filter((block): block is TextBlock => block.type === 'text')
+      }
     }
 
     return {
-      images: output.filter((block): block is ImageBlock => block.type === 'image'),
-      notes: output.filter((block): block is TextBlock => block.type === 'text')
+      images: extractOlaImageResultBlocks(output),
+      notes: [] as TextBlock[]
     }
   }, [output])
 
@@ -143,11 +148,11 @@ export function ImagePluginToolCard({
     isAwaitingRetry
   const hasError =
     !isAwaitingRetry && (status === 'error' || (!!parsedError && images.length === 0))
-  const [collapsed, setCollapsed] = useState(!isRunning)
+  const [collapsed, setCollapsed] = useState(!isRunning && images.length === 0)
 
   useEffect(() => {
-    if (isRunning) setCollapsed(false)
-  }, [isRunning])
+    if (isRunning || images.length > 0) setCollapsed(false)
+  }, [isRunning, images.length])
 
   const statusLabel = isAwaitingRetry
     ? t('toolCall.imagePlugin.waitingRetry')

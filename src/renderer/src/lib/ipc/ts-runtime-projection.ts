@@ -97,7 +97,17 @@ function imageBlocks(value: unknown): Array<{
   type: 'image'
   source: { type: 'base64'; mediaType: string; filePath: string }
 }> {
-  const item = record(value)
+  let candidate: unknown = value
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim()
+    if (!trimmed.startsWith('{') || !trimmed.includes('__olaImageResult')) return []
+    try {
+      candidate = JSON.parse(trimmed)
+    } catch {
+      return []
+    }
+  }
+  const item = record(candidate)
   if (!item || item.__olaImageResult !== true || !Array.isArray(item.images)) return []
   return item.images.flatMap((image) => {
     const row = record(image)

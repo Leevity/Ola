@@ -37,6 +37,7 @@ export const IPC = {
   FS_DIR_CHANGED: 'fs:dir-changed',
   FS_READ_FILE_BINARY: 'fs:read-file-binary',
   FS_WRITE_FILE_BINARY: 'fs:write-file-binary',
+  FS_SAVE_IMAGE: 'fs:save-image',
   FS_IMPORT_PROFILE_AVATAR: 'fs:import-profile-avatar',
 
   // Shell

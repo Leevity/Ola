@@ -18,6 +18,12 @@ import {
   openLocalFilePath
 } from '@renderer/lib/preview/viewers/markdown-components'
 import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
+import {
+  extractLocalImagePathsFromText,
+  getImageBaseName,
+  isLocalImageFilePath
+} from '@renderer/lib/chat-media-helpers'
+import { ImagePreview } from '../ImagePreview'
 
 export interface ModelThinkingIndicatorProps {
   modelName: string
@@ -215,6 +221,13 @@ const MarkdownCode: NonNullable<Components['code']> = ({ children, className, no
     const code = rawCode.replace(/\n$/, '')
     const resolvedPath = resolveLocalFilePath(code)
     if (resolvedPath) {
+      if (isLocalImageFilePath(resolvedPath)) {
+        return (
+          <span className="my-2 block">
+            <ImagePreview src="" filePath={resolvedPath} alt={getImageBaseName(resolvedPath)} />
+          </span>
+        )
+      }
       return (
         <button
           type="button"
@@ -309,23 +322,51 @@ const MARKDOWN_COMPONENTS: Components = {
       {children}
     </a>
   ),
-  p: ({ children, ...props }) => (
-    <p
-      className="my-1.5 first:mt-0 last:mb-0 leading-relaxed whitespace-pre-wrap break-words"
-      {...props}
-    >
-      {children}
-    </p>
-  ),
-  img: ({ src, alt, ...props }) => (
-    <img
-      {...props}
-      src={src || ''}
-      alt={alt || ''}
-      className="my-3 block max-w-full rounded-lg border border-border/50 shadow-sm"
-      loading="lazy"
-    />
-  ),
+  p: ({ children, ...props }) => {
+    const inlineImagePaths: string[] = []
+    React.Children.forEach(children, (child) => {
+      if (typeof child !== 'string') return
+      for (const candidate of extractLocalImagePathsFromText(child)) {
+        const resolved = resolveLocalFilePath(candidate)
+        if (resolved && isLocalImageFilePath(resolved) && !inlineImagePaths.includes(resolved)) {
+          inlineImagePaths.push(resolved)
+        }
+      }
+    })
+    return (
+      <div className="my-1.5 first:mt-0 last:mb-0">
+        <p className="leading-relaxed whitespace-pre-wrap break-words" {...props}>
+          {children}
+        </p>
+        {inlineImagePaths.length > 0 ? (
+          <div className="mt-2 space-y-2">
+            {inlineImagePaths.map((imgPath) => (
+              <ImagePreview
+                key={imgPath}
+                src=""
+                filePath={imgPath}
+                alt={getImageBaseName(imgPath)}
+              />
+            ))}
+          </div>
+        ) : null}
+      </div>
+    )
+  },
+  img: ({ src, alt }) => {
+    const rawSrc = (src || '').trim()
+    const resolvedLocalPath = rawSrc ? resolveLocalFilePath(rawSrc) : null
+    if (resolvedLocalPath) {
+      return (
+        <ImagePreview
+          src=""
+          filePath={resolvedLocalPath}
+          alt={alt || getImageBaseName(resolvedLocalPath)}
+        />
+      )
+    }
+    return <ImagePreview src={rawSrc} alt={alt || 'Generated image'} />
+  },
   ul: ({ children, ...props }) => (
     <ul className="my-1.5 last:mb-0 list-disc pl-4 space-y-1" {...props}>
       {children}

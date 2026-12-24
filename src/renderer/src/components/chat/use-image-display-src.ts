@@ -7,6 +7,12 @@ export interface ImageDimensions {
   height: number
 }
 
+export interface ImageDisplayState {
+  displaySrc: string
+  isLoading: boolean
+  error: string | null
+}
+
 const imageDimensionCache = new Map<string, ImageDimensions>()
 
 function isHttpUrl(value: string): boolean {
@@ -108,22 +114,34 @@ export function cacheImageDimensions(
   return dimensions
 }
 
-export function useImageDisplaySrc(src?: string, filePath?: string): string {
+export function useImageDisplayState(src?: string, filePath?: string): ImageDisplayState {
   const rawSrc = src ?? ''
   const sourceKey = buildImageDimensionCacheKey(rawSrc, filePath)
+  const localPath = filePath?.trim() || (isFileUrl(rawSrc) ? fileUrlToFilePath(rawSrc) : '')
   const directSrc = (() => {
-    if (rawSrc.startsWith('blob:') || isDataUrl(rawSrc)) return rawSrc
-    if (!rawSrc || isHttpUrl(rawSrc)) return ''
-    if (isFileUrl(rawSrc)) return ''
-    if (!isDataUrl(rawSrc) && !isHttpUrl(rawSrc)) return rawSrc
-    return ''
+    if (
+      rawSrc.startsWith('blob:') ||
+      isDataUrl(rawSrc) ||
+      rawSrc.startsWith('ola-media://') ||
+      rawSrc.startsWith('ola-draw-asset://')
+    ) {
+      return rawSrc
+    }
+    if (!rawSrc || isHttpUrl(rawSrc) || isFileUrl(rawSrc) || localPath) return ''
+    return rawSrc
   })()
   const fallbackSrc = isHttpUrl(rawSrc) ? rawSrc : ''
-  const [displayState, setDisplayState] = useState<{ key: string; src: string }>({
+  const [displayState, setDisplayState] = useState<{
+    key: string
+    src: string
+    loading: boolean
+    error: string | null
+  }>({
     key: '',
-    src: ''
+    src: '',
+    loading: false,
+    error: null
   })
-  const displaySrc = displayState.key === sourceKey ? displayState.src : ''
 
   useEffect(() => {
     let cancelled = false
@@ -132,36 +150,51 @@ export function useImageDisplaySrc(src?: string, filePath?: string): string {
       cancelled = true
     }
 
-    if (rawSrc.startsWith('blob:') || isDataUrl(rawSrc)) {
+    if (directSrc) {
       return cleanup
     }
 
-    const localPath = filePath?.trim() || (isFileUrl(rawSrc) ? fileUrlToFilePath(rawSrc) : '')
     if (localPath) {
+      setDisplayState({ key: sourceKey, src: '', loading: true, error: null })
       void ipcClient
         .invoke(IPC.FS_READ_FILE_BINARY, { path: localPath })
         .then((result) => {
           if (cancelled) return
           const readResult = result as { data?: string; error?: string }
-          if (!readResult.data) return
+          if (!readResult?.data) {
+            setDisplayState({
+              key: sourceKey,
+              src: '',
+              loading: false,
+              error: readResult?.error || 'Failed to read local image'
+            })
+            return
+          }
           setDisplayState({
             key: sourceKey,
-            src: `data:${guessMimeTypeFromPath(localPath)};base64,${readResult.data}`
+            src: `data:${guessMimeTypeFromPath(localPath)};base64,${readResult.data}`,
+            loading: false,
+            error: null
           })
         })
-        .catch(() => undefined)
+        .catch((err) => {
+          if (cancelled) return
+          setDisplayState({
+            key: sourceKey,
+            src: '',
+            loading: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        })
 
       return cleanup
     }
 
-    if (!rawSrc) {
+    if (!rawSrc || !isHttpUrl(rawSrc)) {
       return cleanup
     }
 
-    if (!isHttpUrl(rawSrc)) {
-      return cleanup
-    }
-
+    setDisplayState({ key: sourceKey, src: '', loading: true, error: null })
     void window.api
       .fetchImageBase64({ url: rawSrc })
       .then((result) => {
@@ -169,14 +202,35 @@ export function useImageDisplaySrc(src?: string, filePath?: string): string {
         if (result.data) {
           setDisplayState({
             key: sourceKey,
-            src: `data:${result.mimeType || 'image/png'};base64,${result.data}`
+            src: `data:${result.mimeType || 'image/png'};base64,${result.data}`,
+            loading: false,
+            error: null
           })
+        } else {
+          setDisplayState({ key: sourceKey, src: '', loading: false, error: null })
         }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (cancelled) return
+        setDisplayState({ key: sourceKey, src: '', loading: false, error: null })
+      })
 
     return cleanup
-  }, [filePath, rawSrc, sourceKey])
+  }, [directSrc, localPath, rawSrc, sourceKey])
 
-  return directSrc || displaySrc || fallbackSrc
+  const matched = displayState.key === sourceKey
+  const resolvedSrc = directSrc || (matched ? displayState.src : '') || fallbackSrc
+  const isLoading =
+    !resolvedSrc && Boolean(localPath || isHttpUrl(rawSrc)) && (!matched || displayState.loading)
+  const error = !resolvedSrc && matched ? displayState.error : null
+
+  return {
+    displaySrc: resolvedSrc,
+    isLoading,
+    error
+  }
+}
+
+export function useImageDisplaySrc(src?: string, filePath?: string): string {
+  return useImageDisplayState(src, filePath).displaySrc
 }
