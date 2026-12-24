@@ -17,10 +17,29 @@ import { parseCronModelBinding } from '../../shared/runtime/cron-model-binding'
 import { quiesceCronWritesForHandover } from './cron-write-gate'
 import { deliverCronSessionResult, recoverCronSessionDeliveries } from './cron-session-delivery'
 import { createLogger } from '../../shared/logger'
+import {
+  isLocalOnlyCronJob,
+  type CronLeaseClient,
+  type CronLeaseRenewalHandle
+} from './cron-lease-client'
+import { buildBriefRecordId, type BriefSyncWriter } from './brief-sync-writer'
 
 const log = createLogger('CronScheduler')
 
 export type { CronJobRecord, CronRunRecord }
+
+// ── Cross-device Lease & Brief Sync Coordination (WP-2.4) ────────
+
+let cronLeaseClient: CronLeaseClient | null = null
+let briefSyncWriter: BriefSyncWriter | null = null
+
+export function setCronLeaseClient(client: CronLeaseClient | null): void {
+  cronLeaseClient = client
+}
+
+export function setBriefSyncWriter(writer: BriefSyncWriter | null): void {
+  briefSyncWriter = writer
+}
 
 // ── Scheduled Handle (unified abstraction) ───────────────────────
 
@@ -96,11 +115,12 @@ function toRunApi(run: CronRunRecord): Record<string, unknown> {
 
 export async function recordSkippedCronRun(
   job: CronJobRecord,
-  scheduledFor = Date.now()
+  scheduledFor = Date.now(),
+  customReason?: string
 ): Promise<string> {
   if (quiescingForHandover) throw new Error('CRON_SCHEDULER_QUIESCING')
   if (workspaceSwitchPending) throw new Error('WORKSPACE_BUSY_CRON')
-  const reason = getSkipReason(job.id)
+  const reason = customReason ?? getSkipReason(job.id)
 
   try {
     const runId = `run-${nanoid(8)}`
@@ -223,6 +243,39 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
     return
   }
 
+  let leaseRenewal: CronLeaseRenewalHandle | null = null
+  let activeLeaseId: string | undefined
+  const activeLeaseClient = cronLeaseClient
+  const activeBriefWriter = briefSyncWriter
+  const useLease = Boolean(activeLeaseClient && !isLocalOnlyCronJob(job))
+  const leaseJobKey = job.id
+
+  if (useLease && activeLeaseClient) {
+    const leaseResult = await activeLeaseClient.acquire({
+      jobKey: leaseJobKey,
+      scheduledFor: firedAt,
+      deviceClass: 'desktop'
+    })
+    if (!leaseResult.acquired) {
+      await markFinished(job.id)
+      const reason = await recordSkippedCronRun(
+        job,
+        firedAt,
+        leaseResult.reason ?? 'Skipped: lease held by another device'
+      )
+      console.warn(`[CronScheduler] Job ${job.id} ${reason}`)
+      return
+    }
+    if (leaseResult.mode === 'leased') {
+      activeLeaseId = leaseResult.leaseId
+      leaseRenewal = activeLeaseClient.startRenewalLoop({
+        jobKey: leaseJobKey,
+        scheduledFor: firedAt,
+        leaseId: activeLeaseId
+      })
+    }
+  }
+
   try {
     // Forward to renderer for UI updates only.
     sendToRenderer(job.workspace_id ?? 'local-personal', 'cron:fired', {
@@ -274,7 +327,37 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
       getScheduledState: () => scheduledHandles.has(job.id)
     }
     const finished = () => {
-      void markFinished(job.id)
+      leaseRenewal?.stop()
+      const finalize = async (): Promise<void> => {
+        let resultRecordId: string | undefined
+        if (activeBriefWriter) {
+          const brief = await activeBriefWriter
+            .writeBrief({
+              jobKey: leaseJobKey,
+              jobId: job.id,
+              title: job.name || job.id,
+              summary: `Scheduled run completed for ${job.name || job.id}`,
+              scheduledFor: firedAt,
+              workspaceId: job.workspace_id ?? 'local-personal'
+            })
+            .catch(() => null)
+          resultRecordId = brief?.id ?? buildBriefRecordId(leaseJobKey, firedAt)
+        }
+        if (useLease && activeLeaseClient) {
+          await activeLeaseClient
+            .complete({
+              jobKey: leaseJobKey,
+              scheduledFor: firedAt,
+              leaseId: activeLeaseId,
+              resultRecordId,
+              status: 'completed'
+            })
+            .catch(() => undefined)
+        }
+      }
+      void finalize().finally(() => {
+        void markFinished(job.id)
+      })
     }
     // The TypeScript runtime is authoritative. It atomically creates the run
     // snapshot and advances fire_count; there is no legacy execution fallback.
@@ -292,6 +375,17 @@ async function onJobFired(job: CronJobRecord): Promise<void> {
       pendingDeleteAfterRun.set(job.id, job.workspace_id ?? 'local-personal')
     }
   } catch (err) {
+    leaseRenewal?.stop()
+    if (useLease && activeLeaseClient) {
+      void activeLeaseClient
+        .complete({
+          jobKey: leaseJobKey,
+          scheduledFor: firedAt,
+          leaseId: activeLeaseId,
+          status: 'failed'
+        })
+        .catch(() => undefined)
+    }
     console.error('[CronScheduler] Job fire error:', err)
     await markFinished(job.id)
     sendToRenderer(job.workspace_id ?? 'local-personal', 'cron:fired', {
