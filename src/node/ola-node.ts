@@ -19,6 +19,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { HeadlessNodeCoordinator } from './node-coordinator'
+import { assertStrictKeyFilePermissions, loadNodeCredential } from './node-secret-loader'
 import type { MeshRedactedCapabilityTag } from '../main/remote/mesh-capability-tags'
 
 export interface OlaNodeCliOptions {
@@ -68,8 +69,10 @@ export function parseOlaNodeArgs(
   let nodeId = env.OLA_NODE_ID || `ola-node-${os.hostname()}`
   let deviceId = env.OLA_DEVICE_ID || undefined
   let apiUrl = env.OLA_API_URL || undefined
-  let accessToken = env.OLA_ACCESS_TOKEN || undefined
-  let deviceToken = env.OLA_DEVICE_TOKEN || undefined
+  let cliAccessToken: string | undefined
+  let cliDeviceToken: string | undefined
+  let tokenFile: string | undefined
+  let deviceTokenFile: string | undefined
   let dataDir = env.OLA_NODE_DATA_DIR || path.join(os.homedir(), '.ola-node')
   const workspacePaths: string[] = []
   let heartbeatIntervalMs = 30_000
@@ -87,9 +90,13 @@ export function parseOlaNodeArgs(
     } else if (arg === '--api-url' && argv[i + 1]) {
       apiUrl = argv[++i]
     } else if (arg === '--token' && argv[i + 1]) {
-      accessToken = argv[++i]
+      cliAccessToken = argv[++i]
+    } else if (arg === '--token-file' && argv[i + 1]) {
+      tokenFile = argv[++i]
     } else if (arg === '--device-token' && argv[i + 1]) {
-      deviceToken = argv[++i]
+      cliDeviceToken = argv[++i]
+    } else if (arg === '--device-token-file' && argv[i + 1]) {
+      deviceTokenFile = argv[++i]
     } else if (arg === '--data-dir' && argv[i + 1]) {
       dataDir = argv[++i]
     } else if (arg === '--workspace' && argv[i + 1]) {
@@ -106,6 +113,25 @@ export function parseOlaNodeArgs(
       printCapabilities = true
     }
   }
+
+  const accessToken = loadNodeCredential(
+    {
+      credentialName: 'ola-access-token',
+      envVar: 'OLA_ACCESS_TOKEN',
+      filePath: tokenFile,
+      cliValue: cliAccessToken
+    },
+    env
+  ).value
+  const deviceToken = loadNodeCredential(
+    {
+      credentialName: 'ola-device-token',
+      envVar: 'OLA_DEVICE_TOKEN',
+      filePath: deviceTokenFile,
+      cliValue: cliDeviceToken
+    },
+    env
+  ).value
 
   return {
     nodeId,
@@ -125,15 +151,17 @@ export function parseOlaNodeArgs(
 
 export function loadOrCreateNodeIdentity(dataDir: string): NodeIdentityKeypair {
   const identityPath = path.join(dataDir, 'node-identity.json')
-  try {
-    if (fs.existsSync(identityPath)) {
+  if (fs.existsSync(identityPath)) {
+    // WP-SEC-5: Refuse startup if identity key file has overly broad permissions (non-0600).
+    assertStrictKeyFilePermissions(identityPath)
+    try {
       const parsed = JSON.parse(fs.readFileSync(identityPath, 'utf8')) as Partial<NodeIdentityKeypair>
       if (typeof parsed.publicKey === 'string' && typeof parsed.privateKey === 'string') {
         return { publicKey: parsed.publicKey, privateKey: parsed.privateKey }
       }
+    } catch {
+      // Fall through to regenerate identity if JSON is corrupted.
     }
-  } catch {
-    // Fall through to regenerate identity if unreadable.
   }
 
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -145,11 +173,14 @@ export function loadOrCreateNodeIdentity(dataDir: string): NodeIdentityKeypair {
     publicKey: rawPublicKey,
     privateKey: pkcs8PrivateKey
   }
-  fs.mkdirSync(dataDir, { recursive: true })
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 })
   fs.writeFileSync(identityPath, `${JSON.stringify(identity, null, 2)}\n`, {
     encoding: 'utf8',
     mode: 0o600
   })
+  if (process.platform !== 'win32') {
+    fs.chmodSync(identityPath, 0o600)
+  }
   return identity
 }
 
