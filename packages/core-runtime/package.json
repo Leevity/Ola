@@ -1,0 +1,11 @@
+{
+  "name": "@ola/core-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Electron-free core runtime shared by Desktop Ola and headless Linux ola-node (WP-ARCH-4).",
+  "exports": {
+    ".": "./src/index.ts",
+    "./host-adapters": "./src/host-adapters.ts"
+  }
+}
