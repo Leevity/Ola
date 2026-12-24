@@ -4,6 +4,10 @@ import { ImageIcon, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { formatDurationMs } from '@renderer/lib/format-duration'
 import {
+  LONG_WAIT_HINT_TEXT,
+  shouldShowLongWaitHint
+} from '@renderer/lib/long-task-feedback'
+import {
   buildImageDimensionCacheKey,
   cacheImageDimensions,
   getCachedImageDimensions,
@@ -281,6 +285,11 @@ export function ImageGeneratingLoader({
                   <span>{t('thinking.pending')}</span>
                   <span>{t('toolCall.imagePlugin.generating')}</span>
                 </div>
+                {shouldShowLongWaitHint(liveElapsedMs) && (
+                  <p className="text-[11px] text-amber-700/90 dark:text-amber-300/90">
+                    {LONG_WAIT_HINT_TEXT}
+                  </p>
+                )}
               </div>
             </div>
           </div>

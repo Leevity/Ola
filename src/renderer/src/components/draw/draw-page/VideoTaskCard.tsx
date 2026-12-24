@@ -1,10 +1,17 @@
-import { Download, Film, Loader2, RotateCcw, Square, Trash2, Workflow } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Clock3, Download, Film, Loader2, RotateCcw, Square, Trash2, Workflow } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { Button } from '@renderer/components/ui/button'
 import { Badge } from '@renderer/components/ui/badge'
 import { LocalizedErrorPanel } from '@renderer/components/ui/LocalizedErrorPanel'
+import {
+  LONG_WAIT_HINT_TEXT,
+  formatElapsedChinese,
+  resolveLongTaskStage,
+  shouldShowLongWaitHint
+} from '@renderer/lib/long-task-feedback'
 import { cn } from '@renderer/lib/utils'
 import type { VideoTask } from '../../../../../shared/media-runtime'
 import { formatTime } from './draw-page-helpers'
@@ -25,9 +32,23 @@ export function VideoTaskCard({
   onReusePrompt
 }: VideoTaskCardProps): React.JSX.Element {
   const { t } = useTranslation('layout')
-  const isActive = task.state === 'queued' || task.state === 'running'
-  // task.progress is already a 0-100 percentage (see seedance-video-adapter).
-  const progressPct = Math.max(0, Math.min(100, Math.round(task.progress ?? 0)))
+  const stageView = resolveLongTaskStage(task.state, task.progress)
+  const isActive = stageView.isActive
+  const progressPct = stageView.credibleProgress ?? 0
+  const [now, setNow] = useState(() => Date.now())
+  const [cancelling, setCancelling] = useState(false)
+
+  useEffect(() => {
+    if (!isActive) {
+      setCancelling(false)
+      return
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [isActive])
+
+  const elapsedMs = Math.max(0, (isActive ? now : task.updatedAt || now) - task.createdAt)
+  const showLongWaitHint = isActive && shouldShowLongWaitHint(elapsedMs)
 
   const statusVariant =
     task.state === 'failed' ? 'destructive' : task.state === 'completed' ? 'secondary' : 'outline'
@@ -53,6 +74,11 @@ export function VideoTaskCard({
     }
   }
 
+  const handleCancelClick = (): void => {
+    setCancelling(true)
+    onCancel(task.id)
+  }
+
   return (
     <div className="group rounded-xl border bg-card/80 p-4 shadow-xs transition-colors hover:border-border">
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -63,7 +89,7 @@ export function VideoTaskCard({
           </Badge>
           <Badge variant={statusVariant} className="gap-1 font-normal">
             {isActive ? <Loader2 className="size-3 animate-spin" /> : null}
-            {t(`drawPage.video.state.${task.state}`)}
+            {stageView.label}
           </Badge>
           <span className="text-muted-foreground">{task.model}</span>
           {task.request?.aspectRatio ? (
@@ -98,10 +124,15 @@ export function VideoTaskCard({
               size="sm"
               variant="outline"
               className="h-7 gap-1 px-2 text-xs"
-              onClick={() => onCancel(task.id)}
+              disabled={cancelling}
+              onClick={handleCancelClick}
             >
-              <Square className="size-3" />
-              {t('drawPage.graph.cancel')}
+              {cancelling ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <Square className="size-3" />
+              )}
+              {cancelling ? '取消中...' : t('drawPage.graph.cancel')}
             </Button>
           ) : (
             <Button
@@ -123,9 +154,15 @@ export function VideoTaskCard({
 
       {isActive ? (
         <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>{t('drawPage.video.generatingHint')}</span>
-            <span>{progressPct > 0 ? `${progressPct}%` : '...'}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span>{stageView.label}</span>
+            <span className="inline-flex items-center gap-2 tabular-nums">
+              <span className="inline-flex items-center gap-1">
+                <Clock3 className="size-3" />
+                已用时 {formatElapsedChinese(elapsedMs)}
+              </span>
+              <span>{progressPct > 0 ? `${progressPct}%` : '...'}</span>
+            </span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
             <div
@@ -136,6 +173,9 @@ export function VideoTaskCard({
               style={progressPct > 0 ? { width: `${progressPct}%` } : undefined}
             />
           </div>
+          {showLongWaitHint ? (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">{LONG_WAIT_HINT_TEXT}</p>
+          ) : null}
         </div>
       ) : null}
 

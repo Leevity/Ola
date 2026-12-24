@@ -1,10 +1,16 @@
 import * as React from 'react'
-import { Download, Loader2, Square } from 'lucide-react'
+import { Clock3, Download, Loader2, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@renderer/components/ui/button'
 import { LocalizedErrorPanel } from '@renderer/components/ui/LocalizedErrorPanel'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import {
+  LONG_WAIT_HINT_TEXT,
+  formatElapsedChinese,
+  resolveLongTaskStage,
+  shouldShowLongWaitHint
+} from '@renderer/lib/long-task-feedback'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import type { ToolResultContent } from '@renderer/lib/api/types'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
@@ -35,6 +41,8 @@ export function VideoGenerationTaskCard({
   const [cancelPending, setCancelPending] = React.useState(false)
   const [downloadPending, setDownloadPending] = React.useState(false)
   const [loadError, setLoadError] = React.useState<string | null>(null)
+  const [now, setNow] = React.useState(() => Date.now())
+  const mountedAtRef = React.useRef(Date.now())
 
   React.useEffect(() => {
     setTask(null)
@@ -66,10 +74,22 @@ export function VideoGenerationTaskCard({
     }
   }, [taskId, workspaceId])
 
-  if (!taskId) return null
   const state = task?.state ?? 'queued'
-  const active = state === 'queued' || state === 'running'
-  const progressPct = Math.max(0, Math.min(100, Math.round(task?.progress ?? 0)))
+  const stageView = resolveLongTaskStage(state, task?.progress)
+  const active = stageView.isActive
+
+  React.useEffect(() => {
+    if (!active) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [active])
+
+  if (!taskId) return null
+
+  const progressPct = stageView.credibleProgress ?? 0
+  const startedAt = task?.createdAt ?? mountedAtRef.current
+  const elapsedMs = Math.max(0, (active ? now : task?.updatedAt || now) - startedAt)
+  const showLongWaitHint = active && shouldShowLongWaitHint(elapsedMs)
 
   const cancel = async (): Promise<void> => {
     setCancelPending(true)
@@ -118,28 +138,35 @@ export function VideoGenerationTaskCard({
 
   return (
     <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">
           {t('toolCall.videoGeneration.title', { defaultValue: '视频生成' })}
         </span>
         <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
           {active ? <Loader2 className="size-3 animate-spin" /> : null}
-          {t(`drawPage.video.state.${state}`, {
-            defaultValue: t(`toolCall.videoGeneration.state.${state}`, { defaultValue: state })
-          })}
+          {stageView.label}
         </span>
-        {task && active ? (
-          <span className="ml-auto text-muted-foreground">
-            {progressPct > 0 ? `${progressPct}%` : '...'}
+        {active ? (
+          <span className="ml-auto inline-flex items-center gap-2 tabular-nums text-muted-foreground">
+            <span className="inline-flex items-center gap-1">
+              <Clock3 className="size-3" />
+              已用时 {formatElapsedChinese(elapsedMs)}
+            </span>
+            <span>{progressPct > 0 ? `${progressPct}%` : '...'}</span>
           </span>
         ) : null}
       </div>
       {active ? (
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full bg-primary transition-[width] duration-300"
-            style={{ width: `${Math.max(3, progressPct)}%` }}
-          />
+        <div className="space-y-1">
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-300"
+              style={{ width: `${Math.max(3, progressPct)}%` }}
+            />
+          </div>
+          {showLongWaitHint ? (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400">{LONG_WAIT_HINT_TEXT}</p>
+          ) : null}
         </div>
       ) : null}
       {task?.previewUrl && task.workspaceId === workspaceId && state === 'completed' ? (
@@ -185,9 +212,11 @@ export function VideoGenerationTaskCard({
           ) : (
             <Square className="size-3" />
           )}
-          {t('drawPage.graph.cancel', {
-            defaultValue: t('toolCall.videoGeneration.cancel', { defaultValue: '取消生成' })
-          })}
+          {cancelPending
+            ? '取消中...'
+            : t('drawPage.graph.cancel', {
+                defaultValue: t('toolCall.videoGeneration.cancel', { defaultValue: '取消生成' })
+              })}
         </Button>
       ) : null}
     </div>
