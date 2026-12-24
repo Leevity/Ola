@@ -19,6 +19,7 @@ import {
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import { extractOlaImageResultBlocks } from '@renderer/lib/chat-media-helpers'
 import { Button } from '@renderer/components/ui/button'
+import { LocalizedErrorPanel } from '@renderer/components/ui/LocalizedErrorPanel'
 import { confirm } from '@renderer/components/ui/confirm-dialog'
 import { cn } from '@renderer/lib/utils'
 import { ImagePreview } from './ImagePreview'
@@ -287,17 +288,13 @@ export function ImagePluginToolCard({
                 </motion.div>
               ) : null}
 
-              {hasError ? (
+              {hasError && parsedError ? (
                 <motion.div
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={ITEM_TRANSITION}
-                  className="rounded-lg border border-destructive/30 bg-destructive/[0.035] px-3 py-3 text-sm text-destructive"
                 >
-                  <div className="flex items-center gap-2">
-                    <TriangleAlert className="size-4 shrink-0" />
-                    <span className="min-w-0 break-words">{parsedError}</span>
-                  </div>
+                  <LocalizedErrorPanel rawError={parsedError} context="image" />
                 </motion.div>
               ) : null}
 

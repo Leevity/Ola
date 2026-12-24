@@ -23,6 +23,7 @@ import {
   getImageBaseName,
   isLocalImageFilePath
 } from '@renderer/lib/chat-media-helpers'
+import { sanitizeLegacyToolCallText } from '@renderer/lib/ui-error-dictionary'
 import { ImagePreview } from '../ImagePreview'
 
 export interface ModelThinkingIndicatorProps {
@@ -431,6 +432,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
   text: string
   isStreaming?: boolean
 }): React.JSX.Element {
+  const sanitizedText = React.useMemo(() => sanitizeLegacyToolCallText(text), [text])
   return (
     <IsStreamingContext.Provider value={isStreaming}>
       <Markdown
@@ -438,7 +440,7 @@ export const MarkdownContent = React.memo(function MarkdownContent({
         rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
         components={MARKDOWN_COMPONENTS}
       >
-        {text}
+        {sanitizedText}
       </Markdown>
     </IsStreamingContext.Provider>
   )

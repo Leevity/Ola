@@ -3,6 +3,7 @@ import { Download, Loader2, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { Button } from '@renderer/components/ui/button'
+import { LocalizedErrorPanel } from '@renderer/components/ui/LocalizedErrorPanel'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { decodeStructuredToolResult } from '@renderer/lib/tools/tool-result-format'
 import type { ToolResultContent } from '@renderer/lib/api/types'
@@ -168,8 +169,8 @@ export function VideoGenerationTaskCard({
           </div>
         </div>
       ) : null}
-      {loadError ? <div className="text-destructive">{loadError}</div> : null}
-      {task?.error ? <div className="text-destructive">{task.error}</div> : null}
+      {loadError ? <LocalizedErrorPanel rawError={loadError} context="video" /> : null}
+      {task?.error ? <LocalizedErrorPanel rawError={task.error} context="video" /> : null}
       {active ? (
         <Button
           type="button"

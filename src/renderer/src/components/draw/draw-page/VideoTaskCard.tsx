@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { Button } from '@renderer/components/ui/button'
 import { Badge } from '@renderer/components/ui/badge'
+import { LocalizedErrorPanel } from '@renderer/components/ui/LocalizedErrorPanel'
 import { cn } from '@renderer/lib/utils'
 import type { VideoTask } from '../../../../../shared/media-runtime'
 import { formatTime } from './draw-page-helpers'
@@ -174,9 +175,12 @@ export function VideoTaskCard({
       ) : null}
 
       {task.error ? (
-        <div className="mt-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-          {task.error}
-        </div>
+        <LocalizedErrorPanel
+          rawError={task.error}
+          context="video"
+          onRetry={onReusePrompt ? () => onReusePrompt(task) : undefined}
+          className="mt-2"
+        />
       ) : null}
     </div>
   )

@@ -1,6 +1,7 @@
 import type { ContentBlock, ToolResultContent } from '@renderer/lib/api/types'
 import type { ToolCallState, ToolCallStatus } from '@renderer/lib/agent/types'
 import type { AgentRunChangeSet } from '@renderer/stores/agent-store'
+import { sanitizeLegacyToolCallText } from '@renderer/lib/ui-error-dictionary'
 import { aggregateDisplayableRunFileChanges } from '../file-change-utils'
 
 const THINK_OPEN_TAG_RE = /<\s*think\s*>/i
@@ -120,8 +121,9 @@ function stripThinkTagMarkers(text: string): string {
 }
 
 export function parseThinkTags(text: string): ThinkSegment[] {
-  if (!THINK_OPEN_TAG_RE.test(text)) {
-    return [{ type: 'text', content: stripThinkTagMarkers(text) }]
+  const sanitized = sanitizeLegacyToolCallText(text)
+  if (!THINK_OPEN_TAG_RE.test(sanitized)) {
+    return [{ type: 'text', content: stripThinkTagMarkers(sanitized) }]
   }
 
   const segments: ThinkSegment[] = []
@@ -129,28 +131,31 @@ export function parseThinkTags(text: string): ThinkSegment[] {
   let lastIndex = 0
   let match: RegExpExecArray | null
 
-  while ((match = regex.exec(text)) !== null) {
+  while ((match = regex.exec(sanitized)) !== null) {
     if (match.index > lastIndex) {
-      const before = stripThinkTagMarkers(text.slice(lastIndex, match.index))
+      const before = stripThinkTagMarkers(sanitized.slice(lastIndex, match.index))
       if (before.trim()) segments.push({ type: 'text', content: before })
     }
     segments.push({ type: 'think', content: stripThinkTagMarkers(match[1]), closed: !!match[2] })
     lastIndex = regex.lastIndex
   }
 
-  if (lastIndex < text.length) {
-    const remaining = stripThinkTagMarkers(text.slice(lastIndex))
+  if (lastIndex < sanitized.length) {
+    const remaining = stripThinkTagMarkers(sanitized.slice(lastIndex))
     if (remaining.trim()) segments.push({ type: 'text', content: remaining })
   }
 
-  return segments.length > 0 ? segments : [{ type: 'text', content: stripThinkTagMarkers(text) }]
+  return segments.length > 0
+    ? segments
+    : [{ type: 'text', content: stripThinkTagMarkers(sanitized) }]
 }
 
 export function stripThinkTags(text: string): string {
-  return text
-    .replace(/<\s*think\s*>[\s\S]*?(<\s*\/\s*think\s*>|$)/gi, '')
-    .replace(/<\s*\/?\s*think\s*>/gi, '')
-    .trim()
+  return sanitizeLegacyToolCallText(
+    text
+      .replace(/<\s*think\s*>[\s\S]*?(<\s*\/\s*think\s*>|$)/gi, '')
+      .replace(/<\s*\/?\s*think\s*>/gi, '')
+  ).trim()
 }
 
 export function normalizeStructuredBlocks(blocks: ContentBlock[]): ContentBlock[] {
