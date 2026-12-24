@@ -290,7 +290,7 @@ export function ImagePreview({
           </span>
         </div>
         {filePath ? (
-          <div className="truncate font-mono text-[11px] text-muted-foreground/80" title={filePath}>
+          <div className="truncate font-mono text-[11px] text-muted-foreground/80">
             {getFileName(filePath)}
           </div>
         ) : null}

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import { Button } from '@renderer/components/ui/button'
+import { LocalizedErrorPanel } from '@renderer/components/ui/LocalizedErrorPanel'
 import { cn } from '@renderer/lib/utils'
 import type { DrawGraphImageOperation, DrawGraphNode } from '../../../../../shared/draw-graph'
 import type { ResolvedNodeInputs } from '../../../../../shared/draw-graph-dataflow'
@@ -266,7 +267,7 @@ export function GraphNodeCard({
       ) : null}
 
       {node.kind === 'image' && node.error ? (
-        <div className="mt-2 text-[10px] text-destructive">{node.error}</div>
+        <LocalizedErrorPanel rawError={node.error} context="image" className="mt-2" />
       ) : null}
 
       {node.kind === 'video' ? (
@@ -414,7 +415,7 @@ export function GraphNodeCard({
               ) : null}
             </div>
           ) : null}
-          {node.error ? <div className="text-destructive">{node.error}</div> : null}
+          {node.error ? <LocalizedErrorPanel rawError={node.error} context="video" /> : null}
           <div>
             {node.status ?? 'idle'} · {t('drawPage.graph.estimatedCost')}: —
           </div>
