@@ -1,4 +1,4 @@
-export type SyncProviderType = 'webdav'
+export type SyncProviderType = 'webdav' | 'account'
 
 export type SyncRunMode = 'sync' | 'push' | 'pull'
 
@@ -15,17 +15,29 @@ export interface WebDavSyncConfig {
   backupRetention: number
 }
 
+export interface AccountSyncConfig {
+  enabled: boolean
+  autoSyncEnabled: boolean
+  syncIntervalSeconds: number
+  lastCursor: number
+  keyVersion: number
+  deviceClass: 'desktop' | 'ios' | 'android' | 'other'
+  lastSyncAt?: number | null
+}
+
 export interface SyncProviderConfig {
   id: string
   type: SyncProviderType
   enabled: boolean
   webdav: WebDavSyncConfig
+  account?: AccountSyncConfig
 }
 
 export interface SyncConfig {
   deviceId: string
   activeProviderId: string
   providers: SyncProviderConfig[]
+  accountSync?: AccountSyncConfig
   lastRun?: SyncRunSummary | null
 }
 

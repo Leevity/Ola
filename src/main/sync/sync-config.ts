@@ -1,6 +1,11 @@
 import { randomUUID } from 'crypto'
 import { readConfig, writeConfig } from '../ipc/secure-key-store'
-import type { SyncConfig, SyncProviderConfig, WebDavSyncConfig } from '../../shared/sync-types'
+import type {
+  AccountSyncConfig,
+  SyncConfig,
+  SyncProviderConfig,
+  WebDavSyncConfig
+} from '../../shared/sync-types'
 
 const CONFIG_KEY = 'sync'
 const DEFAULT_PROVIDER_ID = 'webdav'
@@ -60,14 +65,52 @@ function normalizeWebDavConfig(value: unknown): WebDavSyncConfig {
   }
 }
 
+export const DEFAULT_ACCOUNT_SYNC_CONFIG: AccountSyncConfig = {
+  enabled: false,
+  autoSyncEnabled: true,
+  syncIntervalSeconds: 60,
+  lastCursor: 0,
+  keyVersion: 1,
+  deviceClass: 'desktop',
+  lastSyncAt: null
+}
+
+function normalizeAccountSyncConfig(value: unknown): AccountSyncConfig {
+  const raw = toRecord(value)
+  const deviceClass =
+    raw.deviceClass === 'desktop' ||
+    raw.deviceClass === 'ios' ||
+    raw.deviceClass === 'android' ||
+    raw.deviceClass === 'other'
+      ? raw.deviceClass
+      : DEFAULT_ACCOUNT_SYNC_CONFIG.deviceClass
+  return {
+    enabled: asBoolean(raw.enabled, DEFAULT_ACCOUNT_SYNC_CONFIG.enabled),
+    autoSyncEnabled: asBoolean(raw.autoSyncEnabled, DEFAULT_ACCOUNT_SYNC_CONFIG.autoSyncEnabled),
+    syncIntervalSeconds: asPositiveInt(
+      raw.syncIntervalSeconds,
+      DEFAULT_ACCOUNT_SYNC_CONFIG.syncIntervalSeconds,
+      15,
+      3600
+    ),
+    lastCursor: asPositiveInt(raw.lastCursor, 0, 0, Number.MAX_SAFE_INTEGER),
+    keyVersion: asPositiveInt(raw.keyVersion, 1, 1, 1_000_000),
+    deviceClass,
+    lastSyncAt: typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : null
+  }
+}
+
 function normalizeProvider(value: unknown): SyncProviderConfig {
   const raw = toRecord(value)
-  const type = raw.type === 'webdav' ? raw.type : 'webdav'
+  const type = raw.type === 'account' ? 'account' : 'webdav'
   return {
-    id: asString(raw.id, DEFAULT_PROVIDER_ID) || DEFAULT_PROVIDER_ID,
+    id: asString(raw.id, type === 'account' ? 'account' : DEFAULT_PROVIDER_ID) || DEFAULT_PROVIDER_ID,
     type,
-    enabled: asBoolean(raw.enabled, true),
-    webdav: normalizeWebDavConfig(raw.webdav)
+    enabled: asBoolean(raw.enabled, type === 'webdav'),
+    webdav: normalizeWebDavConfig(raw.webdav),
+    ...(type === 'account' || raw.account
+      ? { account: normalizeAccountSyncConfig(raw.account) }
+      : {})
   }
 }
 
@@ -83,6 +126,7 @@ function createDefaultConfig(deviceId: string = randomUUID()): SyncConfig {
         webdav: { ...DEFAULT_WEBDAV_CONFIG }
       }
     ],
+    accountSync: { ...DEFAULT_ACCOUNT_SYNC_CONFIG },
     lastRun: null
   }
 }
@@ -106,9 +150,30 @@ export async function readSyncConfig(): Promise<SyncConfig> {
     deviceId,
     activeProviderId,
     providers,
+    accountSync: normalizeAccountSyncConfig(raw.accountSync),
     lastRun:
       raw.lastRun && typeof raw.lastRun === 'object' ? (raw.lastRun as SyncConfig['lastRun']) : null
   }
+}
+
+export async function readAccountSyncConfig(): Promise<AccountSyncConfig> {
+  const config = await readSyncConfig()
+  return config.accountSync ?? { ...DEFAULT_ACCOUNT_SYNC_CONFIG }
+}
+
+export async function patchAccountSyncConfig(
+  patch: Partial<AccountSyncConfig>
+): Promise<AccountSyncConfig> {
+  const config = await readSyncConfig()
+  const nextAccountSync = normalizeAccountSyncConfig({
+    ...(config.accountSync ?? DEFAULT_ACCOUNT_SYNC_CONFIG),
+    ...patch
+  })
+  await writeSyncConfig({
+    ...config,
+    accountSync: nextAccountSync
+  })
+  return nextAccountSync
 }
 
 export async function writeSyncConfig(config: SyncConfig): Promise<SyncConfig> {

@@ -527,6 +527,11 @@ export class SyncEngine {
         type: 'webdav',
         displayName: 'WebDAV',
         description: 'Sync Ola data through any WebDAV-compatible storage.'
+      },
+      {
+        type: 'account',
+        displayName: 'Ola Account Sync (E2EE)',
+        description: 'End-to-end encrypted incremental sync across your Ola devices.'
       }
     ]
   }
