@@ -1,0 +1,641 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Ola Zero-Knowledge Control Plane & Sync Protocol",
+    "version": "1.0.0",
+    "description": "Frozen HARD-W1 single-source-of-truth OpenAPI specification for Ola (Desktop + ola-node), ola-mobile (iOS + Android), and Ola-admin. Ola-admin strictly operates as a zero-knowledge relay, node directory, ciphertext sync store, and atomic lease lock."
+  },
+  "x-zero-knowledge-boundary": {
+    "allowedServerData": [
+      "device public keys (Ed25519 / X25519 / optional legacy P-256)",
+      "wrapped key ciphertexts and keyVersion",
+      "opaque E2EE sync envelopes and ciphertext blob chunks",
+      "monotonic fencingTerm counters",
+      "redacted capability tags and SHA-256 hashed workspace_id / scopeHash"
+    ],
+    "forbiddenServerData": [
+      "plaintext prompts, messages, tasks, plans, code, logs, memories",
+      "decrypted envelope contents or plaintext keys",
+      "plaintext coordinator_node_id",
+      "local filesystem paths or project names"
+    ]
+  },
+  "components": {
+    "securitySchemes": {
+      "AccountBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "DeviceToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Ola-Device-Token",
+        "description": "Device authentication token (retained during transition alongside short-lived rotating tokens)."
+      }
+    },
+    "responses": {
+      "RateLimited": {
+        "description": "Account or device token-bucket rate limit exceeded.",
+        "headers": {
+          "Retry-After": {
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "common.schema.json#/$defs/ErrorResponse" }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "HTTP request body exceeded endpoint size limit.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "common.schema.json#/$defs/ErrorResponse" }
+          }
+        }
+      },
+      "QuotaExceeded": {
+        "description": "Account storage quota (sync_spaces.quota_bytes) exceeded.",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "common.schema.json#/$defs/ErrorResponse" }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/auth/device-tokens/exchange": {
+      "post": {
+        "summary": "Exchange authenticated account + device credentials for short-lived access token and rotating refresh token (WP-SEC-4)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": {
+            "description": "Issued token pair",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "device-keys-auth.schema.json#/$defs/TokenPairResponse" }
+              }
+            }
+          },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Device auth failed or device revoked" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/auth/token/refresh": {
+      "post": {
+        "summary": "Rotate refresh token and issue a new short-lived access token; reuse revokes entire token family (WP-SEC-4)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/TokenRefreshRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Rotated token pair",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "device-keys-auth.schema.json#/$defs/TokenPairResponse" }
+              }
+            }
+          },
+          "401": { "description": "Invalid, expired, reused, or revoked refresh token" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/auth/token/revoke": {
+      "post": {
+        "summary": "Revoke a refresh token family (WP-SEC-4)",
+        "security": [{ "AccountBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/TokenRevokeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Token family revoked" },
+          "401": { "description": "Unauthorized" }
+        }
+      }
+    },
+    "/api/sync/v1/space": {
+      "get": {
+        "summary": "Get account sync space metadata",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": {
+            "description": "Sync space status",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "sync-envelope.schema.json#/$defs/SyncSpace" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "put": {
+        "summary": "Enable/disable sync space and optionally bump keyVersion",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "sync-envelope.schema.json#/$defs/SyncSpaceUpdateRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated sync space",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "sync-envelope.schema.json#/$defs/SyncSpace" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/devices/register": {
+      "post": {
+        "summary": "Register current device for account sync",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": { "description": "Registered sync device" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/devices/public-keys": {
+      "post": {
+        "summary": "Register or update current device Ed25519 signing and X25519 encryption public keys (WP-SEC-1)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeysRegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored device public key record",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeyRecord" }
+              }
+            }
+          },
+          "400": { "description": "Invalid public key format or size" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "get": {
+        "summary": "List account devices' public keys and active/revoked trust status (WP-SEC-1 & WP-SEC-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": {
+            "description": "Device public keys list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["devices"],
+                  "properties": {
+                    "devices": {
+                      "type": "array",
+                      "items": { "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeyRecord" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/devices/{deviceId}/revoke": {
+      "post": {
+        "summary": "Revoke a device in the account, invalidating its device token and rotating token families (WP-SEC-1)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "parameters": [
+          {
+            "name": "deviceId",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/DeviceRevokeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device revoked",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "device-keys-auth.schema.json#/$defs/DeviceRevokeResponse" }
+              }
+            }
+          },
+          "404": { "description": "Device not found" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/push": {
+      "post": {
+        "summary": "Push a batch of E2EE ciphertext sync records",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "sync-envelope.schema.json#/$defs/SyncPushRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-record push outcomes",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "sync-envelope.schema.json#/$defs/SyncPushResponse" }
+              }
+            }
+          },
+          "409": { "description": "sync_disabled or key_version_mismatch" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/pull": {
+      "get": {
+        "summary": "Pull E2EE sync records incrementally by monotonic seq",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": {
+            "description": "Pulled ciphertext records",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "sync-envelope.schema.json#/$defs/SyncPullResponse" }
+              }
+            }
+          },
+          "409": { "description": "sync_disabled" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/keys": {
+      "post": {
+        "summary": "Store a wrapped sync key ciphertext for a recipient device in the same account",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/SyncKeyEnvelopeUploadRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Stored wrapped key envelope" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "get": {
+        "summary": "List wrapped sync key envelopes addressed to the current device",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": { "description": "Wrapped key envelopes" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/blobs/{sha256}": {
+      "post": {
+        "summary": "Upload a content-addressed ciphertext blob chunk (WP-ARCH-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "common.schema.json#/$defs/Sha256Hex" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": { "type": "string", "format": "binary" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deduplicated existing ciphertext chunk",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/BlobUploadResponse" }
+              }
+            }
+          },
+          "201": {
+            "description": "Stored new ciphertext chunk",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/BlobUploadResponse" }
+              }
+            }
+          },
+          "400": { "description": "invalid_blob_hash or blob_hash_mismatch" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "507": { "$ref": "#/components/responses/QuotaExceeded" }
+        }
+      },
+      "get": {
+        "summary": "Download a content-addressed ciphertext blob chunk (WP-ARCH-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "common.schema.json#/$defs/Sha256Hex" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Raw ciphertext bytes",
+            "content": {
+              "application/octet-stream": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "404": { "description": "blob_not_found" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "delete": {
+        "summary": "Delete a ciphertext blob chunk owned by the account (WP-ARCH-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": { "$ref": "common.schema.json#/$defs/Sha256Hex" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Blob deleted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/BlobDeleteResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/snapshots": {
+      "post": {
+        "summary": "Register metadata for a client-uploaded E2EE checkpoint snapshot record (WP-ARCH-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/SnapshotRegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered snapshot metadata",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/SnapshotRecord" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "get": {
+        "summary": "List registered encrypted checkpoint snapshot metadata (WP-ARCH-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": { "description": "Snapshot list" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/compact": {
+      "post": {
+        "summary": "Compact delta logs up to a snapshot-covered sequence watermark and advance minSeq (WP-ARCH-2)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/CompactRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Compaction result",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "blobs-and-snapshots.schema.json#/$defs/CompactResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/leases/acquire": {
+      "post": {
+        "summary": "Atomically acquire or take over a job lease and increment fencingTerm (WP-ARCH-1)",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "leases-and-subtask.schema.json#/$defs/LeaseAcquireRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Lease acquire outcome with monotonic fencingTerm when granted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "leases-and-subtask.schema.json#/$defs/LeaseAcquireResponse" }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/leases/renew": {
+      "post": {
+        "summary": "Renew an actively held lease",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "leases-and-subtask.schema.json#/$defs/LeaseRenewRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Lease renewed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "leases-and-subtask.schema.json#/$defs/LeaseRenewResponse" }
+              }
+            }
+          },
+          "409": { "description": "lease_not_held" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/leases/complete": {
+      "post": {
+        "summary": "Mark an actively held lease completed, failed, or released",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "leases-and-subtask.schema.json#/$defs/LeaseCompleteRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Updated lease" },
+          "409": { "description": "lease_not_held" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/leases": {
+      "get": {
+        "summary": "List job leases for the account",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": { "description": "Lease list" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/sync/v1/observability": {
+      "get": {
+        "summary": "Read-only redacted sync & lease observability for web console",
+        "security": [{ "AccountBearer": [] }],
+        "responses": {
+          "200": { "description": "Redacted observability snapshot" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/mesh/v1/nodes/register": {
+      "post": {
+        "summary": "Register or refresh a Mesh node with Ed25519 proof and redacted capabilities",
+        "security": [{ "AccountBearer": [], "DeviceToken": [] }],
+        "responses": {
+          "200": { "description": "Registered Mesh node" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/mesh/v1/nodes": {
+      "get": {
+        "summary": "List account Mesh nodes",
+        "security": [{ "AccountBearer": [] }],
+        "responses": {
+          "200": { "description": "Mesh node list" }
+        }
+      }
+    },
+    "/api/mesh/v1/nodes/{nodeId}/heartbeat": {
+      "post": {
+        "summary": "Update Mesh node heartbeat timestamp",
+        "security": [{ "AccountBearer": [] }],
+        "responses": {
+          "200": { "description": "Heartbeat acknowledged" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      }
+    },
+    "/api/mesh/v1/agent-notifications": {
+      "post": {
+        "summary": "Publish a redacted agent notification and enqueue content-free agent_wake push",
+        "security": [{ "AccountBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "mesh-notifications.schema.json#/$defs/AgentNotificationPublishRequest" }
+            }
+          }
+        },
+        "responses": {
+          "202": { "description": "Notification accepted" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "get": {
+        "summary": "List redacted agent notifications",
+        "security": [{ "AccountBearer": [] }],
+        "responses": {
+          "200": { "description": "Notification list" }
+        }
+      }
+    },
+    "/api/mesh/v1/agent-notifications/{notificationId}/ack": {
+      "post": {
+        "summary": "Acknowledge an agent notification",
+        "security": [{ "AccountBearer": [] }],
+        "responses": {
+          "200": { "description": "Notification acknowledged" }
+        }
+      }
+    }
+  }
+}

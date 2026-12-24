@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ola.local/protocol/v1/blobs-and-snapshots.schema.json",
+  "title": "Ola Encrypted Chunked Blobs & Snapshot Compaction Schema",
+  "description": "Covers WP-ARCH-2 content-addressed ciphertext blob chunks and encrypted checkpoint snapshot compaction. Server stores only opaque ciphertext bytes and monotonic sequence bounds.",
+  "x-blob-limits": {
+    "maxChunkBytes": 4194304,
+    "hashAlgorithm": "SHA-256 of ciphertext bytes (lowercase hex)",
+    "quotaExceededHttpStatus": 507,
+    "chunkTooLargeHttpStatus": 413
+  },
+  "$defs": {
+    "BlobUploadResponse": {
+      "type": "object",
+      "required": ["sha256", "sizeBytes", "createdAt", "deduplicated"],
+      "properties": {
+        "sha256": { "$ref": "common.schema.json#/$defs/Sha256Hex" },
+        "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 4194304 },
+        "createdAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "deduplicated": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "BlobDeleteResponse": {
+      "type": "object",
+      "required": ["deleted", "sha256"],
+      "properties": {
+        "deleted": { "type": "boolean" },
+        "sha256": { "$ref": "common.schema.json#/$defs/Sha256Hex" },
+        "freedBytes": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "EncryptedBlobManifest": {
+      "type": "object",
+      "description": "Client-side manifest stored ONLY inside an E2EE sync record envelope; never visible to Ola-admin.",
+      "required": ["v", "totalBytes", "chunkSize", "objectKey", "chunks"],
+      "properties": {
+        "v": { "const": 1 },
+        "mimeType": { "type": "string", "maxLength": 128 },
+        "totalBytes": { "type": "integer", "minimum": 1 },
+        "chunkSize": { "type": "integer", "minimum": 65536, "maximum": 4194304 },
+        "objectKey": { "$ref": "common.schema.json#/$defs/Base64String" },
+        "chunks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["index", "sha256", "sizeBytes", "nonce"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "sha256": { "$ref": "common.schema.json#/$defs/Sha256Hex" },
+              "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 4194304 },
+              "nonce": { "$ref": "common.schema.json#/$defs/Base64String" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "SnapshotRegisterRequest": {
+      "type": "object",
+      "required": ["collection", "snapshotRecordId", "coveredUpToSeq"],
+      "properties": {
+        "collection": { "$ref": "common.schema.json#/$defs/SyncCollection" },
+        "snapshotRecordId": { "$ref": "common.schema.json#/$defs/SyncRecordId" },
+        "coveredUpToSeq": { "type": "integer", "minimum": 1 },
+        "sizeBytes": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "SnapshotRecord": {
+      "type": "object",
+      "required": ["collection", "snapshotRecordId", "coveredUpToSeq", "originDeviceId", "createdAt"],
+      "properties": {
+        "collection": { "$ref": "common.schema.json#/$defs/SyncCollection" },
+        "snapshotRecordId": { "$ref": "common.schema.json#/$defs/SyncRecordId" },
+        "coveredUpToSeq": { "type": "integer", "minimum": 1 },
+        "originDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "createdAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "CompactRequest": {
+      "type": "object",
+      "required": ["compactBeforeSeq"],
+      "properties": {
+        "collection": { "$ref": "common.schema.json#/$defs/SyncCollection" },
+        "compactBeforeSeq": { "type": "integer", "minimum": 1 },
+        "pruneTombstones": { "type": "boolean", "default": false }
+      },
+      "additionalProperties": false
+    },
+    "CompactResponse": {
+      "type": "object",
+      "required": ["minSeq", "prunedChanges", "prunedTombstones"],
+      "properties": {
+        "minSeq": { "type": "integer", "minimum": 0 },
+        "prunedChanges": { "type": "integer", "minimum": 0 },
+        "prunedTombstones": { "type": "integer", "minimum": 0 },
+        "safeWatermarkSeq": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

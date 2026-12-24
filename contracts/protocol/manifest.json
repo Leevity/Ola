@@ -1,0 +1,42 @@
+{
+  "protocolVersion": "1.0.0",
+  "wave": "HARD-W1",
+  "status": "frozen",
+  "frozenAt": "2026-12-24",
+  "sourceRepo": "Ola-admin",
+  "sourceDir": "docs/protocol",
+  "files": {
+    "blobs-and-snapshots.schema.json": {
+      "sha256": "ce53b5a423e54fc585d30cf2aba019b648bebe4b12952421a3f579b00c694970",
+      "bytes": 4607
+    },
+    "common.schema.json": {
+      "sha256": "8c9eb313039a092d90249f24c9cb8e3844ac40c21d00158c241f25490d479a23",
+      "bytes": 4517
+    },
+    "device-keys-auth.schema.json": {
+      "sha256": "9fea5e2b15fcaa295b088b4a5f2efdf7ab6fb59c827f2251681978858dd00cbc",
+      "bytes": 5886
+    },
+    "leases-and-subtask.schema.json": {
+      "sha256": "4d32e051277d7211ea7da0e350625783414260027322689d1b54fbea759f8885",
+      "bytes": 6445
+    },
+    "mesh-notifications.schema.json": {
+      "sha256": "d9e5868296c6110262ba0fc45cfbb0dfe22971908d9ce466f9f15f662705118e",
+      "bytes": 3966
+    },
+    "openapi.json": {
+      "sha256": "3cfa00a294201fe923ad5b7ca4d9d781ff50fe370f4d0e1e82d5b393a1111c59",
+      "bytes": 22154
+    },
+    "sync-envelope.schema.json": {
+      "sha256": "94a8abc22f2c4b659c2815cf1462eb6c20af9de8a588b538475319b844c8da7a",
+      "bytes": 8906
+    },
+    "test-vectors.json": {
+      "sha256": "508e6146b5ba77c01369a8eeb8b3fa3d3180a4bcfbdf6c64710728ce86b2ffd1",
+      "bytes": 2248
+    }
+  }
+}

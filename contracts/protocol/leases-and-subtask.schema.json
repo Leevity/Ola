@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ola.local/protocol/v1/leases-and-subtask.schema.json",
+  "title": "Ola Atomic Job Leases (fencingTerm) & Signed Subtask Envelope Schema",
+  "description": "Covers WP-ARCH-1 atomic fencing_term counter on sync_job_leases and WP-SEC-2 signed Mesh DAG subtask command envelope. Zero-knowledge rule: coordinator_node_id remains inside E2EE coordinator_lease records and NEVER appears in plaintext on Ola-admin.",
+  "x-subtask-signature-spec": {
+    "prefix": "ola-subtask-sig-v1",
+    "algorithm": "Ed25519",
+    "encoding": "sha256(uint32_be(len(prefix)) || utf8(prefix) || concat_i(uint32_be(len(field_i)) || utf8(field_i)))",
+    "fieldsOrder": [
+      "jobId",
+      "subtaskId",
+      "issuerDeviceId",
+      "issuedAt",
+      "nonce",
+      "fencingTerm",
+      "workspaceHash",
+      "payload"
+    ],
+    "fieldSerialization": {
+      "jobId": "UTF-8 string",
+      "subtaskId": "UTF-8 string",
+      "issuerDeviceId": "UTF-8 string",
+      "issuedAt": "Canonical RFC3339 UTC timestamp string (e.g. '2026-12-24T00:00:00Z')",
+      "nonce": "UTF-8 base64url string (16..64 raw bytes)",
+      "fencingTerm": "Canonical base-10 positive integer string (e.g. '1', '7')",
+      "workspaceHash": "64-char lowercase hex SHA-256 string",
+      "payload": "Base64 string of E2EE ciphertext payload"
+    }
+  },
+  "$defs": {
+    "LeaseStatus": {
+      "type": "string",
+      "enum": ["held", "completed", "failed", "released"]
+    },
+    "LeaseCompleteStatus": {
+      "type": "string",
+      "enum": ["completed", "failed", "released"]
+    },
+    "LeaseAcquireRequest": {
+      "type": "object",
+      "required": ["jobKey", "scheduledFor"],
+      "properties": {
+        "jobKey": { "$ref": "common.schema.json#/$defs/SyncJobKey" },
+        "scheduledFor": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "deviceClass": { "$ref": "common.schema.json#/$defs/DeviceClass" },
+        "ttlSeconds": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 600 }
+      },
+      "additionalProperties": false
+    },
+    "LeaseAcquireResponse": {
+      "type": "object",
+      "required": ["granted"],
+      "properties": {
+        "granted": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/LeaseStatus" },
+        "holderDeviceClass": { "$ref": "common.schema.json#/$defs/DeviceClass" },
+        "leaseExpiresAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "resultRecordId": { "type": "string" },
+        "fencingTerm": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Atomically incremented monotonic counter returned on every grant or takeover (WP-ARCH-1). Contains no coordinator identity."
+        }
+      },
+      "additionalProperties": false
+    },
+    "LeaseRenewRequest": {
+      "type": "object",
+      "required": ["jobKey", "scheduledFor"],
+      "properties": {
+        "jobKey": { "$ref": "common.schema.json#/$defs/SyncJobKey" },
+        "scheduledFor": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "ttlSeconds": { "type": "integer", "minimum": 30, "maximum": 3600, "default": 600 }
+      },
+      "additionalProperties": false
+    },
+    "LeaseRenewResponse": {
+      "type": "object",
+      "required": ["renewed", "leaseExpiresAt"],
+      "properties": {
+        "renewed": { "const": true },
+        "leaseExpiresAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "fencingTerm": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "LeaseCompleteRequest": {
+      "type": "object",
+      "required": ["jobKey", "scheduledFor"],
+      "properties": {
+        "jobKey": { "$ref": "common.schema.json#/$defs/SyncJobKey" },
+        "scheduledFor": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "status": { "$ref": "#/$defs/LeaseCompleteStatus", "default": "completed" },
+        "resultRecordId": { "$ref": "common.schema.json#/$defs/SyncRecordId" }
+      },
+      "additionalProperties": false
+    },
+    "SyncJobLease": {
+      "type": "object",
+      "required": [
+        "jobKey",
+        "scheduledFor",
+        "holderDeviceId",
+        "holderDeviceClass",
+        "leaseExpiresAt",
+        "status",
+        "fencingTerm",
+        "updatedAt"
+      ],
+      "properties": {
+        "jobKey": { "$ref": "common.schema.json#/$defs/SyncJobKey" },
+        "scheduledFor": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "holderDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "holderDeviceClass": { "$ref": "common.schema.json#/$defs/DeviceClass" },
+        "leaseExpiresAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "status": { "$ref": "#/$defs/LeaseStatus" },
+        "fencingTerm": { "type": "integer", "minimum": 1 },
+        "resultRecordId": { "type": "string" },
+        "updatedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "SubtaskCommandErrorCode": {
+      "type": "string",
+      "enum": [
+        "UNSIGNED_COMMAND",
+        "INVALID_SIGNATURE",
+        "ISSUER_DEVICE_REVOKED",
+        "COMMAND_EXPIRED",
+        "COMMAND_REPLAYED",
+        "STALE_COORDINATOR_TERM",
+        "WORKSPACE_ESCAPE_DENIED",
+        "APPROVAL_REQUIRED"
+      ]
+    },
+    "SignedSubtaskEnvelope": {
+      "type": "object",
+      "required": [
+        "jobId",
+        "subtaskId",
+        "issuerDeviceId",
+        "issuedAt",
+        "nonce",
+        "fencingTerm",
+        "workspaceHash",
+        "payload",
+        "signature"
+      ],
+      "properties": {
+        "jobId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "subtaskId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "issuerDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "issuedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "nonce": { "$ref": "common.schema.json#/$defs/Base64UrlString", "minLength": 22, "maxLength": 128 },
+        "fencingTerm": { "type": "integer", "minimum": 1 },
+        "workspaceHash": { "$ref": "common.schema.json#/$defs/Sha256Hex" },
+        "payload": { "$ref": "common.schema.json#/$defs/Base64String" },
+        "signature": { "$ref": "common.schema.json#/$defs/Base64UrlString" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

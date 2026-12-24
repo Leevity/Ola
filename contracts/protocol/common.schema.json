@@ -1,0 +1,164 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ola.local/protocol/v1/common.schema.json",
+  "title": "Ola Protocol Common Primitives & Errors",
+  "description": "Frozen shared primitives, allowlists, and standard error schemas for Ola (Desktop + ola-node), ola-mobile, and Ola-admin. Zero-knowledge boundary: server only stores metadata, public keys, wrapped key ciphertexts, and opaque ciphertext envelopes.",
+  "$defs": {
+    "AccountId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "RemoteIdentifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,128}$"
+    },
+    "NamespacedRefId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+      "not": {
+        "pattern": "\\.\\."
+      },
+      "description": "Supports namespaced colon IDs such as ola-runtime:<id>, external-acp:<id>, and <runId>::<approvalId>; forbids whitespace, slashes, control chars, and '..'."
+    },
+    "SyncRecordId": {
+      "type": "string",
+      "pattern": "^[^\\x00-\\x1f\\x7f]{1,200}$"
+    },
+    "SyncBatchId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "SyncJobKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,200}$"
+    },
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Base64String": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "Base64UrlString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "Rfc3339Timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "DeviceClass": {
+      "type": "string",
+      "enum": ["desktop", "ios", "android", "other"]
+    },
+    "Platform": {
+      "type": "string",
+      "enum": ["macos", "windows", "linux", "ios", "android"]
+    },
+    "SyncScopeKind": {
+      "type": "string",
+      "enum": ["account", "assistant", "workspace", "task"]
+    },
+    "SyncCollection": {
+      "type": "string",
+      "oneOf": [
+        {
+          "enum": [
+            "session",
+            "message",
+            "task",
+            "cron_job",
+            "brief",
+            "memory",
+            "assistant",
+            "birth_profile",
+            "ticket",
+            "handoff",
+            "coordinator_lease"
+          ]
+        },
+        {
+          "pattern": "^db:[a-z][a-z0-9_]{0,63}$"
+        }
+      ]
+    },
+    "RedactedCapabilityTag": {
+      "type": "string",
+      "enum": [
+        "build",
+        "release",
+        "desktop-test",
+        "mobile-test",
+        "server-test",
+        "coordinator",
+        "cli:claude-code",
+        "cli:codex",
+        "cli:cursor",
+        "cli:gemini"
+      ]
+    },
+    "PushWakeKind": {
+      "type": "string",
+      "enum": ["im_wake", "agent_wake"]
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "device_auth_required",
+        "device_auth_mismatch",
+        "device_not_found",
+        "device_revoked",
+        "invalid_device_class",
+        "invalid_key_version",
+        "invalid_batch_id",
+        "empty_batch",
+        "batch_too_large",
+        "invalid_cursor",
+        "invalid_limit",
+        "invalid_collection",
+        "invalid_scope_kind",
+        "invalid_scope_hash",
+        "invalid_key_envelope",
+        "invalid_wrapped_key",
+        "invalid_public_key",
+        "invalid_job_key",
+        "invalid_scheduled_for",
+        "invalid_ttl",
+        "invalid_status",
+        "invalid_result_record_id",
+        "sync_disabled",
+        "key_version_mismatch",
+        "lease_not_held",
+        "rate_limited",
+        "payload_too_large",
+        "quota_exceeded",
+        "blob_hash_mismatch",
+        "blob_not_found",
+        "invalid_blob_hash",
+        "invalid_snapshot",
+        "invalid_refresh_token",
+        "refresh_token_reused",
+        "token_family_revoked",
+        "cross_origin_denied",
+        "origin_denied"
+      ]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": { "type": "string", "minLength": 1 },
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "retryAfterSeconds": { "type": "integer", "minimum": 1 },
+        "currentKeyVersion": { "type": "integer", "minimum": 1 },
+        "quotaBytes": { "type": "integer", "minimum": 0 },
+        "usedBytes": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

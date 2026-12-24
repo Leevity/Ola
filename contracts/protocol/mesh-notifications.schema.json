@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ola.local/protocol/v1/mesh-notifications.schema.json",
+  "title": "Ola Mesh Directory & Redacted Agent Notifications Schema",
+  "description": "Covers existing /api/mesh/v1/* node directory, redacted capability tags, content-free agent notifications (with namespaced colon IDs), and agent_wake silent push.",
+  "$defs": {
+    "AgentNotificationEventType": {
+      "type": "string",
+      "enum": [
+        "approval.pending",
+        "run.completed",
+        "run.failed",
+        "task.completed",
+        "task.failed"
+      ]
+    },
+    "AgentNotificationPublishRequest": {
+      "type": "object",
+      "required": ["nodeId", "eventType"],
+      "properties": {
+        "notificationId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "nodeId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "sessionId": { "$ref": "common.schema.json#/$defs/NamespacedRefId" },
+        "taskId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "approvalId": { "$ref": "common.schema.json#/$defs/NamespacedRefId" },
+        "eventType": { "$ref": "#/$defs/AgentNotificationEventType" },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "AgentNotificationRecord": {
+      "type": "object",
+      "required": ["notificationId", "nodeId", "eventType", "createdAt"],
+      "properties": {
+        "notificationId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "nodeId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "sessionId": { "$ref": "common.schema.json#/$defs/NamespacedRefId" },
+        "taskId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "approvalId": { "$ref": "common.schema.json#/$defs/NamespacedRefId" },
+        "eventType": { "$ref": "#/$defs/AgentNotificationEventType" },
+        "expiresAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "createdAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "acknowledgedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "MeshCapability": {
+      "type": "object",
+      "required": ["id", "risk"],
+      "properties": {
+        "id": {
+          "oneOf": [
+            { "$ref": "common.schema.json#/$defs/RedactedCapabilityTag" },
+            { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}(\\.[a-z][a-z0-9_-]{0,31})+$" }
+          ]
+        },
+        "risk": { "type": "string", "enum": ["low", "medium", "high"] },
+        "version": { "type": "string", "maxLength": 32 }
+      },
+      "additionalProperties": false
+    },
+    "MeshNodeRecord": {
+      "type": "object",
+      "required": [
+        "nodeId",
+        "deviceId",
+        "platform",
+        "runtime",
+        "runtimeVersion",
+        "publicKey",
+        "capabilities",
+        "manifestVersion",
+        "createdAt",
+        "updatedAt"
+      ],
+      "properties": {
+        "nodeId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "deviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "platform": { "$ref": "common.schema.json#/$defs/Platform" },
+        "runtime": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "runtimeVersion": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "publicKey": { "$ref": "common.schema.json#/$defs/Base64UrlString" },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "#/$defs/MeshCapability" }
+        },
+        "manifestVersion": { "type": "integer", "minimum": 1 },
+        "createdAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "updatedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

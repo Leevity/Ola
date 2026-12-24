@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ola.local/protocol/v1/device-keys-auth.schema.json",
+  "title": "Ola Device Public Keys, Key Wrapping, Revocation & Token Rotation Schema",
+  "description": "Covers WP-SEC-1 (device public key registration, wrapped DEK/ARK/ASK envelopes, device revocation) and WP-SEC-4 (short-lived access tokens + rotating refresh tokens with reuse detection).",
+  "$defs": {
+    "KeyWrapAlgorithm": {
+      "type": "string",
+      "enum": ["X25519-HKDF-A256GCM", "P256-ECDH-A256GCM", "legacy"]
+    },
+    "KeyEnvelopeScope": {
+      "type": "string",
+      "enum": ["ask", "ark", "dek"]
+    },
+    "DeviceTrustStatus": {
+      "type": "string",
+      "enum": ["active", "revoked"]
+    },
+    "DevicePublicKeysRegisterRequest": {
+      "type": "object",
+      "required": ["signingPublicKey", "encryptionPublicKey"],
+      "properties": {
+        "signingPublicKey": {
+          "$ref": "common.schema.json#/$defs/Base64UrlString",
+          "description": "Ed25519 32-byte raw public key encoded as unpadded base64url."
+        },
+        "encryptionPublicKey": {
+          "$ref": "common.schema.json#/$defs/Base64UrlString",
+          "description": "X25519 32-byte raw public key encoded as unpadded base64url."
+        },
+        "legacyP256PublicKey": {
+          "$ref": "common.schema.json#/$defs/Base64UrlString",
+          "description": "Optional P-256 uncompressed/SPKI public key for legacy transition."
+        },
+        "envelopeVersionSupported": {
+          "type": "integer",
+          "enum": [1, 2],
+          "default": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "DevicePublicKeyRecord": {
+      "type": "object",
+      "required": [
+        "deviceId",
+        "signingPublicKey",
+        "encryptionPublicKey",
+        "status",
+        "envelopeVersionSupported",
+        "updatedAt"
+      ],
+      "properties": {
+        "deviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "deviceClass": { "$ref": "common.schema.json#/$defs/DeviceClass" },
+        "signingPublicKey": { "$ref": "common.schema.json#/$defs/Base64UrlString" },
+        "encryptionPublicKey": { "$ref": "common.schema.json#/$defs/Base64UrlString" },
+        "legacyP256PublicKey": { "$ref": "common.schema.json#/$defs/Base64UrlString" },
+        "status": { "$ref": "#/$defs/DeviceTrustStatus" },
+        "revokedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "envelopeVersionSupported": { "type": "integer", "enum": [1, 2] },
+        "updatedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "DeviceRevokeRequest": {
+      "type": "object",
+      "properties": {
+        "reason": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "additionalProperties": false
+    },
+    "DeviceRevokeResponse": {
+      "type": "object",
+      "required": ["revoked", "deviceId", "revokedAt"],
+      "properties": {
+        "revoked": { "const": true },
+        "deviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "revokedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
+        "revokedTokenFamilies": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "SyncKeyEnvelopeUploadRequest": {
+      "type": "object",
+      "required": ["recipientDeviceId", "keyVersion", "wrappedKey"],
+      "properties": {
+        "recipientDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "keyVersion": { "type": "integer", "minimum": 1 },
+        "wrappedKey": {
+          "$ref": "common.schema.json#/$defs/Base64String",
+          "description": "Base64 ciphertext between 1 and 4096 decoded bytes. Server never inspects plaintext."
+        },
+        "alg": { "$ref": "#/$defs/KeyWrapAlgorithm" },
+        "keyScope": { "$ref": "#/$defs/KeyEnvelopeScope" }
+      },
+      "additionalProperties": false
+    },
+    "SyncKeyEnvelope": {
+      "type": "object",
+      "required": ["recipientDeviceId", "senderDeviceId", "keyVersion", "wrappedKey", "createdAt"],
+      "properties": {
+        "recipientDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "senderDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
+        "keyVersion": { "type": "integer", "minimum": 1 },
+        "wrappedKey": { "$ref": "common.schema.json#/$defs/Base64String" },
+        "alg": { "$ref": "#/$defs/KeyWrapAlgorithm" },
+        "keyScope": { "$ref": "#/$defs/KeyEnvelopeScope" },
+        "createdAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "TokenPairResponse": {
+      "type": "object",
+      "required": ["accessToken", "tokenType", "expiresIn", "refreshToken", "refreshExpiresIn", "familyId"],
+      "properties": {
+        "accessToken": { "type": "string", "minLength": 16 },
+        "tokenType": { "const": "Bearer" },
+        "expiresIn": { "type": "integer", "minimum": 60, "maximum": 3600 },
+        "refreshToken": { "type": "string", "minLength": 24 },
+        "refreshExpiresIn": { "type": "integer", "minimum": 3600 },
+        "familyId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" }
+      },
+      "additionalProperties": false
+    },
+    "TokenRefreshRequest": {
+      "type": "object",
+      "required": ["refreshToken"],
+      "properties": {
+        "refreshToken": { "type": "string", "minLength": 24, "maxLength": 512 }
+      },
+      "additionalProperties": false
+    },
+    "TokenRevokeRequest": {
+      "type": "object",
+      "properties": {
+        "refreshToken": { "type": "string", "minLength": 24, "maxLength": 512 },
+        "familyId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
