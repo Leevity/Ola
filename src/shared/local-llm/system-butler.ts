@@ -98,3 +98,15 @@ export function detectHighRiskButlerIntent(text: string): string | null {
   }
   return null
 }
+
+/**
+ * Resolves the effective System Butler prompt given an optional AccountAssistantProfile override.
+ * When no custom personaPrompt is provided, returns SYSTEM_BUTLER_PROMPT unchanged.
+ */
+export function resolveSystemButlerPrompt(
+  profile?: { personaPrompt?: string | null; name?: string | null } | null
+): string {
+  const custom = profile?.personaPrompt?.trim()
+  return custom ? custom : SYSTEM_BUTLER_PROMPT
+}
+

@@ -10,6 +10,7 @@ import type { ChannelEvent, ChannelInstance, ChannelIncomingMessageData } from '
 import type { ChannelManager } from './channel-manager'
 import { tryHandleCommand } from './plugin-commands'
 import { createLogger } from '../../shared/logger'
+import { getEntrySessionRouter } from './entry-session-router'
 
 const log = createLogger('AutoReply')
 
@@ -169,20 +170,45 @@ async function handleChannelAutoReplyAsync(event: ChannelEvent): Promise<void> {
       loadOfflineWorkspaceIds
     )
 
-    const routeInput = {
+    const entryRouter = getEntrySessionRouter()
+    const entryDecision = entryRouter?.resolve({
       pluginId,
       chatId: data.chatId,
-      chatName: data.chatName ?? null,
-      senderName: data.senderName ?? null,
-      projectId: pluginInstance?.projectId ?? null,
-      workspaceId,
-      providerId: pluginInstance?.providerId ?? null,
-      modelId: pluginInstance?.model ?? null,
-      modelSource: pluginInstance?.modelSource ? JSON.stringify(pluginInstance.modelSource) : null
+      chatType: data.chatType,
+      workspaceId
+    })
+
+    let routedSession: {
+      sessionId: string
+      sessionTitle?: string | null
+      workingFolder?: string | null
+      sshConnectionId?: string | null
+      projectId?: string | null
     }
-    const writer = businessWriteCanary()
-    if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
-    const routedSession = await writer.routeChannelSession(routeInput)
+    if (entryDecision?.mode === 'merge_main' && entryDecision.targetSessionId) {
+      routedSession = {
+        sessionId: entryDecision.targetSessionId,
+        sessionTitle: data.chatName ?? data.senderName ?? data.chatId,
+        workingFolder: null,
+        sshConnectionId: null,
+        projectId: pluginInstance?.projectId ?? null
+      }
+    } else {
+      const routeInput = {
+        pluginId,
+        chatId: data.chatId,
+        chatName: data.chatName ?? null,
+        senderName: data.senderName ?? null,
+        projectId: pluginInstance?.projectId ?? null,
+        workspaceId,
+        providerId: pluginInstance?.providerId ?? null,
+        modelId: pluginInstance?.model ?? null,
+        modelSource: pluginInstance?.modelSource ? JSON.stringify(pluginInstance.modelSource) : null
+      }
+      const writer = businessWriteCanary()
+      if (!writer) throw new Error('TS_BUSINESS_REPOSITORY_UNAVAILABLE')
+      routedSession = await writer.routeChannelSession(routeInput)
+    }
 
     if (!routedSession.sessionId) throw new Error('Plugin session routing returned no session')
 

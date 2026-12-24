@@ -7,6 +7,36 @@ import { notifyZiweiDailyFortune, registerZiweiDailyFortuneJob } from '../cron/c
 
 const require = createRequire(import.meta.url)
 
+export const ZIWEI_BIRTH_PROFILE_RECORD_ID = 'BirthProfile:primary'
+
+export interface ZiweiBirthProfileSyncAdapter {
+  upsertBirthProfile(recordId: string, profile: Record<string, unknown>): Promise<void> | void
+  deleteBirthProfile(recordId: string): Promise<void> | void
+}
+
+let activeZiweiSyncAdapter: ZiweiBirthProfileSyncAdapter | null = null
+
+export function setZiweiBirthProfileSyncAdapter(
+  adapter: ZiweiBirthProfileSyncAdapter | null
+): void {
+  activeZiweiSyncAdapter = adapter
+}
+
+export async function syncZiweiBirthProfileChange(options: {
+  syncToAccount: boolean
+  profile: Record<string, unknown> | null
+  adapter?: ZiweiBirthProfileSyncAdapter | null
+}): Promise<'synced' | 'deleted_cloud' | 'local_only'> {
+  const adapter = options.adapter ?? activeZiweiSyncAdapter
+  if (!adapter) return 'local_only'
+  if (options.syncToAccount && options.profile) {
+    await adapter.upsertBirthProfile(ZIWEI_BIRTH_PROFILE_RECORD_ID, options.profile)
+    return 'synced'
+  }
+  await adapter.deleteBirthProfile(ZIWEI_BIRTH_PROFILE_RECORD_ID)
+  return 'deleted_cloud'
+}
+
 interface ZiweiPushSettings {
   dailyPushEnabled: boolean
   dailyPushTime: string
@@ -15,6 +45,8 @@ interface ZiweiPushSettings {
 interface StoredZiweiState {
   profile: Record<string, unknown> | null
   pushSettings: ZiweiPushSettings
+  /** WP-3.4: Optional E2EE sync to account cloud. Defaults to false (local-only). */
+  syncToAccount: boolean
 }
 
 const DEFAULT_PUSH_SETTINGS: ZiweiPushSettings = {
@@ -59,7 +91,7 @@ function readStoredState(): StoredZiweiState {
   const filePath = getZiweiProfileFilePath()
   try {
     if (!fs.existsSync(filePath)) {
-      return { profile: null, pushSettings: { ...DEFAULT_PUSH_SETTINGS } }
+      return { profile: null, pushSettings: { ...DEFAULT_PUSH_SETTINGS }, syncToAccount: false }
     }
     const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
     return {
@@ -71,10 +103,11 @@ function readStoredState(): StoredZiweiState {
           /^\d{1,2}:\d{2}$/.test(parsed.pushSettings.dailyPushTime)
             ? parsed.pushSettings.dailyPushTime
             : '08:00'
-      }
+      },
+      syncToAccount: parsed?.syncToAccount === true
     }
   } catch {
-    return { profile: null, pushSettings: { ...DEFAULT_PUSH_SETTINGS } }
+    return { profile: null, pushSettings: { ...DEFAULT_PUSH_SETTINGS }, syncToAccount: false }
   }
 }
 
@@ -102,6 +135,7 @@ export function registerZiweiHandlers(): void {
         configured: false,
         profile: null,
         pushSettings: state.pushSettings,
+        syncToAccount: state.syncToAccount,
         natal: null,
         daily: null,
         soulPrompt
@@ -115,6 +149,7 @@ export function registerZiweiHandlers(): void {
       configured: true,
       profile: state.profile,
       pushSettings: state.pushSettings,
+      syncToAccount: state.syncToAccount,
       natal,
       daily,
       soulPrompt
@@ -128,6 +163,7 @@ export function registerZiweiHandlers(): void {
       payload: {
         profile: Record<string, unknown>
         pushSettings?: Partial<ZiweiPushSettings>
+        syncToAccount?: boolean
         sessionId?: string | null
       }
     ) => {
@@ -152,11 +188,22 @@ export function registerZiweiHandlers(): void {
             ? payload.pushSettings.dailyPushTime
             : prev.pushSettings.dailyPushTime
       }
+      const syncToAccount =
+        payload?.syncToAccount !== undefined ? Boolean(payload.syncToAccount) : prev.syncToAccount
 
       writeStoredState({
         profile: checked.profile,
-        pushSettings
+        pushSettings,
+        syncToAccount
       })
+
+      let syncStatus: 'synced' | 'deleted_cloud' | 'local_only' = 'local_only'
+      if (syncToAccount || prev.syncToAccount) {
+        syncStatus = await syncZiweiBirthProfileChange({
+          syncToAccount,
+          profile: checked.profile
+        }).catch(() => 'local_only' as const)
+      }
 
       const cron = registerZiweiDailyFortuneJob({
         enabled: pushSettings.dailyPushEnabled,
@@ -171,12 +218,32 @@ export function registerZiweiHandlers(): void {
         ok: true,
         profile: checked.profile,
         pushSettings,
+        syncToAccount,
+        syncStatus,
         cron,
         natal,
         daily
       }
     }
   )
+
+  ipcMain.handle('ziwei:set-sync-enabled', async (_event, enabled: boolean) => {
+    const prev = readStoredState()
+    const syncToAccount = Boolean(enabled)
+    writeStoredState({
+      ...prev,
+      syncToAccount
+    })
+    const syncStatus = await syncZiweiBirthProfileChange({
+      syncToAccount,
+      profile: prev.profile
+    }).catch(() => 'local_only' as const)
+    return {
+      ok: true,
+      syncToAccount,
+      syncStatus
+    }
+  })
 
   ipcMain.handle('ziwei:resolve-city', async (_event, cityName: string) => {
     const core = loadZiweiCore()
