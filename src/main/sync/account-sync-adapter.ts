@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { SyncRecord, SyncTombstone } from '../../shared/sync-types'
 import {
+  ACCOUNT_SYNC_ENVELOPE_V2,
   decodeEnvelopeFromBase64,
   decryptAccountSyncEnvelope,
   encodeEnvelopeToBase64,
-  encryptAccountSyncEnvelope
+  encryptAccountSyncEnvelopeWithVersion
 } from './account-sync-crypto'
 import {
   desktopDomainToCollection,
@@ -51,6 +52,8 @@ export interface AccountSyncAdapterOptions {
   provider: AccountSyncProvider
   localStore: AccountSyncLocalStore
   getSyncKey: () => Promise<{ key: Uint8Array; keyVersion: number } | null>
+  getSyncKeyByVersion?: (keyVersion: number) => Promise<Uint8Array | null>
+  envelopeVersion?: 1 | 2
   emitPortableRecords?: boolean
   maxConflictRetries?: number
   extraRecordsProvider?: () => Promise<
@@ -89,6 +92,8 @@ export class AccountSyncAdapter {
   private readonly provider: AccountSyncProvider
   private readonly localStore: AccountSyncLocalStore
   private readonly getSyncKey: AccountSyncAdapterOptions['getSyncKey']
+  private readonly getSyncKeyByVersion?: AccountSyncAdapterOptions['getSyncKeyByVersion']
+  private readonly envelopeVersion: 1 | 2
   private readonly emitPortableRecords: boolean
   private readonly maxConflictRetries: number
   private readonly extraRecordsProvider?: AccountSyncAdapterOptions['extraRecordsProvider']
@@ -99,6 +104,8 @@ export class AccountSyncAdapter {
     this.provider = options.provider
     this.localStore = options.localStore
     this.getSyncKey = options.getSyncKey
+    this.getSyncKeyByVersion = options.getSyncKeyByVersion
+    this.envelopeVersion = options.envelopeVersion ?? ACCOUNT_SYNC_ENVELOPE_V2
     this.emitPortableRecords = options.emitPortableRecords ?? true
     this.maxConflictRetries = Math.max(1, options.maxConflictRetries ?? 3)
     this.extraRecordsProvider = options.extraRecordsProvider
@@ -289,7 +296,7 @@ export class AccountSyncAdapter {
 
     for (let attempt = 0; attempt < this.maxConflictRetries && pending.length > 0; attempt += 1) {
       const records: AccountSyncPushRecord[] = pending.map((item) => {
-        const envelope = encryptAccountSyncEnvelope(
+        const envelope = encryptAccountSyncEnvelopeWithVersion(
           key,
           item.payload,
           {
@@ -298,7 +305,8 @@ export class AccountSyncAdapter {
             recordId: item.recordId,
             baseVersion: item.baseVersion
           },
-          keyVersion
+          keyVersion,
+          this.envelopeVersion
         )
         return {
           collection: item.collection,
@@ -366,7 +374,11 @@ export class AccountSyncAdapter {
           let mergedPayload = entry.payload
           try {
             const serverEnvelope = decodeEnvelopeFromBase64(outcome.server.envelope)
-            const serverPlain = decryptAccountSyncEnvelope<unknown>(key, serverEnvelope, {
+            const decryptKey =
+              (this.getSyncKeyByVersion
+                ? await this.getSyncKeyByVersion(serverEnvelope.keyVersion)
+                : null) ?? key
+            const serverPlain = decryptAccountSyncEnvelope<unknown>(decryptKey, serverEnvelope, {
               accountId: this.accountId,
               collection: entry.collection,
               recordId: entry.recordId,
@@ -419,7 +431,7 @@ export class AccountSyncAdapter {
       }
 
       for (const remote of page.records) {
-        const applied = this.decodePullRecord(key, remote)
+        const applied = await this.decodePullRecord(key, remote)
         const keyStr = stateKey(remote.collection, remote.recordId)
 
         if (remote.deleted) {
@@ -469,10 +481,15 @@ export class AccountSyncAdapter {
     return { pulled, deleted }
   }
 
-  private decodePullRecord(key: Uint8Array, remote: AccountSyncPullRecord): SyncRecord | null {
+  private async decodePullRecord(
+    key: Uint8Array,
+    remote: AccountSyncPullRecord
+  ): Promise<SyncRecord | null> {
     if (remote.deleted) return null
     const envelope = decodeEnvelopeFromBase64(remote.envelope)
-    const plain = decryptAccountSyncEnvelope<unknown>(key, envelope, {
+    const decryptKey =
+      (this.getSyncKeyByVersion ? await this.getSyncKeyByVersion(envelope.keyVersion) : null) ?? key
+    const plain = decryptAccountSyncEnvelope<unknown>(decryptKey, envelope, {
       accountId: this.accountId,
       collection: remote.collection,
       recordId: remote.recordId,
