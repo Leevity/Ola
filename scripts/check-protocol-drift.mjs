@@ -206,6 +206,73 @@ if (vectors) {
     if (stDigest !== st.signingDigestSha256Hex) {
       errors.push(`test-vectors.json subtaskSignatureV1 digest mismatch: got ${stDigest}`)
     }
+
+    // Blob chunk AAD v1
+    if (vectors.blobChunkAadV1) {
+      const bc = vectors.blobChunkAadV1
+      const aadStr = `ola-blob-chunk-v1|${bc.input.index}|${bc.input.totalBytes}`
+      const aadBuf = Buffer.from(aadStr, 'utf8')
+      if (aadStr !== bc.utf8 || aadBuf.toString('hex') !== bc.hex || aadBuf.toString('base64') !== bc.base64) {
+        errors.push('test-vectors.json blobChunkAadV1 mismatch')
+      }
+    }
+
+    // DEK derivation v2
+    if (vectors.dekDerivationV2) {
+      const dk = vectors.dekDerivationV2
+      const derived = Buffer.from(
+        crypto.hkdfSync(
+          'sha256',
+          Buffer.from(dk.arkHex, 'hex'),
+          Buffer.from(dk.saltUtf8, 'utf8'),
+          Buffer.from(dk.infoUtf8, 'utf8'),
+          dk.lengthBytes
+        )
+      )
+      if (derived.toString('hex') !== dk.dekHex || derived.toString('base64') !== dk.dekBase64) {
+        errors.push('test-vectors.json dekDerivationV2 mismatch')
+      }
+    }
+
+    // X25519 key wrap v2
+    if (vectors.x25519KeyWrapV2) {
+      const xw = vectors.x25519KeyWrapV2
+      const pkcs8Prefix = Buffer.from('302e020100300506032b656e04220420', 'hex')
+      const spkiPrefix = Buffer.from('302a300506032b656e032100', 'hex')
+      const ephPriv = crypto.createPrivateKey({
+        key: Buffer.concat([pkcs8Prefix, Buffer.from(xw.ephemeralPrivateKeyHex, 'hex')]),
+        format: 'der',
+        type: 'pkcs8'
+      })
+      const recPub = crypto.createPublicKey({
+        key: Buffer.concat([spkiPrefix, Buffer.from(xw.recipientPublicKeyBase64Url, 'base64url')]),
+        format: 'der',
+        type: 'spki'
+      })
+      const shared = crypto.diffieHellman({ privateKey: ephPriv, publicKey: recPub })
+      const wrapKey = Buffer.from(
+        crypto.hkdfSync(
+          'sha256',
+          shared,
+          Buffer.from(xw.saltUtf8, 'utf8'),
+          Buffer.from(xw.infoUtf8, 'utf8'),
+          32
+        )
+      )
+      const nonceBuf = Buffer.from(xw.nonceHex, 'hex')
+      const xCipher = crypto.createCipheriv('aes-256-gcm', wrapKey, nonceBuf)
+      xCipher.setAAD(Buffer.from(xw.infoUtf8, 'utf8'))
+      const xCt = Buffer.concat([
+        xCipher.update(Buffer.from(xw.plaintextKeyHex, 'hex')),
+        xCipher.final(),
+        xCipher.getAuthTag()
+      ])
+      const ephPub32 = Buffer.from(xw.ephemeralPublicKeyBase64Url, 'base64url')
+      const wireB64 = Buffer.concat([ephPub32, nonceBuf, xCt]).toString('base64')
+      if (wireB64 !== xw.wrappedKeyBase64) {
+        errors.push('test-vectors.json x25519KeyWrapV2 mismatch')
+      }
+    }
   } catch (err) {
     errors.push(`test-vectors.json verification error: ${err instanceof Error ? err.message : String(err)}`)
   }

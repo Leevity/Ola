@@ -45,5 +45,56 @@
       "payload": "eyJ2IjoyLCJhbGciOiJBMjU2R0NNIn0="
     },
     "signingDigestSha256Hex": "8bd85712fc5cf2ed3d83357b018750cf1f9e0da6b7c71defc75a23a8f2bcaec3"
+  },
+  "blobChunkAadV1": {
+    "formula": "utf8(\"ola-blob-chunk-v1|\" + index + \"|\" + totalBytes)",
+    "input": {
+      "index": 0,
+      "totalBytes": 5242880
+    },
+    "utf8": "ola-blob-chunk-v1|0|5242880",
+    "hex": "6f6c612d626c6f622d6368756e6b2d76317c307c35323432383830",
+    "base64": "b2xhLWJsb2ItY2h1bmstdjF8MHw1MjQyODgw"
+  },
+  "dekDerivationV2": {
+    "formula": "HKDF-SHA256(ikm=ark, salt=\"ola-ark-hkdf-v2\", info=\"ola-dek-v2|\" + collection + \"|\" + keyVersion, len=32)",
+    "arkHex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+    "saltUtf8": "ola-ark-hkdf-v2",
+    "input": {
+      "collection": "message",
+      "keyVersion": 2
+    },
+    "infoUtf8": "ola-dek-v2|message|2",
+    "lengthBytes": 32,
+    "dekHex": "b1a1e5c9323b88701715f1187ce4d9418909bac63e7dc8fe2765956d1ddd9c6c",
+    "dekBase64": "saHlyTI7iHAXFfEYfOTZQYkJusY+fcj+J2WVbR3dnGw="
+  },
+  "x25519KeyWrapV2": {
+    "formula": "Base64(ephPub32 || nonce12 || ct || tag16)",
+    "saltUtf8": "ola-x25519-wrap-v2",
+    "input": {
+      "recipientDeviceId": "dev-mobile-01",
+      "keyVersion": 2,
+      "keyScope": "dek"
+    },
+    "infoUtf8": "ola-wrap-v2|dev-mobile-01|2|dek",
+    "ephemeralPrivateKeyHex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "ephemeralPublicKeyBase64Url": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
+    "recipientPrivateKeyHex": "404142232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e4f",
+    "recipientPublicKeyBase64Url": "rnPdfsE9g_U_36h9WTwPd5J7viRznhm4fRNxt308DUw",
+    "sharedSecretHex": "471401c26dba10d9004fbdf0ab6cd286b4c8351c7621954347c04faea0d94326",
+    "wrapKeyHex": "d4c5e4ef96c4c64b1a6b0b432529cc8c7f52c70950561070ab3c301f4b595f4f",
+    "nonceHex": "0a0b0c0d0e0f101112131415",
+    "plaintextKeyHex": "b1a1e5c9323b88701715f1187ce4d9418909bac63e7dc8fe2765956d1ddd9c6c",
+    "wrappedKeyBase64": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQKCwwNDg8QERITFBVWYNd2N5gMjVmaeZu6j9ghSC4MaWJjo0r1R75XQlHg+znalkzFOqxB5hzJd+jKGtA="
+  },
+  "recoveryCodeV2": {
+    "formula": "CrockfordBase32(ARK(32B) || SHA256(ARK)[0..2])",
+    "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+    "arkHex": "101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f",
+    "checksumHex": "89c7",
+    "compact": "208H44RM2MB1E60S38DHR78Y3WG228H34GJJC9S854N2PB1D5RQRKHR",
+    "compactLength": 55,
+    "formatted": "208H4-4RM2M-B1E60-S38DH-R78Y3-WG228-H34GJ-JC9S8-54N2P-B1D5R-QRKHR"
   }
 }

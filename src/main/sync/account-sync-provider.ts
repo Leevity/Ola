@@ -1,3 +1,15 @@
+import type {
+  ProtocolKeyEnvelopeScope,
+  ProtocolKeyWrapAlgorithm
+} from '../../shared/protocol/frozen-protocol'
+import type { BlobUploadResponse } from './encrypted-blob-store'
+import type {
+  CompactRequest,
+  CompactResponse,
+  SnapshotRecord,
+  SnapshotRegisterRequest
+} from './snapshot-compaction-client'
+
 export const ACCOUNT_SYNC_MAX_BATCH_SIZE = 500
 
 export interface AccountSyncAuthContext {
@@ -12,6 +24,7 @@ export interface AccountSyncSpaceState {
   enabled: boolean
   keyVersion: number
   currentSeq: number
+  minSeq?: number
   quotaBytes: number
   usedBytes: number
 }
@@ -88,7 +101,41 @@ export interface AccountSyncKeyEnvelopeItem {
   senderDeviceId: string
   keyVersion: number
   wrappedKey: string
+  alg?: ProtocolKeyWrapAlgorithm
+  keyScope?: ProtocolKeyEnvelopeScope
   createdAt?: string
+}
+
+export interface DevicePublicKeysRegisterInput {
+  signingPublicKey: string
+  encryptionPublicKey: string
+  legacyP256PublicKey?: string
+  envelopeVersionSupported?: 1 | 2
+}
+
+export interface DevicePublicKeyEntry {
+  deviceId: string
+  deviceClass?: 'desktop' | 'ios' | 'android' | 'other'
+  signingPublicKey: string
+  encryptionPublicKey: string
+  legacyP256PublicKey?: string
+  status: 'active' | 'revoked'
+  revokedAt?: string
+  envelopeVersionSupported: 1 | 2
+  updatedAt: string
+}
+
+export interface DeviceRevokeResult {
+  revoked: true
+  deviceId: string
+  revokedAt: string
+  revokedTokenFamilies?: number
+}
+
+export interface BlobDeleteResult {
+  deleted: boolean
+  sha256: string
+  freedBytes?: number
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
@@ -119,25 +166,35 @@ export class AccountSyncProvider {
     this.fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init))
   }
 
-  private async requestJson<T>(
-    method: 'GET' | 'POST' | 'PUT',
-    path: string,
-    body?: unknown
-  ): Promise<T> {
+  private async resolveAuth(): Promise<AccountSyncAuthContext> {
     const auth = await this.getAuth()
     if (!auth || !auth.baseUrl || !auth.accessToken) {
       throw new AccountSyncHttpError('Account sync requires an authenticated session', 401)
     }
-    const baseUrl = auth.baseUrl.replace(/\/+$/, '')
+    return auth
+  }
+
+  private buildHeaders(auth: AccountSyncAuthContext, contentType?: string): Record<string, string> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${auth.accessToken}`
     }
     if (auth.deviceToken) {
       headers['X-Ola-Device-Token'] = auth.deviceToken
     }
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json'
+    if (contentType) {
+      headers['Content-Type'] = contentType
     }
+    return headers
+  }
+
+  private async requestJson<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    body?: unknown
+  ): Promise<T> {
+    const auth = await this.resolveAuth()
+    const baseUrl = auth.baseUrl.replace(/\/+$/, '')
+    const headers = this.buildHeaders(auth, body !== undefined ? 'application/json' : undefined)
     const response = await this.fetchImpl(`${baseUrl}${path}`, {
       method,
       headers,
@@ -160,15 +217,48 @@ export class AccountSyncProvider {
   async updateSpace(input: {
     enabled: boolean
     deviceClass?: 'desktop' | 'ios' | 'android' | 'other'
+    keyVersion?: number
   }): Promise<AccountSyncSpaceState> {
     return await this.requestJson<AccountSyncSpaceState>('PUT', '/api/sync/v1/space', {
       enabled: input.enabled,
-      deviceClass: input.deviceClass ?? 'desktop'
+      deviceClass: input.deviceClass ?? 'desktop',
+      ...(input.keyVersion !== undefined ? { keyVersion: input.keyVersion } : {})
     })
   }
 
   async registerDevice(deviceClass: 'desktop' | 'ios' | 'android' | 'other' = 'desktop'): Promise<void> {
     await this.requestJson<unknown>('POST', '/api/sync/v1/devices/register', { deviceClass })
+  }
+
+  /** WP-SEC-1 / DEF-3END-04: Register Ed25519 + X25519 device public keys. */
+  async registerDevicePublicKeys(input: DevicePublicKeysRegisterInput): Promise<DevicePublicKeyEntry> {
+    return await this.requestJson<DevicePublicKeyEntry>(
+      'POST',
+      '/api/sync/v1/devices/public-keys',
+      {
+        signingPublicKey: input.signingPublicKey,
+        encryptionPublicKey: input.encryptionPublicKey,
+        ...(input.legacyP256PublicKey ? { legacyP256PublicKey: input.legacyP256PublicKey } : {}),
+        envelopeVersionSupported: input.envelopeVersionSupported ?? 2
+      }
+    )
+  }
+
+  /** WP-SEC-1 / DEF-3END-04: List active & revoked device public keys for the account. */
+  async listDevicePublicKeys(): Promise<{ devices: DevicePublicKeyEntry[] }> {
+    return await this.requestJson<{ devices: DevicePublicKeyEntry[] }>(
+      'GET',
+      '/api/sync/v1/devices/public-keys'
+    )
+  }
+
+  /** WP-SEC-1 / DEF-3END-04: Revoke a lost or untrusted device. */
+  async revokeDevice(deviceId: string, reason?: string): Promise<DeviceRevokeResult> {
+    return await this.requestJson<DeviceRevokeResult>(
+      'POST',
+      `/api/sync/v1/devices/${encodeURIComponent(deviceId)}/revoke`,
+      reason ? { reason } : {}
+    )
   }
 
   async push(request: AccountSyncPushRequest): Promise<AccountSyncPushResponse> {
@@ -225,6 +315,8 @@ export class AccountSyncProvider {
     recipientDeviceId: string
     keyVersion: number
     wrappedKey: string
+    alg?: ProtocolKeyWrapAlgorithm
+    keyScope?: ProtocolKeyEnvelopeScope
   }): Promise<void> {
     await this.requestJson<unknown>('POST', '/api/sync/v1/keys', input)
   }
@@ -234,5 +326,71 @@ export class AccountSyncProvider {
       'GET',
       '/api/sync/v1/keys'
     )
+  }
+
+  /** WP-ARCH-2 / DEF-3END-04: Upload an encrypted ciphertext blob chunk addressed by its SHA-256. */
+  async uploadBlobChunk(sha256: string, ciphertext: Uint8Array): Promise<BlobUploadResponse> {
+    const auth = await this.resolveAuth()
+    const baseUrl = auth.baseUrl.replace(/\/+$/, '')
+    const path = `/api/sync/v1/blobs/${encodeURIComponent(sha256)}`
+    const response = await this.fetchImpl(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: this.buildHeaders(auth, 'application/octet-stream'),
+      body: Buffer.from(ciphertext)
+    })
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new AccountSyncHttpError(
+        `Account sync POST ${path} failed (${response.status}): ${text.slice(0, 200)}`,
+        response.status
+      )
+    }
+    return (await response.json()) as BlobUploadResponse
+  }
+
+  /** WP-ARCH-2 / DEF-3END-04: Download raw ciphertext bytes of an encrypted blob chunk. */
+  async downloadBlobChunk(sha256: string): Promise<Buffer> {
+    const auth = await this.resolveAuth()
+    const baseUrl = auth.baseUrl.replace(/\/+$/, '')
+    const path = `/api/sync/v1/blobs/${encodeURIComponent(sha256)}`
+    const response = await this.fetchImpl(`${baseUrl}${path}`, {
+      method: 'GET',
+      headers: this.buildHeaders(auth)
+    })
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new AccountSyncHttpError(
+        `Account sync GET ${path} failed (${response.status}): ${text.slice(0, 200)}`,
+        response.status
+      )
+    }
+    return Buffer.from(await response.arrayBuffer())
+  }
+
+  /** WP-ARCH-2 / DEF-3END-04: Delete an encrypted blob chunk by its SHA-256. */
+  async deleteBlobChunk(sha256: string): Promise<BlobDeleteResult> {
+    return await this.requestJson<BlobDeleteResult>(
+      'DELETE',
+      `/api/sync/v1/blobs/${encodeURIComponent(sha256)}`
+    )
+  }
+
+  /** WP-ARCH-2 / DEF-3END-04: Register an encrypted checkpoint snapshot metadata record. */
+  async registerSnapshot(req: SnapshotRegisterRequest): Promise<SnapshotRecord> {
+    return await this.requestJson<SnapshotRecord>('POST', '/api/sync/v1/snapshots', req)
+  }
+
+  /** WP-ARCH-2 / DEF-3END-04: List registered checkpoint snapshots (optionally filtered by collection). */
+  async listSnapshots(collection?: string): Promise<{ snapshots: SnapshotRecord[] }> {
+    const qs = collection ? `?collection=${encodeURIComponent(collection)}` : ''
+    return await this.requestJson<{ snapshots: SnapshotRecord[] }>(
+      'GET',
+      `/api/sync/v1/snapshots${qs}`
+    )
+  }
+
+  /** WP-ARCH-2 / DEF-3END-04: Trigger sync change log compaction before a covered snapshot sequence. */
+  async compactSyncLog(req: CompactRequest): Promise<CompactResponse> {
+    return await this.requestJson<CompactResponse>('POST', '/api/sync/v1/compact', req)
   }
 }

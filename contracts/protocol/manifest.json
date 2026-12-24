@@ -35,8 +35,8 @@
       "bytes": 8906
     },
     "test-vectors.json": {
-      "sha256": "508e6146b5ba77c01369a8eeb8b3fa3d3180a4bcfbdf6c64710728ce86b2ffd1",
-      "bytes": 2248
+      "sha256": "f5818aa983a7c349352d07fa94925d41fbfa72845db42c7c00c4773d9b8ab85c",
+      "bytes": 4693
     }
   }
 }

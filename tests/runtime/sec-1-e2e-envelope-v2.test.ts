@@ -12,7 +12,9 @@ import {
   generateAccountSyncKey
 } from '../../src/main/sync/account-sync-crypto'
 import {
+  decodeArkRecoveryCode,
   deriveCollectionDek,
+  encodeArkRecoveryCode,
   generateAccountRootKey,
   generateDeviceCryptoIdentity,
   generateRecoveryCode,
@@ -28,11 +30,13 @@ const vectorsPath = path.resolve(__dirname, '../../contracts/protocol/test-vecto
 const vectors = JSON.parse(fs.readFileSync(vectorsPath, 'utf8'))
 
 describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocation rotation', () => {
-  it('matches frozen cross-platform test-vectors.json byte-for-byte for AAD v1, AAD v2, and Envelope v2', () => {
+  it('matches frozen cross-platform test-vectors.json byte-for-byte for AAD v1, AAD v2, Envelope v2, DEK v2, X25519 wrap v2 & Recovery code v2', () => {
+    // 1. AAD v1
     const aadV1 = buildAccountSyncAad(vectors.aadV1.input)
     expect(aadV1.toString('utf8')).toBe(vectors.aadV1.utf8)
     expect(aadV1.toString('hex')).toBe(vectors.aadV1.hex)
 
+    // 2. AAD v2 & Envelope v2
     const v2 = vectors.envelopeV2
     const aadV2 = buildAccountSyncAadV2(v2.input)
     expect(aadV2.toString('hex')).toBe(v2.aadV2Hex)
@@ -62,6 +66,65 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
       baseVersion: v2.input.baseVersion
     })
     expect(decrypted).toEqual(plaintextObj)
+
+    // 3. DEK derivation v2 (DEF-3END-03)
+    const dk = vectors.dekDerivationV2
+    const derivedDek = deriveCollectionDek(
+      Buffer.from(dk.arkHex, 'hex'),
+      dk.input.collection,
+      dk.input.keyVersion
+    )
+    expect(derivedDek.toString('hex')).toBe(dk.dekHex)
+    expect(derivedDek.toString('base64')).toBe(dk.dekBase64)
+
+    // 4. X25519 key wrap v2 (DEF-3END-02)
+    const xw = vectors.x25519KeyWrapV2
+    const wrapped = wrapKeyForDeviceX25519(
+      Buffer.from(xw.plaintextKeyHex, 'hex'),
+      xw.input.recipientDeviceId,
+      xw.recipientPublicKeyBase64Url,
+      xw.input.keyVersion,
+      xw.input.keyScope,
+      {
+        ephemeralPrivateKey: Buffer.from(xw.ephemeralPrivateKeyHex, 'hex'),
+        nonce: Buffer.from(xw.nonceHex, 'hex')
+      }
+    )
+    expect(wrapped).toBe(xw.wrappedKeyBase64)
+
+    const unwrapped = unwrapKeyForDeviceX25519(
+      xw.wrappedKeyBase64,
+      xw.input.recipientDeviceId,
+      Buffer.from(xw.recipientPrivateKeyHex, 'hex'),
+      xw.input.keyVersion,
+      xw.input.keyScope
+    )
+    expect(unwrapped.toString('hex')).toBe(xw.plaintextKeyHex)
+
+    // Wrong recipientDeviceId must fail AAD verification
+    expect(() =>
+      unwrapKeyForDeviceX25519(
+        xw.wrappedKeyBase64,
+        'dev-other-99',
+        Buffer.from(xw.recipientPrivateKeyHex, 'hex'),
+        xw.input.keyVersion,
+        xw.input.keyScope
+      )
+    ).toThrow()
+
+    // 5. Recovery code v2 (DEF-3END-03: Crockford Base32 + 2B SHA-256 checksum)
+    const rc = vectors.recoveryCodeV2
+    const encodedRc = encodeArkRecoveryCode(Buffer.from(rc.arkHex, 'hex'))
+    expect(encodedRc.compact).toBe(rc.compact)
+    expect(encodedRc.compact.length).toBe(rc.compactLength)
+    expect(encodedRc.formatted).toBe(rc.formatted)
+
+    const decodedArk = decodeArkRecoveryCode(rc.formatted)
+    expect(decodedArk.toString('hex')).toBe(rc.arkHex)
+
+    // Tampered recovery code checksum must fail
+    const badCode = `${rc.formatted.slice(0, -1)}${rc.formatted.endsWith('R') ? 'S' : 'R'}`
+    expect(() => decodeArkRecoveryCode(badCode)).toThrow(/checksum/i)
   })
 
   it('rejects tampering on every AAD v2 field (accountId, collection, recordId, baseVersion, keyVersion, nonce)', () => {
@@ -74,25 +137,13 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
     }
     const env = encryptAccountSyncEnvelopeV2(key, { text: 'secret' }, ctx, 2)
 
-    expect(() =>
-      decryptAccountSyncEnvelope(key, env, { ...ctx, accountId: 'acc-2' })
-    ).toThrow()
-    expect(() =>
-      decryptAccountSyncEnvelope(key, env, { ...ctx, collection: 'session' })
-    ).toThrow()
-    expect(() =>
-      decryptAccountSyncEnvelope(key, env, { ...ctx, recordId: 'msg-101' })
-    ).toThrow()
-    expect(() =>
-      decryptAccountSyncEnvelope(key, env, { ...ctx, baseVersion: 4 })
-    ).toThrow()
-    expect(() =>
-      decryptAccountSyncEnvelope(key, { ...env, keyVersion: 3 }, ctx)
-    ).toThrow()
+    expect(() => decryptAccountSyncEnvelope(key, env, { ...ctx, accountId: 'acc-2' })).toThrow()
+    expect(() => decryptAccountSyncEnvelope(key, env, { ...ctx, collection: 'session' })).toThrow()
+    expect(() => decryptAccountSyncEnvelope(key, env, { ...ctx, recordId: 'msg-101' })).toThrow()
+    expect(() => decryptAccountSyncEnvelope(key, env, { ...ctx, baseVersion: 4 })).toThrow()
+    expect(() => decryptAccountSyncEnvelope(key, { ...env, keyVersion: 3 }, ctx)).toThrow()
     const otherNonce = Buffer.alloc(12, 0xaa).toString('base64')
-    expect(() =>
-      decryptAccountSyncEnvelope(key, { ...env, nonce: otherNonce }, ctx)
-    ).toThrow()
+    expect(() => decryptAccountSyncEnvelope(key, { ...env, nonce: otherNonce }, ctx)).toThrow()
   })
 
   it('prevents delimiter injection attacks with length-prefixed AAD v2', () => {
@@ -119,12 +170,18 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
 
   it('supports ARK recovery code wrap/unwrap, legacy ASK epoch-1 migration, and collection DEK derivation', () => {
     const ark = generateAccountRootKey()
-    const recoveryCode = generateRecoveryCode()
-    expect(recoveryCode.split('-')).toHaveLength(8)
+    const recoveryCode = generateRecoveryCode(ark)
+    expect(recoveryCode.split('-')).toHaveLength(11)
+    expect(decodeArkRecoveryCode(recoveryCode).equals(ark)).toBe(true)
 
     const wrappedArk = wrapArkWithRecoveryCode(ark, recoveryCode)
     expect(unwrapArkWithRecoveryCode(wrappedArk, recoveryCode).equals(ark)).toBe(true)
-    expect(() => unwrapArkWithRecoveryCode(wrappedArk, 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-2222-3333')).toThrow()
+    expect(() =>
+      unwrapArkWithRecoveryCode(
+        wrappedArk,
+        '00000-00000-00000-00000-00000-00000-00000-00000-00000-00000-00000'
+      )
+    ).toThrow()
 
     const legacyAsk = generateAccountSyncKey()
     const migrated = migrateLegacyAskToEpoch1(legacyAsk)
@@ -156,10 +213,11 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
     expect(rotation.excludedDeviceIds).toEqual(['dev-revoked'])
     expect(rotation.wrappedEnvelopes.map((e) => e.recipientDeviceId)).toEqual(['dev-a', 'dev-b'])
 
-    // Active device unwraps new epoch DEK and decrypts new v2 record
+    // Active device unwraps new epoch DEK (binary wire format)
     const envForA = rotation.wrappedEnvelopes.find((e) => e.recipientDeviceId === 'dev-a')!
     const unwrappedByA = unwrapKeyForDeviceX25519(
       envForA.wrappedKey,
+      'dev-a',
       devA.encryptionPrivateKey,
       2,
       'dek'
@@ -168,16 +226,25 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
 
     // Revoked device cannot unwrap dev-a's envelope
     expect(() =>
-      unwrapKeyForDeviceX25519(envForA.wrappedKey, devRevoked.encryptionPrivateKey, 2, 'dek')
+      unwrapKeyForDeviceX25519(envForA.wrappedKey, 'dev-a', devRevoked.encryptionPrivateKey, 2, 'dek')
     ).toThrow()
 
-    // Direct X25519 wrap/unwrap rejects wrong keyVersion or wrong keyScope
-    const wrappedArk = wrapKeyForDeviceX25519(rotation.newDek, devB.encryptionPublicKey, 2, 'ark')
+    // Direct X25519 wrap/unwrap rejects wrong keyVersion, wrong keyScope, or wrong recipientDeviceId
+    const wrappedArk = wrapKeyForDeviceX25519(
+      rotation.newDek,
+      'dev-b',
+      devB.encryptionPublicKey,
+      2,
+      'ark'
+    )
     expect(() =>
-      unwrapKeyForDeviceX25519(wrappedArk, devB.encryptionPrivateKey, 2, 'dek')
+      unwrapKeyForDeviceX25519(wrappedArk, 'dev-b', devB.encryptionPrivateKey, 2, 'dek')
     ).toThrow()
     expect(() =>
-      unwrapKeyForDeviceX25519(wrappedArk, devB.encryptionPrivateKey, 3, 'ark')
+      unwrapKeyForDeviceX25519(wrappedArk, 'dev-b', devB.encryptionPrivateKey, 3, 'ark')
+    ).toThrow()
+    expect(() =>
+      unwrapKeyForDeviceX25519(wrappedArk, 'dev-a', devB.encryptionPrivateKey, 2, 'ark')
     ).toThrow()
   })
 })

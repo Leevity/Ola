@@ -67,8 +67,8 @@ function sha256Hex(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
 }
 
-function buildChunkAad(index: number, plaintextLength: number): Buffer {
-  return Buffer.from(`ola-blob-chunk-v1:${index}:${plaintextLength}`, 'utf8')
+export function buildBlobChunkAad(index: number, totalBytes: number): Buffer {
+  return Buffer.from(`ola-blob-chunk-v1|${index}|${totalBytes}`, 'utf8')
 }
 
 export function encryptAndChunkBlob(
@@ -98,7 +98,7 @@ export function encryptAndChunkBlob(
     const slice = plaintext.subarray(offset, Math.min(offset + chunkSize, plaintext.length))
     const nonce = randomBytes(NONCE_BYTES)
     const cipher = createCipheriv('aes-256-gcm', objectKey, nonce, { authTagLength: TAG_BYTES })
-    cipher.setAAD(buildChunkAad(index, slice.length))
+    cipher.setAAD(buildBlobChunkAad(index, plaintext.length))
     const ciphertext = Buffer.concat([cipher.update(slice), cipher.final(), cipher.getAuthTag()])
     const hash = sha256Hex(ciphertext)
 
@@ -186,7 +186,7 @@ export async function downloadAndDecryptBlob(
     const ct = rawCiphertext.subarray(0, rawCiphertext.length - TAG_BYTES)
     const tag = rawCiphertext.subarray(rawCiphertext.length - TAG_BYTES)
     const decipher = createDecipheriv('aes-256-gcm', objectKey, nonce, { authTagLength: TAG_BYTES })
-    decipher.setAAD(buildChunkAad(desc.index, ct.length))
+    decipher.setAAD(buildBlobChunkAad(desc.index, manifest.totalBytes))
     decipher.setAuthTag(tag)
     plaintextParts.push(Buffer.concat([decipher.update(ct), decipher.final()]))
   }

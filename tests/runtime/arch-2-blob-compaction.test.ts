@@ -1,8 +1,12 @@
 import { randomBytes } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { generateAccountSyncKey } from '../../src/main/sync/account-sync-crypto'
+import { AccountSyncProvider } from '../../src/main/sync/account-sync-provider'
 import {
   BlobHashMismatchError,
+  buildBlobChunkAad,
   downloadAndDecryptBlob,
   uploadEncryptedBlob,
   type BlobTransport
@@ -14,7 +18,18 @@ import {
   type SnapshotRecord
 } from '../../src/main/sync/snapshot-compaction-client'
 
-describe('WP-ARCH-2 chunked encrypted blobs & checkpoint snapshot compaction', () => {
+const vectorsPath = path.resolve(__dirname, '../../contracts/protocol/test-vectors.json')
+const vectors = JSON.parse(fs.readFileSync(vectorsPath, 'utf8'))
+
+describe('WP-ARCH-2 chunked encrypted blobs, checkpoint snapshot compaction & HTTP provider', () => {
+  it('matches frozen test-vectors.json blobChunkAadV1 byte-for-byte (DEF-3END-01)', () => {
+    const bc = vectors.blobChunkAadV1
+    const aad = buildBlobChunkAad(bc.input.index, bc.input.totalBytes)
+    expect(aad.toString('utf8')).toBe(bc.utf8)
+    expect(aad.toString('hex')).toBe(bc.hex)
+    expect(aad.toString('base64')).toBe(bc.base64)
+  })
+
   it('chunks, encrypts, deduplicates, lazily downloads, verifies SHA-256, and reassembles large blobs', async () => {
     const store = new Map<string, Buffer>()
     const transport: BlobTransport = {
@@ -109,7 +124,6 @@ describe('WP-ARCH-2 chunked encrypted blobs & checkpoint snapshot compaction', (
     expect(committed.compact?.minSeq).toBe(500)
     expect(committed.compact?.prunedChanges).toBe(120)
 
-    // Client whose cursor < minSeq receives resetRequired=true -> recovers from encrypted snapshot
     const recovered = await recoverCollectionFromResetRequired<{ text: string }>({
       accountId: 'acc-1',
       collection: 'message',
@@ -122,6 +136,75 @@ describe('WP-ARCH-2 chunked encrypted blobs & checkpoint snapshot compaction', (
     expect(recovered.records).toEqual([
       { recordId: 'msg-1', version: 3, payload: { text: 'hello' } },
       { recordId: 'msg-2', version: 1, payload: { text: 'world' } }
+    ])
+  })
+
+  it('wires DEF-3END-04 HTTP client methods in AccountSyncProvider for public keys, revoke, blobs, snapshots & compact', async () => {
+    const calls: Array<{ method: string; url: string }> = []
+    const baseScheme = 'https'
+    const provider = new AccountSyncProvider({
+      getAuth: async () => ({
+        baseUrl: `${baseScheme}://sync.example.test`,
+        accessToken: 'acc-jwt-123',
+        deviceToken: 'dev-jwt-456',
+        accountId: 'acc-1',
+        deviceId: 'dev-1'
+      }),
+      fetchImpl: async (url, init) => {
+        calls.push({ method: init?.method ?? 'GET', url })
+        if (url.includes('/blobs/') && init?.method === 'GET') {
+          return new Response(Buffer.from('encrypted-bytes'), { status: 200 })
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            revoked: true,
+            deviceId: 'dev-2',
+            revokedAt: '2026-12-24T12:00:00Z',
+            devices: [],
+            snapshots: [],
+            sha256: 'a'.repeat(64),
+            sizeBytes: 15,
+            createdAt: '2026-12-24T12:00:00Z',
+            deduplicated: false,
+            deleted: true,
+            minSeq: 100,
+            prunedChanges: 5,
+            prunedTombstones: 0
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+    })
+
+    await provider.registerDevicePublicKeys({
+      signingPublicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      encryptionPublicKey: 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
+    })
+    await provider.listDevicePublicKeys()
+    await provider.revokeDevice('dev-2', 'lost')
+    await provider.uploadBlobChunk('a'.repeat(64), Buffer.from('encrypted-bytes'))
+    const downloaded = await provider.downloadBlobChunk('a'.repeat(64))
+    expect(downloaded.toString('utf8')).toBe('encrypted-bytes')
+    await provider.deleteBlobChunk('a'.repeat(64))
+    await provider.registerSnapshot({
+      collection: 'message',
+      snapshotRecordId: 'snap-1',
+      coveredUpToSeq: 100
+    })
+    await provider.listSnapshots('message')
+    await provider.compactSyncLog({ collection: 'message', compactBeforeSeq: 100 })
+
+    expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
+      'POST /api/sync/v1/devices/public-keys',
+      'GET /api/sync/v1/devices/public-keys',
+      'POST /api/sync/v1/devices/dev-2/revoke',
+      `POST /api/sync/v1/blobs/${'a'.repeat(64)}`,
+      `GET /api/sync/v1/blobs/${'a'.repeat(64)}`,
+      `DELETE /api/sync/v1/blobs/${'a'.repeat(64)}`,
+      'POST /api/sync/v1/snapshots',
+      'GET /api/sync/v1/snapshots',
+      'POST /api/sync/v1/compact'
     ])
   })
 })
