@@ -21,6 +21,7 @@ import { RemoteAgentError, type AgentProviderContext } from './agent-session-typ
 import { attachStreamWithReplay, type ManagedStreamHandle } from './agent-stream-broker'
 import { AgentSubscriptionRegistry } from './agent-subscriptions'
 import { RemoteAgentAuditLog } from './agent-audit'
+import type { AgentNotificationPublisher } from './agent-notification-publisher'
 import { AgentTaskRouter, AgentTaskRoutingError } from './agent-task-routing'
 import type { AgentTaskScheduler } from './agent-task-scheduler'
 import { TerminalInputLeaseManager } from './terminal-input-lease'
@@ -45,6 +46,7 @@ export interface AgentRpcGatewayOptions {
   taskRouter?: AgentTaskRouter
   audit?: RemoteAgentAuditLog
   leases?: TerminalInputLeaseManager
+  notificationPublisher?: Pick<AgentNotificationPublisher, 'publish'>
   workspaces: AgentWorkspaceResolver
   send: (connectionId: string, message: RemoteAgentRpcMessage) => void
   ensureVerificationKey?: () => Promise<void>
@@ -82,6 +84,7 @@ export class AgentRpcGateway {
   private readonly taskRouter?: AgentTaskRouter
   private readonly registry: AgentSessionRegistry
   private readonly authorization: AgentAuthorizationService
+  private readonly notificationPublisher?: Pick<AgentNotificationPublisher, 'publish'>
   private readonly workspaces: AgentWorkspaceResolver
   private readonly send: (connectionId: string, message: RemoteAgentRpcMessage) => void
   private readonly ensureVerificationKey?: () => Promise<void>
@@ -101,6 +104,7 @@ export class AgentRpcGateway {
     this.taskRouter = options.taskRouter
     this.audit = options.audit ?? new RemoteAgentAuditLog()
     this.leases = options.leases ?? new TerminalInputLeaseManager()
+    this.notificationPublisher = options.notificationPublisher
     this.workspaces = options.workspaces
     this.send = options.send
     this.ensureVerificationKey = options.ensureVerificationKey
@@ -411,6 +415,33 @@ export class AgentRpcGateway {
             requestedCursor: matchingCursor,
             send: (connId, outMsg) => {
               if (outMsg.kind === 'agent.event') {
+                if (outMsg.eventType === 'run.completed') {
+                  this.notificationPublisher?.publish({
+                    eventType: 'run.completed',
+                    sessionId: outMsg.sessionId
+                  })
+                } else if (outMsg.eventType === 'run.failed') {
+                  this.notificationPublisher?.publish({
+                    eventType: 'run.failed',
+                    sessionId: outMsg.sessionId
+                  })
+                } else if (outMsg.eventType === 'approval.pending') {
+                  const approvalId =
+                    typeof outMsg.payload?.approvalId === 'string'
+                      ? outMsg.payload.approvalId.trim()
+                      : undefined
+                  if (approvalId) {
+                    this.notificationPublisher?.publish({
+                      eventType: 'approval.pending',
+                      sessionId: outMsg.sessionId,
+                      approvalId,
+                      ...(typeof outMsg.payload?.expiresAt === 'string'
+                        ? { expiresAt: outMsg.payload.expiresAt }
+                        : {})
+                    })
+                  }
+                }
+
                 const payloadRunId =
                   typeof outMsg.payload?.runId === 'string' && outMsg.payload.runId.trim()
                     ? outMsg.payload.runId.trim()

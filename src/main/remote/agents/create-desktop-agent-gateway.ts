@@ -5,6 +5,10 @@ import {
   type TicketVerifier
 } from './agent-authorization'
 import { RemoteAgentAuditLog } from './agent-audit'
+import {
+  AgentNotificationPublisher,
+  type AgentNotificationTransport
+} from './agent-notification-publisher'
 import { AgentRpcGateway, type AgentWorkspaceResolver } from './agent-rpc-gateway'
 import { AgentSessionRegistry } from './agent-session-registry'
 import { AgentTaskQueue } from './agent-task-queue'
@@ -37,6 +41,8 @@ export interface CreateDesktopAgentGatewayOptions {
     grantId: string,
     acknowledgedAt: string
   ) => void | Promise<void>
+  publishNotification?: AgentNotificationTransport
+  notificationPublisher?: AgentNotificationPublisher
   onStateChanged?: () => void
 }
 
@@ -48,6 +54,7 @@ export interface DesktopAgentGatewayBundle {
   taskRouter: AgentTaskRouter
   audit: RemoteAgentAuditLog
   leases: TerminalInputLeaseManager
+  notificationPublisher?: AgentNotificationPublisher
   dispose: () => void
 }
 
@@ -99,10 +106,20 @@ export function createDesktopAgentGateway(
     }
   }
 
+  const ownedNotificationPublisher =
+    !options.notificationPublisher && options.publishNotification
+      ? new AgentNotificationPublisher({
+          getNodeId: resolveNodeId,
+          publish: options.publishNotification
+        })
+      : undefined
+  const notificationPublisher = options.notificationPublisher ?? ownedNotificationPublisher
+
   const taskRepo = new InMemoryAgentTaskRepository()
   const taskQueue = new AgentTaskQueue(taskRepo)
   const taskScheduler = new AgentTaskScheduler({
     queue: taskQueue,
+    notificationPublisher,
     executor: createRegistryTaskExecutor({
       registry,
       resolveWorkspaceRoot: async (workspaceId) => {
@@ -141,6 +158,7 @@ export function createDesktopAgentGateway(
     taskRouter,
     audit,
     leases,
+    notificationPublisher,
     workspaces,
     send: options.send,
     ensureVerificationKey: options.ensureVerificationKey,
@@ -188,9 +206,11 @@ export function createDesktopAgentGateway(
     taskRouter,
     audit,
     leases,
+    notificationPublisher,
     dispose: () => {
       unsubRevoke()
       unsubAccountCleared()
+      ownedNotificationPublisher?.dispose()
       gateway.revokeAll()
     }
   }

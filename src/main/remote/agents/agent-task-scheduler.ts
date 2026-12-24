@@ -2,6 +2,7 @@ import type {
   RemoteAgentTaskState,
   RemoteAgentTaskSummary
 } from '../../../shared/remote-agent-protocol'
+import type { AgentNotificationPublisher } from './agent-notification-publisher'
 import type { AgentSessionRegistry } from './agent-session-registry'
 import type { AgentProviderContext } from './agent-session-types'
 import { toTaskSummary, type AgentTaskRecord } from './agent-task-repository'
@@ -20,6 +21,7 @@ export interface AgentTaskSchedulerOptions {
   executor: AgentTaskExecutor
   maxConcurrentTasks?: number
   onTaskUpdated?: (summary: RemoteAgentTaskSummary) => void
+  notificationPublisher?: Pick<AgentNotificationPublisher, 'publish'>
 }
 
 /**
@@ -88,6 +90,7 @@ export class AgentTaskScheduler {
   private readonly executor: AgentTaskExecutor
   private readonly maxConcurrentTasks: number
   private readonly onTaskUpdated?: (summary: RemoteAgentTaskSummary) => void
+  private readonly notificationPublisher?: Pick<AgentNotificationPublisher, 'publish'>
 
   private readonly activeTasks = new Map<
     string,
@@ -101,6 +104,7 @@ export class AgentTaskScheduler {
     this.executor = options.executor
     this.maxConcurrentTasks = Math.max(1, options.maxConcurrentTasks ?? 3)
     this.onTaskUpdated = options.onTaskUpdated
+    this.notificationPublisher = options.notificationPublisher
   }
 
   start(): number {
@@ -193,7 +197,14 @@ export class AgentTaskScheduler {
           this.queue.markRunning(task.taskId, outcome.sessionId, outcome.runId)
         }
         const completed = this.queue.markCompleted(task.taskId)
-        if (completed) this.onTaskUpdated?.(toTaskSummary(completed))
+        if (completed) {
+          this.onTaskUpdated?.(toTaskSummary(completed))
+          this.notificationPublisher?.publish({
+            eventType: 'task.completed',
+            taskId: completed.taskId,
+            ...(completed.sessionId ? { sessionId: completed.sessionId } : {})
+          })
+        }
       })
       .catch((error) => {
         const latest = this.queue.get(task.taskId)
@@ -208,7 +219,14 @@ export class AgentTaskScheduler {
         }
         const message = error instanceof Error ? error.message : String(error)
         const failed = this.queue.markFailed(task.taskId, message)
-        if (failed) this.onTaskUpdated?.(toTaskSummary(failed))
+        if (failed) {
+          this.onTaskUpdated?.(toTaskSummary(failed))
+          this.notificationPublisher?.publish({
+            eventType: 'task.failed',
+            taskId: failed.taskId,
+            ...(failed.sessionId ? { sessionId: failed.sessionId } : {})
+          })
+        }
       })
       .finally(() => {
         this.activeTasks.delete(task.taskId)

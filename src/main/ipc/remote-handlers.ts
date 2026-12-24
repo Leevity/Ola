@@ -96,7 +96,8 @@ import {
   acknowledgeRemoteAgentNotification,
   ensureControlPlanePublicKey,
   getActiveRemoteNodeId,
-  getCachedControlPlanePublicKey
+  getCachedControlPlanePublicKey,
+  publishRemoteAgentNotification
 } from '../remote/account-client'
 import { listProjects } from '../db/projects-dao'
 import type {
@@ -942,6 +943,9 @@ export function registerRemoteHandlers(): void {
     },
     onNotificationAck: async (notificationId) => {
       await acknowledgeRemoteAgentNotification(notificationId)
+    },
+    publishNotification: async (payload) => {
+      return await publishRemoteAgentNotification(payload)
     }
   })
   activeAgentGatewayBundle = agentGatewayBundle

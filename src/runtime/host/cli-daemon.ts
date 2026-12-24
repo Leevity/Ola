@@ -776,6 +776,22 @@ export async function runCliDaemon(options: {
           signal: AbortSignal.timeout(5_000)
         }
       ).catch(() => undefined)
+    },
+    publishNotification: async (payload) => {
+      try {
+        const signalingToken = await fetchSignalingToken()
+        const res = await fetch(`${baseUrl}/api/mesh/v1/agent-notifications`, {
+          method: 'POST',
+          headers: headers({ 'x-ola-device-token': signalingToken }),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(8_000)
+        })
+        if (res.ok) return { ok: true }
+        const retryable = res.status >= 500 || res.status === 429 || res.status === 408
+        return { ok: false, retryable, status: res.status }
+      } catch {
+        return { ok: false, retryable: true }
+      }
     }
   })
 

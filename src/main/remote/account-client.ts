@@ -1460,3 +1460,78 @@ export async function acknowledgeRemoteAgentNotification(notificationId: string)
     return false
   }
 }
+
+export interface PublishRemoteAgentNotificationInput {
+  notificationId?: string
+  nodeId?: string
+  sessionId?: string
+  taskId?: string
+  approvalId?: string
+  eventType: 'approval.pending' | 'run.completed' | 'run.failed' | 'task.completed' | 'task.failed'
+  expiresAt?: string
+}
+
+export interface PublishRemoteAgentNotificationResult {
+  ok: boolean
+  retryable?: boolean
+  status?: number
+}
+
+/**
+ * Publishes a strictly redacted remote agent notification to the control plane
+ * (`POST /api/mesh/v1/agent-notifications`). Never sends prompts, outputs, or paths.
+ */
+export async function publishRemoteAgentNotification(
+  input: PublishRemoteAgentNotificationInput
+): Promise<PublishRemoteAgentNotificationResult> {
+  const state = memoryState ?? (await loadState().catch(() => null))
+  const deviceID = state?.device?.id
+  if (!state?.token || typeof deviceID !== 'string' || !deviceID.trim()) {
+    return { ok: false, retryable: false }
+  }
+
+  const expectedNodeId = `node-${deviceID.trim()}`
+  const nodeId = input.nodeId?.trim() || expectedNodeId
+  if (nodeId !== expectedNodeId) {
+    return { ok: false, retryable: false }
+  }
+
+  const body: Record<string, unknown> = {
+    nodeId,
+    eventType: input.eventType
+  }
+  if (input.notificationId?.trim()) body.notificationId = input.notificationId.trim()
+  if (input.sessionId?.trim()) body.sessionId = input.sessionId.trim()
+  if (input.taskId?.trim()) body.taskId = input.taskId.trim()
+  if (input.approvalId?.trim()) body.approvalId = input.approvalId.trim()
+  if (input.expiresAt?.trim()) body.expiresAt = input.expiresAt.trim()
+
+  try {
+    const baseUrl = validateBaseUrl(state.apiBaseUrl)
+    const deviceToken = await apiRequest<{ token: string }>(
+      baseUrl,
+      `/api/devices/${encodeURIComponent(deviceID.trim())}/signaling-token`,
+      {},
+      state.token,
+      undefined,
+      5_000,
+      'POST'
+    )
+    await apiRequest(
+      baseUrl,
+      '/api/mesh/v1/agent-notifications',
+      body,
+      state.token,
+      deviceToken.token,
+      8_000,
+      'POST'
+    )
+    return { ok: true }
+  } catch (error) {
+    if (error instanceof RemoteApiError) {
+      const retryable = error.status >= 500 || error.status === 429 || error.status === 408
+      return { ok: false, retryable, status: error.status }
+    }
+    return { ok: false, retryable: true }
+  }
+}
