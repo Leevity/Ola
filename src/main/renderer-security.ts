@@ -19,6 +19,19 @@ function isSameRendererDocument(expectedValue: string, actualValue: string): boo
   }
 }
 
+export function isAllowedExternalNavigationUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      !parsed.username &&
+      !parsed.password
+    )
+  } catch {
+    return false
+  }
+}
+
 export function registerTrustedRendererUrl(window: BrowserWindow, url: string): void {
   rendererUrls.set(window, url)
   if (configuredWindows.has(window)) return
@@ -30,7 +43,7 @@ export function registerTrustedRendererUrl(window: BrowserWindow, url: string): 
   })
 
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) {
+    if (isAllowedExternalNavigationUrl(url)) {
       void shell.openExternal(url).catch((error) => {
         console.error('[Main] Failed to open external URL:', url, error)
       })

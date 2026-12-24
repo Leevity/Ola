@@ -4,6 +4,7 @@ import { isAbsolute, posix, win32 } from 'node:path'
 import { desktopRuntime } from '../runtime/desktop-runtime'
 import { RunStreamRegistry } from '../runtime/run-stream-registry'
 import { registerMessagePackHandler } from './messagepack-handler'
+import { isMainFrameIpcSender } from './ipc-security-middleware'
 import {
   RUNTIME_CAPABILITIES,
   TERMINAL_STATUSES,
@@ -133,13 +134,7 @@ import {
 } from './ts-runtime-requests'
 
 function trusted(event: IpcMainInvokeEvent): boolean {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  return (
-    window !== null &&
-    !window.isDestroyed() &&
-    window.webContents === event.sender &&
-    event.senderFrame === event.sender.mainFrame
-  )
+  return isMainFrameIpcSender(event)
 }
 
 function assertWindowWorkspace(event: IpcMainInvokeEvent, workspaceId: string): void {

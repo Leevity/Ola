@@ -5,19 +5,15 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { Plugin, Rollup } from 'vite'
 
-const productionRendererCsp =
-  "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https: ola-draw-asset:; media-src 'self' ola-media: blob: data: https:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; frame-src 'self' http://localhost:* http://127.0.0.1:*"
-
-// Vite's development React refresh client needs inline module code. Keep that
-// exception limited to the local dev server; packaged renderer HTML uses the
-// strict production policy above.
-const developmentRendererCsp =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' http://localhost:5173; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https: ola-draw-asset:; media-src 'self' ola-media: blob: data: https:; connect-src 'self' https: wss: ws: http://localhost:* http://127.0.0.1:*; frame-src 'self' http://localhost:* http://127.0.0.1:*"
+import {
+  DEVELOPMENT_RENDERER_CSP,
+  PRODUCTION_RENDERER_CSP
+} from './src/shared/security/renderer-csp'
 
 const rendererCspPlugin = {
   name: 'ola-renderer-csp',
   transformIndexHtml(html: string, context: { server?: unknown }): string {
-    const policy = context.server ? developmentRendererCsp : productionRendererCsp
+    const policy = context.server ? DEVELOPMENT_RENDERER_CSP : PRODUCTION_RENDERER_CSP
     return html.replace('__OLA_RENDERER_CSP__', policy)
   }
 }

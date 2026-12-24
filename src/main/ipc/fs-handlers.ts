@@ -1,6 +1,10 @@
 import { ipcMain, dialog, BrowserWindow, app, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'crypto'
-import { isTrustedRendererIpcEvent } from '../renderer-security'
+import {
+  assertSafeContainedPath,
+  hasNullByte,
+  isTrustedIpcSender
+} from './ipc-security-middleware'
 import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -183,11 +187,6 @@ function formatLocalDateFolderName(date = new Date()): string {
   return `${year}-${month}-${day}`
 }
 
-function isPathInside(parentPath: string, candidatePath: string): boolean {
-  const relativePath = path.relative(parentPath, candidatePath)
-  return Boolean(relativePath) && !relativePath.startsWith('..') && !path.isAbsolute(relativePath)
-}
-
 async function deletePreviousProfileAvatar(
   previousUrl: string | null | undefined,
   avatarDir: string
@@ -196,8 +195,12 @@ async function deletePreviousProfileAvatar(
 
   try {
     const previousPath = fileURLToPath(previousUrl)
-    if (!isPathInside(avatarDir, previousPath)) return
-    await fs.promises.unlink(previousPath)
+    const { resolvedPath } = await assertSafeContainedPath(previousPath, {
+      allowedRoots: [avatarDir],
+      rejectSymlink: true,
+      requireExistingFile: true
+    })
+    await fs.promises.unlink(resolvedPath)
   } catch {
     // Ignore cleanup failures; replacing the avatar should still succeed.
   }
@@ -573,14 +576,17 @@ export type FsReadDocumentArgs = { path: string }
 const UNAUTHORIZED_FILESYSTEM_IPC_ERROR = 'Unauthorized filesystem IPC sender'
 
 function isTrustedFilesystemIpcSender(event: IpcMainInvokeEvent): boolean {
-  const ownerWindow = BrowserWindow.fromWebContents(event.sender)
-  return (
-    ownerWindow !== null &&
-    !ownerWindow.isDestroyed() &&
-    ownerWindow.webContents === event.sender &&
-    event.senderFrame === event.sender.mainFrame &&
-    isTrustedRendererIpcEvent(event)
-  )
+  return isTrustedIpcSender(event)
+}
+
+function containsForbiddenNullBytePath(args: unknown): boolean {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false
+  const record = args as Record<string, unknown>
+  for (const field of ['path', 'from', 'to', 'defaultPath']) {
+    const value = record[field]
+    if (typeof value === 'string' && hasNullByte(value)) return true
+  }
+  return false
 }
 
 function registerTrustedFsMessagePackHandler<TArgs>(
@@ -592,6 +598,9 @@ function registerTrustedFsMessagePackHandler<TArgs>(
       return encodeMessagePackPayload({ error: UNAUTHORIZED_FILESYSTEM_IPC_ERROR })
     }
     const args = decodeMessagePackPayload<TArgs>(bytes)
+    if (containsForbiddenNullBytePath(args)) {
+      return encodeMessagePackPayload({ error: 'PATH_TRAVERSAL_DENIED' })
+    }
     return encodeMessagePackPayload(await handler(args, event))
   })
 }

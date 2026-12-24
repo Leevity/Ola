@@ -25,6 +25,10 @@ import {
   getSeedanceTaskStatus
 } from '../media/seedance-video-adapter'
 import { registerMessagePackHandler as registerRawMessagePackHandler } from './messagepack-handler'
+import {
+  assertMainFrameIpcSender,
+  assertSafeContainedPath
+} from './ipc-security-middleware'
 
 interface PersistedVideoTask extends VideoTask {
   remoteTaskId?: string
@@ -65,15 +69,7 @@ function registerMessagePackHandler<TArgs, TResult = unknown>(
   handler: (args: TArgs, event: IpcMainInvokeEvent) => Promise<TResult> | TResult
 ): void {
   registerRawMessagePackHandler<TArgs, TResult>(channel, async (args, event) => {
-    const ownerWindow = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !ownerWindow ||
-      ownerWindow.isDestroyed() ||
-      ownerWindow.webContents !== event.sender ||
-      event.senderFrame !== event.sender.mainFrame
-    ) {
-      throw new Error('Unauthorized media IPC sender')
-    }
+    const ownerWindow = assertMainFrameIpcSender(event, 'Unauthorized media IPC sender')
     const id = await workspace(event)
     const result = await handler(args, event)
     if (getRegisteredWindowWorkspace(ownerWindow) !== id) throw new Error('Media workspace changed')
@@ -529,14 +525,18 @@ function registerLocalMediaProtocol(): void {
     if (task?.workspaceId !== grant.workspaceId || !task?.outputUrl)
       return new Response('Not found', { status: 404 })
     const root = path.resolve(cacheDir())
-    const filePath = path.resolve(root, path.basename(task.outputUrl))
-    if (!filePath.startsWith(`${root}${path.sep}`))
+    const candidatePath = path.resolve(root, path.basename(task.outputUrl))
+    if (!candidatePath.startsWith(`${root}${path.sep}`))
       return new Response('Forbidden', { status: 403 })
     try {
-      const stat = await fs.lstat(filePath)
-      if (!stat.isFile() || stat.isSymbolicLink()) return new Response('Not found', { status: 404 })
-      if (stat.size > MEDIA_FILE_MAX_BYTES)
+      const { resolvedPath: filePath, size } = await assertSafeContainedPath(candidatePath, {
+        allowedRoots: [root],
+        rejectSymlink: true,
+        requireExistingFile: true
+      })
+      if ((size ?? 0) > MEDIA_FILE_MAX_BYTES)
         return new Response('Media file exceeds limit', { status: 413 })
+      const stat = { size: size ?? 0 }
       const mediaType = path.extname(filePath) === '.webm' ? 'video/webm' : 'video/mp4'
       // <video> elements need byte-range responses to load metadata, seek and play reliably.
       const range = parseByteRange(request.headers?.get?.('range') ?? null, stat.size)
@@ -685,14 +685,17 @@ export function registerMediaRuntimeHandlers(): void {
       throw new Error('Completed video is unavailable')
     }
     const root = path.resolve(cacheDir())
-    const sourcePath = path.resolve(root, path.basename(task.outputUrl))
-    if (!sourcePath.startsWith(`${root}${path.sep}`)) {
+    const candidateSourcePath = path.resolve(root, path.basename(task.outputUrl))
+    if (!candidateSourcePath.startsWith(`${root}${path.sep}`)) {
       throw new Error('Completed video is unavailable')
     }
-    const sourceStat = await fs.lstat(sourcePath).catch(() => null)
-    if (!sourceStat?.isFile() || sourceStat.isSymbolicLink()) {
+    const { resolvedPath: sourcePath } = await assertSafeContainedPath(candidateSourcePath, {
+      allowedRoots: [root],
+      rejectSymlink: true,
+      requireExistingFile: true
+    }).catch(() => {
       throw new Error('Completed video file is missing')
-    }
+    })
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed()) throw new Error('Media workspace is not registered')
     const extension = path.extname(sourcePath) === '.webm' ? 'webm' : 'mp4'
