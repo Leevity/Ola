@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Clock, Cpu, ExternalLink, FileText, MessageSquare, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
+import { StatusBadge } from '@renderer/components/ui/StatusBadge'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
 import { OlaAIChatPane } from './OlaAIChatPane'
@@ -77,17 +78,17 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
 
   const engineLabel =
     engineStatusKind === 'local'
-      ? t('olaAi.engine.localRunning', { defaultValue: 'Local running' })
+      ? t('olaAi.engine.localRunning', { defaultValue: '本地运行中' })
       : engineStatusKind === 'cloud'
-        ? t('olaAi.engine.cloudFallback', { defaultValue: 'Cloud fallback' })
-        : t('olaAi.engine.unconfigured', { defaultValue: 'Not configured' })
+        ? t('olaAi.engine.cloudFallback', { defaultValue: '云端回退' })
+        : t('olaAi.engine.unconfigured', { defaultValue: '未配置' })
 
-  const engineDotClass =
+  const engineBadgeKind =
     engineStatusKind === 'local'
-      ? 'bg-emerald-500'
+      ? 'running'
       : engineStatusKind === 'cloud'
-        ? 'bg-amber-500'
-        : 'bg-muted-foreground/50'
+        ? 'pending-approval'
+        : 'offline'
 
   const dialog = (
     <div
@@ -103,22 +104,28 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
       )}
     >
       <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-border/70 bg-muted/25 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
             <ShieldCheck className="size-4" />
           </div>
           <span className="truncate text-sm font-semibold text-foreground">
             {t('olaAi.title', { defaultValue: 'Ola Core' })}
           </span>
-          <button
-            type="button"
-            onClick={() => setActiveTab('models')}
+          <StatusBadge
+            kind={engineBadgeKind}
+            label={engineLabel}
             title={t('olaAi.engine.switchToModels', { defaultValue: 'Manage local models' })}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/70 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-          >
-            <span className={cn('size-1.5 rounded-full', engineDotClass)} />
-            <span className="max-w-[120px] truncate">{engineLabel}</span>
-          </button>
+            onClick={() => setActiveTab('models')}
+            data-testid="ola-ai-engine-status-badge"
+          />
+          {engineStatusKind === 'local' ? (
+            <StatusBadge
+              kind="local-model"
+              label={t('olaAi.source.local', { defaultValue: '本地 0.5B' })}
+              onClick={() => setActiveTab('models')}
+              data-testid="ola-ai-local-model-badge"
+            />
+          ) : null}
         </div>
 
         <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/60 p-0.5">

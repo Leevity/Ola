@@ -67,6 +67,9 @@ import { useGitStore } from '@renderer/stores/git-store'
 import { useSettingsStore } from '@renderer/stores/settings-store'
 import { useUIStore } from '@renderer/stores/ui-store'
 import { useWorkspaceStore } from '@renderer/stores/workspace-store'
+import { useRemoteAccountStore } from '@renderer/stores/remote-account-store'
+import { buildMeshNodesBadgeSummary } from '@renderer/lib/status-badge-model'
+import { StatusBadge } from '@renderer/components/ui/StatusBadge'
 import { cn } from '@renderer/lib/utils'
 import { PendingInboxPopover } from './PendingInboxPopover'
 import { ProjectTabStrip, type ProjectTabItem } from './ProjectTabStrip'
@@ -128,6 +131,9 @@ export function TitleBar({
   const ensureFilesTab = useUIStore((s) => s.ensureFilesTab)
   const closeWorkspaceSessionTab = useUIStore((s) => s.closeWorkspaceSessionTab)
   const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId)
+  const meshNodes = useRemoteAccountStore((s) => s.meshNodes)
+  const remoteDevices = useRemoteAccountStore((s) => s.devices)
+  const meshBadge = buildMeshNodesBadgeSummary(meshNodes, remoteDevices)
   const activeSessionId = useChatStore((s) => s.activeSessionId)
   const activeSurface = useUIStore((s) => s.activeSurface)
   const isFullPageTool = isFullPageToolSurface(activeSurface)
@@ -705,6 +711,19 @@ export function TitleBar({
       </div>
 
       <div className="flex min-w-0 shrink items-center justify-end gap-1 overflow-hidden pr-1">
+        {meshBadge ? (
+          <StatusBadge
+            kind={meshBadge.kind}
+            label={meshBadge.label}
+            title={
+              meshBadge.redactedCapabilities.length > 0
+                ? `在线节点 ${meshBadge.onlineCount}/${meshBadge.totalCount} · 能力: ${meshBadge.redactedCapabilities.join(', ')}`
+                : `在线节点 ${meshBadge.onlineCount}/${meshBadge.totalCount}`
+            }
+            className="titlebar-no-drag"
+            data-testid="titlebar-mesh-status-badge"
+          />
+        ) : null}
         <PendingInboxPopover />
 
         {showProjectToolGroup && (
