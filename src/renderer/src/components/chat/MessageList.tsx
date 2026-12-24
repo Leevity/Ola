@@ -35,6 +35,11 @@ import {
   shouldCompleteInitialScrollToBottom
 } from './chat-scroll-policy'
 import {
+  resolveSessionScrollRestoreAction,
+  sharedSessionScrollCache,
+  shouldMarkUnseenNewContent
+} from '@renderer/lib/smart-scroll-controller'
+import {
   getDistanceToBottom,
   getMessageAnchorCorrection,
   measureRenderedTurnHeight,
@@ -337,6 +342,13 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   const wasSessionOutputtingRef = React.useRef(isSessionOutputting)
   const measuredMessageHeightsRef = React.useRef(new Map<string, number>())
   const [isAtBottom, setIsAtBottom] = React.useState(true)
+  const [hasUnseenNewContent, setHasUnseenNewContent] = React.useState(false)
+  const prevContentTrackRef = React.useRef<{
+    sessionId: string | null
+    messageCount: number
+    tailSignature: string | null
+    lastUserMessageId: string | null
+  }>({ sessionId: null, messageCount: 0, tailSignature: null, lastUserMessageId: null })
   const [tailLoadSettledSessionId, setTailLoadSettledSessionId] = React.useState<string | null>(
     null
   )
@@ -680,6 +692,16 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     }
     autoScrollModeRef.current = next.mode
     setIsAtBottom((previous) => (previous === next.isAtBottom ? previous : next.isAtBottom))
+    if (next.isAtBottom) {
+      setHasUnseenNewContent(false)
+    }
+    const currentSessionId = activeSessionRef.current
+    if (currentSessionId && pendingInitialScrollSessionIdRef.current !== currentSessionId) {
+      sharedSessionScrollCache.save(currentSessionId, {
+        scrollTop: currentOffset,
+        wasAtBottom: next.isAtBottom
+      })
+    }
   }, [isSessionOutputting])
 
   const setActiveAssistantRailIds = React.useCallback((nextIds: Set<string>) => {
@@ -1213,16 +1235,28 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
   const lastRowKey = rows[rows.length - 1]?.key ?? null
 
   React.useLayoutEffect(() => {
+    const sessionIdForCleanup = activeSessionId
     pendingInitialScrollSessionIdRef.current = activeSessionId
     initialScrollStartedSessionIdRef.current = null
     pendingScrollSettledCallbackRef.current = null
     setTailLoadSettledSessionId(null)
+    setHasUnseenNewContent(false)
     autoScrollModeRef.current = 'off'
     lastScrollOffsetRef.current = 0
     programmaticScrollUntilRef.current = 0
     measuredMessageHeightsRef.current.clear()
     setActiveAssistantRailIds(new Set())
     setAssistantRailMeasureVersion((version) => version + 1)
+    return () => {
+      const scroller = listRef.current
+      if (sessionIdForCleanup && scroller) {
+        const dist = getDistanceToBottom(scroller)
+        sharedSessionScrollCache.save(sessionIdForCleanup, {
+          scrollTop: scroller.scrollTop,
+          wasAtBottom: autoScrollModeRef.current !== 'off' || dist <= AUTO_SCROLL_BOTTOM_THRESHOLD
+        })
+      }
+    }
   }, [activeSessionId, setActiveAssistantRailIds])
 
   React.useLayoutEffect(() => {
@@ -1254,6 +1288,19 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     if (!listRef.current) return
 
     initialScrollStartedSessionIdRef.current = activeSessionId
+    const restoreAction = resolveSessionScrollRestoreAction(
+      sharedSessionScrollCache.get(activeSessionId)
+    )
+    if (restoreAction.type === 'restore-offset') {
+      autoScrollModeRef.current = 'off'
+      setIsAtBottom(false)
+      pendingInitialScrollSessionIdRef.current = null
+      markProgrammaticScroll()
+      listRef.current.scrollTop = restoreAction.scrollTop
+      lastScrollOffsetRef.current = listRef.current.scrollTop
+      return
+    }
+
     autoScrollModeRef.current = resolveInitialChatAutoScrollMode({
       isOutputting: isSessionOutputting,
       hasExplicitTarget: false
@@ -1363,14 +1410,74 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
     }
   }, [])
 
+  const lastMessage = messages[messages.length - 1]
+  const tailContentSignature = lastMessage
+    ? `${lastMessage.id}:${typeof lastMessage.content === 'string' ? lastMessage.content.length : lastMessage.content.length}`
+    : null
+
+  React.useEffect(() => {
+    const prev = prevContentTrackRef.current
+    if (prev.sessionId !== activeSessionId) {
+      prevContentTrackRef.current = {
+        sessionId: activeSessionId,
+        messageCount: messages.length,
+        tailSignature: tailContentSignature,
+        lastUserMessageId
+      }
+      return
+    }
+
+    const userSentNewMessage =
+      lastUserMessageId !== null && lastUserMessageId !== prev.lastUserMessageId
+    if (userSentNewMessage) {
+      autoScrollModeRef.current = isSessionOutputting ? 'stream' : 'user'
+      setIsAtBottom(true)
+      setHasUnseenNewContent(false)
+      requestScrollToBottom({ behavior: 'smooth', force: true })
+    } else if (
+      shouldMarkUnseenNewContent({
+        isAtBottom,
+        isOutputting: isSessionOutputting,
+        previousMessageCount: prev.messageCount,
+        nextMessageCount: messages.length,
+        previousTailSignature: prev.tailSignature,
+        nextTailSignature: tailContentSignature
+      })
+    ) {
+      setHasUnseenNewContent(true)
+    }
+
+    prevContentTrackRef.current = {
+      sessionId: activeSessionId,
+      messageCount: messages.length,
+      tailSignature: tailContentSignature,
+      lastUserMessageId
+    }
+  }, [
+    activeSessionId,
+    isAtBottom,
+    isSessionOutputting,
+    lastUserMessageId,
+    messages.length,
+    requestScrollToBottom,
+    tailContentSignature
+  ])
+
   const scrollToBottom = React.useCallback(() => {
-    autoScrollModeRef.current = 'user'
+    autoScrollModeRef.current = isSessionOutputting ? 'stream' : 'user'
     setIsAtBottom(true)
+    setHasUnseenNewContent(false)
     if (activeSessionId && loadedRangeEnd < activeSessionMessageCount) {
       void useChatStore.getState().loadRecentSessionMessages(activeSessionId, true)
     }
     requestScrollToBottom({ behavior: 'smooth', force: true })
-  }, [activeSessionId, activeSessionMessageCount, loadedRangeEnd, requestScrollToBottom])
+  }, [
+    activeSessionId,
+    activeSessionMessageCount,
+    isSessionOutputting,
+    loadedRangeEnd,
+    requestScrollToBottom
+  ])
 
   if (isAwaitingInitialMessages) {
     return <MessageListLoadingSkeleton fullWidth={fullWidth} />
@@ -1518,11 +1625,20 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
         <button
           type="button"
           onClick={scrollToBottom}
-          aria-label={t('messageList.scrollToBottom')}
-          title={t('messageList.scrollToBottom')}
-          className="absolute bottom-4 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          aria-label={hasUnseenNewContent ? '有新内容，点击回到底部' : t('messageList.scrollToBottom')}
+          title={hasUnseenNewContent ? '有新内容，点击回到底部' : t('messageList.scrollToBottom')}
+          data-has-unseen-content={hasUnseenNewContent ? 'true' : 'false'}
+          className={
+            hasUnseenNewContent
+              ? 'absolute bottom-4 left-1/2 z-20 inline-flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full border border-primary/35 bg-background/95 px-3 text-xs font-medium text-foreground shadow-md backdrop-blur-xs transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring'
+              : 'absolute bottom-4 left-1/2 z-20 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring'
+          }
         >
-          <ArrowDown className="size-4" aria-hidden="true" />
+          {hasUnseenNewContent && (
+            <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+          )}
+          <ArrowDown className="size-3.5 shrink-0" aria-hidden="true" />
+          {hasUnseenNewContent && <span>有新内容</span>}
         </button>
       )}
     </div>

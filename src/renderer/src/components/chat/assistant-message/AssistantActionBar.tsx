@@ -508,12 +508,14 @@ export function AssistantActionBar({
 
   return (
     <div
+      role="toolbar"
+      aria-label={t('messageActions.toolbarLabel', { defaultValue: '消息操作' })}
       className={`mt-2 flex items-center gap-1 transition-opacity ${
         showContinue && onContinue
           ? 'opacity-100'
           : isLastAssistantMessage
-            ? 'opacity-70 hover:opacity-100'
-            : 'opacity-0 group-hover/msg:opacity-100'
+            ? 'opacity-75 hover:opacity-100 focus-within:opacity-100'
+            : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
       }`}
     >
       {plainText && (
