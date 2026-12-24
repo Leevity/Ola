@@ -489,6 +489,56 @@ export type RemoteAgentRpcRequest =
       prompt: string
       priority?: number
       sessionId?: string
+      assistantId?: string
+      ticketId?: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.ticket.list'
+      requestId: string
+      grantId: string
+      workspaceId?: string
+      limit?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.ticket.get'
+      requestId: string
+      grantId: string
+      ticketId: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.handoff.list'
+      requestId: string
+      grantId: string
+      ticketId?: string
+      limit?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.orchestrator.confirm'
+      requestId: string
+      grantId: string
+      approvalId: string
+      decision: 'approve' | 'reject'
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.artifact.list'
+      requestId: string
+      grantId: string
+      workspaceId?: string
+      ticketId?: string
+      handoffId?: string
+      limit?: number
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.artifact.get'
+      requestId: string
+      grantId: string
+      artifactId: string
     }
   | {
       version: typeof OLA_REMOTE_RPC_VERSION
@@ -787,6 +837,46 @@ export type RemoteAgentRpcResponse =
       requestId: string
       notificationId: string
       acknowledgedAt: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.ticket.list.ok'
+      requestId: string
+      items: Record<string, unknown>[]
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.ticket.get.ok'
+      requestId: string
+      ticket: Record<string, unknown> | null
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.handoff.list.ok'
+      requestId: string
+      items: Record<string, unknown>[]
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.orchestrator.confirm.ok'
+      requestId: string
+      approvalId: string
+      ok: boolean
+      ticketId?: string
+      stepId?: string
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.artifact.list.ok'
+      requestId: string
+      items: Record<string, unknown>[]
+    }
+  | {
+      version: typeof OLA_REMOTE_RPC_VERSION
+      kind: 'agent.artifact.get.ok'
+      requestId: string
+      artifact: Record<string, unknown> | null
+      content?: string
     }
   | RemoteAgentEventMessage
   | RemoteAgentErrorMessage
@@ -1812,6 +1902,10 @@ export function parseRemoteAgentRpc(
       const priority = raw.priority === undefined ? undefined : asSafeNonNegativeInt(raw.priority)
       const sessionId =
         raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
+      const assistantId =
+        raw.assistantId === undefined ? undefined : asNonEmptyString(raw.assistantId, 256)
+      const ticketId =
+        raw.ticketId === undefined ? undefined : asNonEmptyString(raw.ticketId, 256)
       if (
         !reqId ||
         !grantId ||
@@ -1820,7 +1914,9 @@ export function parseRemoteAgentRpc(
         !prompt ||
         (raw.priority !== undefined &&
           (priority === null || priority === undefined || priority > 100)) ||
-        (raw.sessionId !== undefined && !sessionId)
+        (raw.sessionId !== undefined && !sessionId) ||
+        (raw.assistantId !== undefined && !assistantId) ||
+        (raw.ticketId !== undefined && !ticketId)
       ) {
         return fail('INVALID_REQUEST', 'Invalid agent.task.submit payload', requestId)
       }
@@ -1835,8 +1931,128 @@ export function parseRemoteAgentRpc(
           profileId,
           prompt,
           ...(priority !== undefined && priority !== null ? { priority } : {}),
-          ...(sessionId ? { sessionId } : {})
+          ...(sessionId ? { sessionId } : {}),
+          ...(assistantId ? { assistantId } : {}),
+          ...(ticketId ? { ticketId } : {})
         }
+      }
+    }
+
+    case 'agent.ticket.list': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId =
+        raw.workspaceId === undefined ? undefined : asNonEmptyString(raw.workspaceId, 256)
+      const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
+      if (!reqId || !grantId || (raw.workspaceId !== undefined && !workspaceId)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.ticket.list payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(limit !== undefined && limit !== null ? { limit } : {})
+        }
+      }
+    }
+
+    case 'agent.ticket.get': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const ticketId = asNonEmptyString(raw.ticketId, 256)
+      if (!reqId || !grantId || !ticketId) {
+        return fail('INVALID_REQUEST', 'Invalid agent.ticket.get payload', requestId)
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, ticketId }
+      }
+    }
+
+    case 'agent.handoff.list': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const ticketId = raw.ticketId === undefined ? undefined : asNonEmptyString(raw.ticketId, 256)
+      const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
+      if (!reqId || !grantId || (raw.ticketId !== undefined && !ticketId)) {
+        return fail('INVALID_REQUEST', 'Invalid agent.handoff.list payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          ...(ticketId ? { ticketId } : {}),
+          ...(limit !== undefined && limit !== null ? { limit } : {})
+        }
+      }
+    }
+
+    case 'agent.orchestrator.confirm': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const approvalId = asNonEmptyString(raw.approvalId, 256)
+      const decision =
+        raw.decision === 'approve' || raw.decision === 'reject' ? raw.decision : null
+      if (!reqId || !grantId || !approvalId || !decision) {
+        return fail('INVALID_REQUEST', 'Invalid agent.orchestrator.confirm payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          approvalId,
+          decision
+        }
+      }
+    }
+
+    case 'agent.artifact.list': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const workspaceId =
+        raw.workspaceId === undefined ? undefined : asNonEmptyString(raw.workspaceId, 256)
+      const ticketId = raw.ticketId === undefined ? undefined : asNonEmptyString(raw.ticketId, 256)
+      const handoffId =
+        raw.handoffId === undefined ? undefined : asNonEmptyString(raw.handoffId, 256)
+      const limit = raw.limit === undefined ? undefined : asSafePositiveInt(raw.limit)
+      if (!reqId || !grantId) {
+        return fail('INVALID_REQUEST', 'Invalid agent.artifact.list payload', requestId)
+      }
+      return {
+        ok: true,
+        message: {
+          version: OLA_REMOTE_RPC_VERSION,
+          kind,
+          requestId: reqId,
+          grantId,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(ticketId ? { ticketId } : {}),
+          ...(handoffId ? { handoffId } : {}),
+          ...(limit !== undefined && limit !== null ? { limit } : {})
+        }
+      }
+    }
+
+    case 'agent.artifact.get': {
+      const reqId = asNonEmptyString(raw.requestId, 256)
+      const grantId = asNonEmptyString(raw.grantId, 256)
+      const artifactId = asNonEmptyString(raw.artifactId, 256)
+      if (!reqId || !grantId || !artifactId) {
+        return fail('INVALID_REQUEST', 'Invalid agent.artifact.get payload', requestId)
+      }
+      return {
+        ok: true,
+        message: { version: OLA_REMOTE_RPC_VERSION, kind, requestId: reqId, grantId, artifactId }
       }
     }
 

@@ -58,6 +58,10 @@ export interface MemoryAutomationEntry {
   id: string
   workspaceId: string
   scope: MemoryAutomationScope
+  /** WP-4.2 optional 4-layer memory classification (L1/L2/L3/L4). */
+  memoryLayer?: 'L1_account' | 'L2_assistant' | 'L3_workspace' | 'L4_task' | null
+  assistantId?: string | null
+  ticketId?: string | null
   rootScope?: MemoryRootScope | null
   memoryRootId?: string | null
   jobId?: string | null

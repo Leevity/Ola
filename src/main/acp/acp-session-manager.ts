@@ -114,6 +114,7 @@ export interface AcpShareableSessionInfo {
   agentId: string
   workspaceId: string
   projectId?: string
+  ticketId?: string
   cwd: string
   status: AcpSessionStatus
   lastActivityAt: number
@@ -124,6 +125,7 @@ export interface AcpShareableSessionInfo {
 export class AcpSessionManager {
   private readonly sessions = new Map<string, ManagedSession>()
   private readonly hibernated = new Map<string, HibernatedSessionRecord>()
+  private readonly ticketBindings = new Map<string, string>()
   private readonly logs = new Map<string, string[]>()
   private readonly watchedWindows = new WeakSet<BrowserWindow>()
   private readonly observers = new Set<(sessionId: string, event: AcpSessionEvent) => void>()
@@ -151,6 +153,18 @@ export class AcpSessionManager {
     process.once('exit', this.onProcessExit)
   }
 
+  setSessionTicketId(sessionId: string, ticketId: string | null | undefined): void {
+    if (ticketId && ticketId.trim()) {
+      this.ticketBindings.set(sessionId, ticketId.trim())
+    } else {
+      this.ticketBindings.delete(sessionId)
+    }
+  }
+
+  getSessionTicketId(sessionId: string): string | undefined {
+    return this.ticketBindings.get(sessionId)
+  }
+
   private emitToWindow(owner: BrowserWindow, event: AcpSessionEvent): void {
     safeSendMessagePackToWindow(owner, IPC.ACP_EVENT, event)
   }
@@ -176,11 +190,13 @@ export class AcpSessionManager {
     for (const session of this.sessions.values()) {
       if (session.owner.isDestroyed()) continue
       if (workspaceId && session.workspaceId !== workspaceId) continue
+      const ticketId = this.ticketBindings.get(session.id)
       out.push({
         id: session.id,
         agentId: session.agentId,
         workspaceId: session.workspaceId,
         ...(session.projectId ? { projectId: session.projectId } : {}),
+        ...(ticketId ? { ticketId } : {}),
         cwd: session.cwd,
         status: session.status,
         lastActivityAt: session.lastActivityAt,
@@ -191,11 +207,13 @@ export class AcpSessionManager {
     for (const record of this.hibernated.values()) {
       if (record.owner.isDestroyed()) continue
       if (workspaceId && record.input.workspaceId !== workspaceId) continue
+      const ticketId = this.ticketBindings.get(record.id)
       out.push({
         id: record.id,
         agentId: record.input.agentId,
         workspaceId: record.input.workspaceId,
         ...(record.input.projectId ? { projectId: record.input.projectId } : {}),
+        ...(ticketId ? { ticketId } : {}),
         cwd: record.input.cwd,
         status: 'hibernated',
         lastActivityAt: record.hibernatedAt,

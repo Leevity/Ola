@@ -1,0 +1,17 @@
+[Unit]
+Description=Ola Headless Edge Node (ola-node)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env node /opt/ola-node/dist/node/ola-node.js --data-dir %h/.ola-node
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=%h/.ola-node
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=default.target

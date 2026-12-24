@@ -13,6 +13,16 @@ import {
   runPreCompactHooks,
   type CompactHookEmitter
 } from '@renderer/lib/agent/compaction-hooks'
+import {
+  allocateContextBudget,
+  auditContextBudget,
+  type ContextBudgetAllocation,
+  type ContextBudgetAudit,
+  type ContextBudgetUsage
+} from '../../../../shared/agent/context-budget'
+
+export { allocateContextBudget, auditContextBudget }
+export type { ContextBudgetAllocation, ContextBudgetAudit, ContextBudgetUsage }
 
 export type ManualCompressionResult = 'compressed' | 'skipped' | 'blocked' | 'failed'
 

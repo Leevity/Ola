@@ -25,6 +25,9 @@ import type { AgentNotificationPublisher } from './agent-notification-publisher'
 import { AgentTaskRouter, AgentTaskRoutingError } from './agent-task-routing'
 import type { AgentTaskScheduler } from './agent-task-scheduler'
 import { TerminalInputLeaseManager } from './terminal-input-lease'
+import type { EdgeOrchestrator } from '../../orchestrator/orchestrator'
+import type { ArtifactCollector } from '../../external-runners/artifact-collector'
+import type { ExternalRunnerDescriptor } from '../../external-runners/external-cli-runner'
 
 export interface AgentWorkspaceResolver {
   listAuthorizedWorkspaces: (
@@ -47,6 +50,9 @@ export interface AgentRpcGatewayOptions {
   audit?: RemoteAgentAuditLog
   leases?: TerminalInputLeaseManager
   notificationPublisher?: Pick<AgentNotificationPublisher, 'publish'>
+  orchestrator?: EdgeOrchestrator
+  artifacts?: ArtifactCollector
+  externalRunners?: readonly ExternalRunnerDescriptor[]
   workspaces: AgentWorkspaceResolver
   send: (connectionId: string, message: RemoteAgentRpcMessage) => void
   ensureVerificationKey?: () => Promise<void>
@@ -85,6 +91,9 @@ export class AgentRpcGateway {
   private readonly registry: AgentSessionRegistry
   private readonly authorization: AgentAuthorizationService
   private readonly notificationPublisher?: Pick<AgentNotificationPublisher, 'publish'>
+  private readonly orchestrator?: EdgeOrchestrator
+  private readonly artifacts?: ArtifactCollector
+  private readonly externalRunners?: readonly ExternalRunnerDescriptor[]
   private readonly workspaces: AgentWorkspaceResolver
   private readonly send: (connectionId: string, message: RemoteAgentRpcMessage) => void
   private readonly ensureVerificationKey?: () => Promise<void>
@@ -105,6 +114,9 @@ export class AgentRpcGateway {
     this.audit = options.audit ?? new RemoteAgentAuditLog()
     this.leases = options.leases ?? new TerminalInputLeaseManager()
     this.notificationPublisher = options.notificationPublisher
+    this.orchestrator = options.orchestrator
+    this.artifacts = options.artifacts
+    this.externalRunners = options.externalRunners
     this.workspaces = options.workspaces
     this.send = options.send
     this.ensureVerificationKey = options.ensureVerificationKey
@@ -270,11 +282,21 @@ export class AgentRpcGateway {
             this.buildProviderContext(grant),
             effectiveWorkspaceId
           )
+          const existingIds = new Set(items.map((p) => p.profileId))
+          const runnerProfiles = (this.externalRunners ?? [])
+            .filter((r) => r.available && !existingIds.has(`runner:${r.id}`))
+            .map((r) => ({
+              profileId: `runner:${r.id}`,
+              provider: 'external-acp' as const,
+              name: r.name,
+              description: `External CLI runner (${r.protocol}, mode=${r.defaultPermissionMode})`,
+              capabilities: ['session.read', 'session.create', 'session.prompt', 'session.cancel'] as const
+            }))
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.profile.list.ok',
             requestId: msg.requestId,
-            items
+            items: [...items, ...runnerProfiles.map((p) => ({ ...p, capabilities: [...p.capabilities] }))]
           })
           return
         }
@@ -1167,6 +1189,111 @@ export class AgentRpcGateway {
             requestId: msg.requestId,
             notificationId: msg.notificationId,
             acknowledgedAt
+          })
+          return
+        }
+
+        case 'agent.ticket.list': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
+            workspaceId: msg.workspaceId
+          })
+          activeGrant = grant
+          const effectiveWorkspaceId = msg.workspaceId ?? grant.scope.workspaceId
+          const items = this.orchestrator
+            ? this.orchestrator
+                .listTickets(effectiveWorkspaceId)
+                .slice(0, msg.limit ?? 50)
+                .map((t) => ({ ...t }))
+            : []
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.ticket.list.ok',
+            requestId: msg.requestId,
+            items
+          })
+          return
+        }
+
+        case 'agent.ticket.get': {
+          activeGrant = this.authorization.authorize(connectionId, msg.grantId, 'session.read')
+          const ticket = this.orchestrator?.getTicket(msg.ticketId) ?? null
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.ticket.get.ok',
+            requestId: msg.requestId,
+            ticket: ticket ? { ...ticket } : null
+          })
+          return
+        }
+
+        case 'agent.handoff.list': {
+          activeGrant = this.authorization.authorize(connectionId, msg.grantId, 'session.read')
+          const items = this.orchestrator
+            ? this.orchestrator
+                .listHandoffs(msg.ticketId)
+                .slice(0, msg.limit ?? 50)
+                .map((h) => ({ ...h }))
+            : []
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.handoff.list.ok',
+            requestId: msg.requestId,
+            items
+          })
+          return
+        }
+
+        case 'agent.orchestrator.confirm': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'approval.resolve')
+          activeGrant = grant
+          const res = this.orchestrator
+            ? this.orchestrator.confirmStep(msg.approvalId, msg.decision, grant.sourceNodeId)
+            : { ok: false }
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.orchestrator.confirm.ok',
+            requestId: msg.requestId,
+            approvalId: msg.approvalId,
+            ok: res.ok,
+            ...(res.ticketId ? { ticketId: res.ticketId } : {}),
+            ...(res.stepId ? { stepId: res.stepId } : {})
+          })
+          return
+        }
+
+        case 'agent.artifact.list': {
+          const grant = this.authorization.authorize(connectionId, msg.grantId, 'session.read', {
+            workspaceId: msg.workspaceId
+          })
+          activeGrant = grant
+          const items = this.artifacts
+            ? this.artifacts
+                .list({
+                  workspaceId: msg.workspaceId ?? grant.scope.workspaceId,
+                  ticketId: msg.ticketId,
+                  handoffId: msg.handoffId,
+                  limit: msg.limit ?? 50
+                })
+                .map((a) => ({ ...a }))
+            : []
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.artifact.list.ok',
+            requestId: msg.requestId,
+            items
+          })
+          return
+        }
+
+        case 'agent.artifact.get': {
+          activeGrant = this.authorization.authorize(connectionId, msg.grantId, 'session.read')
+          const found = this.artifacts?.get(msg.artifactId) ?? null
+          this.send(connectionId, {
+            version: OLA_REMOTE_RPC_VERSION,
+            kind: 'agent.artifact.get.ok',
+            requestId: msg.requestId,
+            artifact: found ? { ...found.meta } : null,
+            ...(found ? { content: found.content } : {})
           })
           return
         }
