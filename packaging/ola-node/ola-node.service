@@ -5,13 +5,37 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/env node /opt/ola-node/dist/node/ola-node.js --data-dir %h/.ola-node
+User=ola-node
+Group=ola-node
+UMask=0077
+WorkingDirectory=/var/lib/ola-node
+ExecStart=/usr/bin/env node /opt/ola-node/dist/node/ola-node.js --data-dir /var/lib/ola-node
 Restart=on-failure
 RestartSec=5
-NoNewPrivileges=true
+TimeoutStopSec=30
+
+# WP-SEC-5: Inject tokens via systemd LoadCredential instead of CLI arguments or plaintext config
+LoadCredential=ola-access-token:/etc/ola-node/access-token
+LoadCredential=ola-device-token:/etc/ola-node/device-token
+
+# WP-SEC-2: Least-privilege sandbox hardening
+NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=%h/.ola-node
+PrivateTmp=yes
+ProtectHome=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/ola-node
+
+# WP-SEC-2: Resource limits
+CPUQuota=200%
+MemoryMax=1G
+TasksMax=128
+
 Environment=NODE_ENV=production
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
