@@ -6,10 +6,10 @@
   --ola-surface: #ffffff;
   --ola-surface-raised: #f7f7f8;
   --ola-sidebar: #f7f7f8;
-  --ola-primary: #5b5fc7;
+  --ola-primary: #12604d;
   --ola-on-primary: #ffffff;
-  --ola-primary-soft: #eeeeff;
-  --ola-on-primary-soft: #4146a4;
+  --ola-primary-soft: #dcefe5;
+  --ola-on-primary-soft: #124d3d;
   --ola-text: #141416;
   --ola-text-secondary: #63636a;
   --ola-text-tertiary: #8e8e96;
@@ -22,10 +22,10 @@
   --ola-warning-soft: #fff3dd;
   --ola-danger: #b73546;
   --ola-danger-soft: #fcebf0;
-  --ola-info: #3f64b5;
+  --ola-info: #0f766e;
   --ola-code-surface: #f4f4f6;
   --ola-code-text: #27272a;
-  --ola-link: #4d51b5;
+  --ola-link: #12604d;
   --ola-radius-control: 8px;
   --ola-radius-panel: 12px;
   --ola-radius-dialog: 16px;
@@ -39,10 +39,10 @@
   --ola-surface: #18181b;
   --ola-surface-raised: #202024;
   --ola-sidebar: #141417;
-  --ola-primary: #a3a7ff;
-  --ola-on-primary: #141417;
-  --ola-primary-soft: #272840;
-  --ola-on-primary-soft: #dadcff;
+  --ola-primary: #87d8b7;
+  --ola-on-primary: #10291f;
+  --ola-primary-soft: #19352b;
+  --ola-on-primary-soft: #aeedd1;
   --ola-text: #f4f4f5;
   --ola-text-secondary: #a1a1aa;
   --ola-text-tertiary: #71717a;
@@ -55,10 +55,10 @@
   --ola-warning-soft: #3c3020;
   --ola-danger: #ff9b9b;
   --ola-danger-soft: #45272c;
-  --ola-info: #98bfff;
+  --ola-info: #5eead4;
   --ola-code-surface: #18181b;
   --ola-code-text: #d4d4d8;
-  --ola-link: #b0b4ff;
+  --ola-link: #87d8b7;
 }
 @media (prefers-color-scheme: dark) {
   :root:not(.light):not(.dark):not([data-theme]) {
@@ -66,10 +66,10 @@
     --ola-surface: #18181b;
     --ola-surface-raised: #202024;
     --ola-sidebar: #141417;
-    --ola-primary: #a3a7ff;
-    --ola-on-primary: #141417;
-    --ola-primary-soft: #272840;
-    --ola-on-primary-soft: #dadcff;
+    --ola-primary: #87d8b7;
+    --ola-on-primary: #10291f;
+    --ola-primary-soft: #19352b;
+    --ola-on-primary-soft: #aeedd1;
     --ola-text: #f4f4f5;
     --ola-text-secondary: #a1a1aa;
     --ola-text-tertiary: #71717a;
@@ -82,9 +82,9 @@
     --ola-warning-soft: #3c3020;
     --ola-danger: #ff9b9b;
     --ola-danger-soft: #45272c;
-    --ola-info: #98bfff;
+    --ola-info: #5eead4;
     --ola-code-surface: #18181b;
     --ola-code-text: #d4d4d8;
-    --ola-link: #b0b4ff;
+    --ola-link: #87d8b7;
   }
 }
