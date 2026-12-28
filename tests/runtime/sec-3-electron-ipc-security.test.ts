@@ -83,7 +83,7 @@ describe('WP-SEC-3 BrowserWindow isolation & CSP audit', () => {
     )
 
     expect(directives.get('default-src')).toEqual(["'self'"])
-    expect(directives.get('script-src')).toEqual(["'self'"])
+    expect(directives.get('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'"])
     expect(directives.get('script-src')).not.toContain("'unsafe-inline'")
     expect(directives.get('script-src')).not.toContain("'unsafe-eval'")
     expect(directives.get('object-src')).toEqual(["'none'"])

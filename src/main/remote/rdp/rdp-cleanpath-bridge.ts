@@ -1,5 +1,8 @@
 import { app } from 'electron'
 import { randomBytes } from 'crypto'
+import { readdir, readFile } from 'fs/promises'
+import { createServer } from 'http'
+import { createRequire } from 'module'
 import { createConnection, isIP, type Socket } from 'net'
 import { join } from 'path'
 import { connect as connectTls, type DetailedPeerCertificate, type TLSSocket } from 'tls'
@@ -234,6 +237,50 @@ function toBuffer(data: RawData): Buffer {
   return Buffer.alloc(0)
 }
 
+let cachedIronRdpWasmPromise: Promise<Buffer> | null = null
+
+async function resolveIronRdpWasmPath(): Promise<string> {
+  const candidates: string[] = []
+  try {
+    const nodeRequire = createRequire(import.meta.url)
+    candidates.push(nodeRequire.resolve('ironrdp-wasm/pkg/rdp_client_bg.wasm'))
+  } catch {
+    // Fall through to app/renderer asset locations.
+  }
+  try {
+    candidates.push(
+      join(app.getAppPath(), 'node_modules', 'ironrdp-wasm', 'pkg', 'rdp_client_bg.wasm')
+    )
+  } catch {
+    // Ignore when Electron app is unavailable in standalone unit tests.
+  }
+  for (const candidate of candidates) {
+    try {
+      await readFile(candidate)
+      return candidate
+    } catch {
+      // Try next candidate.
+    }
+  }
+  const rendererAssetsDir = join(__dirname, '..', 'renderer', 'assets')
+  const entries = await readdir(rendererAssetsDir)
+  const wasmFile = entries.find((entry) => /^rdp_client_bg(?:-[A-Za-z0-9_-]+)?\.wasm$/.test(entry))
+  if (!wasmFile) throw new Error('IronRDP WASM module not found')
+  return join(rendererAssetsDir, wasmFile)
+}
+
+function loadIronRdpWasmBytes(): Promise<Buffer> {
+  if (!cachedIronRdpWasmPromise) {
+    cachedIronRdpWasmPromise = resolveIronRdpWasmPath()
+      .then((wasmPath) => readFile(wasmPath))
+      .catch((error) => {
+        cachedIronRdpWasmPromise = null
+        throw error
+      })
+  }
+  return cachedIronRdpWasmPromise
+}
+
 export async function createRdpCleanPathBridge(
   host: string,
   port: number,
@@ -241,8 +288,34 @@ export async function createRdpCleanPathBridge(
 ): Promise<LanBridge> {
   const token = randomBytes(24).toString('hex')
   const path = `/remote/rdp/${token}`
+  const wasmPath = `${path}/ironrdp.wasm`
   const expectedDestination = `${host}:${port}`
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, perMessageDeflate: false })
+  const httpServer = createServer((request, response) => {
+    if (request.method === 'GET' && request.url === wasmPath) {
+      void loadIronRdpWasmBytes()
+        .then((wasmBytes) => {
+          response.writeHead(200, {
+            'Content-Type': 'application/wasm',
+            'Content-Length': String(wasmBytes.byteLength),
+            'Cache-Control': 'private, max-age=3600',
+            'Access-Control-Allow-Origin': '*'
+          })
+          response.end(wasmBytes)
+        })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          response.writeHead(500, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Access-Control-Allow-Origin': '*'
+          })
+          response.end(message)
+        })
+      return
+    }
+    response.writeHead(404)
+    response.end('Not found')
+  })
+  const server = new WebSocketServer({ server: httpServer, perMessageDeflate: false })
   const clients = new Set<WebSocket>()
   const sockets = new Set<Socket>()
 
@@ -296,12 +369,14 @@ export async function createRdpCleanPathBridge(
   })
 
   await new Promise<void>((resolve, reject) => {
-    server.once('listening', resolve)
-    server.once('error', reject)
+    httpServer.once('listening', resolve)
+    httpServer.once('error', reject)
+    httpServer.listen(0, '127.0.0.1')
   })
-  const address = server.address()
+  const address = httpServer.address()
   if (!address || typeof address === 'string') {
     server.close()
+    httpServer.close()
     throw new Error('Failed to start the built-in RDP bridge')
   }
   return {
@@ -312,6 +387,7 @@ export async function createRdpCleanPathBridge(
       clients.clear()
       sockets.clear()
       server.close()
+      httpServer.close()
     }
   }
 }

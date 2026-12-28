@@ -152,6 +152,40 @@ function mapPointerToCanvas(
 
 type RdpStage = 'credential' | 'engine' | 'bridge' | 'authentication' | 'desktop'
 
+let ironRdpInitPromise: Promise<void> | null = null
+
+function resolveIronRdpWasmUrl(viewerUrl: string): string {
+  try {
+    const bridgeUrl = new URL(viewerUrl)
+    if (
+      (bridgeUrl.protocol === 'ws:' || bridgeUrl.protocol === 'wss:') &&
+      (bridgeUrl.hostname === '127.0.0.1' || bridgeUrl.hostname === 'localhost')
+    ) {
+      bridgeUrl.protocol = bridgeUrl.protocol === 'wss:' ? 'https:' : 'http:'
+      bridgeUrl.pathname = `${bridgeUrl.pathname.replace(/\/$/, '')}/ironrdp.wasm`
+      return bridgeUrl.toString()
+    }
+  } catch {
+    // Fall back to the bundled asset URL.
+  }
+  return ironRdpWasmUrl
+}
+
+function ensureIronRdpInitialized(viewerUrl: string): Promise<void> {
+  if (!ironRdpInitPromise) {
+    const wasmUrl = resolveIronRdpWasmUrl(viewerUrl)
+    ironRdpInitPromise = initIronRdp({ module_or_path: wasmUrl })
+      .then(() => {
+        setup('warn')
+      })
+      .catch((error) => {
+        ironRdpInitPromise = null
+        throw error
+      })
+  }
+  return ironRdpInitPromise
+}
+
 function stringifyRdpFailure(reason: unknown): string {
   if (reason instanceof Error) return reason.message || reason.name
   if (typeof reason === 'string') return reason
@@ -206,6 +240,13 @@ function classifyRdpFailure(
   t: ReturnType<typeof useTranslation>['t']
 ): { title: string; message: string; detail: string } {
   const detail = stringifyRdpFailure(reason)
+  if (stage === 'engine') {
+    return {
+      title: t('remote.rdpStageFailed', { stage: t(`remote.rdpStage.${stage}`) }),
+      message: t('remote.rdpUnknownFailedHint'),
+      detail
+    }
+  }
   const normalized = detail.toLowerCase()
   if (/logon|credential|password|username|credssp|authentication|access.?denied/.test(normalized)) {
     return {
@@ -305,8 +346,7 @@ export function IronRdpViewer({
       }
       currentStage = 'engine'
       setStage(currentStage)
-      await initIronRdp({ module_or_path: ironRdpWasmUrl })
-      setup('warn')
+      await ensureIronRdpInitialized(viewerUrl)
       if (disposed) return
       const viewportBounds = viewport.getBoundingClientRect()
       const width = Math.max(640, Math.round(viewportBounds.width || 1280))
