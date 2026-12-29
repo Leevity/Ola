@@ -2279,8 +2279,9 @@
       "cloud": "Cloud analysis"
     },
     "tabs": {
-      "chat": "Diagnostics",
-      "models": "Models"
+      "chat": "Assistant",
+      "models": "Models",
+      "skills": "Skills"
     },
     "quick": {
       "envCheck": "Env check",
@@ -2304,7 +2305,17 @@
     },
     "confirm": {
       "deny": "Deny",
-      "approve": "Approve & Continue"
+      "approve": "Approve & Continue",
+      "awaiting": "Pending",
+      "confirmed": "Applied",
+      "undone": "Undone",
+      "cancelled": "Cancelled",
+      "before": "Before",
+      "after": "After",
+      "cancel": "Cancel",
+      "execute": "Confirm & Run",
+      "applyNow": "Apply Now",
+      "undo": "Undo"
     },
     "models": {
       "hardwareTitle": "Hardware & Engine",
@@ -2390,6 +2401,63 @@
       "copyLogs": "Copy",
       "copied": "Copied",
       "noLogs": "(no llama-server logs yet)"
+    },
+    "providerDraft": {
+      "saved": "Saved & Enabled",
+      "cancelled": "Cancelled",
+      "summaryBadge": "{{autoFilled}} prefilled · {{missing}} missing",
+      "savedHint": "Provider is now live and selectable in the main chat model switcher.",
+      "cancelledHint": "Provider setup was cancelled. No changes were made.",
+      "displayName": "Display Name",
+      "modelId": "Default Model ID",
+      "baseUrl": "Base URL",
+      "apiKey": "API Key",
+      "autoFilled": "Prefilled",
+      "required": "Required · Encrypted",
+      "configuredKeep": "Configured (leave blank to keep)",
+      "optional": "No API Key Required",
+      "securityNote": "API keys are written directly to the encrypted main-process vault and never enter chat history or local model context.",
+      "setAsDefault": "Set as default chat model after saving",
+      "cancel": "Cancel",
+      "test": "Test Connection",
+      "save": "Save & Enable"
+    },
+    "skills": {
+      "searchPlaceholder": "Search skills, examples, or ID…",
+      "reload": "Reload",
+      "openDir": "Custom Folder",
+      "empty": "No matching skills found. Try another category or clear the search.",
+      "sourceBuiltin": "Built-in",
+      "sourceUser": "Custom",
+      "tryExamples": "Try it",
+      "categories": {
+        "all": "All",
+        "system-config": "System Config",
+        "provider-setup": "Providers",
+        "onboarding": "Onboarding",
+        "automation": "Automation",
+        "diagnostics": "Diagnostics"
+      },
+      "risk": {
+        "low": "Low Risk",
+        "medium": "Confirm Required",
+        "high": "High Risk"
+      },
+      "tools": {
+        "file_list": "List Directory",
+        "file_read": "Read File",
+        "settings_get": "Read Settings",
+        "settings_update": "Update Settings",
+        "provider_list": "List Providers",
+        "provider_diagnose": "Diagnose Providers",
+        "provider_prepare_config": "Provider Setup Card",
+        "mcp_list": "List MCP",
+        "mcp_toggle": "Toggle MCP",
+        "sync_status": "Sync Status",
+        "sync_toggle": "Toggle Sync",
+        "cron_list": "List Cron Jobs",
+        "cron_toggle": "Toggle Cron Job"
+      }
     }
   },
   "ziwei": {

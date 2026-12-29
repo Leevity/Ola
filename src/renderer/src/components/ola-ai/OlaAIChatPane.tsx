@@ -38,6 +38,7 @@ export function OlaAIChatPane(): React.JSX.Element {
   const [commandMenuOpen, setCommandMenuOpen] = useState(false)
   const commandMenuRef = useRef<HTMLDivElement>(null)
   const messages = useOlaAIButlerStore((s) => s.messages)
+  const skills = useOlaAIButlerStore((s) => s.skills)
   const pendingConfirmation = useOlaAIButlerStore((s) => s.pendingConfirmation)
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const sendPrompt = useOlaAIButlerStore((s) => s.sendPrompt)
@@ -97,6 +98,27 @@ export function OlaAIChatPane(): React.JSX.Element {
     void sendPrompt(text)
   }
 
+  const featuredExamples = (() => {
+    const priority = ['app-settings-config', 'provider-setup-wizard', 'onboarding-quick-setup']
+    const enabled = skills.filter((s) => s.enabled && s.examples.length > 0)
+    const sorted = [...enabled].sort((a, b) => {
+      const ia = priority.indexOf(a.id)
+      const ib = priority.indexOf(b.id)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return 0
+    })
+    const pills: string[] = []
+    for (const s of sorted) {
+      for (const ex of s.examples) {
+        if (!pills.includes(ex)) pills.push(ex)
+        if (pills.length >= 6) return pills
+      }
+    }
+    return pills
+  })()
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
@@ -121,6 +143,21 @@ export function OlaAIChatPane(): React.JSX.Element {
               onRunPlaybook={(id) => void runPlaybook(id)}
               onQuickPrompt={(prompt) => void sendPrompt(prompt)}
             />
+            {featuredExamples.length > 0 ? (
+              <div className="flex max-w-xl flex-wrap items-center justify-center gap-2">
+                {featuredExamples.map((example) => (
+                  <button
+                    key={example}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => void sendPrompt(example)}
+                    className="rounded-full border border-border/80 bg-muted/30 px-3 py-1 text-[11px] text-foreground transition-colors hover:border-primary/60 hover:bg-primary/5 disabled:opacity-50"
+                  >
+                    {example}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-4">

@@ -2462,8 +2462,9 @@
       "cloud": "云端分析"
     },
     "tabs": {
-      "chat": "智能诊断",
-      "models": "模型管理"
+      "chat": "智能对话",
+      "models": "模型管理",
+      "skills": "能力中心"
     },
     "quick": {
       "envCheck": "环境体检",
@@ -2487,7 +2488,17 @@
     },
     "confirm": {
       "deny": "拒绝",
-      "approve": "确认并继续"
+      "approve": "确认并继续",
+      "awaiting": "待确认",
+      "confirmed": "已执行",
+      "undone": "已撤销",
+      "cancelled": "已取消",
+      "before": "变更前",
+      "after": "变更后",
+      "cancel": "取消",
+      "execute": "确认执行",
+      "applyNow": "立即应用",
+      "undo": "撤销"
     },
     "models": {
       "hardwareTitle": "硬件与引擎",
@@ -2573,6 +2584,63 @@
       "copyLogs": "复制",
       "copied": "已复制",
       "noLogs": "（暂无 llama-server 日志）"
+    },
+    "providerDraft": {
+      "saved": "已保存并启用",
+      "cancelled": "已取消",
+      "summaryBadge": "已预填 {{autoFilled}} 项 · 待补全 {{missing}} 项",
+      "savedHint": "服务商配置已生效，可在主对话模型选择器中直接使用。",
+      "cancelledHint": "本次服务商配置已取消，未做修改。",
+      "displayName": "显示名称",
+      "modelId": "默认模型 ID",
+      "baseUrl": "接口地址 (Base URL)",
+      "apiKey": "API Key",
+      "autoFilled": "已预填",
+      "required": "必填 · 加密直存",
+      "configuredKeep": "已配置（留空保持）",
+      "optional": "无需 API Key",
+      "securityNote": "API Key 仅通过安全通道直写主进程加密凭据库，绝不进入聊天记录或本地模型上下文。",
+      "setAsDefault": "保存后设为默认对话模型",
+      "cancel": "取消",
+      "test": "测试连接",
+      "save": "保存并启用"
+    },
+    "skills": {
+      "searchPlaceholder": "搜索能力、示例或 Skill ID…",
+      "reload": "重新加载",
+      "openDir": "自定义目录",
+      "empty": "未找到匹配的 Skill，尝试切换分类或清空搜索关键词。",
+      "sourceBuiltin": "内置",
+      "sourceUser": "自定义",
+      "tryExamples": "试一试",
+      "categories": {
+        "all": "全部",
+        "system-config": "系统配置",
+        "provider-setup": "模型服务商",
+        "onboarding": "上手向导",
+        "automation": "自动化",
+        "diagnostics": "诊断"
+      },
+      "risk": {
+        "low": "低风险",
+        "medium": "需确认",
+        "high": "高风险"
+      },
+      "tools": {
+        "file_list": "列出目录",
+        "file_read": "读取文件",
+        "settings_get": "读取设置",
+        "settings_update": "修改设置",
+        "provider_list": "查看服务商",
+        "provider_diagnose": "诊断服务商",
+        "provider_prepare_config": "服务商配置卡",
+        "mcp_list": "查看 MCP",
+        "mcp_toggle": "启停 MCP",
+        "sync_status": "同步状态",
+        "sync_toggle": "开关同步",
+        "cron_list": "定时任务列表",
+        "cron_toggle": "启停定时任务"
+      }
     }
   },
   "ziwei": {

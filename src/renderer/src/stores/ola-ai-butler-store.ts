@@ -33,6 +33,7 @@ import type {
   ButlerActionConfirmResult,
   ButlerConfigDraft,
   ButlerHistoryMessage,
+  ButlerSkillDefinition,
   PendingButlerAction
 } from '../../../shared/local-llm/butler-skill-contracts'
 import { detectHighRiskButlerIntent } from '../../../shared/local-llm/system-butler'
@@ -123,11 +124,12 @@ interface CloudEscalateIpcResult {
 
 interface OlaAIButlerState {
   isOpen: boolean
-  activeTab: 'chat' | 'models'
+  activeTab: 'chat' | 'skills' | 'models'
   sessionKind: typeof SYSTEM_BUTLER_SESSION_KIND
   messages: OlaAIButlerMessage[]
   hardware: HardwareProbeResult | null
   models: LocalModelListItem[]
+  skills: ButlerSkillDefinition[]
   status: LocalLlmStatusSnapshot | null
   runtimeConfig: LocalLlmRuntimeConfig | null
   recentLogs: string[]
@@ -142,11 +144,15 @@ interface OlaAIButlerState {
 
   setOpen: (open: boolean) => void
   toggleOpen: () => void
-  setActiveTab: (tab: 'chat' | 'models') => void
+  setActiveTab: (tab: 'chat' | 'skills' | 'models') => void
   clearError: () => void
   clearMessages: () => void
   initListeners: () => void
   refreshAll: () => Promise<void>
+  loadSkills: () => Promise<ButlerSkillDefinition[]>
+  toggleSkill: (skillId: string, enabled: boolean) => Promise<void>
+  reloadSkills: () => Promise<ButlerSkillDefinition[]>
+  openSkillsDir: () => Promise<void>
   probeHardware: () => Promise<void>
   downloadModel: (modelId: string) => Promise<void>
   cancelDownload: () => Promise<void>
@@ -489,6 +495,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       messages: [],
       hardware: null,
       models: [],
+      skills: [],
       status: null,
       runtimeConfig: null,
       recentLogs: [],
@@ -528,22 +535,76 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
       refreshAll: async () => {
         try {
-          const [hardware, models, status, runtimeConfig] = await Promise.all([
+          const [hardware, models, status, runtimeConfig, skills] = await Promise.all([
             ipcClient.invoke(IPC.LOCAL_LLM_PROBE_HARDWARE) as Promise<HardwareProbeResult>,
             ipcClient.invoke(IPC.LOCAL_LLM_LIST_MODELS) as Promise<LocalModelListItem[]>,
             ipcClient.invoke(IPC.LOCAL_LLM_STATUS) as Promise<LocalLlmStatusSnapshot>,
             ipcClient
               .invoke(IPC.LOCAL_LLM_GET_CONFIG)
-              .catch(() => null) as Promise<LocalLlmRuntimeConfig | null>
+              .catch(() => null) as Promise<LocalLlmRuntimeConfig | null>,
+            ipcClient
+              .invoke(IPC.LOCAL_LLM_LIST_SKILLS)
+              .catch(() => []) as Promise<ButlerSkillDefinition[]>
           ])
           set({
             hardware,
             models,
             status,
             ...(runtimeConfig ? { runtimeConfig } : {}),
+            skills: Array.isArray(skills) ? skills : [],
             downloadProgress: status.download,
             error: null
           })
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
+        }
+      },
+
+      loadSkills: async () => {
+        try {
+          const skills = (await ipcClient.invoke(
+            IPC.LOCAL_LLM_LIST_SKILLS
+          )) as ButlerSkillDefinition[]
+          const normalized = Array.isArray(skills) ? skills : []
+          set({ skills: normalized })
+          return normalized
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
+          return get().skills
+        }
+      },
+
+      toggleSkill: async (skillId, enabled) => {
+        try {
+          const skills = (await ipcClient.invoke(IPC.LOCAL_LLM_TOGGLE_SKILL, {
+            skillId,
+            enabled
+          })) as ButlerSkillDefinition[]
+          if (Array.isArray(skills)) {
+            set({ skills })
+          }
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
+        }
+      },
+
+      reloadSkills: async () => {
+        try {
+          const skills = (await ipcClient.invoke(
+            IPC.LOCAL_LLM_RELOAD_SKILLS
+          )) as ButlerSkillDefinition[]
+          const normalized = Array.isArray(skills) ? skills : []
+          set({ skills: normalized })
+          return normalized
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
+          return get().skills
+        }
+      },
+
+      openSkillsDir: async () => {
+        try {
+          await ipcClient.invoke(IPC.LOCAL_LLM_OPEN_SKILLS_DIR)
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err) })
         }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Clock, Cpu, ExternalLink, FileText, MessageSquare, ShieldCheck, X } from 'lucide-react'
+import { Clock, Cpu, ExternalLink, FileText, MessageSquare, ShieldCheck, Sparkles, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { StatusBadge } from '@renderer/components/ui/StatusBadge'
@@ -9,6 +9,7 @@ import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
 import { formatOlaAiError } from './format-error'
 import { OlaAIChatPane } from './OlaAIChatPane'
 import { OlaAIModelDrawer } from './OlaAIModelDrawer'
+import { OlaAISkillsDrawer } from './OlaAISkillsDrawer'
 
 interface OlaAIModalProps {
   standalone?: boolean
@@ -20,6 +21,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   const scheduleMenuRef = useRef<HTMLDivElement>(null)
   const isOpen = useOlaAIButlerStore((s) => s.isOpen)
   const activeTab = useOlaAIButlerStore((s) => s.activeTab)
+  const skills = useOlaAIButlerStore((s) => s.skills)
   const status = useOlaAIButlerStore((s) => s.status)
   const runtimeConfig = useOlaAIButlerStore((s) => s.runtimeConfig)
   const error = useOlaAIButlerStore((s) => s.error)
@@ -72,6 +74,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   if ((!standalone && !isOpen) || typeof document === 'undefined') return null
 
   const strictLocalOnly = runtimeConfig?.strictLocalOnly ?? true
+  const enabledSkillCount = skills.filter((skill) => skill.enabled).length
 
   const engineStatusKind: 'local' | 'cloud' | 'unconfigured' =
     status?.engineState === 'running'
@@ -146,7 +149,26 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
             )}
           >
             <MessageSquare className="size-3.5" />
-            {t('olaAi.tabs.chat', { defaultValue: 'Diagnostics' })}
+            {t('olaAi.tabs.chat', { defaultValue: '智能对话' })}
+          </button>
+          <button
+            type="button"
+            data-testid="ola-ai-tab-skills"
+            onClick={() => setActiveTab('skills')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
+              activeTab === 'skills'
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            <Sparkles className="size-3.5" />
+            <span>{t('olaAi.tabs.skills', { defaultValue: '能力中心' })}</span>
+            {skills.length > 0 ? (
+              <span className="rounded-full bg-primary/10 px-1.5 py-0 text-[10px] font-semibold text-primary">
+                {enabledSkillCount}
+              </span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -159,7 +181,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
             )}
           >
             <Cpu className="size-3.5" />
-            {t('olaAi.tabs.models', { defaultValue: 'Models' })}
+            {t('olaAi.tabs.models', { defaultValue: '模型管理' })}
           </button>
         </div>
 
@@ -245,6 +267,10 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
 
       {activeTab === 'chat' ? (
         <OlaAIChatPane />
+      ) : activeTab === 'skills' ? (
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <OlaAISkillsDrawer />
+        </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-hidden">
           <OlaAIModelDrawer />
