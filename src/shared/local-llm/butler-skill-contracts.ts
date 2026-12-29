@@ -54,6 +54,56 @@ export interface ButlerSettingsAppliedPayload {
   appliedAt: number
 }
 
+export type ButlerDraftFieldType = 'text' | 'url' | 'secret' | 'select' | 'boolean'
+export type ButlerConfigDraftKind = 'provider' | 'mcp' | 'cron'
+export type ButlerConfigDraftStatus = 'collecting' | 'ready' | 'testing' | 'saved' | 'cancelled'
+
+export interface ButlerDraftField {
+  key: string
+  label: string
+  type: ButlerDraftFieldType
+  /** Never populated for `type === 'secret'` fields. */
+  value?: string | boolean
+  required: boolean
+  autoFilled: boolean
+  missing: boolean
+  placeholder?: string
+  options?: string[]
+  /** Set on secret fields to indicate whether a credential already exists without leaking it. */
+  configured?: boolean
+  maskedHint?: string
+}
+
+export interface ButlerConfigDraftTestResult {
+  ok: boolean
+  latencyMs?: number
+  modelCount?: number
+  discoveredModels?: string[]
+  message: string
+}
+
+export interface ButlerConfigDraft {
+  draftId: string
+  kind: ButlerConfigDraftKind
+  title: string
+  presetId?: string
+  protocol?: string
+  existingProviderId?: string
+  setAsDefault?: boolean
+  requiresApiKey?: boolean
+  fields: ButlerDraftField[]
+  status: ButlerConfigDraftStatus
+  testResult?: ButlerConfigDraftTestResult
+  createdAt: number
+  updatedAt: number
+  expiresAt: number
+}
+
+export interface ButlerHistoryMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 export interface ButlerToolSchema {
   name: string
   label: string

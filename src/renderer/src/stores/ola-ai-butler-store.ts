@@ -31,6 +31,8 @@ import {
 } from '../../../shared/local-llm/contracts'
 import type {
   ButlerActionConfirmResult,
+  ButlerConfigDraft,
+  ButlerHistoryMessage,
   PendingButlerAction
 } from '../../../shared/local-llm/butler-skill-contracts'
 import { detectHighRiskButlerIntent } from '../../../shared/local-llm/system-butler'
@@ -74,6 +76,7 @@ export interface OlaAIButlerMessage {
   pendingActionStatus?: 'pending' | 'confirmed' | 'rejected' | 'undone'
   pendingActionResultText?: string
   pendingActionUndoPatch?: Record<string, unknown>
+  configDraft?: ButlerConfigDraft
   strictLocalBlocked?: boolean
 }
 
@@ -104,6 +107,7 @@ interface LocalInferIpcResult {
   toolName?: string
   localAnswer?: string
   pendingAction?: PendingButlerAction
+  configDraft?: ButlerConfigDraft
   strictLocalBlocked?: boolean
   matchedSkillIds?: string[]
 }
@@ -131,6 +135,7 @@ interface OlaAIButlerState {
   downloadProgress: LocalModelDownloadProgress | null
   mcpServers: OlaAIMcpSummary[]
   pendingConfirmation: OlaAIPendingConfirmation | null
+  activeDraftId: string | null
   isBusy: boolean
   error: string | null
   listenersInitialized: boolean
@@ -489,6 +494,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       downloadProgress: null,
       mcpServers: [],
       pendingConfirmation: null,
+      activeDraftId: null,
       isBusy: false,
       error: null,
       listenersInitialized: false,
@@ -497,7 +503,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       toggleOpen: () => set((state) => ({ isOpen: !state.isOpen })),
       setActiveTab: (tab) => set({ activeTab: tab }),
       clearError: () => set({ error: null }),
-      clearMessages: () => set({ messages: [], pendingConfirmation: null }),
+      clearMessages: () => set({ messages: [], pendingConfirmation: null, activeDraftId: null }),
 
       initListeners: () => {
         if (get().listenersInitialized) return
@@ -793,11 +799,24 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
         set({ isBusy: true })
         try {
+          // Build redacted multi-turn history (last 6 turns = 12 messages, excluding the message just appended).
+          const history: ButlerHistoryMessage[] = get()
+            .messages.slice(0, -1)
+            .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text.trim().length > 0)
+            .slice(-12)
+            .map((m) => ({
+              role: m.role as 'user' | 'assistant',
+              content: redactBriefingSecrets(m.text.slice(0, 400))
+            }))
+          const activeDraftId = get().activeDraftId ?? undefined
+
           // Always ask Main first: it executes read-only workspace requests itself and starts the
           // selected local model on demand (the engine is not auto-started and unloads when idle).
           // Main reports 'unavailable' when no local engine can run, which falls through to cloud.
           const localResult = (await ipcClient.invoke(IPC.LOCAL_LLM_INFER, {
-            prompt: text
+            prompt: text,
+            ...(history.length > 0 ? { history } : {}),
+            ...(activeDraftId ? { activeDraftId } : {})
           })) as LocalInferIpcResult
 
           if (localResult.decision.outcome === 'ask_user') {
@@ -851,6 +870,15 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
           if (localResult.engine === 'local' && localResult.decision.outcome === 'acted') {
             set((state) => ({
+              ...(localResult.configDraft
+                ? {
+                    activeDraftId:
+                      localResult.configDraft.status === 'saved' ||
+                      localResult.configDraft.status === 'cancelled'
+                        ? null
+                        : localResult.configDraft.draftId
+                  }
+                : {}),
               messages: appendMessage(
                 state.messages,
                 makeMessage({
@@ -866,7 +894,8 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                         pendingAction: localResult.pendingAction,
                         pendingActionStatus: 'pending' as const
                       }
-                    : {})
+                    : {}),
+                  ...(localResult.configDraft ? { configDraft: localResult.configDraft } : {})
                 })
               )
             }))

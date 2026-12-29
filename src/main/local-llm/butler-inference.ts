@@ -17,6 +17,8 @@ import {
 } from '../../shared/local-llm/contracts'
 import {
   isButlerHostAllowedTool,
+  type ButlerConfigDraft,
+  type ButlerHistoryMessage,
   type PendingButlerAction
 } from '../../shared/local-llm/butler-skill-contracts'
 import { SYSTEM_BUTLER_PROMPT } from '../../shared/local-llm/system-butler'
@@ -38,6 +40,10 @@ import {
   parseButlerToolCalls,
   stripToolCallMarkup
 } from './butler-local-tools'
+import {
+  ButlerConfigDraftStore,
+  getButlerConfigDraftStore
+} from './butler-config-draft-store'
 import { ButlerSkillRegistry, getButlerSkillRegistry } from './butler-skill-registry'
 import fs from 'node:fs'
 import { homedir } from 'node:os'
@@ -60,6 +66,8 @@ export interface ButlerLocalInferResult {
   strictLocalBlocked?: boolean
   /** Pending write action awaiting explicit user confirmation via LOCAL_LLM_CONFIRM_ACTION. */
   pendingAction?: PendingButlerAction
+  /** Active multi-turn configuration draft to render as a secure mini-form card. */
+  configDraft?: ButlerConfigDraft
   /**
    * Direct local chat answer (no routing prompt) produced when the router escalated
    * (e.g. returned unknown for ordinary Q&A) while the local engine is running.
@@ -105,7 +113,29 @@ export interface ButlerInferenceDeps {
   }) => Promise<Response>
   timeoutMs?: number
   skillRegistry?: ButlerSkillRegistry
+  draftStore?: ButlerConfigDraftStore
+  history?: ButlerHistoryMessage[]
+  activeDraftId?: string
   strictLocalOnly?: boolean
+}
+
+const MAX_HISTORY_MESSAGES = 12
+const MAX_HISTORY_CHARS = 400
+
+function sanitizeHistoryMessages(history?: ButlerHistoryMessage[]): ButlerHistoryMessage[] {
+  if (!Array.isArray(history) || history.length === 0) return []
+  const cleaned: ButlerHistoryMessage[] = []
+  for (const item of history.slice(-MAX_HISTORY_MESSAGES)) {
+    if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue
+    if (typeof item.content !== 'string') continue
+    const redacted = redactBriefingSecrets(item.content.trim())
+    if (!redacted) continue
+    cleaned.push({
+      role: item.role,
+      content: redacted.length > MAX_HISTORY_CHARS ? `${redacted.slice(0, MAX_HISTORY_CHARS)}…` : redacted
+    })
+  }
+  return cleaned
 }
 
 const DEFAULT_LOCAL_TIMEOUT_MS = 12_000
@@ -335,7 +365,7 @@ async function runLocalSkillCompletion(
   systemPrompt: string,
   userPrompt: string,
   runtimeConfig: LocalLlmRuntimeConfig,
-  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs'> = {}
+  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs' | 'history'> = {}
 ): Promise<string | null> {
   const fetchFn = deps.fetchFn ?? fetch
   const controller = new AbortController()
@@ -343,6 +373,7 @@ async function runLocalSkillCompletion(
   try {
     const base = endpoint.baseUrl.replace(/\/+$/, '')
     const url = base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`
+    const history = sanitizeHistoryMessages(deps.history)
     const response = await fetchFn(url, {
       method: 'POST',
       headers: {
@@ -356,6 +387,7 @@ async function runLocalSkillCompletion(
         max_tokens: runtimeConfig.maxTokens,
         messages: [
           { role: 'system', content: systemPrompt },
+          ...history,
           { role: 'user', content: userPrompt }
         ]
       }),
@@ -425,9 +457,15 @@ export async function runLocalButlerInference(
   service: Pick<LocalLlmService, 'getActiveEndpointInfo' | 'recordMetrics'> &
     Partial<Pick<LocalLlmService, 'ensureEngineRunning' | 'getRuntimeConfig' | 'getStatus'>>,
   prompt: string,
-  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs' | 'skillRegistry' | 'strictLocalOnly'> = {}
+  deps: Pick<
+    ButlerInferenceDeps,
+    'fetchFn' | 'timeoutMs' | 'skillRegistry' | 'draftStore' | 'history' | 'activeDraftId' | 'strictLocalOnly'
+  > = {}
 ): Promise<ButlerLocalInferResult> {
   const startedAt = Date.now()
+  const draftStore = deps.draftStore ?? getButlerConfigDraftStore()
+  const draftContextSummary = draftStore.buildDraftContextSummary(deps.activeDraftId)
+  const sanitizedHistory = sanitizeHistoryMessages(deps.history)
   const hasRuntimeConfig = typeof service.getRuntimeConfig === 'function'
   const runtimeConfig: LocalLlmRuntimeConfig = hasRuntimeConfig
     ? service.getRuntimeConfig!()
@@ -506,14 +544,18 @@ export async function runLocalButlerInference(
   const matchedSkills = skillRegistry.matchSkills(prompt, { topK: 2 })
   if (matchedSkills.length > 0) {
     const matchedSkillIds = matchedSkills.map((m) => m.skill.id)
-    const { systemPrompt, allowedTools } = skillRegistry.buildSkillExecutionPrompt(matchedSkills)
+    const { systemPrompt: baseSystemPrompt, allowedTools } =
+      skillRegistry.buildSkillExecutionPrompt(matchedSkills)
+    const systemPrompt = draftContextSummary
+      ? `${baseSystemPrompt}\n\n${draftContextSummary}`
+      : baseSystemPrompt
     const allowedSet = new Set(allowedTools)
     const rawOutput = await runLocalSkillCompletion(
       endpoint,
       systemPrompt,
       prompt,
       runtimeConfig,
-      deps
+      { ...deps, history: sanitizedHistory }
     )
     const latencyMs = Date.now() - startedAt
     service.recordMetrics({ ttftMs: latencyMs })
@@ -621,7 +663,9 @@ export async function runLocalButlerInference(
   if (modelProfile === 'general-instruct') {
     const localAnswer = await runLocalButlerChat(endpoint, prompt, {
       ...deps,
-      runtimeConfig
+      runtimeConfig,
+      history: sanitizedHistory,
+      draftContextSummary
     })
     const latencyMs = Date.now() - startedAt
     service.recordMetrics({ ttftMs: latencyMs })
@@ -675,7 +719,12 @@ export async function runLocalButlerInference(
     // with the local model instead of forcing a cloud escalation that may fail (e.g. HTTP 402).
     let localAnswer =
       decision.outcome === 'escalated'
-        ? await runLocalButlerChat(endpoint, prompt, { ...deps, runtimeConfig })
+        ? await runLocalButlerChat(endpoint, prompt, {
+            ...deps,
+            runtimeConfig,
+            history: sanitizedHistory,
+            draftContextSummary
+          })
         : null
     // The router may escalate while its raw output is an XML-style tool call (e.g. bash).
     const rawRouter = decision.rawOutput ?? ''
@@ -807,7 +856,10 @@ export function resolveButlerWorkspace(): string {
 export async function runLocalButlerChat(
   endpoint: { baseUrl: string; token: string; modelId: string },
   prompt: string,
-  deps: Pick<ButlerInferenceDeps, 'fetchFn'> & { runtimeConfig?: LocalLlmRuntimeConfig } = {}
+  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'history'> & {
+    runtimeConfig?: LocalLlmRuntimeConfig
+    draftContextSummary?: string | null
+  } = {}
 ): Promise<string | null> {
   const fetchFn = deps.fetchFn ?? fetch
   const cfg = deps.runtimeConfig ?? DEFAULT_LOCAL_LLM_RUNTIME_CONFIG
@@ -816,6 +868,12 @@ export async function runLocalButlerChat(
   try {
     const base = endpoint.baseUrl.replace(/\/+$/, '')
     const url = base.endsWith('/v1') ? base + '/chat/completions' : base + '/v1/chat/completions'
+    const history = sanitizeHistoryMessages(deps.history)
+    const systemContent = [
+      SYSTEM_BUTLER_PROMPT,
+      '你是 Ola 的内置助理「小欧」。请直接回答用户的问题；使用用户使用的语言（默认简体中文），简洁友好。不要输出工具调用或 XML 标签。',
+      ...(deps.draftContextSummary ? [deps.draftContextSummary] : [])
+    ].join('\n')
     const response = await fetchFn(url, {
       method: 'POST',
       headers: {
@@ -827,15 +885,7 @@ export async function runLocalButlerChat(
         temperature: cfg.temperature,
         top_p: cfg.topP,
         max_tokens: cfg.maxTokens,
-        messages: [
-          {
-            role: 'system',
-            content:
-              SYSTEM_BUTLER_PROMPT +
-              '\n你是 Ola 的内置助理「小欧」。请直接回答用户的问题；使用用户使用的语言（默认简体中文），简洁友好。不要输出工具调用或 XML 标签。'
-          },
-          { role: 'user', content: prompt }
-        ]
+        messages: [{ role: 'system', content: systemContent }, ...history, { role: 'user', content: prompt }]
       }),
       signal: controller.signal
     })

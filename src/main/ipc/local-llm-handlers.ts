@@ -242,16 +242,36 @@ export function registerLocalLlmHandlers(): void {
 
   ipcMain.handle(IPC.LOCAL_LLM_INFER, async (event, payload: unknown) => {
     assertTrustedSender(event)
-    const prompt =
-      payload &&
-      typeof payload === 'object' &&
-      typeof (payload as { prompt?: unknown }).prompt === 'string'
-        ? (payload as { prompt: string }).prompt.trim()
-        : ''
+    const raw =
+      payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? (payload as {
+            prompt?: unknown
+            history?: unknown
+            activeDraftId?: unknown
+          })
+        : {}
+    const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : ''
     if (!prompt) {
       throw new Error('prompt must be a non-empty string.')
     }
-    return await runLocalButlerInference(service, prompt)
+    const history = Array.isArray(raw.history)
+      ? raw.history.filter(
+          (item): item is { role: 'user' | 'assistant'; content: string } =>
+            Boolean(item) &&
+            typeof item === 'object' &&
+            ((item as { role?: unknown }).role === 'user' ||
+              (item as { role?: unknown }).role === 'assistant') &&
+            typeof (item as { content?: unknown }).content === 'string'
+        )
+      : undefined
+    const activeDraftId =
+      typeof raw.activeDraftId === 'string' && raw.activeDraftId.trim()
+        ? raw.activeDraftId.trim()
+        : undefined
+    return await runLocalButlerInference(service, prompt, {
+      ...(history ? { history } : {}),
+      ...(activeDraftId ? { activeDraftId } : {})
+    })
   })
 
   ipcMain.handle(IPC.LOCAL_LLM_CLOUD_ESCALATE, async (event, payload: unknown) => {
