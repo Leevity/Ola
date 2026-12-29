@@ -6,7 +6,13 @@
   "$defs": {
     "AgentNotificationEventType": {
       "type": "string",
-      "enum": ["approval.pending", "run.completed", "run.failed", "task.completed", "task.failed"]
+      "enum": [
+        "approval.pending",
+        "run.completed",
+        "run.failed",
+        "task.completed",
+        "task.failed"
+      ]
     },
     "AgentNotificationPublishRequest": {
       "type": "object",

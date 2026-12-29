@@ -27,7 +27,10 @@
       "!pnpm-lock.yaml",
       "!LICENSE.md",
       "!tsconfig.json",
-      "!tsconfig.*.json"
+      "!tsconfig.*.json",
+      "!contracts/protocol/**",
+      "!contracts/router-contract.v5.json",
+      "!src/shared/local-llm/router-contract.ts"
     ]
   },
   "formatter": {

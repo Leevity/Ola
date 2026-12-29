@@ -26,7 +26,7 @@ afterEach(() => {
 })
 
 describe('WP-BL-4: Skill engine loading, progressive recall, allowlist, and strict local mode', () => {
-  it('loads all 5 builtin butler skills from resources/butler-skills/', () => {
+  it('loads all 7 builtin butler skills from resources/butler-skills/', () => {
     const emptyUserDir = makeTempDir('ola-bl4-user-skills-')
     const registry = new ButlerSkillRegistry({
       repoRoot: process.cwd(),
@@ -38,7 +38,9 @@ describe('WP-BL-4: Skill engine loading, progressive recall, allowlist, and stri
       'app-settings-config',
       'cron-task-manage',
       'mcp-diagnostics',
+      'onboarding-quick-setup',
       'provider-diagnostics',
+      'provider-setup-wizard',
       'sync-and-mesh-status'
     ])
     for (const s of skills) {

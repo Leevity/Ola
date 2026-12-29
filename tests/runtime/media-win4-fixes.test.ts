@@ -34,7 +34,7 @@ describe('win round-4 video playback fixes', () => {
   it('shows video task progress as a 0-100 percentage without multiplying again', () => {
     const src = read('src/renderer/src/components/draw/draw-page/VideoTaskCard.tsx')
     expect(src).not.toMatch(/task\.progress \?\? 0\) \* 100/)
-    expect(src).toContain('Math.round(task.progress ?? 0)')
+    expect(src).toContain('resolveLongTaskStage(task.state, task.progress)')
     const adapter = read('src/main/media/seedance-video-adapter.ts')
     expect(adapter).toMatch(
       /progress: state === 'completed' \? 100 : state === 'running' \? 50 : 0/

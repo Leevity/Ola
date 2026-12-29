@@ -10,7 +10,14 @@
   "x-aad-v2-spec": {
     "prefix": "ola-sync-aad-v2",
     "encoding": "uint32_be(len(prefix)) || utf8(prefix) || concat_i(uint32_be(len(field_i)) || utf8(field_i))",
-    "fieldsOrder": ["accountId", "collection", "recordId", "baseVersion", "keyVersion", "nonce"],
+    "fieldsOrder": [
+      "accountId",
+      "collection",
+      "recordId",
+      "baseVersion",
+      "keyVersion",
+      "nonce"
+    ],
     "fieldSerialization": {
       "accountId": "UTF-8 string",
       "collection": "UTF-8 string",
@@ -52,7 +59,10 @@
       "additionalProperties": false
     },
     "Envelope": {
-      "oneOf": [{ "$ref": "#/$defs/EnvelopeV1" }, { "$ref": "#/$defs/EnvelopeV2" }]
+      "oneOf": [
+        { "$ref": "#/$defs/EnvelopeV1" },
+        { "$ref": "#/$defs/EnvelopeV2" }
+      ]
     },
     "SyncSpace": {
       "type": "object",

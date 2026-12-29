@@ -186,8 +186,14 @@ describe('butler Case B execution', () => {
 describe('renderer CSP', () => {
   it('allows ola-media video playback in dev and production policies', () => {
     const config = readFileSync(resolve(__dirname, '../../../electron.vite.config.ts'), 'utf8')
+    expect(config).toContain('DEVELOPMENT_RENDERER_CSP')
+    expect(config).toContain('PRODUCTION_RENDERER_CSP')
+    const cspSource = readFileSync(
+      resolve(__dirname, '../../../src/shared/security/renderer-csp.ts'),
+      'utf8'
+    )
     const policies = [
-      ...config.matchAll(/const (production|development)RendererCsp =\s*"([^"]+)"/g)
+      ...cspSource.matchAll(/export const (PRODUCTION|DEVELOPMENT)_RENDERER_CSP =\s*"([^"]+)"/g)
     ]
     expect(policies).toHaveLength(2)
     for (const [, , policy] of policies) {

@@ -112,14 +112,7 @@
     },
     "TokenPairResponse": {
       "type": "object",
-      "required": [
-        "accessToken",
-        "tokenType",
-        "expiresIn",
-        "refreshToken",
-        "refreshExpiresIn",
-        "familyId"
-      ],
+      "required": ["accessToken", "tokenType", "expiresIn", "refreshToken", "refreshExpiresIn", "familyId"],
       "properties": {
         "accessToken": { "type": "string", "minLength": 16 },
         "tokenType": { "const": "Bearer" },

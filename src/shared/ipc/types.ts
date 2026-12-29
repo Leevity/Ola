@@ -183,6 +183,10 @@ export const ipcChannelSchema: Record<string, IpcChannelSchema> = {
     request: { path: 'string', data: 'string' },
     response: { success: 'true | error: string' }
   },
+  'fs:save-image': {
+    request: { defaultName: 'string', dataUrl: 'string' },
+    response: { canceled: 'true | error: string | success: true, filePath: string' }
+  },
   'fs:watch-dir': {
     request: { path: 'string', recursive: 'boolean | undefined' },
     response: { success: 'true', recursive: 'boolean', watched: 'number | error: string' }
