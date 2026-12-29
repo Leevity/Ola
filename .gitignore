@@ -42,3 +42,4 @@ pnpm-lock.yaml
 packages/desktop-native/macos/.build/
 packages/desktop-native/rust/target/
 build/desktop-native/
+build/local-llm/

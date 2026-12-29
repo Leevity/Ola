@@ -107,13 +107,34 @@ function collectRuntimeFiles(dir, acc = []) {
       if (
         entry.name === 'llama-server' ||
         entry.name === 'llama-server.exe' ||
-        /\.(dll|dylib|so(\.\d+)*)$/i.test(entry.name)
+        /\.(dll|dylib|metal|so(\.\d+)*)$/i.test(entry.name)
       ) {
         acc.push(full)
       }
     }
   }
   return acc
+}
+
+async function downloadArchive(downloadUrl, archivePath) {
+  if (process.platform !== 'win32') {
+    try {
+      execFileSync(
+        'curl',
+        ['-fL', '--connect-timeout', '15', '--max-time', '180', '-o', archivePath, downloadUrl],
+        { stdio: 'inherit' }
+      )
+      return
+    } catch (err) {
+      if (err && err.code !== 'ENOENT') throw err
+    }
+  }
+  const response = await fetch(downloadUrl, { redirect: 'follow' })
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} downloading ${downloadUrl}`)
+  }
+  const buf = Buffer.from(await response.arrayBuffer())
+  fs.writeFileSync(archivePath, buf)
 }
 
 async function installLlamaServer() {
@@ -144,15 +165,11 @@ async function installLlamaServer() {
   const extractDir = path.join(tmpDir, 'extracted')
 
   try {
-    const response = await fetch(downloadUrl, { redirect: 'follow' })
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} downloading ${downloadUrl}`)
+    await downloadArchive(downloadUrl, archivePath)
+    const size = fs.existsSync(archivePath) ? fs.statSync(archivePath).size : 0
+    if (size < 1024) {
+      throw new Error(`Downloaded archive is unexpectedly small (${size} bytes).`)
     }
-    const buf = Buffer.from(await response.arrayBuffer())
-    if (buf.length < 1024) {
-      throw new Error(`Downloaded archive is unexpectedly small (${buf.length} bytes).`)
-    }
-    fs.writeFileSync(archivePath, buf)
     fs.mkdirSync(extractDir, { recursive: true })
 
     if (process.platform === 'win32') {
