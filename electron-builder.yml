@@ -139,6 +139,10 @@ win:
       to: bin
       filter:
         - '**/*'
+    - from: resources/butler-skills
+      to: butler-skills
+      filter:
+        - '*.md'
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
@@ -167,6 +171,10 @@ mac:
       to: bin
       filter:
         - '**/*'
+    - from: resources/butler-skills
+      to: butler-skills
+      filter:
+        - '*.md'
   signIgnore:
     - '\.(?:pak|dat|bin|nib|icns|asar|png|ico|wasm|jpg|jpeg|gif|svg|webp|ttf|otf|woff|woff2|eot|mp3|wav|ogg|mp4|webm|pdf|zip|tar|gz|tgz|db|sqlite|DS_Store)$'
   extendInfo:
@@ -191,6 +199,10 @@ linux:
       to: bin
       filter:
         - '**/*'
+    - from: resources/butler-skills
+      to: butler-skills
+      filter:
+        - '*.md'
 appImage:
   artifactName: ${name}-${version}.${ext}
 # Native modules are rebuilt by scripts/postinstall.mjs during npm ci.

@@ -30,6 +30,7 @@ import {
 import { SYSTEM_BUTLER_PROMPT } from '../../shared/local-llm/system-butler'
 import { createLogger } from '../../shared/logger'
 import { parseButlerToolCalls } from './butler-local-tools'
+import { getButlerSkillRegistry } from './butler-skill-registry'
 import { resolveHubCredential } from './hub-credential-vault'
 import { LlamaLauncher, type LlamaLauncherOptions, type LlamaStartParams } from './llama-launcher'
 import { LocalModelManager, type ModelManagerOptions } from './model-manager'
@@ -563,13 +564,24 @@ export class LocalLlmService extends EventEmitter {
 
     const skillContext = deps.resolveSkillPrompt
       ? deps.resolveSkillPrompt(input.prompt, mode)
-      : {
-          matchedSkills: [] as DebugMatchedSkill[],
-          systemPrompt:
-            mode === 'chat'
-              ? `${SYSTEM_BUTLER_PROMPT}\n请直接用简洁中文回答用户问题，不要输出工具调用标记。`
-              : SYSTEM_BUTLER_PROMPT
-        }
+      : (() => {
+          if (mode === 'chat') {
+            return {
+              matchedSkills: [] as DebugMatchedSkill[],
+              systemPrompt: `${SYSTEM_BUTLER_PROMPT}\n请直接用简洁中文回答用户问题，不要输出工具调用标记。`
+            }
+          }
+          const matches = getButlerSkillRegistry().matchSkills(input.prompt, { topK: 2 })
+          const built = getButlerSkillRegistry().buildSkillExecutionPrompt(matches)
+          return {
+            matchedSkills: matches.map((m) => ({
+              id: m.skill.id,
+              title: m.skill.title,
+              score: m.score
+            })),
+            systemPrompt: built.systemPrompt
+          }
+        })()
 
     const assembledSystemPrompt =
       typeof input.overrides?.systemPrompt === 'string' && input.overrides.systemPrompt.trim()

@@ -8,7 +8,14 @@
  *   upstream API directly.
  */
 
-import { redactBriefingSecrets, type LocalRoutingDecision } from '../../shared/local-llm/contracts'
+import {
+  DEFAULT_LOCAL_LLM_RUNTIME_CONFIG,
+  redactBriefingSecrets,
+  resolveLocalModelProfile,
+  type LocalLlmRuntimeConfig,
+  type LocalRoutingDecision
+} from '../../shared/local-llm/contracts'
+import { isButlerHostAllowedTool } from '../../shared/local-llm/butler-skill-contracts'
 import { SYSTEM_BUTLER_PROMPT } from '../../shared/local-llm/system-butler'
 import type { SharedProviderRecord } from '../../shared/provider-contract'
 import type { RunSpec } from '../../shared/runtime/contracts'
@@ -28,6 +35,7 @@ import {
   parseButlerToolCalls,
   stripToolCallMarkup
 } from './butler-local-tools'
+import { ButlerSkillRegistry, getButlerSkillRegistry } from './butler-skill-registry'
 import fs from 'node:fs'
 import { homedir } from 'node:os'
 
@@ -43,6 +51,10 @@ export interface ButlerLocalInferResult {
    */
   toolExecuted?: boolean
   toolName?: string
+  /** Skill IDs matched in Stage 1 progressive loading. */
+  matchedSkillIds?: string[]
+  /** Set when strictLocalOnly prevented automatic cloud escalation. */
+  strictLocalBlocked?: boolean
   /**
    * Direct local chat answer (no routing prompt) produced when the router escalated
    * (e.g. returned unknown for ordinary Q&A) while the local engine is running.
@@ -87,6 +99,8 @@ export interface ButlerInferenceDeps {
     signal: AbortSignal
   }) => Promise<Response>
   timeoutMs?: number
+  skillRegistry?: ButlerSkillRegistry
+  strictLocalOnly?: boolean
 }
 
 const DEFAULT_LOCAL_TIMEOUT_MS = 12_000
@@ -307,13 +321,118 @@ async function resolveToolCallText(
   return { text: stripToolCallMarkup(text), handled: false }
 }
 
+/**
+ * Calls the local llama-server with a Stage-2 Skill-augmented system prompt.
+ * Never makes requests to any non-local endpoint.
+ */
+async function runLocalSkillCompletion(
+  endpoint: { baseUrl: string; token: string; modelId: string },
+  systemPrompt: string,
+  userPrompt: string,
+  runtimeConfig: LocalLlmRuntimeConfig,
+  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs'> = {}
+): Promise<string | null> {
+  const fetchFn = deps.fetchFn ?? fetch
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? LOCAL_CHAT_TIMEOUT_MS)
+  try {
+    const base = endpoint.baseUrl.replace(/\/+$/, '')
+    const url = base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`
+    const response = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(endpoint.token ? { Authorization: `Bearer ${endpoint.token}` } : {})
+      },
+      body: JSON.stringify({
+        model: endpoint.modelId,
+        temperature: runtimeConfig.temperature,
+        top_p: runtimeConfig.topP,
+        max_tokens: runtimeConfig.maxTokens,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt }
+        ]
+      }),
+      signal: controller.signal
+    })
+    if (!response.ok) return null
+    const payload = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+    return payload.choices?.[0]?.message?.content?.trim() ?? null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function tryParseRouterJsonTool(
+  raw: string
+): { name: string; args: Record<string, unknown>; confidence?: number } | null {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('{')) return null
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      tool?: unknown
+      name?: unknown
+      args?: unknown
+      arguments?: unknown
+      confidence?: unknown
+    }
+    const toolName =
+      typeof parsed.tool === 'string'
+        ? parsed.tool.trim()
+        : typeof parsed.name === 'string'
+          ? parsed.name.trim()
+          : ''
+    if (!toolName || toolName === 'unknown') return null
+    const rawArgs = parsed.args ?? parsed.arguments
+    const args =
+      rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)
+        ? (rawArgs as Record<string, unknown>)
+        : {}
+    return {
+      name: toolName.toLowerCase(),
+      args,
+      ...(typeof parsed.confidence === 'number' ? { confidence: parsed.confidence } : {})
+    }
+  } catch {
+    return null
+  }
+}
+
+function buildStrictLocalUnavailableText(
+  service: Partial<Pick<LocalLlmService, 'getStatus'>>
+): string {
+  const status = typeof service.getStatus === 'function' ? service.getStatus() : null
+  if (status && !status.binaryAvailable && status.endpointSource !== 'remote') {
+    return '严格本地模式已开启，且未检测到本地推理内核 llama-server。请前往「模型管理」安装内核，或手动点击「本次使用云端」发起单次云端请求。'
+  }
+  if (status && !status.activeModelId) {
+    return '严格本地模式已开启，但尚未安装或激活任何本地模型。请前往「模型管理」下载 Ola 专属模型或通用端侧模型。'
+  }
+  return '严格本地模式已开启，本地推理引擎当前未运行。请前往「模型管理」启动模型，或手动点击「本次使用云端」。'
+}
+
 export async function runLocalButlerInference(
   service: Pick<LocalLlmService, 'getActiveEndpointInfo' | 'recordMetrics'> &
-    Partial<Pick<LocalLlmService, 'ensureEngineRunning'>>,
+    Partial<Pick<LocalLlmService, 'ensureEngineRunning' | 'getRuntimeConfig' | 'getStatus'>>,
   prompt: string,
-  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs'> = {}
+  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'timeoutMs' | 'skillRegistry' | 'strictLocalOnly'> = {}
 ): Promise<ButlerLocalInferResult> {
   const startedAt = Date.now()
+  const hasRuntimeConfig = typeof service.getRuntimeConfig === 'function'
+  const runtimeConfig: LocalLlmRuntimeConfig = hasRuntimeConfig
+    ? service.getRuntimeConfig!()
+    : { ...DEFAULT_LOCAL_LLM_RUNTIME_CONFIG }
+  const strictLocalOnly =
+    typeof deps.strictLocalOnly === 'boolean'
+      ? deps.strictLocalOnly
+      : hasRuntimeConfig
+        ? runtimeConfig.strictLocalOnly
+        : false
 
   // Deterministic read-only workspace requests (list directory / read file) are executed by the
   // host directly, independent of engine state and of whichever tool-call format a model emits.
@@ -339,8 +458,6 @@ export async function runLocalButlerInference(
 
   let endpoint = service.getActiveEndpointInfo()
   if (!endpoint && typeof service.ensureEngineRunning === 'function') {
-    // The engine is not auto-started and unloads after idle time; start the selected installed
-    // model on demand so butler requests do not silently fall back to the cloud.
     try {
       await service.ensureEngineRunning()
     } catch {
@@ -349,6 +466,20 @@ export async function runLocalButlerInference(
     endpoint = service.getActiveEndpointInfo()
   }
   if (!endpoint) {
+    if (strictLocalOnly) {
+      return {
+        engine: 'local',
+        strictLocalBlocked: true,
+        decision: {
+          outcome: 'unavailable',
+          engine: 'local',
+          reason: 'local_model_not_running',
+          latencyMs: Date.now() - startedAt
+        },
+        text: buildStrictLocalUnavailableText(service),
+        latencyMs: Date.now() - startedAt
+      }
+    }
     return {
       engine: 'cloud',
       decision: {
@@ -358,6 +489,165 @@ export async function runLocalButlerInference(
         latencyMs: Date.now() - startedAt
       },
       latencyMs: Date.now() - startedAt
+    }
+  }
+
+  const statusSnapshot = typeof service.getStatus === 'function' ? service.getStatus() : null
+  const modelProfile =
+    statusSnapshot?.activeModelProfile ?? resolveLocalModelProfile({ id: endpoint.modelId })
+
+  // Stage 1: Progressive Skill recall (shared by both ola-router and general-instruct models)
+  const skillRegistry = deps.skillRegistry ?? getButlerSkillRegistry()
+  const matchedSkills = skillRegistry.matchSkills(prompt, { topK: 2 })
+  if (matchedSkills.length > 0) {
+    const matchedSkillIds = matchedSkills.map((m) => m.skill.id)
+    const { systemPrompt, allowedTools } = skillRegistry.buildSkillExecutionPrompt(matchedSkills)
+    const allowedSet = new Set(allowedTools)
+    const rawOutput = await runLocalSkillCompletion(
+      endpoint,
+      systemPrompt,
+      prompt,
+      runtimeConfig,
+      deps
+    )
+    const latencyMs = Date.now() - startedAt
+    service.recordMetrics({ ttftMs: latencyMs })
+
+    if (rawOutput) {
+      const parsedCalls = parseButlerToolCalls(rawOutput)
+      const routerCall = parsedCalls.length === 0 ? tryParseRouterJsonTool(rawOutput) : null
+      const chosenCall = parsedCalls[0] ?? routerCall
+
+      if (chosenCall) {
+        if (!isButlerHostAllowedTool(chosenCall.name) || !allowedSet.has(chosenCall.name)) {
+          // Allow legacy router-only names if not in strict skill whitelist when strictLocalOnly is off
+          if (routerCall && !strictLocalOnly && !isButlerHostAllowedTool(chosenCall.name)) {
+            const execution = await executeButlerLocalTool(
+              chosenCall.name,
+              chosenCall.args,
+              resolveButlerWorkspace()
+            )
+            return {
+              engine: 'local',
+              decision: {
+                outcome: 'acted',
+                engine: 'local',
+                toolName: chosenCall.name,
+                toolArgs: chosenCall.args,
+                reason: 'skill_matched_router_tool',
+                rawOutput,
+                latencyMs
+              },
+              text: execution.text,
+              toolExecuted: execution.handled,
+              toolName: chosenCall.name,
+              matchedSkillIds,
+              modelId: endpoint.modelId,
+              latencyMs
+            }
+          }
+          return {
+            engine: 'local',
+            decision: {
+              outcome: 'acted',
+              engine: 'local',
+              toolName: chosenCall.name,
+              toolArgs: chosenCall.args,
+              reason: 'skill_tool_blocked_by_allowlist',
+              rawOutput,
+              latencyMs
+            },
+            text: `安全拦截：当前命中的 Skill 不允许调用工具「${chosenCall.name}」。`,
+            toolExecuted: false,
+            toolName: chosenCall.name,
+            matchedSkillIds,
+            modelId: endpoint.modelId,
+            latencyMs
+          }
+        }
+
+        const execution = await executeButlerLocalTool(
+          chosenCall.name,
+          chosenCall.args,
+          resolveButlerWorkspace()
+        )
+        return {
+          engine: 'local',
+          decision: {
+            outcome: 'acted',
+            engine: 'local',
+            toolName: chosenCall.name,
+            toolArgs: chosenCall.args,
+            reason: `skill:${matchedSkillIds[0]}`,
+            rawOutput,
+            latencyMs
+          },
+          text: execution.text,
+          toolExecuted: execution.handled,
+          toolName: chosenCall.name,
+          matchedSkillIds,
+          modelId: endpoint.modelId,
+          latencyMs
+        }
+      }
+
+      const cleaned = stripToolCallMarkup(rawOutput)
+      if (cleaned) {
+        return {
+          engine: 'local',
+          decision: {
+            outcome: 'acted',
+            engine: 'local',
+            reason: `skill_direct:${matchedSkillIds[0]}`,
+            rawOutput,
+            latencyMs
+          },
+          text: cleaned,
+          matchedSkillIds,
+          modelId: endpoint.modelId,
+          latencyMs
+        }
+      }
+    }
+  }
+
+  // General-instruct models without a matched skill answer directly via local chat.
+  if (modelProfile === 'general-instruct') {
+    const localAnswer = await runLocalButlerChat(endpoint, prompt, {
+      ...deps,
+      runtimeConfig
+    })
+    const latencyMs = Date.now() - startedAt
+    service.recordMetrics({ ttftMs: latencyMs })
+    if (localAnswer) {
+      return {
+        engine: 'local',
+        decision: {
+          outcome: 'acted',
+          engine: 'local',
+          reason: 'general_local_chat',
+          latencyMs
+        },
+        text: stripToolCallMarkup(localAnswer),
+        localAnswer: stripToolCallMarkup(localAnswer),
+        modelId: endpoint.modelId,
+        latencyMs
+      }
+    }
+    if (strictLocalOnly) {
+      return {
+        engine: 'local',
+        strictLocalBlocked: true,
+        decision: {
+          outcome: 'unavailable',
+          engine: 'local',
+          reason: 'local_chat_failed',
+          latencyMs
+        },
+        text: '本地模型暂时未能生成回复（严格本地模式已阻止自动云端外发）。你可以重试或手动点击「本次使用云端」。',
+        modelId: endpoint.modelId,
+        latencyMs
+      }
     }
   }
 
@@ -378,7 +668,9 @@ export async function runLocalButlerInference(
     // Ordinary conversation is routed to "unknown" by the 0.5B router. Answer it directly
     // with the local model instead of forcing a cloud escalation that may fail (e.g. HTTP 402).
     let localAnswer =
-      decision.outcome === 'escalated' ? await runLocalButlerChat(endpoint, prompt, deps) : null
+      decision.outcome === 'escalated'
+        ? await runLocalButlerChat(endpoint, prompt, { ...deps, runtimeConfig })
+        : null
     // The router may escalate while its raw output is an XML-style tool call (e.g. bash).
     const rawRouter = decision.rawOutput ?? ''
     if (containsToolCallMarkup(rawRouter)) {
@@ -409,6 +701,23 @@ export async function runLocalButlerInference(
         }
       }
       localAnswer = resolved.text || null
+    }
+    if (strictLocalOnly) {
+      return {
+        engine: 'local',
+        strictLocalBlocked: !localAnswer,
+        decision: {
+          ...decision,
+          outcome: localAnswer ? 'acted' : 'unavailable',
+          engine: 'local'
+        },
+        text:
+          localAnswer ||
+          '本地模型未能完成回答（严格本地模式已开启，未向云端发送任何数据）。如需云端协助，请手动点击「本次使用云端」。',
+        modelId: endpoint.modelId,
+        latencyMs: Date.now() - startedAt,
+        ...(localAnswer ? { localAnswer } : {})
+      }
     }
     return {
       engine: 'cloud',
@@ -492,9 +801,10 @@ export function resolveButlerWorkspace(): string {
 export async function runLocalButlerChat(
   endpoint: { baseUrl: string; token: string; modelId: string },
   prompt: string,
-  deps: Pick<ButlerInferenceDeps, 'fetchFn'> = {}
+  deps: Pick<ButlerInferenceDeps, 'fetchFn'> & { runtimeConfig?: LocalLlmRuntimeConfig } = {}
 ): Promise<string | null> {
   const fetchFn = deps.fetchFn ?? fetch
+  const cfg = deps.runtimeConfig ?? DEFAULT_LOCAL_LLM_RUNTIME_CONFIG
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), LOCAL_CHAT_TIMEOUT_MS)
   try {
@@ -508,8 +818,9 @@ export async function runLocalButlerChat(
       },
       body: JSON.stringify({
         model: endpoint.modelId,
-        temperature: 0.3,
-        max_tokens: 512,
+        temperature: cfg.temperature,
+        top_p: cfg.topP,
+        max_tokens: cfg.maxTokens,
         messages: [
           {
             role: 'system',
