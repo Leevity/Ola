@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type {
   OAuthClientInformationMixed,
@@ -9,6 +9,7 @@ import {
   decryptAppSecret,
   encryptAppSecret,
   isAppSecretEncryptionAvailable,
+  isIncompatibleAppSecretError,
   waitForAppSecretKeyPersistence
 } from '../credentials/app-secret-crypto'
 import { olaDataRoot } from '../lib/ola-data-root'
@@ -240,7 +241,19 @@ export class McpOAuthCredentialStore {
     try {
       disk = parseRoot(this.cryptography.decrypt(await readFile(this.path)))
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        // Fresh store.
+      } else if (isIncompatibleAppSecretError(error)) {
+        const backupPath = `${this.path}.legacy-keychain.bak`
+        console.warn(
+          `[McpOAuthCredentialStore] Legacy incompatible credential store detected at ${this.path}; backing up to ${backupPath} and starting a fresh local encrypted store.`
+        )
+        await rename(this.path, backupPath).catch(async () => {
+          await unlink(this.path).catch(() => undefined)
+        })
+      } else {
+        throw error
+      }
     }
     this.memory = mergeMemoryOnlyWrites(
       disk,

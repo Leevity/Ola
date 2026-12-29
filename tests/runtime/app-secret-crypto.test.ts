@@ -160,4 +160,39 @@ describe('app-secret-crypto', () => {
     expect(p256Raw.subarray(0, 4).toString('ascii')).toBe('OLA1')
     expect((await p256.loadP256DeviceIdentity()).deviceId).toBe(p256Identity.deviceId)
   })
+
+  it('auto-recovers legacy incompatible provider and MCP secret stores on macOS by backing them up', async () => {
+    setPlatform('darwin')
+    const legacyBlob = Buffer.from('v10legacy-keychain-ciphertext', 'utf8')
+    const providerSecretsFile = join(fixture.root, 'providers-secrets.bin')
+    const mcpOAuthFile = join(fixture.root, 'mcp-oauth.bin')
+
+    await writeFile(providerSecretsFile, legacyBlob)
+    await writeFile(mcpOAuthFile, legacyBlob)
+
+    const { EncryptedExtensionSecretStore } = await import(
+      '../../src/main/extensions/extension-secret-store'
+    )
+    const { McpOAuthCredentialStore } = await import('../../src/main/mcp/mcp-oauth-store')
+
+    const providerStore = new EncryptedExtensionSecretStore(providerSecretsFile)
+    expect(await providerStore.get('provider-deepseek', 'auth-v1')).toBe('')
+    expect(existsSync(`${providerSecretsFile}.legacy-keychain.bak`)).toBe(true)
+    expect(await readFile(`${providerSecretsFile}.legacy-keychain.bak`)).toEqual(legacyBlob)
+
+    await providerStore.set('provider-deepseek', 'auth-v1', JSON.stringify({ apiKey: 'sk-fresh' }))
+    const freshProviderRaw = await readFile(providerSecretsFile)
+    expect(freshProviderRaw.subarray(0, 4).toString('ascii')).toBe('OLA1')
+    expect(await providerStore.get('provider-deepseek', 'auth-v1')).toBe(
+      JSON.stringify({ apiKey: 'sk-fresh' })
+    )
+
+    const mcpStore = new McpOAuthCredentialStore(mcpOAuthFile)
+    expect(await mcpStore.read('server-1')).toEqual({})
+    expect(existsSync(`${mcpOAuthFile}.legacy-keychain.bak`)).toBe(true)
+    await mcpStore.patch('server-1', { state: 'oauth-state-1' })
+    const freshMcpRaw = await readFile(mcpOAuthFile)
+    expect(freshMcpRaw.subarray(0, 4).toString('ascii')).toBe('OLA1')
+    expect((await mcpStore.read('server-1')).state).toBe('oauth-state-1')
+  })
 })

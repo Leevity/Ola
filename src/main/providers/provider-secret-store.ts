@@ -107,7 +107,7 @@ class InMemorySecretBackend implements ExtensionSecretStore {
 
 /** Lazy factory: importing provider resolution must not touch keychain state before app ready. */
 export function getProviderSecretStore(): ProviderSecretStore {
-  if (!singleton) {
+  if (!singleton || !singleton.isPersistent()) {
     try {
       const userData =
         process.env.OLA_E2E_DATA_ROOT !== undefined
@@ -115,16 +115,20 @@ export function getProviderSecretStore(): ProviderSecretStore {
           : typeof app?.getPath === 'function'
             ? app.getPath('userData')
             : ''
-      singleton = userData
-        ? new ProviderSecretStore(
-            new EncryptedExtensionSecretStore(join(userData, 'providers', 'secrets.bin'))
-          )
-        : new ProviderSecretStore(new InMemorySecretBackend())
+      if (userData) {
+        singleton = new ProviderSecretStore(
+          new EncryptedExtensionSecretStore(join(userData, 'providers', 'secrets.bin'))
+        )
+      } else if (!singleton) {
+        singleton = new ProviderSecretStore(new InMemorySecretBackend())
+      }
     } catch {
       // Standalone runtime tests and pre-ready imports must not fail merely
       // because Electron's userData/keychain is unavailable. Values remain
       // session-only until the Main process can use encrypted storage.
-      singleton = new ProviderSecretStore(new InMemorySecretBackend())
+      if (!singleton) {
+        singleton = new ProviderSecretStore(new InMemorySecretBackend())
+      }
     }
   }
   return singleton

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   decryptAppSecret,
   encryptAppSecret,
   isAppSecretEncryptionAvailable,
+  isIncompatibleAppSecretError,
   waitForAppSecretKeyPersistence
 } from '../credentials/app-secret-crypto'
 import type { ExtensionSecretStore } from './extension-service'
@@ -115,8 +116,20 @@ export class EncryptedExtensionSecretStore implements ExtensionSecretStore {
       const decoded = this.cryptography.decrypt(await readFile(this.path))
       this.memory = parseRoot(decoded)
     } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-      this.memory = {}
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        this.memory = {}
+      } else if (isIncompatibleAppSecretError(error)) {
+        const backupPath = `${this.path}.legacy-keychain.bak`
+        console.warn(
+          `[EncryptedExtensionSecretStore] Legacy incompatible secret store detected at ${this.path}; backing up to ${backupPath} and starting a fresh local encrypted store.`
+        )
+        await rename(this.path, backupPath).catch(async () => {
+          await unlink(this.path).catch(() => undefined)
+        })
+        this.memory = {}
+      } else {
+        throw error
+      }
     }
     return structuredClone(this.memory)
   }
