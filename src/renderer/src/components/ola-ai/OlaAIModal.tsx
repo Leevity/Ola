@@ -1,9 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Clock, Cpu, ExternalLink, FileText, MessageSquare, ShieldCheck, Sparkles, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  Cpu,
+  MessageSquare,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  X
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
-import { StatusBadge } from '@renderer/components/ui/StatusBadge'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
 import { formatOlaAiError } from './format-error'
@@ -17,13 +25,13 @@ interface OlaAIModalProps {
 
 export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.JSX.Element | null {
   const { t } = useTranslation('layout')
-  const [scheduleMenuOpen, setScheduleMenuOpen] = useState(false)
-  const scheduleMenuRef = useRef<HTMLDivElement>(null)
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const modelMenuRef = useRef<HTMLDivElement>(null)
   const isOpen = useOlaAIButlerStore((s) => s.isOpen)
   const activeTab = useOlaAIButlerStore((s) => s.activeTab)
   const skills = useOlaAIButlerStore((s) => s.skills)
+  const models = useOlaAIButlerStore((s) => s.models)
   const status = useOlaAIButlerStore((s) => s.status)
-  const runtimeConfig = useOlaAIButlerStore((s) => s.runtimeConfig)
   const error = useOlaAIButlerStore((s) => s.error)
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const setOpen = useOlaAIButlerStore((s) => s.setOpen)
@@ -32,9 +40,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   const clearError = useOlaAIButlerStore((s) => s.clearError)
   const initListeners = useOlaAIButlerStore((s) => s.initListeners)
   const refreshAll = useOlaAIButlerStore((s) => s.refreshAll)
-  const runPlaybook = useOlaAIButlerStore((s) => s.runPlaybook)
-  const scheduleDailyBriefingCron = useOlaAIButlerStore((s) => s.scheduleDailyBriefingCron)
-  const popOutDetachedWindow = useOlaAIButlerStore((s) => s.popOutDetachedWindow)
+  const switchModel = useOlaAIButlerStore((s) => s.switchModel)
 
   useEffect(() => {
     initListeners()
@@ -61,43 +67,34 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   }, [isOpen, refreshAll, standalone])
 
   useEffect(() => {
-    if (!scheduleMenuOpen) return
+    if (!modelMenuOpen) return
     const handleClickOutside = (event: MouseEvent): void => {
-      if (scheduleMenuRef.current && !scheduleMenuRef.current.contains(event.target as Node)) {
-        setScheduleMenuOpen(false)
+      if (modelMenuRef.current && !modelMenuRef.current.contains(event.target as Node)) {
+        setModelMenuOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
     return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [scheduleMenuOpen])
+  }, [modelMenuOpen])
 
   if ((!standalone && !isOpen) || typeof document === 'undefined') return null
 
-  const strictLocalOnly = runtimeConfig?.strictLocalOnly ?? true
   const enabledSkillCount = skills.filter((skill) => skill.enabled).length
+  const installedModels = models.filter((m) => m.installed)
+  const activeModelName =
+    status?.activeModelDisplayName ||
+    installedModels.find((m) => m.active)?.displayName ||
+    status?.activeModelId ||
+    t('olaAi.engine.unconfigured', { defaultValue: '未选择模型' })
 
-  const engineStatusKind: 'local' | 'cloud' | 'unconfigured' =
+  const statusDotClass =
     status?.engineState === 'running'
-      ? 'local'
-      : !strictLocalOnly && (status?.binaryAvailable || status?.activeModelId)
-        ? 'cloud'
-        : 'unconfigured'
-
-  const engineLabel =
-    engineStatusKind === 'local'
-      ? t('olaAi.engine.localRunning', { defaultValue: '本地运行中' })
-      : strictLocalOnly
-        ? t('olaAi.engine.strictLocalStopped', { defaultValue: '严格本地·未启动' })
-        : engineStatusKind === 'cloud'
-          ? t('olaAi.engine.cloudFallback', { defaultValue: '云端回退' })
-          : t('olaAi.engine.unconfigured', { defaultValue: '未配置' })
-
-  const engineBadgeKind =
-    engineStatusKind === 'local'
-      ? 'running'
-      : engineStatusKind === 'cloud'
-        ? 'pending-approval'
-        : 'offline'
+      ? 'bg-emerald-500'
+      : status?.engineState === 'starting'
+        ? 'bg-amber-500 animate-pulse'
+        : status?.engineState === 'error'
+          ? 'bg-rose-500'
+          : 'bg-muted-foreground/50'
 
   const dialog = (
     <div
@@ -112,147 +109,156 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
           : 'h-[min(700px,84vh)] w-[min(860px,90vw)] rounded-2xl border border-border/80 shadow-2xl'
       )}
     >
-      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-border/70 bg-muted/25 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <ShieldCheck className="size-4" />
+      <header className="border-b border-border/70 bg-muted/25">
+        <div className="relative flex items-center justify-center px-4 pt-3 pb-2">
+          <div className="flex items-center gap-2">
+            <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <ShieldCheck className="size-4" />
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-foreground">
+              {t('olaAi.title', { defaultValue: '小欧助理' })}
+            </span>
           </div>
-          <span className="truncate text-sm font-semibold text-foreground">
-            {t('olaAi.title', { defaultValue: 'Ola Core' })}
-          </span>
-          <StatusBadge
-            kind={engineBadgeKind}
-            label={engineLabel}
-            title={t('olaAi.engine.switchToModels', { defaultValue: 'Manage local models' })}
-            onClick={() => setActiveTab('models')}
-            data-testid="ola-ai-engine-status-badge"
-          />
-          {engineStatusKind === 'local' ? (
-            <StatusBadge
-              kind="local-model"
-              label={t('olaAi.source.local', { defaultValue: '本地 0.5B' })}
-              onClick={() => setActiveTab('models')}
-              data-testid="ola-ai-local-model-badge"
-            />
-          ) : null}
-        </div>
 
-        <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/60 p-0.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('chat')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
-              activeTab === 'chat'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <MessageSquare className="size-3.5" />
-            {t('olaAi.tabs.chat', { defaultValue: '智能对话' })}
-          </button>
-          <button
-            type="button"
-            data-testid="ola-ai-tab-skills"
-            onClick={() => setActiveTab('skills')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
-              activeTab === 'skills'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <Sparkles className="size-3.5" />
-            <span>{t('olaAi.tabs.skills', { defaultValue: '能力中心' })}</span>
-            {skills.length > 0 ? (
-              <span className="rounded-full bg-primary/10 px-1.5 py-0 text-[10px] font-semibold text-primary">
-                {enabledSkillCount}
-              </span>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('models')}
-            className={cn(
-              'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
-              activeTab === 'models'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            <Cpu className="size-3.5" />
-            {t('olaAi.tabs.models', { defaultValue: '模型管理' })}
-          </button>
-        </div>
-
-        <div className="flex items-center justify-end gap-1">
-          <div className="relative" ref={scheduleMenuRef}>
+          {!standalone ? (
             <Button
               size="icon"
               variant="ghost"
-              className="size-7"
-              disabled={isBusy}
-              onClick={() => setScheduleMenuOpen((open) => !open)}
-              title={t('olaAi.quick.scheduleMenuTitle', {
-                defaultValue: 'Daily briefing schedule'
-              })}
+              className="absolute right-3 top-2.5 size-7"
+              onClick={() => setOpen(false)}
+              title={t('olaAi.close', { defaultValue: '关闭' })}
             >
-              <Clock className="size-3.5" />
+              <X className="size-3.5" />
             </Button>
-            {scheduleMenuOpen ? (
-              <div className="absolute right-0 top-full z-20 mt-1.5 w-48 rounded-xl border border-border bg-popover p-1 shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScheduleMenuOpen(false)
-                    setActiveTab('chat')
-                    void scheduleDailyBriefingCron('0 18 * * *')
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-popover-foreground transition-colors hover:bg-muted"
-                >
-                  <Clock className="size-3.5 text-muted-foreground" />
-                  <span>
-                    {t('olaAi.quick.scheduleBriefing', { defaultValue: 'Schedule 18:00 daily' })}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScheduleMenuOpen(false)
-                    setActiveTab('chat')
-                    void runPlaybook('daily-briefing')
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-popover-foreground transition-colors hover:bg-muted"
-                >
-                  <FileText className="size-3.5 text-muted-foreground" />
-                  <span>{t('olaAi.quick.dailyBriefing', { defaultValue: 'Daily briefing' })}</span>
-                </button>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-2.5">
+          <div className="relative" ref={modelMenuRef}>
+            <button
+              type="button"
+              disabled={isBusy}
+              data-testid="ola-ai-model-switcher"
+              onClick={() => setModelMenuOpen((open) => !open)}
+              className="inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-muted/40 disabled:opacity-50"
+              title={t('olaAi.engine.switchToModels', { defaultValue: '切换模型' })}
+            >
+              <span className={cn('size-2 shrink-0 rounded-full', statusDotClass)} />
+              <span className="truncate">{activeModelName}</span>
+              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+            </button>
+
+            {modelMenuOpen ? (
+              <div className="absolute left-0 top-full z-20 mt-1.5 w-64 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+                <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                  {t('olaAi.models.switchTitle', { defaultValue: '切换小欧助理模型' })}
+                </div>
+                {installedModels.length > 0 ? (
+                  <div className="max-h-52 space-y-0.5 overflow-y-auto">
+                    {installedModels.map((model) => {
+                      const isCurrent =
+                        model.active || model.id === status?.activeModelId
+                      return (
+                        <button
+                          key={model.id}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setModelMenuOpen(false)
+                            if (!isCurrent || status?.engineState !== 'running') {
+                              void switchModel(model.id, true)
+                            }
+                          }}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted',
+                            isCurrent ? 'bg-primary/5 font-medium text-foreground' : 'text-popover-foreground'
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate">{model.displayName}</div>
+                            <div className="truncate text-[10px] text-muted-foreground">
+                              {model.quant} · ctx {model.contextLength}
+                            </div>
+                          </div>
+                          {isCurrent ? (
+                            <Check className="size-3.5 shrink-0 text-primary" />
+                          ) : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                    {t('olaAi.models.noneInstalled', { defaultValue: '尚未安装本地模型' })}
+                  </div>
+                )}
+
+                <div className="mt-1 border-t border-border/60 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelMenuOpen(false)
+                      setActiveTab('models')
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <Settings2 className="size-3.5 shrink-0" />
+                    <span>
+                      {t('olaAi.models.manageMore', { defaultValue: '管理 / 导入 / 绑定更多模型…' })}
+                    </span>
+                  </button>
+                </div>
               </div>
             ) : null}
           </div>
 
-          {!standalone ? (
-            <>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                onClick={popOutDetachedWindow}
-                title={t('olaAi.popOut', { defaultValue: 'Open in detached window' })}
-              >
-                <ExternalLink className="size-3.5" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7"
-                onClick={() => setOpen(false)}
-                title={t('olaAi.close', { defaultValue: 'Close' })}
-              >
-                <X className="size-3.5" />
-              </Button>
-            </>
-          ) : null}
+          <div className="inline-flex items-center rounded-lg border border-border/70 bg-muted/60 p-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('chat')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
+                activeTab === 'chat'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <MessageSquare className="size-3.5" />
+              {t('olaAi.tabs.chat', { defaultValue: '智能对话' })}
+            </button>
+            <button
+              type="button"
+              data-testid="ola-ai-tab-skills"
+              onClick={() => setActiveTab('skills')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
+                activeTab === 'skills'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Sparkles className="size-3.5" />
+              <span>{t('olaAi.tabs.skills', { defaultValue: '能力中心' })}</span>
+              {skills.length > 0 ? (
+                <span className="rounded-full bg-primary/10 px-1.5 py-0 text-[10px] font-semibold text-primary">
+                  {enabledSkillCount}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('models')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors',
+                activeTab === 'models'
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              <Cpu className="size-3.5" />
+              {t('olaAi.tabs.models', { defaultValue: '模型管理' })}
+            </button>
+          </div>
         </div>
       </header>
 
