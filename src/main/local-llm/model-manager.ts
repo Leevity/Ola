@@ -140,14 +140,36 @@ export class LocalModelManager extends EventEmitter {
       if (cached) {
         this.manifest = cached
       } else {
-        const validated = validateLocalModelManifest(bundledManifest, {
-          allowPlaceholderSha: true
-        })
-        this.manifest =
-          validated.ok && validated.manifest
-            ? validated.manifest
-            : { schemaVersion: 1, toolContractVersion: LOCAL_LLM_TOOL_CONTRACT_VERSION, models: [] }
+        this.manifest = this.getBundledManifest()
       }
+    }
+  }
+
+  private getBundledManifest(): LocalModelManifest {
+    const validated = validateLocalModelManifest(bundledManifest, {
+      allowPlaceholderSha: true
+    })
+    return validated.ok && validated.manifest
+      ? validated.manifest
+      : { schemaVersion: 1, toolContractVersion: LOCAL_LLM_TOOL_CONTRACT_VERSION, models: [] }
+  }
+
+  /**
+   * Preserves bundled general-edge catalog models when a remote/cached manifest
+   * only lists Ola-native models, while allowing remote entries with matching IDs
+   * to take precedence.
+   */
+  private mergeWithBundledGeneralModels(manifest: LocalModelManifest): LocalModelManifest {
+    const existingIds = new Set(manifest.models.map((m) => m.id))
+    const bundledCompatible = this.filterCompatibleModels(this.getBundledManifest())
+    const extraGeneral = bundledCompatible.filter(
+      (entry) =>
+        !existingIds.has(entry.id) && resolveLocalModelCategory(entry) === 'general-edge'
+    )
+    if (extraGeneral.length === 0) return manifest
+    return {
+      ...manifest,
+      models: [...manifest.models, ...extraGeneral]
     }
   }
 
@@ -196,10 +218,10 @@ export class LocalModelManager extends EventEmitter {
       if (!validated.ok || !validated.manifest) return null
       const compatibleModels = this.filterCompatibleModels(validated.manifest)
       if (compatibleModels.length === 0) return null
-      return {
+      return this.mergeWithBundledGeneralModels({
         ...validated.manifest,
         models: compatibleModels
-      }
+      })
     } catch {
       return null
     }
@@ -274,11 +296,11 @@ export class LocalModelManager extends EventEmitter {
           })
           return this.manifest
         }
-        const nextManifest: LocalModelManifest = {
+        const nextManifest = this.mergeWithBundledGeneralModels({
           schemaVersion: validated.manifest.schemaVersion,
           toolContractVersion: validated.manifest.toolContractVersion,
           models: compatibleModels
-        }
+        })
         this.manifest = nextManifest
         this.lastManifestFetchAt = Date.now()
         this.saveCachedManifest(nextManifest)

@@ -402,7 +402,8 @@ describe('LocalModelManager download state machine', () => {
 
     await manager.refreshManifest(true)
     const initialList = manager.listModels()
-    expect(initialList.map((m) => m.id)).toEqual(['ola-butler-0.5b-q4_k_m'])
+    expect(initialList.map((m) => m.id)).toContain('ola-butler-0.5b-q4_k_m')
+    expect(initialList.map((m) => m.id)).not.toContain('ola-butler-next-v6')
     expect(initialList[0].urls[0]).toBe(
       `${hostBase}/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf`
     )

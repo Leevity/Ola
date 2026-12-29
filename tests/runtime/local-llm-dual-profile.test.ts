@@ -101,6 +101,7 @@ describe('WP-BL-2: dual-profile model catalog & template isolation', () => {
     const launcher = new LlamaLauncher({
       binaryPathOverride: binaryPath,
       routerTemplatePathOverride: templatePath,
+      skipChatParsingSupported: true,
       healthPollMs: 10,
       findFreePortFn: async () => 18201,
       spawnFn: ((_bin: string, args: string[]) => {
@@ -110,7 +111,7 @@ describe('WP-BL-2: dual-profile model catalog & template isolation', () => {
       fetchFn: (async () => new Response('ok', { status: 200 })) as typeof fetch
     })
 
-    // 1. ola-router profile -> MUST include --skip-chat-parsing and --chat-template-file
+    // 1. ola-router profile with supported binary -> MUST include --skip-chat-parsing and --chat-template-file
     await launcher.start({
       modelId: 'ola-butler-0.5b-q8_0',
       modelPath: routerModel,
@@ -138,6 +139,77 @@ describe('WP-BL-2: dual-profile model catalog & template isolation', () => {
     expect(calls[1]).toContain('32')
 
     await launcher.stop()
+
+    // 3. ola-router profile on older llama-server (e.g. b5126) without --skip-chat-parsing ->
+    //    omits --skip-chat-parsing while still passing --jinja and --chat-template-file
+    const legacyCalls: string[][] = []
+    const legacyLauncher = new LlamaLauncher({
+      binaryPathOverride: binaryPath,
+      routerTemplatePathOverride: templatePath,
+      skipChatParsingSupported: false,
+      healthPollMs: 10,
+      findFreePortFn: async () => 18202,
+      spawnFn: ((_bin: string, args: string[]) => {
+        legacyCalls.push(args)
+        return createFakeChild(43600 + legacyCalls.length)
+      }) as never,
+      fetchFn: (async () => new Response('ok', { status: 200 })) as typeof fetch
+    })
+    await legacyLauncher.start({
+      modelId: 'ola-butler-0.5b-q8_0',
+      modelPath: routerModel,
+      gpuLayers: -1,
+      useRouterTemplate: true
+    })
+    expect(legacyCalls[0]).not.toContain('--skip-chat-parsing')
+    expect(legacyCalls[0]).toContain('--jinja')
+    expect(legacyCalls[0]).toContain('--chat-template-file')
+    await legacyLauncher.stop()
+  })
+
+  it('merges bundled general-edge models when remote manifest only lists ola-native models', async () => {
+    const dir = makeTempDir('ola-bl2-merge-')
+    const modelsDir = path.join(dir, 'models')
+    const mockOrigin = ['http:', '//', '127.0.0.1:18999'].join('')
+    const remoteOnlyOla = {
+      schemaVersion: 1,
+      toolContractVersion: 'v5',
+      models: [
+        {
+          id: 'ola-butler-0.5b-q8_0',
+          displayName: 'Ola Butler 0.5B (Remote)',
+          tier: 'standard',
+          quant: 'Q8_0',
+          sizeBytes: 530_000_000,
+          sha256: 'a'.repeat(64),
+          minRamGB: 8,
+          minVramGB: 0,
+          supportedPlatforms: ['desktop'],
+          urls: [`${mockOrigin}/ola-butler-0.5b-q8_0.gguf`],
+          contextLength: 4096
+        }
+      ]
+    }
+    const modelManager = new LocalModelManager({
+      modelsDir,
+      manifestUrl: `${mockOrigin}/api/local-models/manifest`,
+      fetchFn: (async () =>
+        new Response(JSON.stringify(remoteOnlyOla), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        })) as typeof fetch
+    })
+
+    await modelManager.refreshManifest(true)
+    const listed = modelManager.listModels()
+    const ids = listed.map((m) => m.id)
+    expect(ids).toContain('ola-butler-0.5b-q8_0')
+    expect(listed.find((m) => m.id === 'ola-butler-0.5b-q8_0')?.displayName).toBe(
+      'Ola Butler 0.5B (Remote)'
+    )
+    expect(ids).toContain('qwen2.5-1.5b-instruct-q4_k_m')
+    expect(ids).toContain('qwen2.5-3b-instruct-q4_k_m')
+    expect(ids).toContain('qwen2.5-7b-instruct-q4_k_m')
   })
 
   it('defaults imported GGUF models to general-instruct and records actual SHA-256 on placeholder catalog downloads', async () => {

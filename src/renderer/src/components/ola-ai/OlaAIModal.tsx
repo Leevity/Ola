@@ -6,6 +6,7 @@ import { Button } from '@renderer/components/ui/button'
 import { StatusBadge } from '@renderer/components/ui/StatusBadge'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
+import { formatOlaAiError } from './format-error'
 import { OlaAIChatPane } from './OlaAIChatPane'
 import { OlaAIModelDrawer } from './OlaAIModelDrawer'
 
@@ -233,9 +234,9 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
         </div>
       </header>
 
-      {error ? (
+      {error && activeTab !== 'models' ? (
         <div className="flex items-center justify-between gap-2 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
-          <span className="truncate">{error}</span>
+          <span className="truncate">{formatOlaAiError(error, t)}</span>
           <button type="button" onClick={clearError} className="shrink-0 hover:underline">
             {t('olaAi.dismiss', { defaultValue: 'Dismiss' })}
           </button>

@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
+import { formatOlaAiError } from './format-error'
 import { OlaAIModelDebugPanel } from './OlaAIModelDebugPanel'
 import {
   resolveLocalModelCategory,
@@ -69,7 +70,12 @@ export function OlaAIModelDrawer(): React.JSX.Element {
     downloadProgress?.phase === 'installing'
 
   const isRemoteActive = status?.endpointSource === 'remote' && Boolean(status.remoteEndpoint)
-  const visibleError = localError || error
+  const rawVisibleError = localError || error
+  const visibleError = rawVisibleError ? formatOlaAiError(rawVisibleError, t) : null
+  const engineStateKey = status?.engineState ?? 'stopped'
+  const engineStateLabel = t(`olaAi.engine.states.${engineStateKey}`, {
+    defaultValue: engineStateKey
+  })
 
   const olaNativeModels = models.filter((m) => resolveLocalModelCategory(m) === 'ola-native')
   const generalEdgeModels = models.filter((m) => resolveLocalModelCategory(m) === 'general-edge')
@@ -314,7 +320,17 @@ export function OlaAIModelDrawer(): React.JSX.Element {
             <div className="flex items-center gap-1.5">
               <span>
                 {t('olaAi.models.engineState', { defaultValue: 'Engine' })}:{' '}
-                <strong className="text-foreground">{status?.engineState ?? 'stopped'}</strong>
+                <strong
+                  className={cn(
+                    engineStateKey === 'error'
+                      ? 'text-destructive'
+                      : engineStateKey === 'running'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-foreground'
+                  )}
+                >
+                  {engineStateLabel}
+                </strong>
               </span>
               {isRemoteActive ? (
                 <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300">

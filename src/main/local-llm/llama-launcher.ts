@@ -8,7 +8,7 @@
  * - Automatically unloads after 5 minutes of inactivity and terminates cleanly on app quit.
  */
 
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
@@ -26,16 +26,40 @@ import { olaDataRoot } from '../lib/ola-data-root'
 const log = createLogger('local-llm:launcher')
 
 const MAX_LOG_RING_ENTRIES = 200
+const skipChatParsingSupportCache = new Map<string, boolean>()
 
 export const MAX_LLAMA_RESTARTS = 2
 const RESTART_BACKOFF_MS = [800, 2500] as const
 const DEFAULT_HEALTH_TIMEOUT_MS = 20_000
 const DEFAULT_HEALTH_POLL_MS = 250
 
+export function probeSupportsSkipChatParsing(binaryPath: string): boolean {
+  const cached = skipChatParsingSupportCache.get(binaryPath)
+  if (cached !== undefined) return cached
+  let supported = false
+  try {
+    const stdout = execFileSync(binaryPath, ['--help'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    supported = stdout.includes('--skip-chat-parsing')
+  } catch (err) {
+    const e = err as { stdout?: string | Buffer; stderr?: string | Buffer }
+    const combined = `${e?.stdout ?? ''}\n${e?.stderr ?? ''}`
+    supported = combined.includes('--skip-chat-parsing')
+  }
+  skipChatParsingSupportCache.set(binaryPath, supported)
+  return supported
+}
+
 export interface LlamaLauncherOptions {
   binaryPathOverride?: string
   /** Optional explicit path to the router chat template (which strips empty tool `parameters`). */
   routerTemplatePathOverride?: string
+  /** Optional override for whether the llama-server binary supports `--skip-chat-parsing`. */
+  skipChatParsingSupported?: boolean
   resourcesPath?: string
   repoRoot?: string
   idleUnloadMs?: number
@@ -213,6 +237,7 @@ export class LlamaLauncher extends EventEmitter {
   private readonly fetchFn: typeof fetch
   private readonly spawnFn: typeof spawn
   private readonly findFreePortFn: () => Promise<number>
+  private readonly skipChatParsingSupported?: boolean
   private readonly binaryOptions: Pick<
     LlamaLauncherOptions,
     'binaryPathOverride' | 'routerTemplatePathOverride' | 'resourcesPath' | 'repoRoot'
@@ -220,6 +245,7 @@ export class LlamaLauncher extends EventEmitter {
 
   constructor(options: LlamaLauncherOptions = {}) {
     super()
+    this.skipChatParsingSupported = options.skipChatParsingSupported
     this.binaryOptions = {
       binaryPathOverride: options.binaryPathOverride,
       routerTemplatePathOverride: options.routerTemplatePathOverride,
@@ -347,7 +373,11 @@ export class LlamaLauncher extends EventEmitter {
       token
     ]
     if (params.useRouterTemplate === true) {
-      args.push('--skip-chat-parsing')
+      const supportsSkip =
+        this.skipChatParsingSupported ?? probeSupportsSkipChatParsing(binaryPath)
+      if (supportsSkip) {
+        args.push('--skip-chat-parsing')
+      }
       const routerTemplatePath = this.getRouterTemplatePath()
       if (routerTemplatePath) {
         args.push('--jinja', '--chat-template-file', routerTemplatePath)
@@ -364,6 +394,7 @@ export class LlamaLauncher extends EventEmitter {
         ? Math.trunc(params.idleUnloadMs)
         : this.idleUnloadMs
 
+    const launchLogs: string[] = []
     const child = this.spawnFn(binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
@@ -376,6 +407,12 @@ export class LlamaLauncher extends EventEmitter {
 
     child.stderr?.on('data', (chunk: Buffer | string) => {
       this.pushLogChunk('stderr', chunk)
+      for (const raw of String(chunk).split(/\r?\n/)) {
+        const trimmed = raw.trim()
+        if (!trimmed) continue
+        launchLogs.push(redactLlamaLogLine(trimmed).slice(0, 300))
+        if (launchLogs.length > 20) launchLogs.shift()
+      }
     })
 
     child.once('exit', (code, signal) => {
@@ -415,7 +452,12 @@ export class LlamaLauncher extends EventEmitter {
     const healthy = await this.waitForHealth(baseUrl, token)
     if (!healthy) {
       await this.killChild()
-      const msg = 'llama-server failed health check before timeout.'
+      const errDetail =
+        [...launchLogs].reverse().find((line) => /error|invalid|failed|cannot|unable/i.test(line)) ??
+        launchLogs[launchLogs.length - 1]
+      const msg = errDetail
+        ? `llama-server failed health check before timeout: ${errDetail}`
+        : 'llama-server failed health check before timeout.'
       this.setState('error', msg)
       throw new Error(msg)
     }

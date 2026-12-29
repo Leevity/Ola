@@ -18,12 +18,7 @@ import {
   type LocalLlmRuntimeConfig
 } from '../../../../shared/local-llm/contracts'
 
-const IDLE_UNLOAD_OPTIONS = [
-  { label: '常驻不卸载 (0)', value: 0 },
-  { label: '5 分钟', value: 5 * 60 * 1000 },
-  { label: '15 分钟', value: 15 * 60 * 1000 },
-  { label: '30 分钟', value: 30 * 60 * 1000 }
-] as const
+const IDLE_UNLOAD_MINUTES = [0, 5, 15, 30] as const
 
 export function OlaAIModelDebugPanel(): React.JSX.Element {
   const { t } = useTranslation('layout')
@@ -173,15 +168,22 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                   }
                   className="w-full rounded border border-border bg-background px-2 py-1 text-[11px]"
                 >
-                  {IDLE_UNLOAD_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
+                  {IDLE_UNLOAD_MINUTES.map((mins) => (
+                    <option key={mins} value={mins * 60 * 1000}>
+                      {mins === 0
+                        ? t('olaAi.debug.idleNever', { defaultValue: '常驻不卸载 (0)' })
+                        : t('olaAi.debug.idleMinutes', {
+                            count: mins,
+                            defaultValue: `${mins} 分钟`
+                          })}
                     </option>
                   ))}
                 </select>
               </label>
               <label className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground">ctxSize (1024–32768)</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('olaAi.debug.ctxSize', { defaultValue: 'ctxSize (1024–32768)' })}
+                </span>
                 <input
                   type="number"
                   min={1024}
@@ -198,7 +200,9 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                 />
               </label>
               <label className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground">gpuLayers (-1=auto, 0=CPU)</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('olaAi.debug.gpuLayers', { defaultValue: 'gpuLayers (-1=auto, 0=CPU)' })}
+                </span>
                 <input
                   type="number"
                   min={-1}
@@ -214,7 +218,9 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                 />
               </label>
               <label className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground">threads (0=auto)</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('olaAi.debug.threads', { defaultValue: 'threads (0=auto)' })}
+                </span>
                 <input
                   type="number"
                   min={0}
@@ -233,7 +239,9 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
 
             <div className="grid grid-cols-3 gap-2">
               <label className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground">temperature</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('olaAi.debug.temperature', { defaultValue: 'temperature' })}
+                </span>
                 <input
                   type="number"
                   min={0}
@@ -250,7 +258,9 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                 />
               </label>
               <label className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground">topP</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('olaAi.debug.topP', { defaultValue: 'topP' })}
+                </span>
                 <input
                   type="number"
                   min={0.1}
@@ -267,7 +277,9 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                 />
               </label>
               <label className="space-y-0.5">
-                <span className="text-[10px] text-muted-foreground">maxTokens</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {t('olaAi.debug.maxTokens', { defaultValue: 'maxTokens' })}
+                </span>
                 <input
                   type="number"
                   min={64}
@@ -331,7 +343,11 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                         : 'px-1.5 py-0.5 text-muted-foreground hover:text-foreground'
                     }
                   >
-                    {m}
+                    {m === 'auto'
+                      ? t('olaAi.debug.modeAuto', { defaultValue: 'Auto' })
+                      : m === 'skill'
+                        ? t('olaAi.debug.modeSkill', { defaultValue: 'Skill' })
+                        : t('olaAi.debug.modeChat', { defaultValue: 'Chat' })}
                   </button>
                 ))}
               </div>
@@ -365,10 +381,14 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
               >
                 <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
                   <span>
-                    Model: <strong className="text-foreground">{debugResult.engineModelId ?? 'none'}</strong>
+                    {t('olaAi.debug.modelLabel', { defaultValue: 'Model' })}:{' '}
+                    <strong className="text-foreground">
+                      {debugResult.engineModelId ?? t('olaAi.debug.none', { defaultValue: 'none' })}
+                    </strong>
                   </span>
                   <span>
-                    Profile: <strong className="text-foreground">{debugResult.modelProfile ?? '-'}</strong>
+                    {t('olaAi.debug.profileLabel', { defaultValue: 'Profile' })}:{' '}
+                    <strong className="text-foreground">{debugResult.modelProfile ?? '-'}</strong>
                   </span>
                   <span>TTFT: {debugResult.ttftMs}ms</span>
                   <span>Total: {debugResult.totalMs}ms</span>
@@ -383,21 +403,30 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
 
                 {debugResult.matchedSkills.length > 0 ? (
                   <div>
-                    <span className="font-medium text-foreground">Matched Skills: </span>
+                    <span className="font-medium text-foreground">
+                      {t('olaAi.debug.matchedSkills', { defaultValue: 'Matched Skills' })}:{' '}
+                    </span>
                     {debugResult.matchedSkills.map((s) => `${s.id} (${s.score})`).join(', ')}
                   </div>
                 ) : null}
 
                 <div>
-                  <div className="font-medium text-foreground">Raw Model Output</div>
+                  <div className="font-medium text-foreground">
+                    {t('olaAi.debug.rawOutput', { defaultValue: 'Raw Model Output' })}
+                  </div>
                   <pre className="mt-0.5 max-h-28 overflow-auto whitespace-pre-wrap rounded bg-muted/50 p-1.5 font-mono text-[10px]">
-                    {debugResult.rawModelOutput || '(empty)'}
+                    {debugResult.rawModelOutput ||
+                      t('olaAi.debug.empty', { defaultValue: '(empty)' })}
                   </pre>
                 </div>
 
                 {debugResult.parsedToolCall ? (
                   <div>
-                    <div className="font-medium text-foreground">Parsed Tool Call (Dry-Run)</div>
+                    <div className="font-medium text-foreground">
+                      {t('olaAi.debug.parsedToolCall', {
+                        defaultValue: 'Parsed Tool Call (Dry-Run)'
+                      })}
+                    </div>
                     <pre className="mt-0.5 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-muted/50 p-1.5 font-mono text-[10px]">
                       {JSON.stringify(debugResult.parsedToolCall, null, 2)}
                     </pre>
@@ -409,7 +438,13 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
                   onClick={() => setShowPromptDetails((v) => !v)}
                   className="text-[10px] text-primary hover:underline"
                 >
-                  {showPromptDetails ? 'Hide assembled System Prompt' : 'Show assembled System Prompt'}
+                  {showPromptDetails
+                    ? t('olaAi.debug.hidePrompt', {
+                        defaultValue: 'Hide assembled System Prompt'
+                      })
+                    : t('olaAi.debug.showPrompt', {
+                        defaultValue: 'Show assembled System Prompt'
+                      })}
                 </button>
                 {showPromptDetails ? (
                   <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded bg-muted/50 p-1.5 font-mono text-[10px]">
@@ -453,7 +488,9 @@ export function OlaAIModelDebugPanel(): React.JSX.Element {
               data-testid="ola-ai-debug-logs"
               className="max-h-32 overflow-auto whitespace-pre-wrap rounded border border-border/60 bg-background p-2 font-mono text-[10px] text-muted-foreground"
             >
-              {recentLogs.length > 0 ? recentLogs.join('\n') : '(no llama-server logs yet)'}
+              {recentLogs.length > 0
+                ? recentLogs.join('\n')
+                : t('olaAi.debug.noLogs', { defaultValue: '(no llama-server logs yet)' })}
             </pre>
           </div>
         </div>
