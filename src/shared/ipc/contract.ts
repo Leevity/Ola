@@ -694,6 +694,10 @@ export const IPC = {
   LOCAL_LLM_STOP: 'local-llm:stop',
   LOCAL_LLM_INFER: 'local-llm:infer',
   LOCAL_LLM_CLOUD_ESCALATE: 'local-llm:cloud-escalate',
+  LOCAL_LLM_GET_CONFIG: 'local-llm:get-config',
+  LOCAL_LLM_UPDATE_CONFIG: 'local-llm:update-config',
+  LOCAL_LLM_GET_LOGS: 'local-llm:get-logs',
+  LOCAL_LLM_DEBUG_INFER: 'local-llm:debug-infer',
   LOCAL_LLM_STATUS_CHANGED: 'local-llm:status-changed',
   LOCAL_LLM_DOWNLOAD_PROGRESS: 'local-llm:download-progress'
 } as const

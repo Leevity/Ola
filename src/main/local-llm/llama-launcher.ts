@@ -16,6 +16,7 @@ import net from 'node:net'
 import path from 'node:path'
 import {
   LOCAL_LLM_IDLE_UNLOAD_MS,
+  redactLlamaLogLine,
   type LocalEngineState,
   type LocalLlmEndpointInfo
 } from '../../shared/local-llm/contracts'
@@ -23,6 +24,8 @@ import { createLogger } from '../../shared/logger'
 import { olaDataRoot } from '../lib/ola-data-root'
 
 const log = createLogger('local-llm:launcher')
+
+const MAX_LOG_RING_ENTRIES = 200
 
 export const MAX_LLAMA_RESTARTS = 2
 const RESTART_BACKOFF_MS = [800, 2500] as const
@@ -201,6 +204,7 @@ export class LlamaLauncher extends EventEmitter {
   private idleTimer: ReturnType<typeof setInterval> | null = null
   private restartTimer: ReturnType<typeof setTimeout> | null = null
   private activeIdleUnloadMs: number
+  private readonly logRing: string[] = []
 
   private readonly idleUnloadMs: number
   private readonly healthTimeoutMs: number
@@ -273,6 +277,29 @@ export class LlamaLauncher extends EventEmitter {
     this.lastActivityAt = Date.now()
   }
 
+  getRecentLogs(limit = MAX_LOG_RING_ENTRIES): string[] {
+    const safeLimit = Math.max(0, Math.min(MAX_LOG_RING_ENTRIES, Math.trunc(limit)))
+    if (safeLimit === 0) return []
+    return this.logRing.slice(-safeLimit)
+  }
+
+  private pushLogChunk(stream: 'stdout' | 'stderr', chunk: Buffer | string): void {
+    const lines = String(chunk).split(/\r?\n/)
+    for (const raw of lines) {
+      const trimmed = raw.trim()
+      if (!trimmed) continue
+      const safe = redactLlamaLogLine(trimmed).slice(0, 500)
+      const entry = `[${stream}] ${safe}`
+      this.logRing.push(entry)
+      if (this.logRing.length > MAX_LOG_RING_ENTRIES) {
+        this.logRing.splice(0, this.logRing.length - MAX_LOG_RING_ENTRIES)
+      }
+      if (stream === 'stderr') {
+        log.debug('llama-server stderr', { line: safe.slice(0, 300) })
+      }
+    }
+  }
+
   private setState(next: LocalEngineState, error: string | null = null): void {
     this.state = next
     this.lastError = error
@@ -343,9 +370,12 @@ export class LlamaLauncher extends EventEmitter {
     })
     this.child = child
 
+    child.stdout?.on('data', (chunk: Buffer | string) => {
+      this.pushLogChunk('stdout', chunk)
+    })
+
     child.stderr?.on('data', (chunk: Buffer | string) => {
-      const line = String(chunk).trim()
-      if (line) log.debug('llama-server stderr', { line: line.slice(0, 300) })
+      this.pushLogChunk('stderr', chunk)
     })
 
     child.once('exit', (code, signal) => {

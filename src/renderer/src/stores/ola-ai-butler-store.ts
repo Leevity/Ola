@@ -16,8 +16,11 @@ import { ipcClient } from '@renderer/lib/ipc/ipc-client'
 import {
   redactBriefingSecrets,
   SYSTEM_BUTLER_SESSION_KIND,
+  type DebugInferInput,
+  type DebugInferResult,
   type HardwareProbeResult,
   type LocalLlmHubBindManifest,
+  type LocalLlmRuntimeConfig,
   type LocalLlmStatusSnapshot,
   type LocalModelDownloadProgress,
   type LocalModelListItem,
@@ -108,6 +111,9 @@ interface OlaAIButlerState {
   hardware: HardwareProbeResult | null
   models: LocalModelListItem[]
   status: LocalLlmStatusSnapshot | null
+  runtimeConfig: LocalLlmRuntimeConfig | null
+  recentLogs: string[]
+  debugResult: DebugInferResult | null
   downloadProgress: LocalModelDownloadProgress | null
   mcpServers: OlaAIMcpSummary[]
   pendingConfirmation: OlaAIPendingConfirmation | null
@@ -146,6 +152,13 @@ interface OlaAIButlerState {
   ) => Promise<boolean>
   deleteModel: (modelId: string) => Promise<void>
   stopEngine: () => Promise<void>
+  loadRuntimeConfig: () => Promise<LocalLlmRuntimeConfig | null>
+  updateRuntimeConfig: (
+    patch: Partial<LocalLlmRuntimeConfig>,
+    options?: { restartIfRunning?: boolean }
+  ) => Promise<boolean>
+  refreshLogs: (limit?: number) => Promise<string[]>
+  runDebugInfer: (input: DebugInferInput) => Promise<DebugInferResult | null>
   refreshMcpStatus: () => Promise<OlaAIMcpSummary[]>
   sendPrompt: (text: string) => Promise<void>
   escalateMessageToCloud: (messageId: string) => Promise<void>
@@ -453,6 +466,9 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       hardware: null,
       models: [],
       status: null,
+      runtimeConfig: null,
+      recentLogs: [],
+      debugResult: null,
       downloadProgress: null,
       mcpServers: [],
       pendingConfirmation: null,
@@ -487,12 +503,22 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
       refreshAll: async () => {
         try {
-          const [hardware, models, status] = await Promise.all([
+          const [hardware, models, status, runtimeConfig] = await Promise.all([
             ipcClient.invoke(IPC.LOCAL_LLM_PROBE_HARDWARE) as Promise<HardwareProbeResult>,
             ipcClient.invoke(IPC.LOCAL_LLM_LIST_MODELS) as Promise<LocalModelListItem[]>,
-            ipcClient.invoke(IPC.LOCAL_LLM_STATUS) as Promise<LocalLlmStatusSnapshot>
+            ipcClient.invoke(IPC.LOCAL_LLM_STATUS) as Promise<LocalLlmStatusSnapshot>,
+            ipcClient
+              .invoke(IPC.LOCAL_LLM_GET_CONFIG)
+              .catch(() => null) as Promise<LocalLlmRuntimeConfig | null>
           ])
-          set({ hardware, models, status, downloadProgress: status.download, error: null })
+          set({
+            hardware,
+            models,
+            status,
+            ...(runtimeConfig ? { runtimeConfig } : {}),
+            downloadProgress: status.download,
+            error: null
+          })
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err) })
         }
@@ -618,6 +644,65 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           set({ status, error: null })
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err) })
+        }
+      },
+
+      loadRuntimeConfig: async () => {
+        try {
+          const config = (await ipcClient.invoke(
+            IPC.LOCAL_LLM_GET_CONFIG
+          )) as LocalLlmRuntimeConfig
+          set({ runtimeConfig: config, error: null })
+          return config
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
+          return null
+        }
+      },
+
+      updateRuntimeConfig: async (patch, options) => {
+        set({ isBusy: true, error: null })
+        try {
+          const res = (await ipcClient.invoke(IPC.LOCAL_LLM_UPDATE_CONFIG, {
+            patch,
+            restartIfRunning: options?.restartIfRunning === true
+          })) as {
+            config: LocalLlmRuntimeConfig
+            status: LocalLlmStatusSnapshot
+          }
+          set({ runtimeConfig: res.config, status: res.status, isBusy: false })
+          return true
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err), isBusy: false })
+          return false
+        }
+      },
+
+      refreshLogs: async (limit = 200) => {
+        try {
+          const res = (await ipcClient.invoke(IPC.LOCAL_LLM_GET_LOGS, { limit })) as {
+            logs?: string[]
+          }
+          const logs = Array.isArray(res?.logs) ? res.logs : []
+          set({ recentLogs: logs })
+          return logs
+        } catch {
+          return get().recentLogs
+        }
+      },
+
+      runDebugInfer: async (input) => {
+        set({ isBusy: true, error: null })
+        try {
+          const result = (await ipcClient.invoke(IPC.LOCAL_LLM_DEBUG_INFER, {
+            ...input,
+            dryRun: input.dryRun !== false
+          })) as DebugInferResult
+          set({ debugResult: result, isBusy: false })
+          return result
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err), isBusy: false })
+          return null
         }
       },
 

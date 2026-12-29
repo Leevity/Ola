@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
+import { OlaAIModelDebugPanel } from './OlaAIModelDebugPanel'
 import {
   resolveLocalModelCategory,
   resolveLocalModelProfile,
@@ -612,6 +613,8 @@ export function OlaAIModelDrawer(): React.JSX.Element {
           </section>
         ) : null}
       </div>
+
+      <OlaAIModelDebugPanel />
     </div>
   )
 }

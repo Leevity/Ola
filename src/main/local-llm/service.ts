@@ -10,8 +10,13 @@ import path from 'node:path'
 import {
   DEFAULT_LOCAL_LLM_RUNTIME_CONFIG,
   normalizeLocalLlmRuntimeConfig,
+  redactLlamaLogLine,
   resolveLocalModelProfile,
   shouldUseRouterTemplate,
+  type DebugInferInput,
+  type DebugInferMode,
+  type DebugInferResult,
+  type DebugMatchedSkill,
   type HardwareProbeResult,
   type InstalledLocalModel,
   type LocalLlmEndpointInfo,
@@ -22,7 +27,9 @@ import {
   type LocalModelListItem,
   type RemoteLocalLlmEndpointPublicInfo
 } from '../../shared/local-llm/contracts'
+import { SYSTEM_BUTLER_PROMPT } from '../../shared/local-llm/system-butler'
 import { createLogger } from '../../shared/logger'
+import { parseButlerToolCalls } from './butler-local-tools'
 import { resolveHubCredential } from './hub-credential-vault'
 import { LlamaLauncher, type LlamaLauncherOptions, type LlamaStartParams } from './llama-launcher'
 import { LocalModelManager, type ModelManagerOptions } from './model-manager'
@@ -509,6 +516,192 @@ export class LocalLlmService extends EventEmitter {
     const deleted = this.modelManager.deleteModel(modelId)
     this.emit('status-changed', this.getStatus())
     return deleted
+  }
+
+  getRecentLogs(limit?: number): string[] {
+    return this.launcher.getRecentLogs(limit)
+  }
+
+  /**
+   * Dry-run local inference for the model debug panel.
+   * Never executes write tools and never escalates to cloud providers.
+   */
+  async debugInfer(
+    input: DebugInferInput,
+    deps: {
+      fetchFn?: typeof fetch
+      resolveSkillPrompt?: (
+        prompt: string,
+        mode: DebugInferMode
+      ) => { matchedSkills: DebugMatchedSkill[]; systemPrompt: string }
+    } = {}
+  ): Promise<DebugInferResult> {
+    const startedAt = Date.now()
+    const mode: DebugInferMode =
+      input.mode === 'skill' || input.mode === 'chat' || input.mode === 'auto'
+        ? input.mode
+        : 'auto'
+    const dryRun = input.dryRun !== false
+    const cfg = this.getRuntimeConfig()
+    const temperature =
+      typeof input.overrides?.temperature === 'number' &&
+      Number.isFinite(input.overrides.temperature)
+        ? Math.min(1.5, Math.max(0, input.overrides.temperature))
+        : cfg.temperature
+    const topP =
+      typeof input.overrides?.topP === 'number' && Number.isFinite(input.overrides.topP)
+        ? Math.min(1, Math.max(0.1, input.overrides.topP))
+        : cfg.topP
+    const maxTokens =
+      typeof input.overrides?.maxTokens === 'number' && Number.isFinite(input.overrides.maxTokens)
+        ? Math.min(4096, Math.max(64, Math.trunc(input.overrides.maxTokens)))
+        : cfg.maxTokens
+
+    const activeId = this.modelManager.getActiveModelId()
+    const activeModel = activeId ? this.modelManager.getInstalledModel(activeId) : null
+    const modelProfile = activeModel ? resolveLocalModelProfile(activeModel) : null
+
+    const skillContext = deps.resolveSkillPrompt
+      ? deps.resolveSkillPrompt(input.prompt, mode)
+      : {
+          matchedSkills: [] as DebugMatchedSkill[],
+          systemPrompt:
+            mode === 'chat'
+              ? `${SYSTEM_BUTLER_PROMPT}\n请直接用简洁中文回答用户问题，不要输出工具调用标记。`
+              : SYSTEM_BUTLER_PROMPT
+        }
+
+    const assembledSystemPrompt =
+      typeof input.overrides?.systemPrompt === 'string' && input.overrides.systemPrompt.trim()
+        ? input.overrides.systemPrompt.trim()
+        : skillContext.systemPrompt
+
+    const endpoint = this.getActiveEndpointInfo()
+    if (!endpoint) {
+      const totalMs = Date.now() - startedAt
+      return {
+        ok: false,
+        dryRun,
+        mode,
+        matchedSkills: skillContext.matchedSkills,
+        assembledSystemPrompt,
+        rawModelOutput: '',
+        parsedToolCall: null,
+        ttftMs: totalMs,
+        totalMs,
+        tokensPerSec: null,
+        engineModelId: activeModel?.id ?? null,
+        modelProfile,
+        error: 'Local engine is not running. Start or activate a local model first.'
+      }
+    }
+
+    const fetchFn = deps.fetchFn ?? fetch
+    const base = endpoint.baseUrl.replace(/\/+$/, '')
+    const url = base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 30_000)
+
+    try {
+      const response = await fetchFn(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(endpoint.token ? { Authorization: `Bearer ${endpoint.token}` } : {})
+        },
+        body: JSON.stringify({
+          model: endpoint.modelId,
+          temperature,
+          top_p: topP,
+          max_tokens: maxTokens,
+          messages: [
+            { role: 'system', content: assembledSystemPrompt },
+            { role: 'user', content: input.prompt }
+          ]
+        }),
+        signal: controller.signal
+      })
+
+      const ttftMs = Date.now() - startedAt
+      if (!response.ok) {
+        return {
+          ok: false,
+          dryRun,
+          mode,
+          matchedSkills: skillContext.matchedSkills,
+          assembledSystemPrompt,
+          rawModelOutput: '',
+          parsedToolCall: null,
+          ttftMs,
+          totalMs: Date.now() - startedAt,
+          tokensPerSec: null,
+          engineModelId: endpoint.modelId,
+          modelProfile,
+          error: `Local engine returned HTTP ${response.status}`
+        }
+      }
+
+      const payload = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+        usage?: { completion_tokens?: number }
+        timings?: { predicted_per_second?: number; prompt_ms?: number }
+      }
+      const totalMs = Math.max(1, Date.now() - startedAt)
+      const rawModelOutput = payload.choices?.[0]?.message?.content ?? ''
+      const calls = parseButlerToolCalls(rawModelOutput)
+      const parsedToolCall = calls[0] ?? null
+
+      let tokensPerSec: number | null = null
+      if (typeof payload.timings?.predicted_per_second === 'number') {
+        tokensPerSec = Math.round(payload.timings.predicted_per_second * 10) / 10
+      } else if (typeof payload.usage?.completion_tokens === 'number' && totalMs > 0) {
+        tokensPerSec = Math.round((payload.usage.completion_tokens / (totalMs / 1000)) * 10) / 10
+      }
+
+      const reportedTtft =
+        typeof payload.timings?.prompt_ms === 'number'
+          ? Math.round(payload.timings.prompt_ms)
+          : ttftMs
+
+      this.recordMetrics({
+        ttftMs: reportedTtft,
+        ...(tokensPerSec !== null ? { tokensPerSec } : {})
+      })
+
+      return {
+        ok: true,
+        dryRun,
+        mode,
+        matchedSkills: skillContext.matchedSkills,
+        assembledSystemPrompt,
+        rawModelOutput,
+        parsedToolCall,
+        ttftMs: reportedTtft,
+        totalMs,
+        tokensPerSec,
+        engineModelId: endpoint.modelId,
+        modelProfile
+      }
+    } catch (err) {
+      const totalMs = Date.now() - startedAt
+      return {
+        ok: false,
+        dryRun,
+        mode,
+        matchedSkills: skillContext.matchedSkills,
+        assembledSystemPrompt,
+        rawModelOutput: '',
+        parsedToolCall: null,
+        ttftMs: totalMs,
+        totalMs,
+        tokensPerSec: null,
+        engineModelId: endpoint.modelId,
+        modelProfile,
+        error: redactLlamaLogLine(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   async stop(): Promise<LocalLlmStatusSnapshot> {

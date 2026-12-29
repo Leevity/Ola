@@ -311,6 +311,42 @@ export interface ManifestValidationResult {
   errors: string[]
 }
 
+export type DebugInferMode = 'auto' | 'skill' | 'chat'
+
+export interface DebugInferInput {
+  prompt: string
+  mode?: DebugInferMode
+  dryRun?: boolean
+  overrides?: {
+    temperature?: number
+    topP?: number
+    maxTokens?: number
+    systemPrompt?: string
+  }
+}
+
+export interface DebugMatchedSkill {
+  id: string
+  title: string
+  score: number
+}
+
+export interface DebugInferResult {
+  ok: boolean
+  dryRun: boolean
+  mode: DebugInferMode
+  matchedSkills: DebugMatchedSkill[]
+  assembledSystemPrompt: string
+  rawModelOutput: string
+  parsedToolCall: { name: string; args: Record<string, unknown> } | null
+  ttftMs: number
+  totalMs: number
+  tokensPerSec: number | null
+  engineModelId: string | null
+  modelProfile: LocalModelProfile | null
+  error?: string
+}
+
 export type SystemButlerPlaybookId = 'onboarding-check' | 'mcp-diagnostics' | 'daily-briefing'
 
 const VALID_TIERS = new Set<LocalModelTier>(['lite', 'standard', 'pro', 'custom'])
@@ -595,6 +631,14 @@ export function redactBriefingSecrets(text: string): string {
       /((?:password|passwd|secret|api[_-]?key|access[_-]?token)\s*[:=]\s*)([^\s'"]+)/gi,
       '$1[REDACTED]'
     )
+}
+
+/** Redacts `--api-key`, Bearer tokens, API keys, and credentials from llama-server log lines. */
+export function redactLlamaLogLine(line: string): string {
+  return redactBriefingSecrets(line)
+    .replace(/(--api-key(?:\s+|=))([^\s'"]+)/gi, '$1[REDACTED]')
+    .replace(/(authorization\s*[:=]\s*bearer\s+)([^\s'"]+)/gi, '$1[REDACTED_TOKEN]')
+    .replace(/(Bearer\s+)([^\s'".,;]{6,})/gi, '$1[REDACTED_TOKEN]')
 }
 
 /** Validates whether a download progress transition is well-formed. */

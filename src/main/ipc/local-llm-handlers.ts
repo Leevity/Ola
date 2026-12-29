@@ -266,6 +266,84 @@ export function registerLocalLlmHandlers(): void {
     return await runCloudButlerEscalation(prompt)
   })
 
+  ipcMain.handle(IPC.LOCAL_LLM_GET_CONFIG, async (event) => {
+    assertTrustedSender(event)
+    return service.getRuntimeConfig()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_UPDATE_CONFIG, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('update-config payload must be an object.')
+    }
+    const record = payload as {
+      patch?: Record<string, unknown>
+      restartIfRunning?: unknown
+    } & Record<string, unknown>
+    const patch =
+      record.patch && typeof record.patch === 'object' && !Array.isArray(record.patch)
+        ? record.patch
+        : record
+    return await service.updateRuntimeConfig(patch, {
+      restartIfRunning: record.restartIfRunning === true
+    })
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_GET_LOGS, async (event, payload?: unknown) => {
+    assertTrustedSender(event)
+    const limit =
+      payload &&
+      typeof payload === 'object' &&
+      typeof (payload as { limit?: unknown }).limit === 'number'
+        ? (payload as { limit: number }).limit
+        : 200
+    return { logs: service.getRecentLogs(limit) }
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_DEBUG_INFER, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('debug-infer payload must be an object.')
+    }
+    const raw = payload as {
+      prompt?: unknown
+      mode?: unknown
+      dryRun?: unknown
+      overrides?: unknown
+    }
+    const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : ''
+    if (!prompt) {
+      throw new Error('prompt must be a non-empty string.')
+    }
+    const mode =
+      raw.mode === 'skill' || raw.mode === 'chat' || raw.mode === 'auto' ? raw.mode : 'auto'
+    const overridesObj =
+      raw.overrides && typeof raw.overrides === 'object' && !Array.isArray(raw.overrides)
+        ? (raw.overrides as Record<string, unknown>)
+        : undefined
+    return await service.debugInfer({
+      prompt,
+      mode,
+      dryRun: raw.dryRun !== false,
+      ...(overridesObj
+        ? {
+            overrides: {
+              ...(typeof overridesObj.temperature === 'number'
+                ? { temperature: overridesObj.temperature }
+                : {}),
+              ...(typeof overridesObj.topP === 'number' ? { topP: overridesObj.topP } : {}),
+              ...(typeof overridesObj.maxTokens === 'number'
+                ? { maxTokens: overridesObj.maxTokens }
+                : {}),
+              ...(typeof overridesObj.systemPrompt === 'string'
+                ? { systemPrompt: overridesObj.systemPrompt }
+                : {})
+            }
+          }
+        : {})
+    })
+  })
+
   log.info('Local LLM IPC handlers registered')
 }
 
