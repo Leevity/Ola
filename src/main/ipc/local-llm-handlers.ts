@@ -56,6 +56,7 @@ export function registerLocalLlmHandlers(): void {
   handlersRegistered = true
 
   const service = getLocalLlmService()
+  getButlerSkillRegistry().setDisabledSkillIds(service.getRuntimeConfig().disabledSkillIds ?? [])
 
   if (!listenersAttached) {
     listenersAttached = true
@@ -274,6 +275,7 @@ export function registerLocalLlmHandlers(): void {
       typeof raw.activeDraftId === 'string' && raw.activeDraftId.trim()
         ? raw.activeDraftId.trim()
         : undefined
+    getButlerSkillRegistry().setDisabledSkillIds(service.getRuntimeConfig().disabledSkillIds ?? [])
     return await runLocalButlerInference(service, prompt, {
       ...(history ? { history } : {}),
       ...(activeDraftId ? { activeDraftId } : {})

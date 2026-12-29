@@ -254,11 +254,13 @@ export interface ButlerConfigToolDeps {
   readSettings?: () => Record<string, unknown>
   mergeSettings?: (patch: Record<string, unknown>) => Promise<void>
   applyProxy?: (proxyUrl: string, bypassRules?: string) => Promise<void>
+  updateTrayLanguage?: (language: string) => void
   broadcastSettingsApplied?: (payload: ButlerSettingsAppliedPayload) => void
   getProvidersSnapshot?: () => {
     providers: Array<{
       id: string
       name: string
+      builtinId?: string
       type?: string
       baseUrl?: string
       enabled?: boolean
@@ -546,6 +548,15 @@ async function defaultApplyProxy(proxyUrl: string, bypassRules?: string): Promis
   await mod.applySystemProxy(proxyUrl, bypassRules)
 }
 
+async function defaultUpdateTrayLanguage(language: string): Promise<void> {
+  try {
+    const mod = await import('../bootstrap/tray-and-lifecycle')
+    mod.updateAppTrayLanguage(language)
+  } catch {
+    // Non-Electron test environment or tray not initialized
+  }
+}
+
 async function defaultBroadcastSettingsApplied(
   payload: ButlerSettingsAppliedPayload
 ): Promise<void> {
@@ -569,17 +580,42 @@ async function defaultGetProvidersSnapshot(): Promise<
   ReturnType<NonNullable<ButlerConfigToolDeps['getProvidersSnapshot']>>
 > {
   const mod = await import('../providers/provider-main-store')
-  const snap = mod.getProviderMainMirrorSnapshot()
+  let snap = mod.getProviderMainMirrorSnapshot()
+  if (snap.providers.length === 0) {
+    try {
+      const { readConfig } = await import('../ipc/secure-key-store')
+      await readConfig()
+      snap = mod.getProviderMainMirrorSnapshot()
+    } catch {
+      // Ignore hydration failure in isolated test environments
+    }
+  }
+  const { getProviderSecretStore } = await import('../providers/provider-secret-store')
+  const secretStore = getProviderSecretStore()
+  const providers = await Promise.all(
+    snap.providers.map(async (p) => {
+      let hasSecret = Boolean(p.hasSecret)
+      if (!hasSecret) {
+        try {
+          hasSecret = Boolean(await secretStore.get(p.id))
+        } catch {
+          hasSecret = false
+        }
+      }
+      return {
+        id: p.id,
+        name: p.name,
+        ...(p.builtinId ? { builtinId: p.builtinId } : {}),
+        type: p.type,
+        baseUrl: p.baseUrl,
+        enabled: p.enabled,
+        hasSecret,
+        modelIds: p.modelIds
+      }
+    })
+  )
   return {
-    providers: snap.providers.map((p) => ({
-      id: p.id,
-      name: p.name,
-      type: p.type,
-      baseUrl: p.baseUrl,
-      enabled: p.enabled,
-      hasSecret: p.hasSecret,
-      modelIds: p.modelIds
-    })),
+    providers,
     activeProviderId: snap.activeProviderId,
     activeModelId: snap.activeModelId
   }
@@ -917,6 +953,13 @@ export async function executeButlerLocalTool(
               : undefined
           await applyFn(nextProxy, nextBypass)
         }
+        if (typeof normalizedPatch.language === 'string') {
+          if (deps.updateTrayLanguage) {
+            deps.updateTrayLanguage(normalizedPatch.language)
+          } else {
+            await defaultUpdateTrayLanguage(normalizedPatch.language)
+          }
+        }
         const appliedPayload: ButlerSettingsAppliedPayload = {
           patch: normalizedPatch,
           source: 'butler',
@@ -1006,6 +1049,7 @@ export async function executeButlerLocalTool(
     const existingProvider = snap.providers.find(
       (p) =>
         (preset.id !== 'custom' && p.id.toLowerCase() === preset.id.toLowerCase()) ||
+        (preset.id !== 'custom' && p.builtinId?.toLowerCase() === preset.id.toLowerCase()) ||
         (preset.id !== 'custom' && p.name.toLowerCase().includes(preset.id.toLowerCase())) ||
         (providerQuery && p.name.toLowerCase() === providerQuery.toLowerCase())
     )

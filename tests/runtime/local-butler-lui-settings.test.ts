@@ -64,6 +64,7 @@ describe('WP-LUI-1: Butler live settings sync, normalization, and expanded white
     }
     const mergedPatches: Array<Record<string, unknown>> = []
     const broadcastPayloads: Array<{ patch: Record<string, unknown>; source: 'butler'; appliedAt: number }> = []
+    const trayLanguages: string[] = []
 
     const exec = await executeButlerLocalTool(
       'settings_update',
@@ -81,6 +82,9 @@ describe('WP-LUI-1: Butler live settings sync, normalization, and expanded white
           mergedPatches.push(patch)
           Object.assign(currentSettings, patch)
         },
+        updateTrayLanguage: (lang) => {
+          trayLanguages.push(lang)
+        },
         broadcastSettingsApplied: (payload) => {
           broadcastPayloads.push(payload)
         }
@@ -96,6 +100,7 @@ describe('WP-LUI-1: Butler live settings sync, normalization, and expanded white
     expect(confirmResult.ok).toBe(true)
     expect(confirmResult.undoPatch).toEqual({ language: 'en', theme: 'light' })
     expect(mergedPatches).toEqual([{ language: 'zh', theme: 'dark' }])
+    expect(trayLanguages).toEqual(['zh'])
     expect(broadcastPayloads).toHaveLength(1)
     expect(broadcastPayloads[0].source).toBe('butler')
     expect(broadcastPayloads[0].patch).toEqual({ language: 'zh', theme: 'dark' })

@@ -6,10 +6,7 @@ import {
   type ProviderMirrorSnapshot,
   type SharedProviderRecord
 } from '../../shared/provider-contract'
-import {
-  decodePersistedStoreState,
-  mergePersistedSettingsState
-} from '../ipc/settings-handlers'
+import { decodePersistedStoreState } from '../ipc/settings-handlers'
 import { getProviderSecretStore } from './provider-secret-store'
 import { resolveVideoRequestType } from '../../shared/seedance-video-endpoint'
 
@@ -71,31 +68,43 @@ export interface UpsertMainProviderInput {
 
 /**
  * Safely creates or updates a provider record from System Butler:
- * - Writes any provided `apiKey` EXCLUSIVELY into the encrypted `ProviderSecretStore`.
- * - Persists the non-secret `SharedProviderRecord` (`apiKey: ''`) into `PROVIDER_STORE_KEY`.
- * - Refreshes the in-memory mirror immediately so the new provider is usable without restart.
+ * - Hydrates `~/.ola/config.json` first when the in-memory mirror is empty so existing providers are never wiped.
+ * - Matches built-in presets by `id` or `builtinId` so existing built-in providers are updated in place instead of duplicated.
+ * - Persists through `setConfigValue(PROVIDER_STORE_KEY, ...)` so `ProviderSecretStore` encrypts credentials atomically with rollback,
+ *   `~/.ola/config.json` stores only sanitized metadata (`apiKeyStored: true`), and the Main mirror refreshes immediately.
+ * - Never returns plaintext `apiKey` to callers.
  */
 export async function upsertMainProviderRecord(input: UpsertMainProviderInput): Promise<{
   provider: SharedProviderRecord
   activeProviderId?: string | null
   activeModelId?: string
 }> {
-  const providerId =
-    input.providerId?.trim() ||
-    (input.presetId && input.presetId !== 'custom'
+  const { readConfig, setConfigValue } = await import('../ipc/secure-key-store')
+  if (mirroredState.providers.length === 0) {
+    await readConfig().catch(() => undefined)
+  }
+
+  const normalizedPresetId =
+    input.presetId && input.presetId.trim() && input.presetId.trim() !== 'custom'
       ? input.presetId.trim().toLowerCase()
-      : `custom-${Date.now()}`)
+      : undefined
+  const requestedId = input.providerId?.trim() || undefined
+
+  const existingIndex = mirroredState.providers.findIndex(
+    (p) =>
+      (requestedId !== undefined && p.id === requestedId) ||
+      (normalizedPresetId !== undefined &&
+        (p.builtinId?.toLowerCase() === normalizedPresetId ||
+          p.id.toLowerCase() === normalizedPresetId))
+  )
+  const existing = existingIndex >= 0 ? mirroredState.providers[existingIndex] : null
+  const providerId = existing?.id ?? requestedId ?? normalizedPresetId ?? `custom-${Date.now()}`
+
   const modelId = input.modelId.trim()
   const baseUrl = input.baseUrl.trim().replace(/\/+$/, '')
   const displayName = input.displayName.trim()
   const apiKey = input.apiKey?.trim() ?? ''
 
-  if (apiKey) {
-    await getProviderSecretStore().set(providerId, apiKey)
-  }
-
-  const existingIndex = mirroredState.providers.findIndex((p) => p.id === providerId)
-  const existing = existingIndex >= 0 ? mirroredState.providers[existingIndex] : null
   const existingModels = Array.isArray(existing?.models) ? existing!.models : []
   const hasModel = existingModels.some((m) => m && m.id === modelId)
   const nextModels = hasModel
@@ -109,24 +118,24 @@ export async function upsertMainProviderRecord(input: UpsertMainProviderInput): 
         }
       ]
 
-  const nextProvider: SharedProviderRecord = {
+  const nextProviderForPersist: SharedProviderRecord = {
     ...(existing ?? {}),
     id: providerId,
     name: displayName,
     type: input.protocol || existing?.type || 'openai-chat',
     baseUrl,
     enabled: true,
-    apiKey: '',
+    apiKey: apiKey || existing?.apiKey || '',
     models: nextModels,
-    ...(input.presetId && input.presetId !== 'custom' ? { builtinId: input.presetId } : {}),
+    ...(normalizedPresetId ? { builtinId: existing?.builtinId ?? normalizedPresetId } : {}),
     ...(input.requiresApiKey === false ? { requiresApiKey: false } : {}),
-    authMode: 'apiKey'
+    authMode: existing?.authMode ?? 'apiKey'
   }
 
   const nextProviders =
     existingIndex >= 0
-      ? mirroredState.providers.map((p, idx) => (idx === existingIndex ? nextProvider : p))
-      : [...mirroredState.providers, nextProvider]
+      ? mirroredState.providers.map((p, idx) => (idx === existingIndex ? nextProviderForPersist : p))
+      : [...mirroredState.providers, nextProviderForPersist]
 
   const nextActiveProviderId = input.setAsDefault
     ? providerId
@@ -142,16 +151,13 @@ export async function upsertMainProviderRecord(input: UpsertMainProviderInput): 
     activeModelId: nextActiveModelId
   }
 
-  const encoded = JSON.stringify({ state: nextState, version: 0 })
-  await mergePersistedSettingsState({
-    set: { [PROVIDER_STORE_KEY]: encoded },
-    remove: []
-  })
-  mirroredState = nextState
-  revision = revisionOf(mirroredState)
+  const result = await setConfigValue(PROVIDER_STORE_KEY, { state: nextState, version: 0 })
+  if (!result.success) {
+    throw new Error(result.error || 'Failed to save provider configuration')
+  }
 
   return {
-    provider: nextProvider,
+    provider: { ...nextProviderForPersist, apiKey: '' },
     activeProviderId: nextActiveProviderId,
     activeModelId: nextActiveModelId
   }

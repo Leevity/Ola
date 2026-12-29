@@ -91,6 +91,39 @@ describe('WP-LUI-2/3: Butler multi-turn provider wizard and zero-leak secret han
     expect(res.configDraft?.status).toBe('ready')
   })
 
+  it('matches existing builtin provider by builtinId and recognizes stored secret', async () => {
+    const draftStore = new ButlerConfigDraftStore()
+    const res = await executeButlerLocalTool(
+      'provider_prepare_config',
+      { providerQuery: 'DeepSeek' },
+      '/tmp',
+      {
+        draftStore,
+        getProvidersSnapshot: () => ({
+          providers: [
+            {
+              id: 'rnd-nanoid-ds-01',
+              builtinId: 'deepseek',
+              name: '我的深度求索',
+              baseUrl: 'https://api.deepseek.com/v1',
+              enabled: true,
+              hasSecret: true,
+              modelIds: ['deepseek-chat']
+            }
+          ],
+          activeProviderId: 'rnd-nanoid-ds-01',
+          activeModelId: 'deepseek-chat'
+        })
+      }
+    )
+    expect(res.configDraft?.existingProviderId).toBe('rnd-nanoid-ds-01')
+    expect(res.configDraft?.status).toBe('ready')
+    const keyField = res.configDraft?.fields.find((f) => f.key === 'apiKey')
+    expect(keyField?.configured).toBe(true)
+    expect(keyField?.missing).toBe(false)
+    expect(keyField?.required).toBe(false)
+  })
+
   it('tests and saves provider draft without leaking plaintext apiKey into draft or response', async () => {
     const draftStore = new ButlerConfigDraftStore()
     const secret = 'sk-super-secret-value-9876'
