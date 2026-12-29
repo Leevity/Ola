@@ -43,6 +43,8 @@ export function OlaAIChatPane(): React.JSX.Element {
   const runPlaybook = useOlaAIButlerStore((s) => s.runPlaybook)
   const escalateMessageToCloud = useOlaAIButlerStore((s) => s.escalateMessageToCloud)
   const confirmPendingAction = useOlaAIButlerStore((s) => s.confirmPendingAction)
+  const confirmButlerToolAction = useOlaAIButlerStore((s) => s.confirmButlerToolAction)
+  const rejectButlerToolAction = useOlaAIButlerStore((s) => s.rejectButlerToolAction)
   const setActiveTab = useOlaAIButlerStore((s) => s.setActiveTab)
   const setOpen = useOlaAIButlerStore((s) => s.setOpen)
 
@@ -183,6 +185,98 @@ export function OlaAIChatPane(): React.JSX.Element {
                       {msg.text}
                     </div>
                   )}
+
+                  {msg.pendingAction ? (
+                    <div
+                      data-testid={`butler-pending-action-${msg.pendingAction.actionId}`}
+                      className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-semibold text-amber-800 dark:text-amber-300">
+                          <ShieldAlert className="size-4 shrink-0" />
+                          <span>{msg.pendingAction.title}</span>
+                        </div>
+                        <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {msg.pendingActionStatus === 'confirmed'
+                            ? t('olaAi.confirm.confirmed', { defaultValue: '已执行' })
+                            : msg.pendingActionStatus === 'rejected'
+                              ? t('olaAi.confirm.cancelled', { defaultValue: '已取消' })
+                              : t('olaAi.confirm.awaiting', { defaultValue: '待确认' })}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-foreground/85">
+                        {msg.pendingAction.summary}
+                      </p>
+                      <div className="mt-2 grid grid-cols-1 gap-1 rounded-md border border-border/60 bg-background/80 p-2 font-mono text-[10px] sm:grid-cols-2">
+                        <div className="text-muted-foreground">
+                          变更前：{msg.pendingAction.beforeSummary}
+                        </div>
+                        <div className="text-foreground">
+                          变更后：{msg.pendingAction.afterSummary}
+                        </div>
+                      </div>
+                      {msg.pendingActionResultText ? (
+                        <p className="mt-2 text-[11px] font-medium text-foreground">
+                          {msg.pendingActionResultText}
+                        </p>
+                      ) : null}
+                      {msg.pendingActionStatus === 'pending' ? (
+                        <div className="mt-2.5 flex items-center justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy}
+                            data-testid="butler-pending-action-cancel"
+                            className="h-7 text-[11px]"
+                            onClick={() =>
+                              void rejectButlerToolAction(msg.id, msg.pendingAction!.actionId)
+                            }
+                          >
+                            {t('olaAi.confirm.cancel', { defaultValue: '取消' })}
+                          </Button>
+                          <Button
+                            size="sm"
+                            disabled={isBusy}
+                            data-testid="butler-pending-action-confirm"
+                            className="h-7 text-[11px]"
+                            onClick={() =>
+                              void confirmButlerToolAction(msg.id, msg.pendingAction!.actionId)
+                            }
+                          >
+                            {t('olaAi.confirm.execute', { defaultValue: '确认执行' })}
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {msg.strictLocalBlocked ? (
+                    <div
+                      data-testid="butler-strict-local-banner"
+                      className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-[11px]"
+                    >
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => setActiveTab('models')}
+                      >
+                        {t('olaAi.strictLocal.goModels', { defaultValue: '去模型管理' })}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={isBusy}
+                        className="h-6 px-2 text-[11px]"
+                        onClick={() => void escalateMessageToCloud(msg.id)}
+                      >
+                        <ArrowUpRight className="mr-1 size-3" />
+                        {t('olaAi.strictLocal.useCloudOnce', {
+                          defaultValue: '本次显式使用云端'
+                        })}
+                      </Button>
+                    </div>
+                  ) : null}
 
                   <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
                     <span className="inline-flex items-center rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">

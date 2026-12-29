@@ -25,6 +25,26 @@ export interface ButlerSkillMatch {
   matchedTriggers: string[]
 }
 
+export interface PendingButlerAction {
+  actionId: string
+  toolName: string
+  title: string
+  summary: string
+  beforeSummary: string
+  afterSummary: string
+  args: Record<string, unknown>
+  createdAt: number
+  expiresAt: number
+}
+
+export interface ButlerActionConfirmResult {
+  ok: boolean
+  actionId: string
+  toolName?: string
+  text: string
+  error?: string
+}
+
 export interface ButlerToolSchema {
   name: string
   label: string

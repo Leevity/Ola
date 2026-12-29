@@ -9,15 +9,78 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import type { PendingButlerAction } from '../../shared/local-llm/butler-skill-contracts'
+import { redactBriefingSecrets } from '../../shared/local-llm/contracts'
 import { ROUTER_TOOLS } from '../../shared/local-llm/router-contract'
+import {
+  ButlerActionConfirmStore,
+  getButlerActionConfirmStore
+} from './butler-action-confirm-store'
 
 const KNOWN_TOOLS = new Set(ROUTER_TOOLS.map((tool) => tool.function.name))
 const MAX_LIST_ENTRIES = 200
 const MAX_READ_BYTES = 16 * 1024
 
+const SETTINGS_WHITELIST = new Set([
+  'theme',
+  'language',
+  'projectDefaultDirectory',
+  'systemProxy',
+  'proxyBypassRules'
+])
+
+const VALID_THEMES = new Set(['light', 'dark', 'system'])
+
 export interface ButlerToolExecution {
   handled: boolean
   text: string
+  pendingAction?: PendingButlerAction
+}
+
+export interface ButlerConfigToolDeps {
+  confirmStore?: ButlerActionConfirmStore
+  readSettings?: () => Record<string, unknown>
+  mergeSettings?: (patch: Record<string, unknown>) => Promise<void>
+  applyProxy?: (proxyUrl: string, bypassRules?: string) => Promise<void>
+  getProvidersSnapshot?: () => {
+    providers: Array<{
+      id: string
+      name: string
+      type?: string
+      baseUrl?: string
+      enabled?: boolean
+      hasSecret?: boolean
+      apiKey?: string
+      modelIds?: string[]
+      models?: Array<{ id: string; name?: string; enabled?: boolean }>
+    }>
+    activeProviderId?: string | null
+    activeModelId?: string | null
+  }
+  listMcpServers?: () => Promise<
+    Array<{ id: string; name: string; transport?: string; enabled?: boolean; command?: string }>
+  >
+  updateMcpServer?: (
+    id: string,
+    patch: { enabled?: boolean }
+  ) => Promise<{ success: boolean; error?: string }>
+  readSyncStatus?: () => Promise<{
+    enabled: boolean
+    provider?: string
+    lastSyncAt?: number | null
+    meshOnlineCount?: number
+  }>
+  toggleSync?: (enabled: boolean) => Promise<void>
+  listCronJobs?: () => Promise<
+    Array<{
+      id: string
+      name: string
+      enabled: boolean
+      schedule?: string
+      nextRunAt?: number | null
+    }>
+  >
+  toggleCronJob?: (jobId: string, enabled: boolean) => Promise<boolean>
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -31,7 +94,16 @@ const TOOL_LABELS: Record<string, string> = {
   run_shell_powershell: '执行 PowerShell 命令',
   web_search: '联网搜索',
   web_fetch: '读取网页',
+  settings_get: '查询应用配置',
+  settings_update: '修改应用配置',
+  provider_list: '查看模型服务商',
+  provider_diagnose: '诊断模型服务商',
+  mcp_list: '查看 MCP 服务',
+  mcp_toggle: '启停 MCP 服务',
+  sync_status: '查看同步与 Mesh 状态',
+  sync_toggle: '开关账号同步',
   cron_list: '查看定时任务',
+  cron_toggle: '启停定时任务',
   memory_list: '查看记忆',
   task_list: '查看任务列表'
 }
@@ -245,11 +317,153 @@ function describeTool(toolName: string): string {
   return TOOL_LABELS[toolName] ?? toolName
 }
 
+async function defaultReadSettings(): Promise<Record<string, unknown>> {
+  const mod = await import('../ipc/settings-handlers')
+  return mod.readPersistedSettingsState()
+}
+
+async function defaultMergeSettings(patch: Record<string, unknown>): Promise<void> {
+  const mod = await import('../ipc/settings-handlers')
+  await mod.mergePersistedSettingsState({ set: patch, remove: [] })
+}
+
+async function defaultApplyProxy(proxyUrl: string, bypassRules?: string): Promise<void> {
+  const mod = await import('../ipc/settings-handlers')
+  await mod.applySystemProxy(proxyUrl, bypassRules)
+}
+
+async function defaultGetProvidersSnapshot(): Promise<
+  ReturnType<NonNullable<ButlerConfigToolDeps['getProvidersSnapshot']>>
+> {
+  const mod = await import('../providers/provider-main-store')
+  const snap = mod.getProviderMainMirrorSnapshot()
+  return {
+    providers: snap.providers.map((p) => ({
+      id: p.id,
+      name: p.name,
+      type: p.type,
+      baseUrl: p.baseUrl,
+      enabled: p.enabled,
+      hasSecret: p.hasSecret,
+      modelIds: p.modelIds
+    })),
+    activeProviderId: snap.activeProviderId,
+    activeModelId: snap.activeModelId
+  }
+}
+
+async function defaultListMcpServers(): Promise<
+  Array<{ id: string; name: string; transport?: string; enabled?: boolean; command?: string }>
+> {
+  const { McpConfigStore } = await import('../mcp/mcp-config-store')
+  const store = new McpConfigStore()
+  const servers = await store.list()
+  return servers.map((s) => ({
+    id: s.id,
+    name: s.name,
+    transport: s.transport,
+    enabled: s.enabled,
+    command: s.command
+  }))
+}
+
+async function defaultUpdateMcpServer(
+  id: string,
+  patch: { enabled?: boolean }
+): Promise<{ success: boolean; error?: string }> {
+  const { McpConfigStore } = await import('../mcp/mcp-config-store')
+  const store = new McpConfigStore()
+  return await store.update(id, patch)
+}
+
+async function defaultReadSyncStatus(): Promise<{
+  enabled: boolean
+  provider?: string
+  lastSyncAt?: number | null
+  meshOnlineCount?: number
+}> {
+  try {
+    const { readSyncConfig } = await import('../sync/sync-config')
+    const cfg = readSyncConfig() as unknown as Record<string, unknown>
+    const settings = await defaultReadSettings()
+    return {
+      enabled: Boolean(cfg?.enabled ?? settings.accountSyncEnabled ?? false),
+      provider: typeof cfg?.provider === 'string' ? cfg.provider : 'account-e2ee',
+      lastSyncAt: typeof cfg?.lastSyncAt === 'number' ? cfg.lastSyncAt : null
+    }
+  } catch {
+    const settings = await defaultReadSettings()
+    return {
+      enabled: Boolean(settings.accountSyncEnabled ?? false),
+      provider: 'account-e2ee',
+      lastSyncAt: null
+    }
+  }
+}
+
+async function defaultToggleSync(enabled: boolean): Promise<void> {
+  await defaultMergeSettings({ accountSyncEnabled: enabled })
+}
+
+async function defaultListCronJobs(): Promise<
+  Array<{ id: string; name: string; enabled: boolean; schedule?: string; nextRunAt?: number | null }>
+> {
+  const { listCronJobs } = await import('../db/cron-dao')
+  const rows = await listCronJobs({ workspaceId: 'local-personal' })
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    enabled: Boolean(row.enabled),
+    schedule:
+      typeof row.schedule_expr === 'string'
+        ? row.schedule_expr
+        : typeof row.schedule_kind === 'string'
+          ? row.schedule_kind
+          : undefined,
+    nextRunAt: null
+  }))
+}
+
+async function defaultToggleCronJob(jobId: string, enabled: boolean): Promise<boolean> {
+  const { getCronJob, updateCronJob } = await import('../db/cron-dao')
+  const { cancelJob, scheduleJob } = await import('../cron/cron-scheduler')
+  const row = await getCronJob(jobId, 'local-personal')
+  if (!row) return false
+  const updated = { ...row, enabled: enabled ? 1 : 0, updated_at: Date.now() }
+  await updateCronJob(updated, 'local-personal')
+  if (enabled) scheduleJob(updated)
+  else cancelJob(updated.id)
+  return true
+}
+
+function sanitizeBaseUrlHost(raw?: string): string {
+  if (!raw?.trim()) return '未配置端点'
+  try {
+    const parsed = new URL(raw.trim())
+    return `${parsed.protocol}//${parsed.host}`
+  } catch {
+    return '端点格式无效'
+  }
+}
+
+function pickBoolean(args: Record<string, unknown> | undefined, keys: string[]): boolean | null {
+  if (!args) return null
+  for (const key of keys) {
+    const val = args[key]
+    if (typeof val === 'boolean') return val
+    if (val === 'true' || val === '1' || val === 'on' || val === 'enable') return true
+    if (val === 'false' || val === '0' || val === 'off' || val === 'disable') return false
+  }
+  return null
+}
+
 export async function executeButlerLocalTool(
   toolName: string,
   toolArgs: Record<string, unknown> | undefined,
-  workspace: string
+  workspace: string,
+  deps: ButlerConfigToolDeps = {}
 ): Promise<ButlerToolExecution> {
+  const confirmStore = deps.confirmStore ?? getButlerActionConfirmStore()
   const root = path.resolve(workspace)
   if (toolName === 'file_list') {
     const requested = pickString(toolArgs, ['path', 'dir', 'directory', 'folder'])
@@ -339,6 +553,308 @@ export async function executeButlerLocalTool(
         handled: true,
         text: '无法读取文件 ' + target + '：' + (code === 'ENOENT' ? '文件不存在' : '读取失败')
       }
+    }
+  }
+
+  if (toolName === 'settings_get') {
+    const settings = deps.readSettings ? deps.readSettings() : await defaultReadSettings()
+    const requestedKeys = Array.isArray(toolArgs?.keys)
+      ? toolArgs!.keys.filter((k): k is string => typeof k === 'string')
+      : [...SETTINGS_WHITELIST]
+    const blocked = requestedKeys.filter((k) => !SETTINGS_WHITELIST.has(k))
+    const allowed = requestedKeys.filter((k) => SETTINGS_WHITELIST.has(k))
+    const lines = allowed.map((key) => {
+      const val = settings[key]
+      const display =
+        val === undefined || val === null || val === '' ? '（未设置 / 默认）' : String(val)
+      return `- ${key}: ${redactBriefingSecrets(display)}`
+    })
+    if (blocked.length > 0) {
+      lines.push(`（已自动忽略非白名单敏感字段：${blocked.join(', ')}）`)
+    }
+    return {
+      handled: true,
+      text: `当前应用基础配置：\n${lines.join('\n')}`
+    }
+  }
+
+  if (toolName === 'settings_update') {
+    const key = pickString(toolArgs, ['key', 'setting', 'name'])
+    if (!key || !SETTINGS_WHITELIST.has(key)) {
+      return {
+        handled: true,
+        text: `安全拦截：不允许通过小欧助理修改配置项「${key ?? '未指定'}」。仅支持白名单配置：${[...SETTINGS_WHITELIST].join('、')}。`
+      }
+    }
+    const rawValue = toolArgs?.value
+    if (rawValue === undefined || rawValue === null) {
+      return { handled: true, text: `请提供配置项「${key}」的目标值。` }
+    }
+    const nextValue = String(rawValue).trim()
+    if (key === 'theme' && !VALID_THEMES.has(nextValue)) {
+      return {
+        handled: true,
+        text: `主题仅支持 light、dark 或 system，收到无效值：${nextValue}。`
+      }
+    }
+    const current = deps.readSettings ? deps.readSettings() : await defaultReadSettings()
+    const beforeVal =
+      current[key] === undefined || current[key] === null || current[key] === ''
+        ? '默认'
+        : String(current[key])
+
+    const pendingAction = confirmStore.createPendingAction(
+      {
+        toolName: 'settings_update',
+        title: `修改应用配置：${key}`,
+        summary: `将配置项 ${key} 从「${beforeVal}」修改为「${nextValue}」`,
+        beforeSummary: `${key} = ${beforeVal}`,
+        afterSummary: `${key} = ${nextValue}`,
+        args: { key, value: nextValue }
+      },
+      async () => {
+        const mergeFn = deps.mergeSettings ?? defaultMergeSettings
+        await mergeFn({ [key]: nextValue })
+        if (key === 'systemProxy') {
+          const applyFn = deps.applyProxy ?? defaultApplyProxy
+          await applyFn(nextValue, typeof current.proxyBypassRules === 'string' ? current.proxyBypassRules : undefined)
+        }
+        return {
+          ok: true,
+          text: `已将应用配置 ${key} 更新为「${nextValue}」。`
+        }
+      }
+    )
+
+    return {
+      handled: true,
+      pendingAction,
+      text: `已生成配置变更预览：将 ${key} 从「${beforeVal}」改为「${nextValue}」。请点击下方确认卡片中的「确认执行」后生效。`
+    }
+  }
+
+  if (toolName === 'provider_list' || toolName === 'provider_diagnose') {
+    const snap = deps.getProvidersSnapshot
+      ? deps.getProvidersSnapshot()
+      : await defaultGetProvidersSnapshot()
+    if (!snap.providers || snap.providers.length === 0) {
+      return {
+        handled: true,
+        text: '当前尚未配置任何云端模型服务商（已脱敏检查）。如需使用云端模型，请前往「设置 → AI 服务商」添加。'
+      }
+    }
+
+    const filterName = pickString(toolArgs, ['providerName', 'name', 'provider'])?.toLowerCase()
+    const targetProviders = filterName
+      ? snap.providers.filter(
+          (p) =>
+            p.name.toLowerCase().includes(filterName) || p.id.toLowerCase().includes(filterName)
+        )
+      : snap.providers
+
+    const lines = targetProviders.map((p) => {
+      const enabledText = p.enabled === false ? '已停用' : '已启用'
+      const hasKey = Boolean(p.hasSecret || (p.apiKey && p.apiKey.trim()))
+      const modelCount = Array.isArray(p.modelIds)
+        ? p.modelIds.length
+        : Array.isArray(p.models)
+          ? p.models.length
+          : 0
+      const isDefault = p.id === snap.activeProviderId ? ' [默认]' : ''
+      const host = sanitizeBaseUrlHost(p.baseUrl)
+      const diag =
+        toolName === 'provider_diagnose'
+          ? ` · 凭据:${hasKey ? '已配置(已脱敏)' : '未配置'} · 端点:${host}`
+          : ''
+      return `- ${p.name}${isDefault}（${p.type ?? 'openai-chat'}，${enabledText}，${modelCount} 个模型${diag}）`
+    })
+
+    const header =
+      toolName === 'provider_diagnose'
+        ? `模型服务商健康诊断（共 ${targetProviders.length} 个，敏感凭据已脱敏）：`
+        : `已配置模型服务商（共 ${targetProviders.length} 个，默认模型：${snap.activeModelId ?? '未设置'}）：`
+    return {
+      handled: true,
+      text: `${header}\n${lines.join('\n')}`
+    }
+  }
+
+  if (toolName === 'mcp_list') {
+    const servers = deps.listMcpServers ? await deps.listMcpServers() : await defaultListMcpServers()
+    if (servers.length === 0) {
+      return {
+        handled: true,
+        text: '当前尚未配置任何 MCP 服务器。可在「设置 → MCP」中添加外部工具服务。'
+      }
+    }
+    const lines = servers.map(
+      (s) => `- ${s.name}（ID: ${s.id}，类型: ${s.transport ?? 'stdio'}，状态: ${s.enabled === false ? '已停用' : '已启用'}）`
+    )
+    return {
+      handled: true,
+      text: `已配置 ${servers.length} 个 MCP 服务：\n${lines.join('\n')}`
+    }
+  }
+
+  if (toolName === 'mcp_toggle') {
+    const serverName = pickString(toolArgs, ['serverName', 'name', 'serverId', 'id'])
+    const enabled = pickBoolean(toolArgs, ['enabled', 'enable', 'active'])
+    if (!serverName || enabled === null) {
+      return {
+        handled: true,
+        text: '请明确指定要启停的 MCP 服务名称（serverName）以及目标状态（enabled: true/false）。'
+      }
+    }
+    const servers = deps.listMcpServers ? await deps.listMcpServers() : await defaultListMcpServers()
+    const target = servers.find(
+      (s) =>
+        s.id.toLowerCase() === serverName.toLowerCase() ||
+        s.name.toLowerCase() === serverName.toLowerCase() ||
+        s.name.toLowerCase().includes(serverName.toLowerCase())
+    )
+    if (!target) {
+      return { handled: true, text: `未找到名为「${serverName}」的 MCP 服务。` }
+    }
+    const beforeState = target.enabled === false ? '已停用' : '已启用'
+    const afterState = enabled ? '已启用' : '已停用'
+    const pendingAction = confirmStore.createPendingAction(
+      {
+        toolName: 'mcp_toggle',
+        title: `${enabled ? '启用' : '停用'} MCP 服务：${target.name}`,
+        summary: `将 MCP 服务「${target.name}」从「${beforeState}」切换为「${afterState}」`,
+        beforeSummary: `${target.name}: ${beforeState}`,
+        afterSummary: `${target.name}: ${afterState}`,
+        args: { serverId: target.id, serverName: target.name, enabled }
+      },
+      async () => {
+        const updateFn = deps.updateMcpServer ?? defaultUpdateMcpServer
+        const res = await updateFn(target.id, { enabled })
+        if (!res.success) {
+          return { ok: false, text: `更新 MCP 服务失败：${res.error ?? '未知错误'}` }
+        }
+        return {
+          ok: true,
+          text: `已${enabled ? '启用' : '停用'} MCP 服务「${target.name}」。`
+        }
+      }
+    )
+
+    return {
+      handled: true,
+      pendingAction,
+      text: `已生成 MCP 服务变更预览：将「${target.name}」切换为${afterState}。请点击下方「确认执行」后生效。`
+    }
+  }
+
+  if (toolName === 'sync_status') {
+    const status = deps.readSyncStatus ? await deps.readSyncStatus() : await defaultReadSyncStatus()
+    const lastSync = status.lastSyncAt
+      ? new Date(status.lastSyncAt).toLocaleString('zh-CN')
+      : '尚无记录'
+    const meshPart =
+      typeof status.meshOnlineCount === 'number'
+        ? `\n- Mesh 在线节点数：${status.meshOnlineCount}`
+        : ''
+    return {
+      handled: true,
+      text:
+        `账号同步与 Mesh 状态摘要（已脱敏）：\n` +
+        `- E2EE 账号同步：${status.enabled ? '已开启' : '未开启'}\n` +
+        `- 同步通道：${status.provider ?? 'account-e2ee'}\n` +
+        `- 最近同步时间：${lastSync}` +
+        meshPart
+    }
+  }
+
+  if (toolName === 'sync_toggle') {
+    const enabled = pickBoolean(toolArgs, ['enabled', 'enable', 'active'])
+    if (enabled === null) {
+      return { handled: true, text: '请明确说明需要开启还是关闭账号同步（enabled: true/false）。' }
+    }
+    const status = deps.readSyncStatus ? await deps.readSyncStatus() : await defaultReadSyncStatus()
+    const beforeState = status.enabled ? '已开启' : '未开启'
+    const afterState = enabled ? '已开启' : '未开启'
+    const pendingAction = confirmStore.createPendingAction(
+      {
+        toolName: 'sync_toggle',
+        title: `${enabled ? '开启' : '关闭'} E2EE 账号同步`,
+        summary: `将 E2EE 账号同步状态从「${beforeState}」切换为「${afterState}」`,
+        beforeSummary: `账号同步: ${beforeState}`,
+        afterSummary: `账号同步: ${afterState}`,
+        args: { enabled }
+      },
+      async () => {
+        const toggleFn = deps.toggleSync ?? defaultToggleSync
+        await toggleFn(enabled)
+        return {
+          ok: true,
+          text: `已${enabled ? '开启' : '关闭'} E2EE 账号同步。`
+        }
+      }
+    )
+    return {
+      handled: true,
+      pendingAction,
+      text: `已生成同步状态变更预览：将 E2EE 账号同步切换为「${afterState}」。请点击下方「确认执行」后生效。`
+    }
+  }
+
+  if (toolName === 'cron_list') {
+    const jobs = deps.listCronJobs ? await deps.listCronJobs() : await defaultListCronJobs()
+    if (jobs.length === 0) {
+      return { handled: true, text: '当前没有配置任何后台定时任务。' }
+    }
+    const lines = jobs.map(
+      (j) =>
+        `- ${j.name}（ID: ${j.id}，状态: ${j.enabled ? '已启用' : '已暂停'}${j.schedule ? `，计划: ${j.schedule}` : ''}）`
+    )
+    return {
+      handled: true,
+      text: `后台定时任务列表（共 ${jobs.length} 个）：\n${lines.join('\n')}`
+    }
+  }
+
+  if (toolName === 'cron_toggle') {
+    const jobQuery = pickString(toolArgs, ['jobId', 'id', 'jobName', 'name'])
+    const enabled = pickBoolean(toolArgs, ['enabled', 'enable', 'active'])
+    if (!jobQuery || enabled === null) {
+      return {
+        handled: true,
+        text: '请提供要启停的定时任务 ID 或名称以及目标状态（enabled: true/false）。'
+      }
+    }
+    const jobs = deps.listCronJobs ? await deps.listCronJobs() : await defaultListCronJobs()
+    const target = jobs.find(
+      (j) =>
+        j.id.toLowerCase() === jobQuery.toLowerCase() ||
+        j.name.toLowerCase() === jobQuery.toLowerCase() ||
+        j.name.toLowerCase().includes(jobQuery.toLowerCase())
+    )
+    if (!target) {
+      return { handled: true, text: `未找到匹配「${jobQuery}」的定时任务。` }
+    }
+    const beforeState = target.enabled ? '已启用' : '已暂停'
+    const afterState = enabled ? '已启用' : '已暂停'
+    const pendingAction = confirmStore.createPendingAction(
+      {
+        toolName: 'cron_toggle',
+        title: `${enabled ? '启用' : '暂停'}定时任务：${target.name}`,
+        summary: `将定时任务「${target.name}」从「${beforeState}」切换为「${afterState}」`,
+        beforeSummary: `${target.name}: ${beforeState}`,
+        afterSummary: `${target.name}: ${afterState}`,
+        args: { jobId: target.id, jobName: target.name, enabled }
+      },
+      async () => {
+        const toggleFn = deps.toggleCronJob ?? defaultToggleCronJob
+        const ok = await toggleFn(target.id, enabled)
+        if (!ok) return { ok: false, text: `未能更新定时任务「${target.name}」。` }
+        return { ok: true, text: `已${enabled ? '启用' : '暂停'}定时任务「${target.name}」。` }
+      }
+    )
+    return {
+      handled: true,
+      pendingAction,
+      text: `已生成定时任务变更预览：将「${target.name}」切换为${afterState}。请点击下方「确认执行」后生效。`
     }
   }
 

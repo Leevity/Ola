@@ -27,6 +27,10 @@ import {
   type LocalRoutingDecision,
   type SystemButlerPlaybookId
 } from '../../../shared/local-llm/contracts'
+import type {
+  ButlerActionConfirmResult,
+  PendingButlerAction
+} from '../../../shared/local-llm/butler-skill-contracts'
 import { detectHighRiskButlerIntent } from '../../../shared/local-llm/system-butler'
 
 const MAX_PERSISTED_MESSAGES = 100
@@ -64,6 +68,10 @@ export interface OlaAIButlerMessage {
   escalated?: boolean
   routingReason?: string
   card?: OlaAIButlerCard
+  pendingAction?: PendingButlerAction
+  pendingActionStatus?: 'pending' | 'confirmed' | 'rejected'
+  pendingActionResultText?: string
+  strictLocalBlocked?: boolean
 }
 
 export interface OlaAIMcpSummary {
@@ -92,6 +100,9 @@ interface LocalInferIpcResult {
   toolExecuted?: boolean
   toolName?: string
   localAnswer?: string
+  pendingAction?: PendingButlerAction
+  strictLocalBlocked?: boolean
+  matchedSkillIds?: string[]
 }
 
 interface CloudEscalateIpcResult {
@@ -165,6 +176,8 @@ interface OlaAIButlerState {
   runPlaybook: (playbookId: SystemButlerPlaybookId) => Promise<void>
   scheduleDailyBriefingCron: (cronExpr?: string) => Promise<void>
   confirmPendingAction: (approved: boolean) => Promise<void>
+  confirmButlerToolAction: (messageId: string, actionId: string) => Promise<void>
+  rejectButlerToolAction: (messageId: string, actionId: string) => Promise<void>
   popOutDetachedWindow: () => void
 }
 
@@ -813,6 +826,25 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             return
           }
 
+          if (localResult.strictLocalBlocked) {
+            set((state) => ({
+              messages: appendMessage(
+                state.messages,
+                makeMessage({
+                  role: 'assistant',
+                  text: sanitizeButlerDisplayText(
+                    localResult.text ||
+                      '严格本地模式已开启，未向云端发送任何数据。请前往「模型管理」启动本地模型，或手动点击「本次使用云端」。'
+                  ),
+                  engine: 'local',
+                  routingReason: localResult.decision.reason,
+                  strictLocalBlocked: true
+                })
+              )
+            }))
+            return
+          }
+
           if (localResult.engine === 'local' && localResult.decision.outcome === 'acted') {
             set((state) => ({
               messages: appendMessage(
@@ -824,7 +856,13 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                       `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
                   ),
                   engine: 'local',
-                  routingReason: localResult.decision.reason
+                  routingReason: localResult.decision.reason,
+                  ...(localResult.pendingAction
+                    ? {
+                        pendingAction: localResult.pendingAction,
+                        pendingActionStatus: 'pending' as const
+                      }
+                    : {})
                 })
               )
             }))
@@ -1154,6 +1192,52 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             })
           )
         }))
+      },
+
+      confirmButlerToolAction: async (messageId, actionId) => {
+        set({ isBusy: true, error: null })
+        try {
+          const result = (await ipcClient.invoke(IPC.LOCAL_LLM_CONFIRM_ACTION, {
+            actionId
+          })) as ButlerActionConfirmResult
+          set((state) => ({
+            isBusy: false,
+            messages: state.messages.map((msg) =>
+              msg.id === messageId
+                ? {
+                    ...msg,
+                    pendingActionStatus: result.ok ? 'confirmed' : 'rejected',
+                    pendingActionResultText: result.text
+                  }
+                : msg
+            )
+          }))
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err), isBusy: false })
+        }
+      },
+
+      rejectButlerToolAction: async (messageId, actionId) => {
+        set({ isBusy: true, error: null })
+        try {
+          const result = (await ipcClient.invoke(IPC.LOCAL_LLM_REJECT_ACTION, {
+            actionId
+          })) as ButlerActionConfirmResult
+          set((state) => ({
+            isBusy: false,
+            messages: state.messages.map((msg) =>
+              msg.id === messageId
+                ? {
+                    ...msg,
+                    pendingActionStatus: 'rejected',
+                    pendingActionResultText: result.text
+                  }
+                : msg
+            )
+          }))
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err), isBusy: false })
+        }
       },
 
       popOutDetachedWindow: () => {

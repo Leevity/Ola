@@ -11,6 +11,8 @@ import type {
 } from '../../shared/local-llm/contracts'
 import { createLogger } from '../../shared/logger'
 import { runCloudButlerEscalation, runLocalButlerInference } from '../local-llm/butler-inference'
+import { getButlerActionConfirmStore } from '../local-llm/butler-action-confirm-store'
+import { getButlerSkillRegistry } from '../local-llm/butler-skill-registry'
 import { getLocalLlmService, shutdownLocalLlmOnQuit } from '../local-llm/service'
 import { isTrustedRendererIpcEvent } from '../renderer-security'
 
@@ -342,6 +344,43 @@ export function registerLocalLlmHandlers(): void {
           }
         : {})
     })
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_CONFIRM_ACTION, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    const actionId =
+      typeof payload === 'string'
+        ? payload.trim()
+        : payload &&
+            typeof payload === 'object' &&
+            typeof (payload as { actionId?: unknown }).actionId === 'string'
+          ? (payload as { actionId: string }).actionId.trim()
+          : ''
+    if (!actionId) {
+      throw new Error('actionId must be a non-empty string.')
+    }
+    return await getButlerActionConfirmStore().confirmAction(actionId)
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_REJECT_ACTION, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    const actionId =
+      typeof payload === 'string'
+        ? payload.trim()
+        : payload &&
+            typeof payload === 'object' &&
+            typeof (payload as { actionId?: unknown }).actionId === 'string'
+          ? (payload as { actionId: string }).actionId.trim()
+          : ''
+    if (!actionId) {
+      throw new Error('actionId must be a non-empty string.')
+    }
+    return getButlerActionConfirmStore().rejectAction(actionId)
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_LIST_SKILLS, async (event) => {
+    assertTrustedSender(event)
+    return getButlerSkillRegistry().listSkills()
   })
 
   log.info('Local LLM IPC handlers registered')

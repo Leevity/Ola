@@ -15,7 +15,10 @@ import {
   type LocalLlmRuntimeConfig,
   type LocalRoutingDecision
 } from '../../shared/local-llm/contracts'
-import { isButlerHostAllowedTool } from '../../shared/local-llm/butler-skill-contracts'
+import {
+  isButlerHostAllowedTool,
+  type PendingButlerAction
+} from '../../shared/local-llm/butler-skill-contracts'
 import { SYSTEM_BUTLER_PROMPT } from '../../shared/local-llm/system-butler'
 import type { SharedProviderRecord } from '../../shared/provider-contract'
 import type { RunSpec } from '../../shared/runtime/contracts'
@@ -55,6 +58,8 @@ export interface ButlerLocalInferResult {
   matchedSkillIds?: string[]
   /** Set when strictLocalOnly prevented automatic cloud escalation. */
   strictLocalBlocked?: boolean
+  /** Pending write action awaiting explicit user confirmation via LOCAL_LLM_CONFIRM_ACTION. */
+  pendingAction?: PendingButlerAction
   /**
    * Direct local chat answer (no routing prompt) produced when the router escalated
    * (e.g. returned unknown for ordinary Q&A) while the local engine is running.
@@ -585,6 +590,7 @@ export async function runLocalButlerInference(
           text: execution.text,
           toolExecuted: execution.handled,
           toolName: chosenCall.name,
+          ...(execution.pendingAction ? { pendingAction: execution.pendingAction } : {}),
           matchedSkillIds,
           modelId: endpoint.modelId,
           latencyMs

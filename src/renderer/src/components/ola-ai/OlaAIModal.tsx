@@ -20,6 +20,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   const isOpen = useOlaAIButlerStore((s) => s.isOpen)
   const activeTab = useOlaAIButlerStore((s) => s.activeTab)
   const status = useOlaAIButlerStore((s) => s.status)
+  const runtimeConfig = useOlaAIButlerStore((s) => s.runtimeConfig)
   const error = useOlaAIButlerStore((s) => s.error)
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const setOpen = useOlaAIButlerStore((s) => s.setOpen)
@@ -69,19 +70,23 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
 
   if ((!standalone && !isOpen) || typeof document === 'undefined') return null
 
+  const strictLocalOnly = runtimeConfig?.strictLocalOnly ?? true
+
   const engineStatusKind: 'local' | 'cloud' | 'unconfigured' =
     status?.engineState === 'running'
       ? 'local'
-      : status?.binaryAvailable || status?.activeModelId
+      : !strictLocalOnly && (status?.binaryAvailable || status?.activeModelId)
         ? 'cloud'
         : 'unconfigured'
 
   const engineLabel =
     engineStatusKind === 'local'
       ? t('olaAi.engine.localRunning', { defaultValue: '本地运行中' })
-      : engineStatusKind === 'cloud'
-        ? t('olaAi.engine.cloudFallback', { defaultValue: '云端回退' })
-        : t('olaAi.engine.unconfigured', { defaultValue: '未配置' })
+      : strictLocalOnly
+        ? t('olaAi.engine.strictLocalStopped', { defaultValue: '严格本地·未启动' })
+        : engineStatusKind === 'cloud'
+          ? t('olaAi.engine.cloudFallback', { defaultValue: '云端回退' })
+          : t('olaAi.engine.unconfigured', { defaultValue: '未配置' })
 
   const engineBadgeKind =
     engineStatusKind === 'local'
