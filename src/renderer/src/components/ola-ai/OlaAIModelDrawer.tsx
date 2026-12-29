@@ -1,11 +1,10 @@
-import { useState } from 'react'
 import {
+  Check,
+  Cloud,
   Cpu,
   Download,
-  FileJson,
+  ExternalLink,
   FolderOpen,
-  Globe,
-  Link2Off,
   Play,
   RefreshCw,
   Square,
@@ -16,16 +15,13 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
+import { useUIStore } from '@renderer/stores/ui-store'
 import { formatOlaAiError } from './format-error'
-import { OlaAIModelDebugPanel } from './OlaAIModelDebugPanel'
 import {
   resolveLocalModelCategory,
   resolveLocalModelProfile,
-  type LocalLlmHubBindManifest,
   type LocalModelListItem
 } from '../../../../shared/local-llm/contracts'
-
-const REMOTE_PLACEHOLDER = ['http:', '//', '192.168.1.50:8089/v1'].join('')
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B'
@@ -38,30 +34,22 @@ export function OlaAIModelDrawer(): React.JSX.Element {
   const { t } = useTranslation('layout')
   const hardware = useOlaAIButlerStore((s) => s.hardware)
   const models = useOlaAIButlerStore((s) => s.models)
+  const cloudModels = useOlaAIButlerStore((s) => s.cloudModels)
   const status = useOlaAIButlerStore((s) => s.status)
+  const runtimeConfig = useOlaAIButlerStore((s) => s.runtimeConfig)
   const downloadProgress = useOlaAIButlerStore((s) => s.downloadProgress)
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const error = useOlaAIButlerStore((s) => s.error)
   const clearError = useOlaAIButlerStore((s) => s.clearError)
   const downloadModel = useOlaAIButlerStore((s) => s.downloadModel)
   const cancelDownload = useOlaAIButlerStore((s) => s.cancelDownload)
-  const switchModel = useOlaAIButlerStore((s) => s.switchModel)
+  const selectButlerModel = useOlaAIButlerStore((s) => s.selectButlerModel)
   const importGguf = useOlaAIButlerStore((s) => s.importGguf)
-  const bindRemoteEndpoint = useOlaAIButlerStore((s) => s.bindRemoteEndpoint)
-  const clearRemoteEndpoint = useOlaAIButlerStore((s) => s.clearRemoteEndpoint)
-  const bindHubManifest = useOlaAIButlerStore((s) => s.bindHubManifest)
   const deleteModel = useOlaAIButlerStore((s) => s.deleteModel)
   const stopEngine = useOlaAIButlerStore((s) => s.stopEngine)
-
-  const [connectMode, setConnectMode] = useState<'none' | 'remote' | 'manifest'>('none')
-  const [remoteUrl, setRemoteUrl] = useState('')
-  const [remoteModelId, setRemoteModelId] = useState('')
-  const [remoteDisplayName, setRemoteDisplayName] = useState('')
-  const [remoteToken, setRemoteToken] = useState('')
-  const [remoteCtx, setRemoteCtx] = useState('8192')
-  const [manifestText, setManifestText] = useState('')
-  const [manifestAutoStart, setManifestAutoStart] = useState(true)
-  const [localError, setLocalError] = useState<string | null>(null)
+  const toggleCloudModel = useOlaAIButlerStore((s) => s.toggleCloudModel)
+  const loadCloudModels = useOlaAIButlerStore((s) => s.loadCloudModels)
+  const setOpen = useOlaAIButlerStore((s) => s.setOpen)
 
   const isDownloading =
     downloadProgress?.phase === 'queued' ||
@@ -69,31 +57,41 @@ export function OlaAIModelDrawer(): React.JSX.Element {
     downloadProgress?.phase === 'verifying' ||
     downloadProgress?.phase === 'installing'
 
-  const isRemoteActive = status?.endpointSource === 'remote' && Boolean(status.remoteEndpoint)
-  const rawVisibleError = localError || error
-  const visibleError = rawVisibleError ? formatOlaAiError(rawVisibleError, t) : null
+  const visibleError = error ? formatOlaAiError(error, t) : null
   const engineStateKey = status?.engineState ?? 'stopped'
   const engineStateLabel = t(`olaAi.engine.states.${engineStateKey}`, {
     defaultValue: engineStateKey
   })
 
-  const olaNativeModels = models.filter((m) => resolveLocalModelCategory(m) === 'ola-native')
-  const generalEdgeModels = models.filter((m) => resolveLocalModelCategory(m) === 'general-edge')
+  // Local Models: Ola native recommended models + any user-imported .gguf models
+  const localModels = models.filter(
+    (m) => resolveLocalModelCategory(m) === 'ola-native' || m.source === 'imported'
+  )
 
-  const renderModelCard = (model: LocalModelListItem): React.JSX.Element => {
+  const enabledCloudRefs = runtimeConfig?.enabledCloudModels ?? []
+  const activeButlerModel = runtimeConfig?.activeButlerModel
+  const isCloudChecked = (providerId: string, modelId: string): boolean =>
+    enabledCloudRefs.some((ref) => ref.providerId === providerId && ref.modelId === modelId)
+
+  const openProviderSettings = (): void => {
+    setOpen(false)
+    useUIStore.getState().openSettingsPage('provider')
+  }
+
+  const renderLocalModelCard = (model: LocalModelListItem): React.JSX.Element => {
     const isRec = hardware?.recommendedModelId === model.id
     const hasUpdate = Boolean(model.installed && model.updateAvailable)
     const isIncompatible = model.compatible === false
+    const isCurrentLocal =
+      activeButlerModel?.kind !== 'cloud' && (model.active || model.id === status?.activeModelId)
     const profile = resolveLocalModelProfile(model)
     return (
       <div
         key={model.id}
         data-testid={`local-model-card-${model.id}`}
         className={cn(
-          'rounded-lg border p-2.5',
-          model.active && !isRemoteActive
-            ? 'border-primary/60 bg-primary/5'
-            : 'border-border/70 bg-background'
+          'rounded-xl border p-3 transition-colors',
+          isCurrentLocal ? 'border-primary/60 bg-primary/5' : 'border-border/70 bg-background'
         )}
       >
         <div className="flex items-start justify-between gap-2">
@@ -101,52 +99,37 @@ export function OlaAIModelDrawer(): React.JSX.Element {
             <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
               <span className="truncate">{model.displayName}</span>
               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                {profile === 'ola-router'
-                  ? t('olaAi.models.profileRouter', { defaultValue: 'Ola Router' })
-                  : t('olaAi.models.profileGeneral', { defaultValue: 'General' })}
+                {model.source === 'imported'
+                  ? t('olaAi.models.sourceImported', { defaultValue: '本地导入' })
+                  : profile === 'ola-router'
+                    ? t('olaAi.models.profileRouter', { defaultValue: 'Ola 推荐' })
+                    : t('olaAi.models.profileGeneral', { defaultValue: '本地模型' })}
               </span>
-              {model.toolContractVersion ? (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                  {model.toolContractVersion}
-                </span>
-              ) : null}
               {isRec ? (
                 <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                  {t('olaAi.models.recommendedBadge', { defaultValue: 'Recommended' })}
+                  {t('olaAi.models.recommendedBadge', { defaultValue: '推荐' })}
                 </span>
               ) : null}
               {hasUpdate ? (
                 <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                  {t('olaAi.models.updateBadge', { defaultValue: 'Update available' })}
+                  {t('olaAi.models.updateBadge', { defaultValue: '有更新' })}
                 </span>
               ) : null}
               {isIncompatible ? (
                 <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-                  {t('olaAi.models.incompatibleBadge', { defaultValue: 'Incompatible' })}
+                  {t('olaAi.models.incompatibleBadge', { defaultValue: '不兼容' })}
                 </span>
               ) : null}
             </div>
             <div className="mt-0.5 text-[10px] text-muted-foreground">
               {model.quant} · {formatBytes(model.installedSizeBytes ?? model.sizeBytes)} ·{' '}
-              {t('olaAi.models.minRam', { defaultValue: 'Min RAM' })} {model.minRamGB} GB · ctx{' '}
+              {t('olaAi.models.minRam', { defaultValue: '最低内存' })} {model.minRamGB} GB · ctx{' '}
               {model.contextLength}
             </div>
             {model.description ? (
               <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
                 {model.description}
               </p>
-            ) : null}
-            {model.capabilities && model.capabilities.length > 0 ? (
-              <div className="mt-1 flex flex-wrap gap-1">
-                {model.capabilities.map((cap) => (
-                  <span
-                    key={cap}
-                    className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[9px] text-muted-foreground"
-                  >
-                    {cap}
-                  </span>
-                ))}
-              </div>
             ) : null}
           </div>
           <div className="flex shrink-0 items-center gap-1">
@@ -157,34 +140,37 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                     size="sm"
                     variant="outline"
                     disabled={isBusy || isDownloading}
-                    className="h-6 border-amber-500/40 px-2 text-[11px] text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                    className="h-7 border-amber-500/40 px-2 text-[11px] text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
                     onClick={() => void downloadModel(model.id)}
-                    title={t('olaAi.models.updateTitle', {
-                      defaultValue: 'Download latest verified weights and replace atomically'
-                    })}
                   >
                     <RefreshCw className="mr-1 size-3" />
-                    {t('olaAi.models.update', { defaultValue: 'Update' })}
+                    {t('olaAi.models.update', { defaultValue: '更新' })}
                   </Button>
                 ) : null}
                 <Button
                   size="sm"
-                  variant={model.active && !isRemoteActive ? 'secondary' : 'default'}
+                  variant={isCurrentLocal ? 'secondary' : 'default'}
                   disabled={isBusy || isIncompatible}
-                  className="h-6 px-2 text-[11px]"
-                  onClick={() => void switchModel(model.id, true)}
+                  className="h-7 px-2.5 text-[11px]"
+                  onClick={() =>
+                    void selectButlerModel({
+                      kind: 'local',
+                      modelId: model.id,
+                      label: model.displayName
+                    })
+                  }
                 >
                   <Play className="mr-1 size-3" />
-                  {model.active && !isRemoteActive
-                    ? t('olaAi.models.active', { defaultValue: 'Active' })
-                    : t('olaAi.models.use', { defaultValue: 'Use' })}
+                  {isCurrentLocal
+                    ? t('olaAi.models.active', { defaultValue: '使用中' })
+                    : t('olaAi.models.use', { defaultValue: '启用' })}
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                  className="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
                   onClick={() => void deleteModel(model.id)}
-                  title={t('olaAi.models.delete', { defaultValue: 'Uninstall model' })}
+                  title={t('olaAi.models.delete', { defaultValue: '卸载模型' })}
                 >
                   <Trash2 className="size-3.5" />
                 </Button>
@@ -194,11 +180,11 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                 size="sm"
                 variant="outline"
                 disabled={isDownloading}
-                className="h-6 px-2 text-[11px]"
+                className="h-7 px-2.5 text-[11px]"
                 onClick={() => void downloadModel(model.id)}
               >
                 <Download className="mr-1 size-3" />
-                {t('olaAi.models.download', { defaultValue: 'Install' })}
+                {t('olaAi.models.download', { defaultValue: '安装' })}
               </Button>
             )}
           </div>
@@ -207,119 +193,49 @@ export function OlaAIModelDrawer(): React.JSX.Element {
     )
   }
 
-  const handleBindRemote = async (): Promise<void> => {
-    setLocalError(null)
-    const baseUrl = remoteUrl.trim()
-    const modelId = remoteModelId.trim()
-    if (!baseUrl || !modelId) {
-      setLocalError(
-        t('olaAi.models.remoteRequired', {
-          defaultValue: 'Endpoint URL and Model ID are required.'
-        })
-      )
-      return
-    }
-    const parsedCtx = Number.parseInt(remoteCtx, 10)
-    const ok = await bindRemoteEndpoint({
-      baseUrl,
-      modelId,
-      ...(remoteDisplayName.trim() ? { displayName: remoteDisplayName.trim() } : {}),
-      ...(remoteToken.trim() ? { token: remoteToken.trim() } : {}),
-      ...(Number.isInteger(parsedCtx) && parsedCtx >= 256 ? { contextLength: parsedCtx } : {})
-    })
-    if (ok) {
-      setRemoteToken('')
-      setConnectMode('none')
-    }
-  }
-
-  const handleBindManifest = async (): Promise<void> => {
-    setLocalError(null)
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(manifestText.trim())
-    } catch {
-      setLocalError(
-        t('olaAi.models.manifestInvalidJson', {
-          defaultValue: 'Invalid JSON. Paste the localLlmManifest object from Model Hub.'
-        })
-      )
-      return
-    }
-    const candidate =
-      parsed &&
-      typeof parsed === 'object' &&
-      'localLlmManifest' in (parsed as Record<string, unknown>)
-        ? (parsed as { localLlmManifest: unknown }).localLlmManifest
-        : parsed
-
-    if (!candidate || typeof candidate !== 'object') {
-      setLocalError(
-        t('olaAi.models.manifestInvalidShape', {
-          defaultValue: 'Manifest must be a JSON object with id and mode ("local" or "remote").'
-        })
-      )
-      return
-    }
-
-    const ok = await bindHubManifest(candidate as LocalLlmHubBindManifest, {
-      startEngine: manifestAutoStart
-    })
-    if (ok) {
-      setManifestText('')
-      setConnectMode('none')
-    }
-  }
-
   return (
-    <div className="flex h-full flex-col overflow-y-auto p-3 text-xs">
+    <div className="flex h-full flex-col gap-5 overflow-y-auto px-5 py-4 text-xs">
       {visibleError ? (
-        <div className="mb-2.5 flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-[11px] text-destructive">
+        <div className="flex items-start justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11px] text-destructive">
           <span className="break-all">{visibleError}</span>
           <button
             type="button"
-            onClick={() => {
-              setLocalError(null)
-              clearError()
-            }}
+            onClick={clearError}
             className="shrink-0 opacity-75 hover:opacity-100"
-            title={t('olaAi.models.dismissError', { defaultValue: 'Dismiss' })}
+            title={t('olaAi.models.dismissError', { defaultValue: '关闭' })}
           >
             <X className="size-3.5" />
           </button>
         </div>
       ) : null}
 
-      <div className="rounded-lg border border-border/70 bg-muted/30 p-3">
-        <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-foreground">
-          <Cpu className="size-3.5 text-primary" />
-          <span>{t('olaAi.models.hardwareTitle', { defaultValue: 'Hardware & Engine' })}</span>
-        </div>
-        {hardware ? (
-          <div className="grid grid-cols-2 gap-1.5 text-[11px] text-muted-foreground">
-            <span>
-              {t('olaAi.models.ram', { defaultValue: 'RAM' })}: {hardware.totalRamGB} GB
-            </span>
-            <span>
-              {t('olaAi.models.disk', { defaultValue: 'Free Disk' })}: {hardware.availableDiskGB} GB
-            </span>
-            <span className="col-span-2 text-foreground/85">
-              {t('olaAi.models.recommended', { defaultValue: 'Recommended tier' })}:{' '}
-              <strong className="uppercase">{hardware.recommendedTier}</strong> (
-              {hardware.recommendedModelId})
-            </span>
+      {/* Module 1: Local Models (Hardware & Engine + Recommended / Imported GGUF) */}
+      <section className="space-y-3" data-testid="ola-ai-local-models-section">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-semibold text-foreground">
+            <Cpu className="size-4 text-primary" />
+            <span>{t('olaAi.models.localSectionTitle', { defaultValue: '本地模型' })}</span>
           </div>
-        ) : (
-          <p className="text-[11px] text-muted-foreground">
-            {t('olaAi.models.probing', { defaultValue: 'Probing device hardware…' })}
-          </p>
-        )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isBusy}
+            className="h-7 gap-1.5 px-2.5 text-[11px]"
+            onClick={() => void importGguf()}
+          >
+            <FolderOpen className="size-3.5" />
+            {t('olaAi.models.import', { defaultValue: '导入 .gguf' })}
+          </Button>
+        </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/60 pt-2">
-          <div className="min-w-0 text-[11px] text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <span>
-                {t('olaAi.models.engineState', { defaultValue: 'Engine' })}:{' '}
+        <div className="rounded-xl border border-border/70 bg-muted/25 p-3">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-foreground">
+              {t('olaAi.models.hardwareTitle', { defaultValue: '硬件与推理引擎' })}
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                {t('olaAi.models.engineState', { defaultValue: '状态' })}：
                 <strong
                   className={cn(
                     engineStateKey === 'error'
@@ -332,305 +248,218 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                   {engineStateLabel}
                 </strong>
               </span>
-              {isRemoteActive ? (
-                <span className="rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300">
-                  {t('olaAi.models.remoteBadge', { defaultValue: 'Remote' })}
-                </span>
-              ) : status?.binaryAvailable === false ? (
-                <span className="text-amber-600 dark:text-amber-400">
-                  ({t('olaAi.models.binaryMissing', { defaultValue: '未检测到 llama-server' })})
-                </span>
+              {status?.engineState === 'running' ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isBusy}
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => void stopEngine()}
+                >
+                  <Square className="mr-1 size-3" />
+                  {t('olaAi.models.stop', { defaultValue: '停止' })}
+                </Button>
               ) : null}
             </div>
-            {isRemoteActive && status?.remoteEndpoint ? (
-              <div className="mt-0.5 truncate text-[10px] text-foreground/80">
-                {status.remoteEndpoint.displayName} · {status.remoteEndpoint.baseUrl}
-              </div>
-            ) : null}
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {isRemoteActive ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isBusy}
-                className="h-6 px-2 text-[11px]"
-                onClick={() => void clearRemoteEndpoint()}
-              >
-                <Link2Off className="mr-1 size-3" />
-                {t('olaAi.models.disconnectRemote', { defaultValue: 'Disconnect' })}
-              </Button>
-            ) : status?.engineState === 'running' ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isBusy}
-                className="h-6 px-2 text-[11px]"
-                onClick={() => void stopEngine()}
-              >
-                <Square className="mr-1 size-3" />
-                {t('olaAi.models.stop', { defaultValue: 'Stop' })}
-              </Button>
-            ) : null}
-          </div>
-        </div>
-        {!isRemoteActive && status?.binaryAvailable === false ? (
-          <div className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-relaxed text-foreground/90">
-            <p className="font-medium">未找到本地推理内核 llama-server，本地模型无法启动。</p>
-            <p className="mt-1 text-muted-foreground">
-              请将 llama.cpp 的 llama-server（Windows 为 llama-server.exe，需连同同目录 DLL
-              一起复制）放到以下任一位置，然后重新打开本页面：
+
+          {hardware ? (
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] text-muted-foreground">
+              <span>
+                {t('olaAi.models.ram', { defaultValue: '内存' })}：{hardware.totalRamGB} GB
+              </span>
+              <span>
+                {t('olaAi.models.disk', { defaultValue: '可用磁盘' })}：{hardware.availableDiskGB} GB
+              </span>
+              <span className="col-span-2 text-foreground/80">
+                {t('olaAi.models.recommended', { defaultValue: '推荐规格' })}：
+                <strong className="uppercase">{hardware.recommendedTier}</strong> (
+                {hardware.recommendedModelId})
+              </span>
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground">
+              {t('olaAi.models.probing', { defaultValue: '正在检测本机硬件…' })}
             </p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-muted-foreground">
-              <li>
-                用户目录 <code>~/.ola/bin/</code> 或 <code>~/.ola/local-llm/</code>
-              </li>
-              <li>
-                设置环境变量 <code>OLA_LLAMA_SERVER_PATH</code> 指向 llama-server
-                可执行文件或其目录，或将其加入系统 PATH
-              </li>
-              <li>
-                开发模式：仓库 <code>build/local-llm/&lt;平台-架构&gt;/</code> 或{' '}
-                <code>resources/bin/</code>
-              </li>
-              <li>或在下方绑定远程 / 局域网 llama-server 地址</li>
-            </ul>
+          )}
+
+          {status?.binaryAvailable === false ? (
+            <div className="mt-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] leading-relaxed text-foreground/90">
+              <p className="font-medium">未检测到本地推理内核 llama-server，本地模型暂无法启动。</p>
+              <p className="mt-0.5 text-muted-foreground">
+                可将 llama-server 放置于 <code>~/.ola/bin/</code> 后重启，或直接在下方勾选云端模型使用小欧助理。
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        {isDownloading && downloadProgress ? (
+          <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 p-3">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-foreground">
+                {downloadProgress.modelId} ({downloadProgress.phase})
+              </span>
+              <button
+                type="button"
+                onClick={() => void cancelDownload()}
+                className="text-muted-foreground hover:text-foreground"
+                title={t('olaAi.models.cancel', { defaultValue: '取消下载' })}
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full bg-blue-500 transition-all"
+                style={{ width: `${downloadProgress.percent}%` }}
+              />
+            </div>
+            <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
+              <span>{downloadProgress.percent}%</span>
+              <span>
+                {formatBytes(downloadProgress.bytesDownloaded)} /{' '}
+                {formatBytes(downloadProgress.totalBytes)}
+              </span>
+            </div>
           </div>
         ) : null}
-      </div>
 
-      {isDownloading && downloadProgress ? (
-        <div className="mt-2.5 rounded-lg border border-blue-500/30 bg-blue-500/5 p-2.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-medium text-foreground">
-              {downloadProgress.modelId} ({downloadProgress.phase})
+        <div className="space-y-2" data-testid="local-models-list">
+          {localModels.length > 0 ? (
+            localModels.map(renderLocalModelCard)
+          ) : (
+            <div className="rounded-xl border border-dashed border-border/80 bg-muted/15 px-4 py-6 text-center text-[11px] text-muted-foreground">
+              暂无本地模型，点击右上角「导入 .gguf」添加本地模型文件。
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Module 2: Cloud Models (Multi-select from configured providers) */}
+      <section className="space-y-3 border-t border-border/60 pt-4" data-testid="ola-ai-cloud-models-section">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Cloud className="size-4 text-sky-500" />
+            <span className="font-semibold text-foreground">
+              {t('olaAi.models.cloudSectionTitle', { defaultValue: '云端模型' })}
             </span>
-            <button
-              type="button"
-              onClick={() => void cancelDownload()}
-              className="text-muted-foreground hover:text-foreground"
-              title={t('olaAi.models.cancel', { defaultValue: 'Cancel download' })}
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full bg-blue-500 transition-all"
-              style={{ width: `${downloadProgress.percent}%` }}
-            />
-          </div>
-          <div className="mt-1 flex justify-between text-[10px] text-muted-foreground">
-            <span>{downloadProgress.percent}%</span>
-            <span>
-              {formatBytes(downloadProgress.bytesDownloaded)} /{' '}
-              {formatBytes(downloadProgress.totalBytes)}
+            <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400">
+              已选 {enabledCloudRefs.length} 个
             </span>
           </div>
-        </div>
-      ) : null}
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5">
-        <span className="font-semibold text-foreground">
-          {t('olaAi.models.catalog', { defaultValue: 'Local Models' })}
-        </span>
-        <div className="flex flex-wrap items-center gap-1">
-          <Button
-            size="sm"
-            variant={connectMode === 'remote' ? 'secondary' : 'outline'}
-            className="h-6 px-2 text-[11px]"
-            onClick={() => {
-              setLocalError(null)
-              setConnectMode((prev) => (prev === 'remote' ? 'none' : 'remote'))
-            }}
-          >
-            <Globe className="mr-1 size-3" />
-            {t('olaAi.models.remoteEndpoint', { defaultValue: 'Remote' })}
-          </Button>
-          <Button
-            size="sm"
-            variant={connectMode === 'manifest' ? 'secondary' : 'outline'}
-            className="h-6 px-2 text-[11px]"
-            onClick={() => {
-              setLocalError(null)
-              setConnectMode((prev) => (prev === 'manifest' ? 'none' : 'manifest'))
-            }}
-          >
-            <FileJson className="mr-1 size-3" />
-            {t('olaAi.models.bindManifest', { defaultValue: 'Hub Manifest' })}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={isBusy}
-            className="h-6 px-2 text-[11px]"
-            onClick={() => void importGguf()}
-          >
-            <FolderOpen className="mr-1 size-3" />
-            {t('olaAi.models.import', { defaultValue: 'Import .gguf' })}
-          </Button>
-        </div>
-      </div>
-
-      {connectMode === 'remote' ? (
-        <div className="mt-2 space-y-2 rounded-lg border border-border/70 bg-muted/20 p-2.5">
-          <div className="text-[11px] font-medium text-foreground">
-            {t('olaAi.models.remoteFormTitle', {
-              defaultValue: 'Bind Remote OpenAI-Compatible Endpoint'
-            })}
-          </div>
-          <input
-            type="text"
-            value={remoteUrl}
-            onChange={(e) => setRemoteUrl(e.target.value)}
-            placeholder={REMOTE_PLACEHOLDER}
-            className="w-full rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary"
-          />
-          <div className="grid grid-cols-2 gap-1.5">
-            <input
-              type="text"
-              value={remoteModelId}
-              onChange={(e) => setRemoteModelId(e.target.value)}
-              placeholder={t('olaAi.models.remoteModelId', { defaultValue: 'Model ID' })}
-              className="w-full rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary"
-            />
-            <input
-              type="text"
-              value={remoteDisplayName}
-              onChange={(e) => setRemoteDisplayName(e.target.value)}
-              placeholder={t('olaAi.models.remoteDisplayName', {
-                defaultValue: 'Display name (optional)'
-              })}
-              className="w-full rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <input
-              type="password"
-              value={remoteToken}
-              onChange={(e) => setRemoteToken(e.target.value)}
-              placeholder={t('olaAi.models.remoteToken', {
-                defaultValue: 'Bearer token (optional)'
-              })}
-              className="w-full rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary"
-            />
-            <input
-              type="number"
-              min={256}
-              value={remoteCtx}
-              onChange={(e) => setRemoteCtx(e.target.value)}
-              placeholder="8192"
-              className="w-full rounded border border-border bg-background px-2 py-1 text-[11px] text-foreground outline-none focus:border-primary"
-            />
-          </div>
-          <div className="flex justify-end gap-1.5">
+          <div className="flex items-center gap-1.5">
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-[11px]"
-              onClick={() => setConnectMode('none')}
+              disabled={isBusy}
+              className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+              onClick={() => void loadCloudModels()}
             >
-              {t('olaAi.models.cancelBtn', { defaultValue: 'Cancel' })}
+              <RefreshCw className="size-3" />
+              刷新
             </Button>
             <Button
               size="sm"
-              disabled={isBusy}
-              className="h-6 px-2.5 text-[11px]"
-              onClick={() => void handleBindRemote()}
+              variant="outline"
+              className="h-7 gap-1 px-2.5 text-[11px]"
+              onClick={openProviderSettings}
             >
-              {t('olaAi.models.connectRemoteBtn', { defaultValue: 'Connect' })}
+              <ExternalLink className="size-3" />
+              配置服务商
             </Button>
           </div>
         </div>
-      ) : null}
 
-      {connectMode === 'manifest' ? (
-        <div className="mt-2 space-y-2 rounded-lg border border-border/70 bg-muted/20 p-2.5">
-          <div className="text-[11px] font-medium text-foreground">
-            {t('olaAi.models.manifestFormTitle', {
-              defaultValue: 'One-Click Bind Hub Manifest (Local GGUF or Remote)'
+        <p className="text-[11px] text-muted-foreground">
+          勾选后台「模型服务商」中已启用的云端模型（可多选），勾选后即可在智能对话顶部的模型切换器中直接切换使用。
+        </p>
+
+        {cloudModels.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 bg-muted/15 px-4 py-6 text-center">
+            <Cloud className="size-5 text-muted-foreground/60" />
+            <p className="text-[11px] text-muted-foreground">
+              尚未检测到已启用的云端模型服务商，请先前往「设置 → 模型服务商」添加并启用。
+            </p>
+            <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={openProviderSettings}>
+              前往模型服务商设置
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {cloudModels.map((cm) => {
+              const checked = isCloudChecked(cm.providerId, cm.modelId)
+              const isCurrent =
+                activeButlerModel?.kind === 'cloud' &&
+                activeButlerModel.providerId === cm.providerId &&
+                activeButlerModel.modelId === cm.modelId
+              return (
+                <div
+                  key={`${cm.providerId}::${cm.modelId}`}
+                  data-testid={`cloud-model-row-${cm.providerId}-${cm.modelId}`}
+                  onClick={() => void toggleCloudModel(cm.providerId, cm.modelId)}
+                  className={cn(
+                    'flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition-colors',
+                    checked
+                      ? 'border-sky-500/50 bg-sky-500/5'
+                      : 'border-border/70 bg-background hover:border-border hover:bg-muted/20'
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      role="checkbox"
+                      aria-checked={checked}
+                      className={cn(
+                        'flex size-4 shrink-0 items-center justify-center rounded border transition-colors',
+                        checked
+                          ? 'border-sky-500 bg-sky-500 text-white'
+                          : 'border-muted-foreground/40 bg-background'
+                      )}
+                    >
+                      {checked ? <Check className="size-3" /> : null}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-medium text-foreground">{cm.modelId}</span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {cm.providerName}
+                        </span>
+                        <span className="rounded border border-border/60 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+                          {cm.protocol}
+                        </span>
+                        {!cm.hasSecret ? (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                            未填 Key
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+
+                  {checked ? (
+                    <Button
+                      size="sm"
+                      variant={isCurrent ? 'secondary' : 'outline'}
+                      disabled={isBusy}
+                      className="h-6 shrink-0 px-2 text-[11px]"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void selectButlerModel({
+                          kind: 'cloud',
+                          providerId: cm.providerId,
+                          modelId: cm.modelId,
+                          label: `${cm.providerName} / ${cm.modelId}`
+                        })
+                      }}
+                    >
+                      {isCurrent ? '使用中' : '立即使用'}
+                    </Button>
+                  ) : null}
+                </div>
+              )
             })}
           </div>
-          <textarea
-            rows={4}
-            value={manifestText}
-            onChange={(e) => setManifestText(e.target.value)}
-            placeholder='{"id":"ola-admin-brain","mode":"local","filePath":"/path/to/model.gguf","sha256":"..."}'
-            className="w-full rounded border border-border bg-background p-2 font-mono text-[10px] text-foreground outline-none focus:border-primary"
-          />
-          <div className="flex items-center justify-between gap-2">
-            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={manifestAutoStart}
-                onChange={(e) => setManifestAutoStart(e.target.checked)}
-                className="size-3 accent-primary"
-              />
-              <span>
-                {t('olaAi.models.autoStartEngine', { defaultValue: 'Auto-start local engine' })}
-              </span>
-            </label>
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-2 text-[11px]"
-                onClick={() => setConnectMode('none')}
-              >
-                {t('olaAi.models.cancelBtn', { defaultValue: 'Cancel' })}
-              </Button>
-              <Button
-                size="sm"
-                disabled={isBusy}
-                className="h-6 px-2.5 text-[11px]"
-                onClick={() => void handleBindManifest()}
-              >
-                {t('olaAi.models.bindManifestBtn', { defaultValue: 'Bind' })}
-              </Button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="mt-2.5 space-y-3" data-testid="local-models-dual-catalog">
-        {olaNativeModels.length > 0 ? (
-          <section data-testid="local-models-section-ola-native" className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-foreground">
-                {t('olaAi.models.sectionOlaNative', {
-                  defaultValue: 'Ola Native Models (Fast Routing)'
-                })}
-              </span>
-              <span className="text-[10px] text-muted-foreground">
-                {t('olaAi.models.sectionOlaNativeHint', {
-                  defaultValue: 'Fine-tuned 0.5B · low RAM'
-                })}
-              </span>
-            </div>
-            <div className="space-y-2">{olaNativeModels.map(renderModelCard)}</div>
-          </section>
-        ) : null}
-
-        {generalEdgeModels.length > 0 ? (
-          <section data-testid="local-models-section-general-edge" className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-foreground">
-                {t('olaAi.models.sectionGeneralEdge', {
-                  defaultValue: 'General Edge Models (Skill Reasoning & Q&A)'
-                })}
-              </span>
-              <span className="text-[10px] text-muted-foreground">
-                {t('olaAi.models.sectionGeneralEdgeHint', {
-                  defaultValue: 'Built-in GGUF chat template'
-                })}
-              </span>
-            </div>
-            <div className="space-y-2">{generalEdgeModels.map(renderModelCard)}</div>
-          </section>
-        ) : null}
-      </div>
-
-      <OlaAIModelDebugPanel />
+        )}
+      </section>
     </div>
   )
 }

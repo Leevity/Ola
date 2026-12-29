@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   Check,
   ChevronDown,
+  Cloud,
   Cpu,
   MessageSquare,
   Settings2,
@@ -31,7 +32,9 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   const activeTab = useOlaAIButlerStore((s) => s.activeTab)
   const skills = useOlaAIButlerStore((s) => s.skills)
   const models = useOlaAIButlerStore((s) => s.models)
+  const cloudModels = useOlaAIButlerStore((s) => s.cloudModels)
   const status = useOlaAIButlerStore((s) => s.status)
+  const runtimeConfig = useOlaAIButlerStore((s) => s.runtimeConfig)
   const error = useOlaAIButlerStore((s) => s.error)
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const setOpen = useOlaAIButlerStore((s) => s.setOpen)
@@ -40,7 +43,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
   const clearError = useOlaAIButlerStore((s) => s.clearError)
   const initListeners = useOlaAIButlerStore((s) => s.initListeners)
   const refreshAll = useOlaAIButlerStore((s) => s.refreshAll)
-  const switchModel = useOlaAIButlerStore((s) => s.switchModel)
+  const selectButlerModel = useOlaAIButlerStore((s) => s.selectButlerModel)
 
   useEffect(() => {
     initListeners()
@@ -81,14 +84,27 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
 
   const enabledSkillCount = skills.filter((skill) => skill.enabled).length
   const installedModels = models.filter((m) => m.installed)
-  const activeModelName =
-    status?.activeModelDisplayName ||
-    installedModels.find((m) => m.active)?.displayName ||
-    status?.activeModelId ||
-    t('olaAi.engine.unconfigured', { defaultValue: '未选择模型' })
+  const enabledCloudRefs = runtimeConfig?.enabledCloudModels ?? []
+  const checkedCloudModels = enabledCloudRefs
+    .map((ref) =>
+      cloudModels.find((cm) => cm.providerId === ref.providerId && cm.modelId === ref.modelId)
+    )
+    .filter((cm): cm is NonNullable<typeof cm> => Boolean(cm))
+  const activeButlerModel = runtimeConfig?.activeButlerModel
+  const isCloudSelected =
+    activeButlerModel?.kind === 'cloud' &&
+    Boolean(activeButlerModel.providerId) &&
+    Boolean(activeButlerModel.modelId)
+  const activeModelName = isCloudSelected
+    ? (activeButlerModel?.label || activeButlerModel?.modelId || '云端模型')
+    : status?.activeModelDisplayName ||
+      installedModels.find((m) => m.active)?.displayName ||
+      status?.activeModelId ||
+      t('olaAi.engine.unconfigured', { defaultValue: '未选择模型' })
 
-  const statusDotClass =
-    status?.engineState === 'running'
+  const statusDotClass = isCloudSelected
+    ? 'bg-sky-500'
+    : status?.engineState === 'running'
       ? 'bg-emerald-500'
       : status?.engineState === 'starting'
         ? 'bg-amber-500 animate-pulse'
@@ -140,58 +156,126 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
               disabled={isBusy}
               data-testid="ola-ai-model-switcher"
               onClick={() => setModelMenuOpen((open) => !open)}
-              className="inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-muted/40 disabled:opacity-50"
+              className="inline-flex h-7 max-w-[280px] items-center gap-1.5 rounded-lg border border-border/80 bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-muted/40 disabled:opacity-50"
               title={t('olaAi.engine.switchToModels', { defaultValue: '切换模型' })}
             >
-              <span className={cn('size-2 shrink-0 rounded-full', statusDotClass)} />
+              {isCloudSelected ? (
+                <Cloud className="size-3.5 shrink-0 text-sky-500" />
+              ) : (
+                <span className={cn('size-2 shrink-0 rounded-full', statusDotClass)} />
+              )}
               <span className="truncate">{activeModelName}</span>
               <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
             </button>
 
             {modelMenuOpen ? (
-              <div className="absolute left-0 top-full z-20 mt-1.5 w-64 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
-                <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
-                  {t('olaAi.models.switchTitle', { defaultValue: '切换小欧助理模型' })}
+              <div className="absolute left-0 top-full z-20 mt-1.5 w-72 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
+                <div className="max-h-72 space-y-2 overflow-y-auto">
+                  <div>
+                    <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                      <Cpu className="size-3" />
+                      <span>{t('olaAi.models.localGroup', { defaultValue: '本地模型' })}</span>
+                    </div>
+                    {installedModels.length > 0 ? (
+                      <div className="space-y-0.5">
+                        {installedModels.map((model) => {
+                          const isCurrent =
+                            !isCloudSelected && (model.active || model.id === status?.activeModelId)
+                          return (
+                            <button
+                              key={model.id}
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setModelMenuOpen(false)
+                                void selectButlerModel({
+                                  kind: 'local',
+                                  modelId: model.id,
+                                  label: model.displayName
+                                })
+                              }}
+                              className={cn(
+                                'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted',
+                                isCurrent
+                                  ? 'bg-primary/5 font-medium text-foreground'
+                                  : 'text-popover-foreground'
+                              )}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate">{model.displayName}</div>
+                                <div className="truncate text-[10px] text-muted-foreground">
+                                  {model.quant} · ctx {model.contextLength}
+                                </div>
+                              </div>
+                              {isCurrent ? (
+                                <Check className="size-3.5 shrink-0 text-primary" />
+                              ) : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+                        {t('olaAi.models.noneInstalled', { defaultValue: '尚未安装本地模型' })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border-t border-border/60 pt-1.5">
+                    <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                      <Cloud className="size-3 text-sky-500" />
+                      <span>{t('olaAi.models.cloudGroup', { defaultValue: '云端模型' })}</span>
+                    </div>
+                    {checkedCloudModels.length > 0 ? (
+                      <div className="space-y-0.5">
+                        {checkedCloudModels.map((cm) => {
+                          const isCurrent =
+                            isCloudSelected &&
+                            activeButlerModel?.providerId === cm.providerId &&
+                            activeButlerModel?.modelId === cm.modelId
+                          return (
+                            <button
+                              key={`${cm.providerId}::${cm.modelId}`}
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setModelMenuOpen(false)
+                                void selectButlerModel({
+                                  kind: 'cloud',
+                                  providerId: cm.providerId,
+                                  modelId: cm.modelId,
+                                  label: `${cm.providerName} / ${cm.modelId}`
+                                })
+                              }}
+                              className={cn(
+                                'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted',
+                                isCurrent
+                                  ? 'bg-sky-500/10 font-medium text-foreground'
+                                  : 'text-popover-foreground'
+                              )}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate">{cm.modelId}</div>
+                                <div className="truncate text-[10px] text-muted-foreground">
+                                  {cm.providerName} · {cm.protocol}
+                                </div>
+                              </div>
+                              {isCurrent ? (
+                                <Check className="size-3.5 shrink-0 text-sky-500" />
+                              ) : null}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+                        {t('olaAi.models.noneCloudChecked', {
+                          defaultValue: '请在「模型管理」中勾选可用的云端模型'
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                {installedModels.length > 0 ? (
-                  <div className="max-h-52 space-y-0.5 overflow-y-auto">
-                    {installedModels.map((model) => {
-                      const isCurrent =
-                        model.active || model.id === status?.activeModelId
-                      return (
-                        <button
-                          key={model.id}
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setModelMenuOpen(false)
-                            if (!isCurrent || status?.engineState !== 'running') {
-                              void switchModel(model.id, true)
-                            }
-                          }}
-                          className={cn(
-                            'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted',
-                            isCurrent ? 'bg-primary/5 font-medium text-foreground' : 'text-popover-foreground'
-                          )}
-                        >
-                          <div className="min-w-0">
-                            <div className="truncate">{model.displayName}</div>
-                            <div className="truncate text-[10px] text-muted-foreground">
-                              {model.quant} · ctx {model.contextLength}
-                            </div>
-                          </div>
-                          {isCurrent ? (
-                            <Check className="size-3.5 shrink-0 text-primary" />
-                          ) : null}
-                        </button>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <div className="px-2 py-2 text-[11px] text-muted-foreground">
-                    {t('olaAi.models.noneInstalled', { defaultValue: '尚未安装本地模型' })}
-                  </div>
-                )}
 
                 <div className="mt-1 border-t border-border/60 pt-1">
                   <button
@@ -204,7 +288,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
                   >
                     <Settings2 className="size-3.5 shrink-0" />
                     <span>
-                      {t('olaAi.models.manageMore', { defaultValue: '管理 / 导入 / 绑定更多模型…' })}
+                      {t('olaAi.models.manageMore', { defaultValue: '前往模型管理配置本地 / 云端模型…' })}
                     </span>
                   </button>
                 </div>

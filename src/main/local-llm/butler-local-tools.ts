@@ -575,7 +575,7 @@ export function detectButlerReadOnlySystemIntent(
   // 2. Provider & available models list
   if (
     isAllowed('provider-diagnostics') &&
-    /(有哪些|有什么|什么|可以用哪些|可用|列出|查看|看看|看一下|当前|已配置|现有|目前).{0,20}(模型配置|模型服务商|服务商|模型商|模型|默认模型|provider)|(模型配置|模型服务商|服务商|模型列表|可用模型|默认模型).{0,12}(有哪些|有什么|是什么|列表|状态|情况)|\b(?:list|show|what)\b.{0,24}\b(?:models?|providers?)\b/i.test(
+    /(有哪些|了哪些|有什么|什么|可以用哪些|可用|列出|查看|看看|看一下|当前|已经?配置|现有|目前).{0,20}(模型配置|模型服务商|服务商|模型商|模型|默认模型|provider)|(模型配置|模型服务商|服务商|模型列表|可用模型|默认模型).{0,12}(有哪些|了哪些|有什么|是什么|列表|状态|情况)|\b(?:list|show|what)\b.{0,24}\b(?:models?|providers?)\b/i.test(
       text
     )
   ) {

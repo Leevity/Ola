@@ -682,6 +682,7 @@ export const IPC = {
   // Local LLM (Ola-AI System Butler)
   LOCAL_LLM_PROBE_HARDWARE: 'local-llm:probe-hardware',
   LOCAL_LLM_LIST_MODELS: 'local-llm:list-models',
+  LOCAL_LLM_LIST_CLOUD_MODELS: 'local-llm:list-cloud-models',
   LOCAL_LLM_DOWNLOAD: 'local-llm:download',
   LOCAL_LLM_CANCEL: 'local-llm:cancel',
   LOCAL_LLM_SWITCH: 'local-llm:switch',

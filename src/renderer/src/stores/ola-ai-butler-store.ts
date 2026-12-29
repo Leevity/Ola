@@ -18,6 +18,8 @@ import { useSettingsStore } from './settings-store'
 import {
   redactBriefingSecrets,
   SYSTEM_BUTLER_SESSION_KIND,
+  type ButlerCloudModelOption,
+  type ButlerSelectedModelRef,
   type DebugInferInput,
   type DebugInferResult,
   type HardwareProbeResult,
@@ -67,8 +69,10 @@ export interface OlaAIButlerMessage {
   id: string
   sessionKind: typeof SYSTEM_BUTLER_SESSION_KIND
   role: 'user' | 'assistant' | 'system'
+  kind?: 'session-divider'
   text: string
   engine: 'local' | 'cloud' | 'system'
+  modelLabel?: string
   createdAt: number
   playbookId?: SystemButlerPlaybookId
   riskReason?: string | null
@@ -139,6 +143,7 @@ interface OlaAIButlerState {
   messages: OlaAIButlerMessage[]
   hardware: HardwareProbeResult | null
   models: LocalModelListItem[]
+  cloudModels: ButlerCloudModelOption[]
   skills: ButlerSkillDefinition[]
   status: LocalLlmStatusSnapshot | null
   runtimeConfig: LocalLlmRuntimeConfig | null
@@ -157,8 +162,12 @@ interface OlaAIButlerState {
   setActiveTab: (tab: 'chat' | 'skills' | 'models') => void
   clearError: () => void
   clearMessages: () => void
+  startNewConversation: () => void
   initListeners: () => void
   refreshAll: () => Promise<void>
+  loadCloudModels: () => Promise<ButlerCloudModelOption[]>
+  toggleCloudModel: (providerId: string, modelId: string) => Promise<void>
+  selectButlerModel: (target: ButlerSelectedModelRef) => Promise<void>
   loadSkills: () => Promise<ButlerSkillDefinition[]>
   toggleSkill: (skillId: string, enabled: boolean) => Promise<void>
   reloadSkills: () => Promise<ButlerSkillDefinition[]>
@@ -505,6 +514,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       messages: [],
       hardware: null,
       models: [],
+      cloudModels: [],
       skills: [],
       status: null,
       runtimeConfig: null,
@@ -523,6 +533,26 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       setActiveTab: (tab) => set({ activeTab: tab }),
       clearError: () => set({ error: null }),
       clearMessages: () => set({ messages: [], pendingConfirmation: null, activeDraftId: null }),
+      startNewConversation: () =>
+        set((state) => {
+          const last = state.messages[state.messages.length - 1]
+          if (!last || last.kind === 'session-divider') {
+            return { pendingConfirmation: null, activeDraftId: null }
+          }
+          return {
+            pendingConfirmation: null,
+            activeDraftId: null,
+            messages: appendMessage(
+              state.messages,
+              makeMessage({
+                role: 'system',
+                kind: 'session-divider',
+                text: '已开启新对话，下方消息不携带上方上下文',
+                engine: 'system'
+              })
+            )
+          }
+        }),
 
       initListeners: () => {
         if (get().listenersInitialized) return
@@ -588,9 +618,12 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
       refreshAll: async () => {
         try {
-          const [hardware, models, status, runtimeConfig, skills] = await Promise.all([
+          const [hardware, models, cloudModels, status, runtimeConfig, skills] = await Promise.all([
             ipcClient.invoke(IPC.LOCAL_LLM_PROBE_HARDWARE) as Promise<HardwareProbeResult>,
             ipcClient.invoke(IPC.LOCAL_LLM_LIST_MODELS) as Promise<LocalModelListItem[]>,
+            ipcClient
+              .invoke(IPC.LOCAL_LLM_LIST_CLOUD_MODELS)
+              .catch(() => []) as Promise<ButlerCloudModelOption[]>,
             ipcClient.invoke(IPC.LOCAL_LLM_STATUS) as Promise<LocalLlmStatusSnapshot>,
             ipcClient
               .invoke(IPC.LOCAL_LLM_GET_CONFIG)
@@ -602,6 +635,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           set({
             hardware,
             models,
+            cloudModels: Array.isArray(cloudModels) ? cloudModels : [],
             status,
             ...(runtimeConfig ? { runtimeConfig } : {}),
             skills: Array.isArray(skills) ? skills : [],
@@ -610,6 +644,53 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           })
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err) })
+        }
+      },
+
+      loadCloudModels: async () => {
+        try {
+          const cloudModels = (await ipcClient.invoke(
+            IPC.LOCAL_LLM_LIST_CLOUD_MODELS
+          )) as ButlerCloudModelOption[]
+          const normalized = Array.isArray(cloudModels) ? cloudModels : []
+          set({ cloudModels: normalized })
+          return normalized
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
+          return get().cloudModels
+        }
+      },
+
+      toggleCloudModel: async (providerId, modelId) => {
+        const current = get().runtimeConfig?.enabledCloudModels ?? []
+        const exists = current.some(
+          (item) => item.providerId === providerId && item.modelId === modelId
+        )
+        const nextEnabled = exists
+          ? current.filter((item) => !(item.providerId === providerId && item.modelId === modelId))
+          : [...current, { providerId, modelId }]
+        const activeModel = get().runtimeConfig?.activeButlerModel
+        const shouldClearActive =
+          exists &&
+          activeModel?.kind === 'cloud' &&
+          activeModel.providerId === providerId &&
+          activeModel.modelId === modelId
+        await get().updateRuntimeConfig(
+          {
+            enabledCloudModels: nextEnabled,
+            ...(shouldClearActive ? { activeButlerModel: null } : {})
+          },
+          { restartIfRunning: false }
+        )
+      },
+
+      selectButlerModel: async (target) => {
+        await get().updateRuntimeConfig(
+          { activeButlerModel: target },
+          { restartIfRunning: false }
+        )
+        if (target.kind === 'local') {
+          await get().switchModel(target.modelId, true)
         }
       },
 
@@ -915,26 +996,45 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
         set({ isBusy: true })
         const requestId = `butler-req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-        // Build redacted multi-turn history BEFORE appending the streaming placeholder.
-        const history: ButlerHistoryMessage[] = get()
-          .messages.slice(0, -1)
+        // Build redacted multi-turn history ONLY from messages after the latest session divider.
+        const priorMessages = get().messages.slice(0, -1)
+        let lastDividerIdx = -1
+        for (let i = priorMessages.length - 1; i >= 0; i -= 1) {
+          if (priorMessages[i].kind === 'session-divider') {
+            lastDividerIdx = i
+            break
+          }
+        }
+        const activeSegment = lastDividerIdx >= 0 ? priorMessages.slice(lastDividerIdx + 1) : priorMessages
+        const history: ButlerHistoryMessage[] = activeSegment
           .filter(
             (m) =>
               !m.streaming &&
               (m.role === 'user' || m.role === 'assistant') &&
               m.text.trim().length > 0
           )
-          .slice(-12)
+          .slice(-20)
           .map((m) => ({
             role: m.role as 'user' | 'assistant',
             content: redactBriefingSecrets(m.text.slice(0, 400))
           }))
         const activeDraftId = get().activeDraftId ?? undefined
+        const activeButlerModel = get().runtimeConfig?.activeButlerModel
+        const cloudTarget =
+          activeButlerModel?.kind === 'cloud' &&
+          activeButlerModel.providerId &&
+          activeButlerModel.modelId
+            ? { providerId: activeButlerModel.providerId, modelId: activeButlerModel.modelId }
+            : undefined
+        const activeModelLabel = cloudTarget
+          ? (activeButlerModel?.label ?? cloudTarget.modelId)
+          : (get().status?.activeModelDisplayName ?? get().status?.activeModelId ?? undefined)
 
         const placeholderMsg = makeMessage({
           role: 'assistant',
           text: '',
-          engine: 'local',
+          engine: cloudTarget ? 'cloud' : 'local',
+          ...(activeModelLabel ? { modelLabel: activeModelLabel } : {}),
           streamRequestId: requestId,
           streaming: true
         })
@@ -964,7 +1064,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                   makeMessage({
                     role: 'assistant',
                     text: patch.text ?? '',
-                    engine: patch.engine ?? 'local',
+                    engine: patch.engine ?? (cloudTarget ? 'cloud' : 'local'),
                     ...patch,
                     streaming: false,
                     streamRequestId: undefined
@@ -984,14 +1084,14 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
         }
 
         try {
-          // Always ask Main first: it executes read-only workspace requests itself and starts the
-          // selected local model on demand (the engine is not auto-started and unloads when idle).
-          // Main reports 'unavailable' when no local engine can run, which falls through to cloud.
+          // Always ask Main first: it executes read-only workspace requests itself and runs either
+          // the user-selected cloud model or the local llama-server engine through the Skill pipeline.
           const localResult = (await ipcClient.invoke(IPC.LOCAL_LLM_INFER, {
             prompt: text,
             requestId,
             ...(history.length > 0 ? { history } : {}),
-            ...(activeDraftId ? { activeDraftId } : {})
+            ...(activeDraftId ? { activeDraftId } : {}),
+            ...(cloudTarget ? { cloudTarget } : {})
           })) as LocalInferIpcResult
 
           const resolvedToolName = localResult.toolName ?? localResult.decision.toolName
@@ -1009,6 +1109,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               ? { toolExecuted: localResult.toolExecuted }
               : {}),
             ...(localResult.toolExecuted ? { activeToolStatus: 'done' as const } : {}),
+            ...(activeModelLabel ? { modelLabel: activeModelLabel } : {}),
             latencyMs: localResult.latencyMs
           }
 
@@ -1023,7 +1124,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 text:
                   localResult.text ||
                   `Local model requested confirmation (${reason}). Please approve or deny below.`,
-                engine: 'local',
+                engine: localResult.engine,
                 riskReason: reason,
                 routingReason: localResult.decision.reason
               },
@@ -1055,14 +1156,14 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             return
           }
 
-          if (localResult.engine === 'local' && localResult.decision.outcome === 'acted') {
+          if (localResult.decision.outcome === 'acted') {
             finalizePlaceholder(
               {
                 ...traceFields,
                 text: sanitizeButlerDisplayText(
-                  localResult.text || `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
+                  localResult.text || `已匹配工具：${localResult.decision.toolName ?? 'direct'}`
                 ),
-                engine: 'local',
+                engine: localResult.engine,
                 routingReason: localResult.decision.reason,
                 ...(localResult.pendingAction
                   ? {
@@ -1082,6 +1183,19 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                   }
                 : undefined
             )
+            return
+          }
+
+          // When a specific cloud model was explicitly selected and failed, surface its error directly.
+          if (cloudTarget) {
+            finalizePlaceholder({
+              ...traceFields,
+              text: sanitizeButlerDisplayText(
+                localResult.text || '云端模型调用失败，请检查模型服务商配置或网络连接。'
+              ),
+              engine: 'cloud',
+              routingReason: localResult.decision.reason
+            })
             return
           }
 
@@ -1242,7 +1356,24 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       },
 
       runPlaybook: async (playbookId) => {
-        set({ isBusy: true, error: null })
+        const commandLabels: Record<SystemButlerPlaybookId, string> = {
+          'onboarding-check': '/系统环境体检',
+          'mcp-diagnostics': '/MCP 连接诊断',
+          'daily-briefing': '/生成今日简报'
+        }
+        set((state) => ({
+          isBusy: true,
+          error: null,
+          messages: appendMessage(
+            state.messages,
+            makeMessage({
+              role: 'user',
+              text: commandLabels[playbookId] ?? `/${playbookId}`,
+              engine: 'system',
+              playbookId
+            })
+          )
+        }))
         try {
           if (playbookId === 'onboarding-check') {
             await get().refreshAll()

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { IPC } from '../../shared/ipc/contract'
 import type {
+  ButlerCloudModelOption,
   LocalLlmStatusSnapshot,
   LocalModelDownloadProgress
 } from '../../shared/local-llm/contracts'
@@ -77,6 +78,48 @@ export function registerLocalLlmHandlers(): void {
     assertTrustedSender(event)
     await service.refreshManifest(false)
     return service.listModels()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_LIST_CLOUD_MODELS, async (event): Promise<ButlerCloudModelOption[]> => {
+    assertTrustedSender(event)
+    const { getProviderMainMirrorSnapshot } = await import('../providers/provider-main-store')
+    const { getProviderSecretStore } = await import('../providers/provider-secret-store')
+    let snap = getProviderMainMirrorSnapshot()
+    if (snap.providers.length === 0) {
+      try {
+        const { readConfig } = await import('./secure-key-store')
+        await readConfig()
+        snap = getProviderMainMirrorSnapshot()
+      } catch {
+        // Ignore hydration errors
+      }
+    }
+    const secretStore = getProviderSecretStore()
+    const options: ButlerCloudModelOption[] = []
+    for (const provider of snap.providers) {
+      if (!provider.enabled) continue
+      let hasSecret = Boolean(provider.hasSecret)
+      if (!hasSecret) {
+        try {
+          hasSecret = Boolean(await secretStore.get(provider.id))
+        } catch {
+          hasSecret = false
+        }
+      }
+      for (const modelId of provider.modelIds) {
+        if (!modelId) continue
+        options.push({
+          providerId: provider.id,
+          providerName: provider.name,
+          modelId,
+          modelName: modelId,
+          protocol: provider.type,
+          hasSecret,
+          enabled: provider.enabled
+        })
+      }
+    }
+    return options
   })
 
   ipcMain.handle(IPC.LOCAL_LLM_STATUS, async (event) => {
@@ -256,6 +299,7 @@ export function registerLocalLlmHandlers(): void {
             history?: unknown
             activeDraftId?: unknown
             requestId?: unknown
+            cloudTarget?: unknown
           })
         : {}
     const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : ''
@@ -278,10 +322,26 @@ export function registerLocalLlmHandlers(): void {
         : undefined
     const requestId =
       typeof raw.requestId === 'string' && raw.requestId.trim() ? raw.requestId.trim() : undefined
+    const rawCloudTarget =
+      raw.cloudTarget && typeof raw.cloudTarget === 'object' && !Array.isArray(raw.cloudTarget)
+        ? (raw.cloudTarget as { providerId?: unknown; modelId?: unknown })
+        : null
+    const cloudTarget =
+      rawCloudTarget &&
+      typeof rawCloudTarget.providerId === 'string' &&
+      rawCloudTarget.providerId.trim() &&
+      typeof rawCloudTarget.modelId === 'string' &&
+      rawCloudTarget.modelId.trim()
+        ? {
+            providerId: rawCloudTarget.providerId.trim(),
+            modelId: rawCloudTarget.modelId.trim()
+          }
+        : undefined
     getButlerSkillRegistry().setDisabledSkillIds(service.getRuntimeConfig().disabledSkillIds ?? [])
     return await runLocalButlerInference(service, prompt, {
       ...(history ? { history } : {}),
       ...(activeDraftId ? { activeDraftId } : {}),
+      ...(cloudTarget ? { cloudTarget } : {}),
       ...(requestId
         ? {
             requestId,

@@ -30,6 +30,7 @@ import { LocalLlamaProvider } from '../../runtime/providers/local-llama'
 import {
   type MainProviderRuntimeAuth,
   resolveMainFastProviderModel,
+  resolveMainProviderModel,
   resolveMainProviderRuntimeAuth,
   resolveMainProviderRuntimeHeaders
 } from '../providers/provider-main-store'
@@ -102,6 +103,7 @@ export interface ManagedButlerModelResource {
 export interface ButlerInferenceDeps {
   fetchFn?: typeof fetch
   resolveCloudModel?: typeof resolveMainFastProviderModel
+  resolveSpecificCloudModel?: typeof resolveMainProviderModel
   resolveCloudAuth?: typeof resolveMainProviderRuntimeAuth
   resolveCloudHeaders?: typeof resolveMainProviderRuntimeHeaders
   loadManagedWorkspaceIds?: () => Promise<Set<string>>
@@ -121,12 +123,17 @@ export interface ButlerInferenceDeps {
   history?: ButlerHistoryMessage[]
   activeDraftId?: string
   strictLocalOnly?: boolean
+  cloudTarget?: { providerId: string; modelId: string }
   requestId?: string
   onStreamEvent?: (event: ButlerInferStreamEvent) => void
 }
 
-const MAX_HISTORY_MESSAGES = 12
+const MAX_HISTORY_MESSAGES = 24
 const MAX_HISTORY_CHARS = 400
+const COMPRESS_TRIGGER_MESSAGES = 8
+const COMPRESS_TRIGGER_CHARS = 1800
+const COMPRESS_KEEP_RECENT = 6
+const COMPRESS_SUMMARY_MAX_CHARS = 600
 
 export function sanitizeHistoryMessages(history?: ButlerHistoryMessage[]): ButlerHistoryMessage[] {
   if (!Array.isArray(history) || history.length === 0) return []
@@ -147,6 +154,43 @@ export function sanitizeHistoryMessages(history?: ButlerHistoryMessage[]): Butle
     })
   }
   return cleaned
+}
+
+/**
+ * Compresses long multi-turn butler history so continuous tasks never overflow context windows:
+ * - Keeps recent turns verbatim (up to COMPRESS_KEEP_RECENT messages).
+ * - Folds earlier turns into a single compact `[历史对话摘要]` entry when length or char budget exceeds threshold.
+ */
+export function compressButlerHistory(history?: ButlerHistoryMessage[]): {
+  messages: ButlerHistoryMessage[]
+  compressed: boolean
+  originalCount: number
+} {
+  const cleaned = sanitizeHistoryMessages(history)
+  const totalChars = cleaned.reduce((sum, item) => sum + item.content.length, 0)
+  if (cleaned.length <= COMPRESS_TRIGGER_MESSAGES && totalChars <= COMPRESS_TRIGGER_CHARS) {
+    return { messages: cleaned, compressed: false, originalCount: cleaned.length }
+  }
+  const older = cleaned.slice(0, Math.max(0, cleaned.length - COMPRESS_KEEP_RECENT))
+  const recent = cleaned.slice(-COMPRESS_KEEP_RECENT)
+  if (older.length === 0) {
+    return { messages: recent, compressed: false, originalCount: cleaned.length }
+  }
+  const snippets = older.map((item) => {
+    const prefix = item.role === 'user' ? '用户' : '助理'
+    const oneLine = item.content.replace(/\s+/g, ' ').trim()
+    const clipped = oneLine.length > 64 ? `${oneLine.slice(0, 64)}…` : oneLine
+    return `${prefix}:${clipped}`
+  })
+  let summary = `[历史对话摘要（已压缩前 ${older.length} 条消息）] ${snippets.join(' | ')}`
+  if (summary.length > COMPRESS_SUMMARY_MAX_CHARS) {
+    summary = `${summary.slice(0, COMPRESS_SUMMARY_MAX_CHARS)}…`
+  }
+  return {
+    messages: [{ role: 'assistant', content: summary }, ...recent],
+    compressed: true,
+    originalCount: cleaned.length
+  }
 }
 
 const DEFAULT_LOCAL_TIMEOUT_MS = 12_000
@@ -250,10 +294,22 @@ function buildCloudRequest(
   protocol: string,
   auth: MainProviderRuntimeAuth,
   extraHeaders: Record<string, string> | undefined,
-  prompt: string
+  prompt: string,
+  options: {
+    systemPrompt?: string
+    history?: ButlerHistoryMessage[]
+    stream?: boolean
+    maxTokens?: number
+    temperature?: number
+  } = {}
 ): { url: string; headers: Record<string, string>; body: string } | null {
   const base = provider.baseUrl.trim().replace(/\/+$/, '')
   if (!base) return null
+
+  const systemPrompt = options.systemPrompt ?? SYSTEM_BUTLER_PROMPT
+  const history = options.history ?? []
+  const maxTokens = options.maxTokens ?? 1024
+  const temperature = options.temperature ?? 0.3
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -271,10 +327,10 @@ function buildCloudRequest(
       headers,
       body: JSON.stringify({
         model: modelId,
-        max_tokens: 1024,
-        temperature: 0.3,
-        system: SYSTEM_BUTLER_PROMPT,
-        messages: [{ role: 'user', content: prompt }]
+        max_tokens: maxTokens,
+        temperature,
+        system: systemPrompt,
+        messages: [...history, { role: 'user', content: prompt }]
       })
     }
   }
@@ -287,9 +343,15 @@ function buildCloudRequest(
       url: `${base}/models/${encodeURIComponent(modelId)}:generateContent`,
       headers,
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM_BUTLER_PROMPT }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.3, maxOutputTokens: 1024 }
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [
+          ...history.map((m) => ({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: m.content }]
+          })),
+          { role: 'user', parts: [{ text: prompt }] }
+        ],
+        generationConfig: { temperature, maxOutputTokens: maxTokens }
       })
     }
   }
@@ -297,15 +359,19 @@ function buildCloudRequest(
   if (token) headers.Authorization = `Bearer ${token}`
 
   if (protocol === 'openai-responses') {
+    const joinedInput =
+      history.length > 0
+        ? `${history.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n')}\nUser: ${prompt}`
+        : prompt
     return {
       url: base.endsWith('/responses') ? base : `${base}/responses`,
       headers,
       body: JSON.stringify({
         model: modelId,
-        instructions: SYSTEM_BUTLER_PROMPT,
-        input: prompt,
-        max_output_tokens: 1024,
-        temperature: 0.3
+        instructions: systemPrompt,
+        input: joinedInput,
+        max_output_tokens: maxTokens,
+        temperature
       })
     }
   }
@@ -315,13 +381,193 @@ function buildCloudRequest(
     headers,
     body: JSON.stringify({
       model: modelId,
-      max_tokens: 1024,
-      temperature: 0.3,
+      max_tokens: maxTokens,
+      temperature,
+      ...(options.stream ? { stream: true } : {}),
       messages: [
-        { role: 'system', content: SYSTEM_BUTLER_PROMPT },
+        { role: 'system', content: systemPrompt },
+        ...history,
         { role: 'user', content: prompt }
       ]
     })
+  }
+}
+
+async function runCloudTargetCompletion(
+  target: { providerId: string; modelId: string },
+  systemPrompt: string,
+  prompt: string,
+  deps: Pick<
+    ButlerInferenceDeps,
+    | 'fetchFn'
+    | 'timeoutMs'
+    | 'history'
+    | 'requestId'
+    | 'onStreamEvent'
+    | 'resolveSpecificCloudModel'
+    | 'resolveCloudAuth'
+    | 'resolveCloudHeaders'
+  > & { allowStream?: boolean }
+): Promise<{ ok: boolean; text?: string; providerName?: string; modelId: string; error?: string }> {
+  const resolveSpecific = deps.resolveSpecificCloudModel ?? resolveMainProviderModel
+  const resolveAuth = deps.resolveCloudAuth ?? resolveMainProviderRuntimeAuth
+  const resolveHeaders = deps.resolveCloudHeaders ?? resolveMainProviderRuntimeHeaders
+  const fetchFn = deps.fetchFn ?? fetch
+  const timeoutMs = deps.timeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS
+
+  let resolved = resolveSpecific(target.providerId, target.modelId)
+  if (!resolved && !deps.resolveSpecificCloudModel) {
+    try {
+      const { readConfig } = await import('../ipc/secure-key-store')
+      await readConfig()
+      resolved = resolveSpecific(target.providerId, target.modelId)
+    } catch {
+      // Ignore hydration failure in isolated test environments
+    }
+  }
+  if (!resolved) {
+    return {
+      ok: false,
+      modelId: target.modelId,
+      error: `未找到已启用的云端模型（${target.modelId}），请检查「设置 → 模型服务商」是否已启用该服务商与模型。`
+    }
+  }
+
+  const { provider, model } = resolved
+  const protocol = (typeof model.type === 'string' && model.type) || provider.type || 'openai-chat'
+  const auth = await resolveAuth(provider)
+  const extraHeaders = resolveHeaders(provider, model, { accountId: auth.accountId })
+  const effectiveProvider: SharedProviderRecord = auth.copilotApiUrl
+    ? { ...provider, baseUrl: auth.copilotApiUrl }
+    : provider
+  const wantsStream = Boolean(deps.allowStream && deps.onStreamEvent && deps.requestId && protocol === 'openai-chat')
+
+  const req = buildCloudRequest(
+    effectiveProvider,
+    model.id,
+    protocol,
+    auth,
+    extraHeaders,
+    redactBriefingSecrets(prompt),
+    {
+      systemPrompt,
+      history: deps.history,
+      stream: wantsStream,
+      maxTokens: 1024,
+      temperature: 0.2
+    }
+  )
+  if (!req) {
+    return {
+      ok: false,
+      providerName: provider.name,
+      modelId: model.id,
+      error: `云端服务商「${provider.name}」缺少有效的接口地址或 API Key。`
+    }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetchFn(req.url, {
+      method: 'POST',
+      headers: req.headers,
+      body: req.body,
+      signal: controller.signal
+    })
+    if (!response.ok) {
+      return {
+        ok: false,
+        providerName: provider.name,
+        modelId: model.id,
+        error: `云端服务商「${provider.name}」返回 HTTP ${response.status}。`
+      }
+    }
+    const contentType = response.headers?.get?.('content-type') ?? ''
+    if (wantsStream && contentType.includes('text/event-stream') && response.body) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let fullText = ''
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split(/\r?\n/)
+          buffer = lines.pop() ?? ''
+          for (const rawLine of lines) {
+            const line = rawLine.trim()
+            if (!line.startsWith('data:')) continue
+            const data = line.slice(5).trim()
+            if (!data || data === '[DONE]') continue
+            try {
+              const parsed = JSON.parse(data) as {
+                choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>
+              }
+              const delta =
+                parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
+              if (delta) {
+                fullText += delta
+                deps.onStreamEvent?.({
+                  requestId: deps.requestId!,
+                  phase: 'token',
+                  textDelta: delta
+                })
+              }
+            } catch {
+              // Ignore partial SSE JSON chunk
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      const text = fullText.trim()
+      if (!text) {
+        return {
+          ok: false,
+          providerName: provider.name,
+          modelId: model.id,
+          error: `云端服务商「${provider.name}」返回了空内容。`
+        }
+      }
+      return { ok: true, text, providerName: provider.name, modelId: model.id }
+    }
+
+    const payload = (await response.json()) as unknown
+    const text = extractCloudText(protocol, payload)
+    if (!text) {
+      return {
+        ok: false,
+        providerName: provider.name,
+        modelId: model.id,
+        error: `云端服务商「${provider.name}」返回了空内容。`
+      }
+    }
+    if (wantsStream && !containsToolCallMarkup(text)) {
+      deps.onStreamEvent?.({
+        requestId: deps.requestId!,
+        phase: 'token',
+        textDelta: text
+      })
+    }
+    return { ok: true, text, providerName: provider.name, modelId: model.id }
+  } catch (error) {
+    const message =
+      error instanceof Error && error.name === 'AbortError'
+        ? `云端模型请求超时（${Math.round(timeoutMs / 1000)}s）。`
+        : error instanceof Error
+          ? error.message
+          : String(error)
+    return {
+      ok: false,
+      providerName: provider.name,
+      modelId: model.id,
+      error: message
+    }
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -587,6 +833,10 @@ export async function runLocalButlerInference(
     | 'history'
     | 'activeDraftId'
     | 'strictLocalOnly'
+    | 'cloudTarget'
+    | 'resolveSpecificCloudModel'
+    | 'resolveCloudAuth'
+    | 'resolveCloudHeaders'
     | 'requestId'
     | 'onStreamEvent'
   > = {}
@@ -603,7 +853,7 @@ export async function runLocalButlerInference(
   }
   const draftStore = deps.draftStore ?? getButlerConfigDraftStore()
   const draftContextSummary = draftStore.buildDraftContextSummary(deps.activeDraftId)
-  const sanitizedHistory = sanitizeHistoryMessages(deps.history)
+  const { messages: sanitizedHistory } = compressButlerHistory(deps.history)
   const hasRuntimeConfig = typeof service.getRuntimeConfig === 'function'
   const runtimeConfig: LocalLlmRuntimeConfig = hasRuntimeConfig
     ? service.getRuntimeConfig!()
@@ -621,6 +871,7 @@ export async function runLocalButlerInference(
       .filter((s) => s.enabled)
       .map((s) => s.id)
   )
+  const selectedEngine: 'local' | 'cloud' = deps.cloudTarget ? 'cloud' : 'local'
 
   // Deterministic read-only workspace requests (list directory / read file) are executed by the
   // host directly, independent of engine state and of whichever tool-call format a model emits.
@@ -645,10 +896,10 @@ export async function runLocalButlerInference(
     })
     emitStream({ phase: 'done', latencyMs })
     return {
-      engine: 'local',
+      engine: selectedEngine,
       decision: {
         outcome: 'acted',
-        engine: 'local',
+        engine: selectedEngine,
         toolName: intentResult.toolName,
         toolArgs: intent?.args ?? {},
         reason: 'host_workspace_intent',
@@ -657,6 +908,7 @@ export async function runLocalButlerInference(
       text: intentResult.text,
       toolExecuted: intentResult.handled,
       toolName: intentResult.toolName,
+      ...(deps.cloudTarget ? { modelId: deps.cloudTarget.modelId } : {}),
       latencyMs
     }
   }
@@ -690,10 +942,10 @@ export async function runLocalButlerInference(
     })
     emitStream({ phase: 'done', latencyMs })
     return {
-      engine: 'local',
+      engine: selectedEngine,
       decision: {
         outcome: 'acted',
-        engine: 'local',
+        engine: selectedEngine,
         toolName: readOnlySystemIntent.toolName,
         toolArgs: readOnlySystemIntent.args,
         reason: `skill:${readOnlySystemIntent.skillId}`,
@@ -703,6 +955,181 @@ export async function runLocalButlerInference(
       toolExecuted: execution.handled,
       toolName: readOnlySystemIntent.toolName,
       matchedSkillIds: [readOnlySystemIntent.skillId],
+      ...(deps.cloudTarget ? { modelId: deps.cloudTarget.modelId } : {}),
+      latencyMs
+    }
+  }
+
+  // Cloud-selected System Butler execution: runs the full Skill + Tool pipeline against the
+  // user-selected cloud provider/model from Model Management.
+  if (deps.cloudTarget) {
+    const cloudTarget = deps.cloudTarget
+    const matchedSkills = skillRegistry.matchSkills(prompt, { topK: 2 })
+    if (matchedSkills.length > 0) {
+      const matchedSkillIds = matchedSkills.map((m) => m.skill.id)
+      emitStream({ phase: 'skill', skillIds: matchedSkillIds })
+      const { systemPrompt: baseSystemPrompt, allowedTools } =
+        skillRegistry.buildSkillExecutionPrompt(matchedSkills)
+      const systemPrompt = draftContextSummary
+        ? `${baseSystemPrompt}\n\n${draftContextSummary}`
+        : baseSystemPrompt
+      const allowedSet = new Set(allowedTools)
+      const cloudResp = await runCloudTargetCompletion(cloudTarget, systemPrompt, prompt, {
+        ...deps,
+        history: sanitizedHistory,
+        allowStream: false
+      })
+      const latencyMs = Date.now() - startedAt
+      if (!cloudResp.ok || !cloudResp.text) {
+        emitStream({ phase: 'done', latencyMs })
+        return {
+          engine: 'cloud',
+          decision: {
+            outcome: 'unavailable',
+            engine: 'cloud',
+            reason: 'cloud_target_failed',
+            latencyMs
+          },
+          text: cloudResp.error ?? '云端模型调用失败，请检查服务商配置或网络连接。',
+          matchedSkillIds,
+          modelId: cloudTarget.modelId,
+          latencyMs
+        }
+      }
+      const rawOutput = cloudResp.text
+      const parsedCalls = parseButlerToolCalls(rawOutput)
+      const routerCall = parsedCalls.length === 0 ? tryParseRouterJsonTool(rawOutput) : null
+      const relaxedCall =
+        parsedCalls.length === 0 && !routerCall
+          ? tryParseRelaxedSkillToolCall(rawOutput, allowedSet)
+          : null
+      const chosenCall = parsedCalls[0] ?? routerCall ?? relaxedCall
+
+      if (chosenCall) {
+        if (!isButlerHostAllowedTool(chosenCall.name) || !allowedSet.has(chosenCall.name)) {
+          emitStream({ phase: 'done', latencyMs })
+          return {
+            engine: 'cloud',
+            decision: {
+              outcome: 'acted',
+              engine: 'cloud',
+              toolName: chosenCall.name,
+              toolArgs: chosenCall.args,
+              reason: 'skill_tool_blocked_by_allowlist',
+              rawOutput,
+              latencyMs
+            },
+            text: `安全拦截：当前命中的 Skill 不允许调用工具「${chosenCall.name}」。`,
+            toolExecuted: false,
+            toolName: chosenCall.name,
+            matchedSkillIds,
+            modelId: cloudTarget.modelId,
+            latencyMs
+          }
+        }
+        emitStream({
+          phase: 'tool',
+          skillIds: matchedSkillIds,
+          toolName: chosenCall.name,
+          toolLabel: getButlerToolLabel(chosenCall.name),
+          toolStatus: 'running'
+        })
+        const execution = await executeButlerLocalTool(
+          chosenCall.name,
+          chosenCall.args,
+          resolveButlerWorkspace(),
+          { draftStore }
+        )
+        const doneLatency = Date.now() - startedAt
+        emitStream({
+          phase: 'tool',
+          skillIds: matchedSkillIds,
+          toolName: chosenCall.name,
+          toolLabel: getButlerToolLabel(chosenCall.name),
+          toolStatus: execution.handled ? 'done' : 'error',
+          latencyMs: doneLatency
+        })
+        emitStream({ phase: 'done', latencyMs: doneLatency })
+        return {
+          engine: 'cloud',
+          decision: {
+            outcome: 'acted',
+            engine: 'cloud',
+            toolName: chosenCall.name,
+            toolArgs: chosenCall.args,
+            reason: `skill:${matchedSkillIds[0]}`,
+            rawOutput,
+            latencyMs: doneLatency
+          },
+          text: execution.text,
+          toolExecuted: execution.handled,
+          toolName: chosenCall.name,
+          ...(execution.pendingAction ? { pendingAction: execution.pendingAction } : {}),
+          ...(execution.configDraft ? { configDraft: execution.configDraft } : {}),
+          matchedSkillIds,
+          modelId: cloudTarget.modelId,
+          latencyMs: doneLatency
+        }
+      }
+
+      const cleaned = stripToolCallMarkup(rawOutput)
+      if (cleaned) {
+        emitStream({ phase: 'done', latencyMs })
+        return {
+          engine: 'cloud',
+          decision: {
+            outcome: 'acted',
+            engine: 'cloud',
+            reason: `skill_direct:${matchedSkillIds[0]}`,
+            rawOutput,
+            latencyMs
+          },
+          text: cleaned,
+          matchedSkillIds,
+          modelId: cloudTarget.modelId,
+          latencyMs
+        }
+      }
+    }
+
+    // Direct cloud chat with streaming when no skill matched (or skill produced no text)
+    const chatSystemPrompt = [
+      SYSTEM_BUTLER_PROMPT,
+      '你是 Ola 的内置助理「小欧」。请直接回答用户的问题；使用用户使用的语言（默认简体中文），简洁友好。不要输出工具调用或 XML 标签。',
+      ...(draftContextSummary ? [draftContextSummary] : [])
+    ].join('\n')
+    const cloudChat = await runCloudTargetCompletion(cloudTarget, chatSystemPrompt, prompt, {
+      ...deps,
+      history: sanitizedHistory,
+      allowStream: true
+    })
+    const latencyMs = Date.now() - startedAt
+    emitStream({ phase: 'done', latencyMs })
+    if (cloudChat.ok && cloudChat.text) {
+      const cleaned = stripToolCallMarkup(cloudChat.text)
+      return {
+        engine: 'cloud',
+        decision: {
+          outcome: 'acted',
+          engine: 'cloud',
+          reason: 'cloud_butler_chat',
+          latencyMs
+        },
+        text: cleaned,
+        modelId: cloudTarget.modelId,
+        latencyMs
+      }
+    }
+    return {
+      engine: 'cloud',
+      decision: {
+        outcome: 'unavailable',
+        engine: 'cloud',
+        reason: 'cloud_target_failed',
+        latencyMs
+      },
+      text: cloudChat.error ?? '云端模型调用失败，请检查服务商配置或网络连接。',
+      modelId: cloudTarget.modelId,
       latencyMs
     }
   }

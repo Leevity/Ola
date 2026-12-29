@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Activity,
+  AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   Loader2,
+  MessageSquarePlus,
+  Plug,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -13,10 +17,10 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
-import { Input } from '@renderer/components/ui/input'
 import { cn } from '@renderer/lib/utils'
 import {
   useOlaAIButlerStore,
+  type OlaAIButlerCard,
   type OlaAIButlerCardAction,
   type OlaAIButlerMessage
 } from '@renderer/stores/ola-ai-butler-store'
@@ -28,19 +32,56 @@ function getSourceBadgeLabel(
   msg: OlaAIButlerMessage,
   t: (key: string, opts?: { defaultValue?: string }) => string
 ): string {
-  if (msg.engine === 'local') {
-    return t('olaAi.source.local', { defaultValue: 'Local 0.5B' })
-  }
   if (msg.engine === 'cloud') {
-    return t('olaAi.source.cloud', { defaultValue: 'Cloud analysis' })
+    return msg.modelLabel
+      ? `云端 · ${msg.modelLabel}`
+      : t('olaAi.source.cloud', { defaultValue: '云端分析' })
   }
-  return t('olaAi.source.system', { defaultValue: 'Local diagnostics' })
+  if (msg.engine === 'local') {
+    return msg.modelLabel
+      ? `本地 · ${msg.modelLabel}`
+      : t('olaAi.source.local', { defaultValue: '本地模型' })
+  }
+  return t('olaAi.source.system', { defaultValue: '本地诊断' })
 }
 
-function getStatusDotClass(status: 'ok' | 'warn' | 'error'): string {
-  if (status === 'ok') return 'bg-emerald-500'
-  if (status === 'warn') return 'bg-amber-500'
-  return 'bg-rose-500'
+function getStatusPillMeta(status: 'ok' | 'warn' | 'error'): {
+  dot: string
+  badge: string
+  label: string
+} {
+  if (status === 'ok') {
+    return {
+      dot: 'bg-emerald-500',
+      badge: 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+      label: '正常'
+    }
+  }
+  if (status === 'warn') {
+    return {
+      dot: 'bg-amber-500',
+      badge: 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+      label: '待关注'
+    }
+  }
+  return {
+    dot: 'bg-rose-500',
+    badge: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    label: '异常'
+  }
+}
+
+function getCardHeaderMeta(card: OlaAIButlerCard): {
+  icon: typeof Activity
+  accent: string
+} {
+  if (card.kind === 'mcp-diagnostics') {
+    return { icon: Plug, accent: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' }
+  }
+  if (card.kind === 'cloud-unconfigured') {
+    return { icon: AlertTriangle, accent: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' }
+  }
+  return { icon: Activity, accent: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' }
 }
 
 export function OlaAIChatPane(): React.JSX.Element {
@@ -55,6 +96,7 @@ export function OlaAIChatPane(): React.JSX.Element {
   const isBusy = useOlaAIButlerStore((s) => s.isBusy)
   const sendPrompt = useOlaAIButlerStore((s) => s.sendPrompt)
   const runPlaybook = useOlaAIButlerStore((s) => s.runPlaybook)
+  const startNewConversation = useOlaAIButlerStore((s) => s.startNewConversation)
   const escalateMessageToCloud = useOlaAIButlerStore((s) => s.escalateMessageToCloud)
   const confirmPendingAction = useOlaAIButlerStore((s) => s.confirmPendingAction)
   const confirmButlerToolAction = useOlaAIButlerStore((s) => s.confirmButlerToolAction)
@@ -75,6 +117,19 @@ export function OlaAIChatPane(): React.JSX.Element {
       void sendPrompt(prompt)
     }
   })
+
+  // Count active turns in the current context segment (after the latest session divider)
+  const activeContextTurns = useMemo(() => {
+    let lastDivider = -1
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].kind === 'session-divider') {
+        lastDivider = i
+        break
+      }
+    }
+    const segment = lastDivider >= 0 ? messages.slice(lastDivider + 1) : messages
+    return segment.filter((m) => m.role === 'user').length
+  }, [messages])
 
   useEffect(() => {
     if (!commandMenuOpen) return
@@ -145,12 +200,12 @@ export function OlaAIChatPane(): React.JSX.Element {
                 <ShieldCheck className="size-6" />
               </div>
               <h2 className="text-base font-semibold text-foreground">
-                {t('olaAi.chat.emptyTitle', { defaultValue: 'Ola Core Assistant' })}
+                {t('olaAi.chat.emptyTitle', { defaultValue: '小欧助理' })}
               </h2>
               <p className="mt-1 max-w-md text-xs text-muted-foreground">
                 {t('olaAi.chat.empty', {
                   defaultValue:
-                    'Runs isolated from your main chats for environment checks, error diagnostics, MCP status, and daily briefings.'
+                    '独立于主会话运行，随时帮你体检系统环境、诊断 MCP、配置模型服务商与修改应用设置。'
                 })}
               </p>
             </div>
@@ -178,13 +233,37 @@ export function OlaAIChatPane(): React.JSX.Element {
         ) : (
           <div className="mx-auto flex max-w-3xl flex-col gap-4">
             {messages.map((msg) => {
-              if (msg.role === 'user') {
+              if (msg.kind === 'session-divider') {
                 return (
                   <div
                     key={msg.id}
-                    className="ml-auto max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-[13px] leading-relaxed text-primary-foreground whitespace-pre-wrap"
+                    data-testid="butler-session-divider"
+                    className="my-2 flex items-center gap-3 text-[11px] text-muted-foreground"
                   >
-                    {msg.text}
+                    <div className="h-px flex-1 bg-border/80" />
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/50 px-3 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      <MessageSquarePlus className="size-3 text-primary/70" />
+                      <span>{msg.text}</span>
+                    </span>
+                    <div className="h-px flex-1 bg-border/80" />
+                  </div>
+                )
+              }
+
+              if (msg.role === 'user') {
+                const isSlashCommand = msg.text.startsWith('/')
+                return (
+                  <div
+                    key={msg.id}
+                    className={cn(
+                      'ml-auto max-w-[80%] rounded-2xl px-4 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap',
+                      isSlashCommand
+                        ? 'inline-flex items-center gap-1.5 border border-primary/30 bg-primary/10 font-medium text-primary'
+                        : 'bg-primary text-primary-foreground'
+                    )}
+                  >
+                    {isSlashCommand ? <Slash className="size-3.5 shrink-0 opacity-80" /> : null}
+                    <span>{isSlashCommand ? msg.text.slice(1) : msg.text}</span>
                   </div>
                 )
               }
@@ -247,52 +326,90 @@ export function OlaAIChatPane(): React.JSX.Element {
                       ) : null}
                     </div>
                   ) : null}
+
                   {msg.card ? (
-                    <div className="rounded-xl border border-border/80 bg-muted/20 p-4">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h3 className="text-xs font-semibold text-foreground">{msg.card.title}</h3>
-                        {msg.card.summary ? (
-                          <span className="text-[11px] text-muted-foreground">
-                            {msg.card.summary}
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="mt-3 divide-y divide-border/50">
-                        {msg.card.items.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-                          >
-                            <div className="flex min-w-0 items-start gap-2.5">
-                              <span
+                    (() => {
+                      const headerMeta = getCardHeaderMeta(msg.card)
+                      const HeaderIcon = headerMeta.icon
+                      const okCount = msg.card.items.filter((i) => i.status === 'ok').length
+                      return (
+                        <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-xs">
+                          <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/30 px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              <div
                                 className={cn(
-                                  'mt-1.5 size-2 shrink-0 rounded-full',
-                                  getStatusDotClass(item.status)
+                                  'flex size-7 shrink-0 items-center justify-center rounded-lg',
+                                  headerMeta.accent
                                 )}
-                              />
-                              <div className="min-w-0">
-                                <div className="text-xs font-medium text-foreground">
-                                  {item.label}
-                                </div>
-                                <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                                  {item.detail}
-                                </div>
+                              >
+                                <HeaderIcon className="size-4" />
+                              </div>
+                              <div>
+                                <h3 className="text-xs font-semibold text-foreground">
+                                  {msg.card.title}
+                                </h3>
+                                {msg.card.summary ? (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {msg.card.summary}
+                                  </p>
+                                ) : null}
                               </div>
                             </div>
-                            {item.action ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-7 shrink-0 px-2.5 text-[11px]"
-                                onClick={() => handleCardAction(item.action!.kind)}
-                              >
-                                {item.action.label}
-                              </Button>
-                            ) : null}
+                            <span className="rounded-full border border-border/70 bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {okCount}/{msg.card.items.length} 正常
+                            </span>
                           </div>
-                        ))}
-                      </div>
-                    </div>
+                          <div className="space-y-2 p-3">
+                            {msg.card.items.map((item) => {
+                              const pill = getStatusPillMeta(item.status)
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/15 px-3.5 py-2.5"
+                                >
+                                  <div className="flex min-w-0 items-start gap-2.5">
+                                    <span
+                                      className={cn(
+                                        'mt-1.5 size-2 shrink-0 rounded-full',
+                                        pill.dot
+                                      )}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-xs font-medium text-foreground">
+                                          {item.label}
+                                        </span>
+                                        <span
+                                          className={cn(
+                                            'rounded-full border px-1.5 py-0 text-[9px] font-medium',
+                                            pill.badge
+                                          )}
+                                        >
+                                          {pill.label}
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                                        {item.detail}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  {item.action ? (
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 shrink-0 rounded-lg px-2.5 text-[11px]"
+                                      onClick={() => handleCardAction(item.action!.kind)}
+                                    >
+                                      {item.action.label}
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })()
                   ) : (
                     <div className="text-[13px] leading-relaxed text-foreground whitespace-pre-wrap">
                       {msg.text || (msg.streaming ? '' : null)}
@@ -330,10 +447,12 @@ export function OlaAIChatPane(): React.JSX.Element {
                       </p>
                       <div className="mt-2 grid grid-cols-1 gap-1 rounded-md border border-border/60 bg-background/80 p-2 font-mono text-[10px] sm:grid-cols-2">
                         <div className="text-muted-foreground">
-                          {t('olaAi.confirm.before', { defaultValue: '变更前' })}：{msg.pendingAction.beforeSummary}
+                          {t('olaAi.confirm.before', { defaultValue: '变更前' })}：
+                          {msg.pendingAction.beforeSummary}
                         </div>
                         <div className="text-foreground">
-                          {t('olaAi.confirm.after', { defaultValue: '变更后' })}：{msg.pendingAction.afterSummary}
+                          {t('olaAi.confirm.after', { defaultValue: '变更后' })}：
+                          {msg.pendingAction.afterSummary}
                         </div>
                       </div>
                       {msg.pendingActionResultText ? (
@@ -428,7 +547,9 @@ export function OlaAIChatPane(): React.JSX.Element {
                     <span className="inline-flex items-center rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {getSourceBadgeLabel(msg, t)}
                     </span>
-                    {!msg.escalated && msg.card?.kind !== 'cloud-unconfigured' ? (
+                    {msg.engine !== 'cloud' &&
+                    !msg.escalated &&
+                    msg.card?.kind !== 'cloud-unconfigured' ? (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -436,7 +557,7 @@ export function OlaAIChatPane(): React.JSX.Element {
                         className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
                       >
                         <ArrowUpRight className="size-3" />
-                        {t('olaAi.chat.escalateCloud', { defaultValue: 'Escalate to cloud' })}
+                        {t('olaAi.chat.escalateCloud', { defaultValue: '转交云端深度分析' })}
                       </button>
                     ) : null}
                   </div>
@@ -458,14 +579,14 @@ export function OlaAIChatPane(): React.JSX.Element {
                     className="h-7 text-[11px]"
                     onClick={() => void confirmPendingAction(false)}
                   >
-                    {t('olaAi.confirm.deny', { defaultValue: 'Deny' })}
+                    {t('olaAi.confirm.deny', { defaultValue: '取消' })}
                   </Button>
                   <Button
                     size="sm"
                     className="h-7 text-[11px]"
                     onClick={() => void confirmPendingAction(true)}
                   >
-                    {t('olaAi.confirm.approve', { defaultValue: 'Approve & Continue' })}
+                    {t('olaAi.confirm.approve', { defaultValue: '确认执行' })}
                   </Button>
                 </div>
               </div>
@@ -475,20 +596,39 @@ export function OlaAIChatPane(): React.JSX.Element {
         )}
       </div>
 
-      <div className="border-t border-border/60 bg-background/80 px-5 py-3">
-        <div className="mx-auto flex max-w-3xl items-center gap-2">
-          {messages.length > 0 ? (
+      <div className="border-t border-border/60 bg-background/90 px-5 py-3">
+        <div className="mx-auto max-w-3xl space-y-1.5">
+          {activeContextTurns > 0 ? (
+            <div className="flex items-center justify-between px-1 text-[10px] text-muted-foreground">
+              <span>
+                当前对话上下文：{activeContextTurns} 轮
+                {activeContextTurns > 4 ? '（已启用自动摘要压缩）' : '（超长将自动压缩）'}
+              </span>
+              <button
+                type="button"
+                disabled={isBusy}
+                data-testid="butler-new-conversation"
+                onClick={startNewConversation}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              >
+                <MessageSquarePlus className="size-3" />
+                <span>开启新对话</span>
+              </button>
+            </div>
+          ) : null}
+
+          <div className="flex items-center gap-1.5 rounded-2xl border border-border/80 bg-card p-1.5 shadow-xs transition-colors focus-within:border-primary/60">
             <div className="relative" ref={commandMenuRef}>
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="ghost"
                 disabled={isBusy}
                 onClick={() => setCommandMenuOpen((open) => !open)}
-                className="h-9 gap-1 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                className="h-8 gap-1 rounded-xl px-2.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <Slash className="size-3.5" />
-                <span>{t('olaAi.chat.commands', { defaultValue: 'Commands' })}</span>
+                <span>{t('olaAi.chat.commands', { defaultValue: '指令' })}</span>
               </Button>
               {commandMenuOpen ? (
                 <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-xl border border-border bg-popover p-1.5 shadow-lg">
@@ -516,30 +656,31 @@ export function OlaAIChatPane(): React.JSX.Element {
                 </div>
               ) : null}
             </div>
-          ) : null}
 
-          <Input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                handleSubmit()
-              }
-            }}
-            placeholder={t('olaAi.chat.placeholder', {
-              defaultValue: 'Ask Ola Core…'
-            })}
-            className="h-9 text-xs"
-          />
-          <Button
-            size="icon"
-            className="size-9 shrink-0"
-            disabled={isBusy || !draft.trim()}
-            onClick={handleSubmit}
-          >
-            <Send className="size-3.5" />
-          </Button>
+            <input
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault()
+                  handleSubmit()
+                }
+              }}
+              placeholder={t('olaAi.chat.placeholder', {
+                defaultValue: '向小欧助理提问，或点击左侧「/ 指令」执行诊断…'
+              })}
+              className="h-8 flex-1 bg-transparent px-1.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+            />
+            <Button
+              size="icon"
+              className="size-8 shrink-0 rounded-xl"
+              disabled={isBusy || !draft.trim()}
+              onClick={handleSubmit}
+            >
+              <Send className="size-3.5" />
+            </Button>
+          </div>
         </div>
       </div>
     </div>

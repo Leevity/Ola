@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
-import { FolderOpen, Play, RefreshCw, Search, Sparkles } from 'lucide-react'
+import { Play, Search, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
@@ -31,12 +30,9 @@ export function OlaAISkillsDrawer(): React.JSX.Element {
   const { t } = useTranslation('layout')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<CategoryFilter>('all')
-  const [reloading, setReloading] = useState(false)
 
   const skills = useOlaAIButlerStore((s) => s.skills)
   const toggleSkill = useOlaAIButlerStore((s) => s.toggleSkill)
-  const reloadSkills = useOlaAIButlerStore((s) => s.reloadSkills)
-  const openSkillsDir = useOlaAIButlerStore((s) => s.openSkillsDir)
   const setActiveTab = useOlaAIButlerStore((s) => s.setActiveTab)
   const sendPrompt = useOlaAIButlerStore((s) => s.sendPrompt)
 
@@ -96,15 +92,6 @@ export function OlaAISkillsDrawer(): React.JSX.Element {
     })
   }
 
-  const handleReload = async (): Promise<void> => {
-    setReloading(true)
-    try {
-      await reloadSkills()
-    } finally {
-      setReloading(false)
-    }
-  }
-
   const handleTryExample = (example: string): void => {
     setActiveTab('chat')
     void sendPrompt(example)
@@ -125,25 +112,6 @@ export function OlaAISkillsDrawer(): React.JSX.Element {
               className="h-8 pl-8 text-xs"
             />
           </div>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={reloading}
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => void handleReload()}
-          >
-            <RefreshCw className={cn('size-3.5', reloading && 'animate-spin')} />
-            {t('olaAi.skills.reload', { defaultValue: '重新加载' })}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-8 gap-1.5 text-xs"
-            onClick={() => void openSkillsDir()}
-          >
-            <FolderOpen className="size-3.5" />
-            {t('olaAi.skills.openDir', { defaultValue: '自定义目录' })}
-          </Button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">

@@ -12,6 +12,28 @@ export const LOCAL_LLM_IDLE_UNLOAD_MS = 5 * 60 * 1000
 export const LOCAL_LLM_DEFAULT_IDLE_UNLOAD_MS = 30 * 60 * 1000
 export const SYSTEM_BUTLER_SESSION_KIND = 'system_butler' as const
 
+export interface ButlerCloudModelOption {
+  providerId: string
+  providerName: string
+  modelId: string
+  modelName: string
+  protocol: string
+  hasSecret: boolean
+  enabled: boolean
+}
+
+export interface ButlerCloudModelRef {
+  providerId: string
+  modelId: string
+}
+
+export interface ButlerSelectedModelRef {
+  kind: 'local' | 'cloud'
+  providerId?: string
+  modelId: string
+  label?: string
+}
+
 export interface LocalLlmRuntimeConfig {
   autoStartOnLaunch: boolean
   strictLocalOnly: boolean
@@ -23,6 +45,8 @@ export interface LocalLlmRuntimeConfig {
   topP: number
   maxTokens: number
   disabledSkillIds?: string[]
+  enabledCloudModels?: ButlerCloudModelRef[]
+  activeButlerModel?: ButlerSelectedModelRef | null
 }
 
 export const DEFAULT_LOCAL_LLM_RUNTIME_CONFIG: Readonly<LocalLlmRuntimeConfig> = Object.freeze({
@@ -35,13 +59,56 @@ export const DEFAULT_LOCAL_LLM_RUNTIME_CONFIG: Readonly<LocalLlmRuntimeConfig> =
   temperature: 0.3,
   topP: 0.9,
   maxTokens: 512,
-  disabledSkillIds: []
+  disabledSkillIds: [],
+  enabledCloudModels: [],
+  activeButlerModel: null
 })
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number, integer = false): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   const clamped = Math.min(max, Math.max(min, value))
   return integer ? Math.trunc(clamped) : clamped
+}
+
+function normalizeCloudModelRefs(raw: unknown): ButlerCloudModelRef[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const result: ButlerCloudModelRef[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as { providerId?: unknown; modelId?: unknown }
+    const providerId = typeof rec.providerId === 'string' ? rec.providerId.trim() : ''
+    const modelId = typeof rec.modelId === 'string' ? rec.modelId.trim() : ''
+    if (!providerId || !modelId) continue
+    const key = `${providerId}::${modelId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push({ providerId, modelId })
+  }
+  return result
+}
+
+function normalizeActiveButlerModel(raw: unknown): ButlerSelectedModelRef | null {
+  if (!raw || typeof raw !== 'object') return null
+  const rec = raw as {
+    kind?: unknown
+    providerId?: unknown
+    modelId?: unknown
+    label?: unknown
+  }
+  if (rec.kind !== 'local' && rec.kind !== 'cloud') return null
+  const modelId = typeof rec.modelId === 'string' ? rec.modelId.trim() : ''
+  if (!modelId) return null
+  const providerId =
+    typeof rec.providerId === 'string' && rec.providerId.trim() ? rec.providerId.trim() : undefined
+  if (rec.kind === 'cloud' && !providerId) return null
+  const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : undefined
+  return {
+    kind: rec.kind,
+    ...(providerId ? { providerId } : {}),
+    modelId,
+    ...(label ? { label } : {})
+  }
 }
 
 export function normalizeLocalLlmRuntimeConfig(
@@ -93,7 +160,9 @@ export function normalizeLocalLlmRuntimeConfig(
           .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
           .map((id) => id.trim())
           .filter((id, idx, arr) => arr.indexOf(id) === idx)
-      : []
+      : [],
+    enabledCloudModels: normalizeCloudModelRefs(input.enabledCloudModels),
+    activeButlerModel: normalizeActiveButlerModel(input.activeButlerModel)
   }
 }
 
