@@ -18,6 +18,8 @@
     "design:check": "node scripts/sync-ola-design.mjs --check",
     "preinstall": "node ./scripts/assert-npm-package-manager.mjs",
     "predev": "node ./scripts/predev.mjs",
+    "local-llm:ensure-binary": "node scripts/ensure-llama-server.mjs --install",
+    "local-llm:check-binary": "node scripts/ensure-llama-server.mjs --check",
     "format": "biome format --write .",
     "format:check": "biome format .",
     "lint": "biome lint .",

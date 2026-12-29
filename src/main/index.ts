@@ -82,6 +82,7 @@ import {
   shutdownVoiceOnQuit
 } from './ipc/voice-handlers'
 import { registerLocalLlmHandlers, shutdownLocalLlmOnQuit } from './ipc/local-llm-handlers'
+import { getLocalLlmService } from './local-llm/service'
 import { registerWebSearchHandlers } from './ipc/web-search-handlers'
 import { registerBrowserHandlers } from './ipc/browser-handlers'
 import { registerImageGifHandlers } from './ipc/image-gif-handlers'
@@ -850,6 +851,12 @@ if (gotSingleInstanceLock) {
       }
     })
     runLoggedStartupStep('create_main_window', createWindow)
+    // Non-blocking background warmup for local llama-server (if enabled and ready).
+    void getLocalLlmService()
+      .warmupOnAppLaunch()
+      .catch((err) => {
+        log.warn('[LocalLLM] Background warmup failed:', err)
+      })
 
     await runLoggedStartupStepAsync('sync_macos_shell_environment', syncMacOSShellEnvironment)
     await runLoggedStartupStepAsync('ts_settings_startup', initializeSettingsCache)

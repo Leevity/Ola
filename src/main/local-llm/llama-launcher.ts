@@ -49,6 +49,8 @@ export interface LlamaStartParams {
   modelPath: string
   contextLength?: number
   threads?: number
+  gpuLayers?: number
+  idleUnloadMs?: number
 }
 
 export function generateLlamaApiToken(): string {
@@ -197,6 +199,7 @@ export class LlamaLauncher extends EventEmitter {
   private stopping = false
   private idleTimer: ReturnType<typeof setInterval> | null = null
   private restartTimer: ReturnType<typeof setTimeout> | null = null
+  private activeIdleUnloadMs: number
 
   private readonly idleUnloadMs: number
   private readonly healthTimeoutMs: number
@@ -219,6 +222,7 @@ export class LlamaLauncher extends EventEmitter {
       repoRoot: options.repoRoot
     }
     this.idleUnloadMs = options.idleUnloadMs ?? LOCAL_LLM_IDLE_UNLOAD_MS
+    this.activeIdleUnloadMs = this.idleUnloadMs
     this.healthTimeoutMs = options.healthTimeoutMs ?? DEFAULT_HEALTH_TIMEOUT_MS
     this.healthPollMs = options.healthPollMs ?? DEFAULT_HEALTH_POLL_MS
     this.maxRestarts = options.maxRestarts ?? MAX_LLAMA_RESTARTS
@@ -322,6 +326,13 @@ export class LlamaLauncher extends EventEmitter {
     if (params.threads && params.threads > 0) {
       args.push('--threads', String(Math.floor(params.threads)))
     }
+    if (typeof params.gpuLayers === 'number' && Number.isFinite(params.gpuLayers)) {
+      args.push('-ngl', String(Math.trunc(params.gpuLayers)))
+    }
+    this.activeIdleUnloadMs =
+      typeof params.idleUnloadMs === 'number' && Number.isFinite(params.idleUnloadMs) && params.idleUnloadMs >= 0
+        ? Math.trunc(params.idleUnloadMs)
+        : this.idleUnloadMs
 
     const child = this.spawnFn(binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -429,13 +440,13 @@ export class LlamaLauncher extends EventEmitter {
 
   private startIdleWatcher(): void {
     this.stopIdleWatcher()
-    if (this.idleUnloadMs <= 0) return
-    const checkEvery = Math.max(100, Math.min(30_000, Math.floor(this.idleUnloadMs / 4)))
+    if (this.activeIdleUnloadMs <= 0) return
+    const checkEvery = Math.max(100, Math.min(30_000, Math.floor(this.activeIdleUnloadMs / 4)))
     this.idleTimer = setInterval(() => {
       if (this.state !== 'running' || !this.lastActivityAt) return
-      if (Date.now() - this.lastActivityAt >= this.idleUnloadMs) {
+      if (Date.now() - this.lastActivityAt >= this.activeIdleUnloadMs) {
         log.info('Idle timeout reached; unloading local llama-server', {
-          idleUnloadMs: this.idleUnloadMs
+          idleUnloadMs: this.activeIdleUnloadMs
         })
         this.emit('idle-unload')
         void this.stop()

@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import process from 'node:process'
+import { checkLlamaServer } from './ensure-llama-server.mjs'
 
 const DEV_PORT = 5173
 
@@ -50,6 +51,13 @@ async function ensurePortAvailable(port) {
 async function main() {
   const projectDir = process.cwd()
   await clearViteCache(projectDir)
+
+  // Non-blocking check so developers see local llama-server availability without blocking dev startup.
+  try {
+    checkLlamaServer(projectDir)
+  } catch {
+    // Ignore probe errors during predev
+  }
 
   try {
     await ensurePortAvailable(DEV_PORT)

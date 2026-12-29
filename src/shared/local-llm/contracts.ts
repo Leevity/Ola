@@ -9,7 +9,85 @@ export const LOCAL_LLM_MANIFEST_SCHEMA_VERSION = 1 as const
 export const LOCAL_LLM_TOOL_CONTRACT_VERSION = 'v5' as const
 export const LOCAL_LLM_SUPPORTED_TOOL_CONTRACTS = ['v5', 'v4', 'v3'] as const
 export const LOCAL_LLM_IDLE_UNLOAD_MS = 5 * 60 * 1000
+export const LOCAL_LLM_DEFAULT_IDLE_UNLOAD_MS = 30 * 60 * 1000
 export const SYSTEM_BUTLER_SESSION_KIND = 'system_butler' as const
+
+export interface LocalLlmRuntimeConfig {
+  autoStartOnLaunch: boolean
+  strictLocalOnly: boolean
+  idleUnloadMs: number
+  ctxSize: number
+  threads: number
+  gpuLayers: number
+  temperature: number
+  topP: number
+  maxTokens: number
+}
+
+export const DEFAULT_LOCAL_LLM_RUNTIME_CONFIG: Readonly<LocalLlmRuntimeConfig> = Object.freeze({
+  autoStartOnLaunch: true,
+  strictLocalOnly: true,
+  idleUnloadMs: LOCAL_LLM_DEFAULT_IDLE_UNLOAD_MS,
+  ctxSize: 4096,
+  threads: 0,
+  gpuLayers: -1,
+  temperature: 0.3,
+  topP: 0.9,
+  maxTokens: 512
+})
+
+function clampNumber(value: unknown, fallback: number, min: number, max: number, integer = false): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  const clamped = Math.min(max, Math.max(min, value))
+  return integer ? Math.trunc(clamped) : clamped
+}
+
+export function normalizeLocalLlmRuntimeConfig(
+  raw?: Partial<LocalLlmRuntimeConfig> | null
+): LocalLlmRuntimeConfig {
+  const input = raw && typeof raw === 'object' ? raw : {}
+  return {
+    autoStartOnLaunch:
+      typeof input.autoStartOnLaunch === 'boolean'
+        ? input.autoStartOnLaunch
+        : DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.autoStartOnLaunch,
+    strictLocalOnly:
+      typeof input.strictLocalOnly === 'boolean'
+        ? input.strictLocalOnly
+        : DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.strictLocalOnly,
+    idleUnloadMs: clampNumber(
+      input.idleUnloadMs,
+      DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.idleUnloadMs,
+      0,
+      24 * 60 * 60 * 1000,
+      true
+    ),
+    ctxSize: clampNumber(input.ctxSize, DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.ctxSize, 1024, 32768, true),
+    threads: clampNumber(input.threads, DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.threads, 0, 128, true),
+    gpuLayers: clampNumber(
+      input.gpuLayers,
+      DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.gpuLayers,
+      -1,
+      999,
+      true
+    ),
+    temperature: clampNumber(
+      input.temperature,
+      DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.temperature,
+      0,
+      1.5,
+      false
+    ),
+    topP: clampNumber(input.topP, DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.topP, 0.1, 1.0, false),
+    maxTokens: clampNumber(
+      input.maxTokens,
+      DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.maxTokens,
+      64,
+      4096,
+      true
+    )
+  }
+}
 
 export type LocalModelTier = 'lite' | 'standard' | 'pro' | 'custom'
 export type LocalModelPlatform = 'desktop' | 'ios' | 'android'

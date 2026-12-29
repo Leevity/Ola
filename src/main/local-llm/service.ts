@@ -5,21 +5,29 @@
  */
 
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import path from 'node:path'
 import {
-  LOCAL_LLM_IDLE_UNLOAD_MS,
+  DEFAULT_LOCAL_LLM_RUNTIME_CONFIG,
+  normalizeLocalLlmRuntimeConfig,
   type HardwareProbeResult,
   type InstalledLocalModel,
   type LocalLlmEndpointInfo,
   type LocalLlmHubBindManifest,
+  type LocalLlmRuntimeConfig,
   type LocalLlmStatusSnapshot,
   type LocalModelDownloadProgress,
   type LocalModelListItem,
   type RemoteLocalLlmEndpointPublicInfo
 } from '../../shared/local-llm/contracts'
+import { createLogger } from '../../shared/logger'
 import { resolveHubCredential } from './hub-credential-vault'
-import { LlamaLauncher, type LlamaLauncherOptions } from './llama-launcher'
+import { LlamaLauncher, type LlamaLauncherOptions, type LlamaStartParams } from './llama-launcher'
 import { LocalModelManager, type ModelManagerOptions } from './model-manager'
 import { getRemoteApiBaseUrl } from '../remote/account-client'
+
+const log = createLogger('local-llm:service')
+const RUNTIME_CONFIG_FILE = 'runtime-config.json'
 
 const HEX_SHA256_RE = /^[a-fA-F0-9]{64}$/
 
@@ -68,6 +76,7 @@ export class LocalLlmService extends EventEmitter {
   private lastTtftMs: number | null = null
   private lastTokensPerSec: number | null = null
   private remoteEndpoint: BoundRemoteEndpoint | null = null
+  private runtimeConfigCache: LocalLlmRuntimeConfig | null = null
 
   constructor(options: LocalLlmServiceOptions = {}) {
     super()
@@ -86,6 +95,90 @@ export class LocalLlmService extends EventEmitter {
       this.emit('download-progress', progress)
       this.emit('status-changed', this.getStatus())
     })
+  }
+
+  private get runtimeConfigPath(): string {
+    return path.join(this.modelManager.modelsDir, RUNTIME_CONFIG_FILE)
+  }
+
+  getRuntimeConfig(): LocalLlmRuntimeConfig {
+    if (this.runtimeConfigCache) {
+      return { ...this.runtimeConfigCache }
+    }
+    try {
+      if (fs.existsSync(this.runtimeConfigPath)) {
+        const parsed = JSON.parse(
+          fs.readFileSync(this.runtimeConfigPath, 'utf8')
+        ) as Partial<LocalLlmRuntimeConfig>
+        this.runtimeConfigCache = normalizeLocalLlmRuntimeConfig(parsed)
+        return { ...this.runtimeConfigCache }
+      }
+    } catch (err) {
+      log.warn('Failed to read local-llm runtime-config.json; using defaults', {
+        err: err instanceof Error ? err.message : String(err)
+      })
+    }
+    this.runtimeConfigCache = { ...DEFAULT_LOCAL_LLM_RUNTIME_CONFIG }
+    return { ...this.runtimeConfigCache }
+  }
+
+  private saveRuntimeConfig(config: LocalLlmRuntimeConfig): void {
+    fs.mkdirSync(this.modelManager.modelsDir, { recursive: true })
+    const tmp = `${this.runtimeConfigPath}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(config, null, 2), 'utf8')
+    fs.renameSync(tmp, this.runtimeConfigPath)
+    this.runtimeConfigCache = { ...config }
+  }
+
+  async updateRuntimeConfig(
+    patch: Partial<LocalLlmRuntimeConfig>,
+    options: { restartIfRunning?: boolean } = {}
+  ): Promise<{
+    config: LocalLlmRuntimeConfig
+    restarted: boolean
+    status: LocalLlmStatusSnapshot
+  }> {
+    const prev = this.getRuntimeConfig()
+    const next = normalizeLocalLlmRuntimeConfig({ ...prev, ...patch })
+    this.saveRuntimeConfig(next)
+
+    const launchArgsChanged =
+      prev.ctxSize !== next.ctxSize ||
+      prev.threads !== next.threads ||
+      prev.gpuLayers !== next.gpuLayers ||
+      prev.idleUnloadMs !== next.idleUnloadMs
+
+    let restarted = false
+    if (
+      options.restartIfRunning &&
+      launchArgsChanged &&
+      !this.remoteEndpoint &&
+      this.launcher.engineState === 'running'
+    ) {
+      const activeId = this.modelManager.getActiveModelId()
+      const installed = activeId ? this.modelManager.getInstalledModel(activeId) : null
+      if (installed && this.launcher.getBinaryPath()) {
+        await this.launcher.start(this.buildStartParams(installed))
+        restarted = true
+      }
+    }
+
+    const status = this.getStatus()
+    this.emit('status-changed', status)
+    return { config: next, restarted, status }
+  }
+
+  private buildStartParams(installed: InstalledLocalModel): LlamaStartParams {
+    const cfg = this.getRuntimeConfig()
+    const contextLength = cfg.ctxSize || installed.contextLength || 4096
+    return {
+      modelId: installed.id,
+      modelPath: installed.filePath,
+      contextLength,
+      threads: cfg.threads,
+      gpuLayers: cfg.gpuLayers,
+      idleUnloadMs: cfg.idleUnloadMs
+    }
   }
 
   probeHardware(): HardwareProbeResult {
@@ -125,7 +218,7 @@ export class LocalLlmService extends EventEmitter {
         remoteEndpoint: remotePublic,
         pid: null,
         contextLength: remotePublic.contextLength,
-        idleUnloadMs: LOCAL_LLM_IDLE_UNLOAD_MS,
+        idleUnloadMs: this.getRuntimeConfig().idleUnloadMs,
         lastActivityAt: this.launcher.activityTimestamp,
         lastHealthCheckAt: this.launcher.healthCheckTimestamp,
         restartCount: this.launcher.restarts,
@@ -150,8 +243,9 @@ export class LocalLlmService extends EventEmitter {
       endpointSource: endpoint ? 'local' : null,
       remoteEndpoint: null,
       pid: this.launcher.pid,
-      contextLength: endpoint?.contextLength ?? activeModel?.contextLength ?? 4096,
-      idleUnloadMs: LOCAL_LLM_IDLE_UNLOAD_MS,
+      contextLength:
+        endpoint?.contextLength ?? activeModel?.contextLength ?? this.getRuntimeConfig().ctxSize,
+      idleUnloadMs: this.getRuntimeConfig().idleUnloadMs,
       lastActivityAt: this.launcher.activityTimestamp,
       lastHealthCheckAt: this.launcher.healthCheckTimestamp,
       restartCount: this.launcher.restarts,
@@ -166,10 +260,33 @@ export class LocalLlmService extends EventEmitter {
   private engineStartPromise: Promise<void> | null = null
 
   /**
-   * Starts the selected installed local model when the managed engine is stopped (it is not
-   * auto-started at launch and unloads after idle time). No-op when a remote endpoint is bound,
-   * when the engine is already running/starting, when no model is installed, or when the
-   * llama-server binary is missing. Never throws.
+   * Silently pre-warms `llama-server` in the background during App launch when
+   * `autoStartOnLaunch` is enabled and both binary and active model are ready.
+   * Never throws and never blocks window display.
+   */
+  async warmupOnAppLaunch(): Promise<LocalLlmStatusSnapshot> {
+    const cfg = this.getRuntimeConfig()
+    if (!cfg.autoStartOnLaunch) return this.getStatus()
+    if (this.remoteEndpoint || this.launcher.getEndpointInfo()) return this.getStatus()
+    const activeId = this.modelManager.getActiveModelId()
+    const installed = activeId ? this.modelManager.getInstalledModel(activeId) : null
+    if (!installed || !this.launcher.getBinaryPath()) {
+      return this.getStatus()
+    }
+    try {
+      return await this.ensureEngineRunning()
+    } catch (err) {
+      log.warn('Background llama-server warmup failed', {
+        err: err instanceof Error ? err.message : String(err)
+      })
+      return this.getStatus()
+    }
+  }
+
+  /**
+   * Starts the selected installed local model when the managed engine is stopped.
+   * No-op when a remote endpoint is bound, when the engine is already running/starting,
+   * when no model is installed, or when the llama-server binary is missing. Never throws.
    */
   async ensureEngineRunning(): Promise<LocalLlmStatusSnapshot> {
     if (this.remoteEndpoint || this.launcher.getEndpointInfo()) return this.getStatus()
@@ -182,11 +299,7 @@ export class LocalLlmService extends EventEmitter {
     if (!installed || !this.launcher.getBinaryPath()) return this.getStatus()
     if (!this.engineStartPromise) {
       this.engineStartPromise = this.launcher
-        .start({
-          modelId: installed.id,
-          modelPath: installed.filePath,
-          contextLength: installed.contextLength
-        })
+        .start(this.buildStartParams(installed))
         .then(() => undefined)
         .catch(() => undefined)
         .finally(() => {
@@ -277,11 +390,7 @@ export class LocalLlmService extends EventEmitter {
     }
     const installed = await this.modelManager.downloadModel(modelId)
     if (needsRestart && this.launcher.getBinaryPath()) {
-      await this.launcher.start({
-        modelId: installed.id,
-        modelPath: installed.filePath,
-        contextLength: installed.contextLength
-      })
+      await this.launcher.start(this.buildStartParams(installed))
     }
     this.emit('status-changed', this.getStatus())
     return installed
@@ -297,11 +406,7 @@ export class LocalLlmService extends EventEmitter {
     this.remoteEndpoint = null
     const installed = this.modelManager.setActiveModel(modelId)
     if (startEngine && this.launcher.getBinaryPath()) {
-      await this.launcher.start({
-        modelId: installed.id,
-        modelPath: installed.filePath,
-        contextLength: installed.contextLength
-      })
+      await this.launcher.start(this.buildStartParams(installed))
     } else if (this.launcher.engineState === 'running') {
       await this.launcher.stop()
     }
@@ -333,11 +438,7 @@ export class LocalLlmService extends EventEmitter {
     }
     this.remoteEndpoint = null
     if (options?.startEngine && this.launcher.getBinaryPath()) {
-      await this.launcher.start({
-        modelId: imported.id,
-        modelPath: imported.filePath,
-        contextLength: imported.contextLength
-      })
+      await this.launcher.start(this.buildStartParams(imported))
     }
     this.emit('status-changed', this.getStatus())
     return imported

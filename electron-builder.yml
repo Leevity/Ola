@@ -135,6 +135,10 @@ win:
   extraResources:
     - from: build/desktop-native/win32-x64/ola-desktop-helper.exe
       to: bin/ola-desktop-helper.exe
+    - from: build/local-llm/win32-x64
+      to: bin
+      filter:
+        - '**/*'
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
@@ -158,6 +162,11 @@ mac:
   extraFiles:
     - from: build/desktop-native/darwin-arm64/ola-desktop-helper
       to: Helpers/ola-desktop-helper
+  extraResources:
+    - from: build/local-llm/darwin-${arch}
+      to: bin
+      filter:
+        - '**/*'
   signIgnore:
     - '\.(?:pak|dat|bin|nib|icns|asar|png|ico|wasm|jpg|jpeg|gif|svg|webp|ttf|otf|woff|woff2|eot|mp3|wav|ogg|mp4|webm|pdf|zip|tar|gz|tgz|db|sqlite|DS_Store)$'
   extendInfo:
@@ -178,6 +187,10 @@ linux:
   extraResources:
     - from: build/desktop-native/linux-x64/ola-desktop-helper
       to: bin/ola-desktop-helper
+    - from: build/local-llm/linux-x64
+      to: bin
+      filter:
+        - '**/*'
 appImage:
   artifactName: ${name}-${version}.${ext}
 # Native modules are rebuilt by scripts/postinstall.mjs during npm ci.
