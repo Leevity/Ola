@@ -20,10 +20,7 @@ import {
   type DagStepStatus
 } from './dag-planner'
 import { HandoffStore } from './handoff-store'
-import {
-  OrchestratorApprovalGate,
-  type OrchestratorApprovalDecision
-} from './approval-gate'
+import { OrchestratorApprovalGate, type OrchestratorApprovalDecision } from './approval-gate'
 import type { MeshSubtaskDispatcher } from './mesh-subtask-dispatcher'
 import type { FencingTermStore } from './fencing-term-store'
 
@@ -66,7 +63,10 @@ export class EdgeOrchestrator {
     this.fencingTermStore = options.fencingTermStore
     this.maxConcurrentChildren = Math.max(
       1,
-      Math.min(options.maxConcurrentChildren ?? MAX_CONCURRENT_CHILD_STEPS, MAX_CONCURRENT_CHILD_STEPS)
+      Math.min(
+        options.maxConcurrentChildren ?? MAX_CONCURRENT_CHILD_STEPS,
+        MAX_CONCURRENT_CHILD_STEPS
+      )
     )
   }
 
@@ -127,7 +127,10 @@ export class EdgeOrchestrator {
       (cp) => cp.state === 'needs_review'
     )
     if (hasNeedsReview) {
-      this.ticketStore.update(ticketId, { status: 'needs_review', assignedNodeId: newCoordinatorNodeId })
+      this.ticketStore.update(ticketId, {
+        status: 'needs_review',
+        assignedNodeId: newCoordinatorNodeId
+      })
     }
     return next
   }
@@ -157,7 +160,10 @@ export class EdgeOrchestrator {
    * Advances all runnable DAG steps (up to max 3 concurrent children).
    * Side-effect steps pause for explicit confirmation via ApprovalGate unless already approved.
    */
-  async tick(ticketId: string, options?: { autoApproveSideEffects?: boolean }): Promise<OrchestrationRunSummary> {
+  async tick(
+    ticketId: string,
+    options?: { autoApproveSideEffects?: boolean }
+  ): Promise<OrchestrationRunSummary> {
     const plan = this.plans.get(ticketId)
     const lease = this.leases.get(ticketId)
     if (!plan || !lease) throw new Error(`Orchestration state not found for ${ticketId}`)

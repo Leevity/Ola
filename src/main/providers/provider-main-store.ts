@@ -134,15 +134,15 @@ export async function upsertMainProviderRecord(input: UpsertMainProviderInput): 
 
   const nextProviders =
     existingIndex >= 0
-      ? mirroredState.providers.map((p, idx) => (idx === existingIndex ? nextProviderForPersist : p))
+      ? mirroredState.providers.map((p, idx) =>
+          idx === existingIndex ? nextProviderForPersist : p
+        )
       : [...mirroredState.providers, nextProviderForPersist]
 
   const nextActiveProviderId = input.setAsDefault
     ? providerId
     : (mirroredState.activeProviderId ?? providerId)
-  const nextActiveModelId = input.setAsDefault
-    ? modelId
-    : (mirroredState.activeModelId ?? modelId)
+  const nextActiveModelId = input.setAsDefault ? modelId : (mirroredState.activeModelId ?? modelId)
 
   const nextState: PersistedProviderState = {
     ...mirroredState,

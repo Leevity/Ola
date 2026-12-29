@@ -226,12 +226,16 @@ export class AccountSyncProvider {
     })
   }
 
-  async registerDevice(deviceClass: 'desktop' | 'ios' | 'android' | 'other' = 'desktop'): Promise<void> {
+  async registerDevice(
+    deviceClass: 'desktop' | 'ios' | 'android' | 'other' = 'desktop'
+  ): Promise<void> {
     await this.requestJson<unknown>('POST', '/api/sync/v1/devices/register', { deviceClass })
   }
 
   /** WP-SEC-1 / DEF-3END-04: Register Ed25519 + X25519 device public keys. */
-  async registerDevicePublicKeys(input: DevicePublicKeysRegisterInput): Promise<DevicePublicKeyEntry> {
+  async registerDevicePublicKeys(
+    input: DevicePublicKeysRegisterInput
+  ): Promise<DevicePublicKeyEntry> {
     return await this.requestJson<DevicePublicKeyEntry>(
       'POST',
       '/api/sync/v1/devices/public-keys',

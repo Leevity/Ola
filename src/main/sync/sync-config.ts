@@ -104,7 +104,8 @@ function normalizeProvider(value: unknown): SyncProviderConfig {
   const raw = toRecord(value)
   const type = raw.type === 'account' ? 'account' : 'webdav'
   return {
-    id: asString(raw.id, type === 'account' ? 'account' : DEFAULT_PROVIDER_ID) || DEFAULT_PROVIDER_ID,
+    id:
+      asString(raw.id, type === 'account' ? 'account' : DEFAULT_PROVIDER_ID) || DEFAULT_PROVIDER_ID,
     type,
     enabled: asBoolean(raw.enabled, type === 'webdav'),
     webdav: normalizeWebDavConfig(raw.webdav),

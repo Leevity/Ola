@@ -109,4 +109,3 @@ export function resolveSystemButlerPrompt(
   const custom = profile?.personaPrompt?.trim()
   return custom ? custom : SYSTEM_BUTLER_PROMPT
 }
-

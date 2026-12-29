@@ -74,8 +74,14 @@ describe('WP-ARCH-1 atomic fencing_term & split-brain stale coordinator rejectio
     const coordA = generateDeviceCryptoIdentity()
     const coordB = generateDeviceCryptoIdentity()
     const keys = new Map<string, IssuerDeviceKeyInfo>([
-      ['coord-a', { deviceId: 'coord-a', signingPublicKey: coordA.signingPublicKey, status: 'active' }],
-      ['coord-b', { deviceId: 'coord-b', signingPublicKey: coordB.signingPublicKey, status: 'active' }]
+      [
+        'coord-a',
+        { deviceId: 'coord-a', signingPublicKey: coordA.signingPublicKey, status: 'active' }
+      ],
+      [
+        'coord-b',
+        { deviceId: 'coord-b', signingPublicKey: coordB.signingPublicKey, status: 'active' }
+      ]
     ])
     const nowMs = Date.parse('2026-12-24T12:00:00Z')
 

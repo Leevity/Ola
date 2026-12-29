@@ -152,7 +152,11 @@
         "subtaskId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
         "issuerDeviceId": { "$ref": "common.schema.json#/$defs/RemoteIdentifier" },
         "issuedAt": { "$ref": "common.schema.json#/$defs/Rfc3339Timestamp" },
-        "nonce": { "$ref": "common.schema.json#/$defs/Base64UrlString", "minLength": 22, "maxLength": 128 },
+        "nonce": {
+          "$ref": "common.schema.json#/$defs/Base64UrlString",
+          "minLength": 22,
+          "maxLength": 128
+        },
         "fencingTerm": { "type": "integer", "minimum": 1 },
         "workspaceHash": { "$ref": "common.schema.json#/$defs/Sha256Hex" },
         "payload": { "$ref": "common.schema.json#/$defs/Base64String" },

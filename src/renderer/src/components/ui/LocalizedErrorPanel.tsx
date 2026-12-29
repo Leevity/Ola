@@ -2,10 +2,7 @@ import { useMemo, useState } from 'react'
 import { AlertTriangle, Ban, Check, ChevronDown, Copy, RotateCcw, Settings } from 'lucide-react'
 import { Button } from '@renderer/components/ui/button'
 import { useUIStore } from '@renderer/stores/ui-store'
-import {
-  classifyAndLocalizeError,
-  type UiErrorContext
-} from '@renderer/lib/ui-error-dictionary'
+import { classifyAndLocalizeError, type UiErrorContext } from '@renderer/lib/ui-error-dictionary'
 import { writeTextToClipboard } from '@renderer/lib/utils/clipboard'
 import { cn } from '@renderer/lib/utils'
 
@@ -30,10 +27,7 @@ export function LocalizedErrorPanel({
 }: LocalizedErrorPanelProps): React.JSX.Element {
   const openSettingsPage = useUIStore((state) => state.openSettingsPage)
   const [copied, setCopied] = useState(false)
-  const localized = useMemo(
-    () => classifyAndLocalizeError(rawError, context),
-    [rawError, context]
-  )
+  const localized = useMemo(() => classifyAndLocalizeError(rawError, context), [rawError, context])
 
   const handleCopy = async (): Promise<void> => {
     if (!localized.rawDetails) return

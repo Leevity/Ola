@@ -77,7 +77,7 @@ export function parseOlaNodeArgs(
   const workspacePaths: string[] = []
   let heartbeatIntervalMs = 30_000
   let reconnectBaseDelayMs = 1_000
-  let reconnectMaxDelayMs = 30_000
+  const reconnectMaxDelayMs = 30_000
   let runtimeVersion = env.OLA_NODE_VERSION || '0.4.0'
   let printCapabilities = false
 
@@ -155,7 +155,9 @@ export function loadOrCreateNodeIdentity(dataDir: string): NodeIdentityKeypair {
     // WP-SEC-5: Refuse startup if identity key file has overly broad permissions (non-0600).
     assertStrictKeyFilePermissions(identityPath)
     try {
-      const parsed = JSON.parse(fs.readFileSync(identityPath, 'utf8')) as Partial<NodeIdentityKeypair>
+      const parsed = JSON.parse(
+        fs.readFileSync(identityPath, 'utf8')
+      ) as Partial<NodeIdentityKeypair>
       if (typeof parsed.publicKey === 'string' && typeof parsed.privateKey === 'string') {
         return { publicKey: parsed.publicKey, privateKey: parsed.privateKey }
       }
@@ -382,12 +384,7 @@ export class OlaNodeRuntime {
   }
 
   async connectSignaling(): Promise<boolean> {
-    if (
-      this.stopped ||
-      !this.options.apiUrl ||
-      !this.options.deviceId ||
-      !this.webSocketFactory
-    ) {
+    if (this.stopped || !this.options.apiUrl || !this.options.deviceId || !this.webSocketFactory) {
       return false
     }
     let token: string | undefined
@@ -416,8 +413,7 @@ export class OlaNodeRuntime {
     ws.onmessage = (ev) => {
       if (!this.options.onSignalingMessage) return
       try {
-        const payload =
-          typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data
+        const payload = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data
         this.options.onSignalingMessage(payload)
       } catch {
         this.options.onSignalingMessage(ev.data)
@@ -486,7 +482,9 @@ export class OlaNodeRuntime {
   }
 }
 
-export function startOlaNode(argv: readonly string[] = process.argv.slice(2)): HeadlessNodeCoordinator {
+export function startOlaNode(
+  argv: readonly string[] = process.argv.slice(2)
+): HeadlessNodeCoordinator {
   const opts = parseOlaNodeArgs(argv)
   const coordinator = new HeadlessNodeCoordinator({
     nodeId: opts.nodeId,

@@ -1,10 +1,6 @@
 import { ipcMain, dialog, BrowserWindow, app, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'crypto'
-import {
-  assertSafeContainedPath,
-  hasNullByte,
-  isTrustedIpcSender
-} from './ipc-security-middleware'
+import { assertSafeContainedPath, hasNullByte, isTrustedIpcSender } from './ipc-security-middleware'
 import * as fs from 'fs'
 import * as path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'

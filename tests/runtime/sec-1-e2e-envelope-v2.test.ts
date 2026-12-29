@@ -204,7 +204,11 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
       devices: [
         { deviceId: 'dev-a', encryptionPublicKey: devA.encryptionPublicKey, status: 'active' },
         { deviceId: 'dev-b', encryptionPublicKey: devB.encryptionPublicKey, status: 'active' },
-        { deviceId: 'dev-revoked', encryptionPublicKey: devRevoked.encryptionPublicKey, status: 'active' }
+        {
+          deviceId: 'dev-revoked',
+          encryptionPublicKey: devRevoked.encryptionPublicKey,
+          status: 'active'
+        }
       ],
       revokedDeviceIds: ['dev-revoked']
     })
@@ -226,7 +230,13 @@ describe('WP-SEC-1 E2EE envelope v2, canonical AAD, hierarchical keys & revocati
 
     // Revoked device cannot unwrap dev-a's envelope
     expect(() =>
-      unwrapKeyForDeviceX25519(envForA.wrappedKey, 'dev-a', devRevoked.encryptionPrivateKey, 2, 'dek')
+      unwrapKeyForDeviceX25519(
+        envForA.wrappedKey,
+        'dev-a',
+        devRevoked.encryptionPrivateKey,
+        2,
+        'dek'
+      )
     ).toThrow()
 
     // Direct X25519 wrap/unwrap rejects wrong keyVersion, wrong keyScope, or wrong recipientDeviceId

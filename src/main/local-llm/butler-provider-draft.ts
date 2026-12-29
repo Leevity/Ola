@@ -10,10 +10,7 @@
 import type { ButlerConfigDraftTestResult } from '../../shared/local-llm/butler-skill-contracts'
 import { redactBriefingSecrets } from '../../shared/local-llm/contracts'
 import { matchProviderPreset } from '../../shared/local-llm/provider-presets-catalog'
-import {
-  ButlerConfigDraftStore,
-  getButlerConfigDraftStore
-} from './butler-config-draft-store'
+import { ButlerConfigDraftStore, getButlerConfigDraftStore } from './butler-config-draft-store'
 
 export interface ProviderDraftPayload {
   draftId?: string
@@ -176,7 +173,8 @@ export async function testProviderDraft(
 
     if (!res.ok) {
       let detail = `HTTP ${res.status}`
-      if (res.status === 401 || res.status === 403) detail = `鉴权失败 (${res.status})，请检查 API Key`
+      if (res.status === 401 || res.status === 403)
+        detail = `鉴权失败 (${res.status})，请检查 API Key`
       else if (res.status === 404) detail = `端点不存在 (404)，请检查 Base URL`
       else if (res.status === 402) detail = `账户余额不足 (402)`
       else if (res.status === 429) detail = `请求受限 (429)`
@@ -221,9 +219,7 @@ export async function testProviderDraft(
     const result: ButlerConfigDraftTestResult = {
       ok: true,
       latencyMs,
-      ...(typeof modelCount === 'number' && modelCount > 0
-        ? { modelCount, discoveredModels }
-        : {}),
+      ...(typeof modelCount === 'number' && modelCount > 0 ? { modelCount, discoveredModels } : {}),
       message:
         typeof modelCount === 'number' && modelCount > 0
           ? `连接成功（${latencyMs}ms，发现 ${modelCount} 个可用模型）`
@@ -239,7 +235,9 @@ export async function testProviderDraft(
       ok: false,
       latencyMs,
       message: redactBriefingSecrets(
-        isTimeout ? `连接超时（>${Math.round(timeoutMs / 1000)}s），请检查网络或代理设置。` : `连接失败：${rawMsg}`
+        isTimeout
+          ? `连接超时（>${Math.round(timeoutMs / 1000)}s），请检查网络或代理设置。`
+          : `连接失败：${rawMsg}`
       )
     }
     if (payload.draftId) draftStore.markStatus(payload.draftId, 'ready', result)
@@ -266,7 +264,8 @@ export async function saveProviderDraft(
   const maskedKeyHint = apiKey ? maskSecretTail(apiKey) : undefined
 
   const upsertFn =
-    deps.upsertProvider ?? (await import('../providers/provider-main-store')).upsertMainProviderRecord
+    deps.upsertProvider ??
+    (await import('../providers/provider-main-store')).upsertMainProviderRecord
   const saved = await upsertFn({
     providerId: payload.providerId,
     presetId: payload.presetId || preset.id,
@@ -283,9 +282,7 @@ export async function saveProviderDraft(
   if (payload.draftId) {
     draftStore.markStatus(payload.draftId, 'saved', {
       ok: true,
-      message: maskedKeyHint
-        ? `已保存并启用（凭据尾号 ${maskedKeyHint}）`
-        : '已保存并启用'
+      message: maskedKeyHint ? `已保存并启用（凭据尾号 ${maskedKeyHint}）` : '已保存并启用'
     })
   }
 

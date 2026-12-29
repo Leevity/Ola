@@ -163,8 +163,7 @@ export class LocalModelManager extends EventEmitter {
     const existingIds = new Set(manifest.models.map((m) => m.id))
     const bundledCompatible = this.filterCompatibleModels(this.getBundledManifest())
     const extraGeneral = bundledCompatible.filter(
-      (entry) =>
-        !existingIds.has(entry.id) && resolveLocalModelCategory(entry) === 'general-edge'
+      (entry) => !existingIds.has(entry.id) && resolveLocalModelCategory(entry) === 'general-edge'
     )
     if (extraGeneral.length === 0) return manifest
     return {
@@ -263,7 +262,11 @@ export class LocalModelManager extends EventEmitter {
     if (!manifestUrl) return this.manifest
 
     const now = Date.now()
-    if (!force && this.lastManifestFetchAt > 0 && now - this.lastManifestFetchAt < this.manifestCacheTtlMs) {
+    if (
+      !force &&
+      this.lastManifestFetchAt > 0 &&
+      now - this.lastManifestFetchAt < this.manifestCacheTtlMs
+    ) {
       return this.manifest
     }
     if (this.inflightManifestFetch) {
@@ -291,9 +294,12 @@ export class LocalModelManager extends EventEmitter {
         }
         const compatibleModels = this.filterCompatibleModels(validated.manifest)
         if (compatibleModels.length === 0) {
-          log.info('Remote local-models manifest has no compatible models; keeping current manifest', {
-            supportedToolContracts: this.supportedToolContracts
-          })
+          log.info(
+            'Remote local-models manifest has no compatible models; keeping current manifest',
+            {
+              supportedToolContracts: this.supportedToolContracts
+            }
+          )
           return this.manifest
         }
         const nextManifest = this.mergeWithBundledGeneralModels({

@@ -3,7 +3,14 @@
  * Aligned strictly with `contracts/protocol/leases-and-subtask.schema.json` and `test-vectors.json`.
  * Zero Electron imports.
  */
-import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify } from 'node:crypto'
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  randomBytes,
+  sign,
+  verify
+} from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import {

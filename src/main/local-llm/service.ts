@@ -539,9 +539,7 @@ export class LocalLlmService extends EventEmitter {
   ): Promise<DebugInferResult> {
     const startedAt = Date.now()
     const mode: DebugInferMode =
-      input.mode === 'skill' || input.mode === 'chat' || input.mode === 'auto'
-        ? input.mode
-        : 'auto'
+      input.mode === 'skill' || input.mode === 'chat' || input.mode === 'auto' ? input.mode : 'auto'
     const dryRun = input.dryRun !== false
     const cfg = this.getRuntimeConfig()
     const temperature =

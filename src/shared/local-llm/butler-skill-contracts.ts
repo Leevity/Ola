@@ -185,7 +185,8 @@ export const BUTLER_TOOL_SCHEMAS: Readonly<Record<string, ButlerToolSchema>> = {
     readOnly: true,
     description: '查询白名单内的应用配置（theme、language、projectDefaultDirectory、proxy 等）',
     argsHint: '{"keys"?: ["theme", "language"]}',
-    example: '<tool_call>{"name":"settings_get","arguments":{"keys":["theme","language"]}}</tool_call>'
+    example:
+      '<tool_call>{"name":"settings_get","arguments":{"keys":["theme","language"]}}</tool_call>'
   },
   settings_update: {
     name: 'settings_update',
@@ -239,7 +240,8 @@ export const BUTLER_TOOL_SCHEMAS: Readonly<Record<string, ButlerToolSchema>> = {
     readOnly: false,
     description: '启用或停用指定名称或 ID 的 MCP 服务器（需用户确认后生效）',
     argsHint: '{"serverName": "服务名称或ID", "enabled": true | false}',
-    example: '<tool_call>{"name":"mcp_toggle","arguments":{"serverName":"filesystem","enabled":false}}</tool_call>'
+    example:
+      '<tool_call>{"name":"mcp_toggle","arguments":{"serverName":"filesystem","enabled":false}}</tool_call>'
   },
   sync_status: {
     name: 'sync_status',
@@ -271,7 +273,8 @@ export const BUTLER_TOOL_SCHEMAS: Readonly<Record<string, ButlerToolSchema>> = {
     readOnly: false,
     description: '启用或暂停指定定时任务（需用户确认后生效）',
     argsHint: '{"jobId"?: "任务ID", "jobName"?: "任务名称", "enabled": true | false}',
-    example: '<tool_call>{"name":"cron_toggle","arguments":{"jobName":"每日简报","enabled":false}}</tool_call>'
+    example:
+      '<tool_call>{"name":"cron_toggle","arguments":{"jobName":"每日简报","enabled":false}}</tool_call>'
   }
 }
 

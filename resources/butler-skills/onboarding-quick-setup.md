@@ -1,4 +1,5 @@
 ---
+
 id: onboarding-quick-setup
 title: 新用户快速上手向导
 description: 为初次使用 Ola 的用户一站式引导设置界面语言、外观主题、默认模型服务商与工作目录
@@ -9,7 +10,9 @@ examples: ["我是新用户，帮我初始化一下软件", "帮我快速完成�
 allowedTools: ["settings_get", "settings_update", "provider_list", "provider_prepare_config"]
 risk: low
 ---
+
 # 操作步骤
+
 1. 当用户说自己是新用户或希望初始化/快速配置软件时，先调用 `settings_get` 检查当前语言、主题、目录等状态（或直接给出简洁的分步引导）。
 2. 按顺序引导用户完成 4 项基础配置：
    - 第 1 步：界面语言（中文 / English）

@@ -18,9 +18,7 @@
       "minRamGB": 6,
       "minVramGB": 0,
       "supportedPlatforms": ["desktop", "ios", "android"],
-      "urls": [
-        "/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf"
-      ],
+      "urls": ["/api/local-models/files/ola-butler-0.5b-q4_k_m.gguf"],
       "contextLength": 4096,
       "recommended": {
         "ios": true,
@@ -44,9 +42,7 @@
       "minRamGB": 8,
       "minVramGB": 2,
       "supportedPlatforms": ["desktop", "ios", "android"],
-      "urls": [
-        "/api/local-models/files/ola-butler-0.5b-q8_0.gguf"
-      ],
+      "urls": ["/api/local-models/files/ola-butler-0.5b-q8_0.gguf"],
       "contextLength": 4096,
       "recommended": {
         "desktop": true

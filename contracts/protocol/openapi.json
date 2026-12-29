@@ -188,7 +188,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeysRegisterRequest" }
+              "schema": {
+                "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeysRegisterRequest"
+              }
             }
           }
         },
@@ -219,7 +221,9 @@
                   "properties": {
                     "devices": {
                       "type": "array",
-                      "items": { "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeyRecord" }
+                      "items": {
+                        "$ref": "device-keys-auth.schema.json#/$defs/DevicePublicKeyRecord"
+                      }
                     }
                   }
                 }
@@ -317,7 +321,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "device-keys-auth.schema.json#/$defs/SyncKeyEnvelopeUploadRequest" }
+              "schema": {
+                "$ref": "device-keys-auth.schema.json#/$defs/SyncKeyEnvelopeUploadRequest"
+              }
             }
           }
         },
@@ -611,7 +617,9 @@
           "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "mesh-notifications.schema.json#/$defs/AgentNotificationPublishRequest" }
+              "schema": {
+                "$ref": "mesh-notifications.schema.json#/$defs/AgentNotificationPublishRequest"
+              }
             }
           }
         },

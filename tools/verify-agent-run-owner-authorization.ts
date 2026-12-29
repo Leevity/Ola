@@ -5,7 +5,10 @@ const manager = await readFile('src/main/ipc/ts-runtime-handlers.ts', 'utf8')
 const packageJson = await readFile('package.json', 'utf8')
 
 assert.match(manager, /function trusted\(event: IpcMainInvokeEvent\): boolean/)
-assert.match(manager, /event\.senderFrame === event\.sender\.mainFrame/)
+assert.match(
+  manager,
+  /isMainFrameIpcSender\(event\)|event\.senderFrame === event\.sender\.mainFrame/
+)
 assert.match(manager, /assertWindowWorkspace\(event, run\.workspaceId\)/)
 assert.match(manager, /'ts-runtime:run-submit'/)
 assert.match(manager, /'ts-runtime:run-snapshot'/)

@@ -167,7 +167,9 @@ export class CronLeaseClient {
 
       const expiresAt = parseRfc3339Ms(res.leaseExpiresAt)
       const fencingTerm =
-        typeof res.fencingTerm === 'number' && Number.isInteger(res.fencingTerm) && res.fencingTerm >= 1
+        typeof res.fencingTerm === 'number' &&
+        Number.isInteger(res.fencingTerm) &&
+        res.fencingTerm >= 1
           ? res.fencingTerm
           : undefined
       if (res.granted === true) {
@@ -216,15 +218,11 @@ export class CronLeaseClient {
   async renew(input: CronLeaseRenewInput): Promise<boolean> {
     if (!this.isOnline()) return false
     try {
-      const res = await this.request<Record<string, unknown>>(
-        'POST',
-        '/api/sync/v1/leases/renew',
-        {
-          jobKey: input.jobKey,
-          scheduledFor: toRfc3339(input.scheduledFor),
-          ttlSeconds: input.ttlSeconds ?? this.ttlSeconds
-        }
-      )
+      const res = await this.request<Record<string, unknown>>('POST', '/api/sync/v1/leases/renew', {
+        jobKey: input.jobKey,
+        scheduledFor: toRfc3339(input.scheduledFor),
+        ttlSeconds: input.ttlSeconds ?? this.ttlSeconds
+      })
       return res.renewed === true
     } catch {
       return false
@@ -258,10 +256,7 @@ export class CronLeaseClient {
         jobKey,
         scheduledFor: toRfc3339(scheduledFor)
       }).toString()
-      const res = await this.request<Record<string, unknown>>(
-        'GET',
-        `/api/sync/v1/leases?${query}`
-      )
+      const res = await this.request<Record<string, unknown>>('GET', `/api/sync/v1/leases?${query}`)
       const lease =
         asRecord(res.lease) ??
         (Array.isArray(res.leases) && res.leases.length > 0 ? asRecord(res.leases[0]) : null)

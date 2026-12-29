@@ -25,10 +25,7 @@ import {
   getSeedanceTaskStatus
 } from '../media/seedance-video-adapter'
 import { registerMessagePackHandler as registerRawMessagePackHandler } from './messagepack-handler'
-import {
-  assertMainFrameIpcSender,
-  assertSafeContainedPath
-} from './ipc-security-middleware'
+import { assertMainFrameIpcSender, assertSafeContainedPath } from './ipc-security-middleware'
 
 interface PersistedVideoTask extends VideoTask {
   remoteTaskId?: string

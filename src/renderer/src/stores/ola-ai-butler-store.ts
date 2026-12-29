@@ -589,7 +589,9 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               const resolvedName = ev.toolName ?? prev.toolName
               const resolvedLabel =
                 ev.toolLabel ??
-                (resolvedName ? (BUTLER_TOOL_SCHEMAS[resolvedName]?.label ?? resolvedName) : prev.toolLabel)
+                (resolvedName
+                  ? (BUTLER_TOOL_SCHEMAS[resolvedName]?.label ?? resolvedName)
+                  : prev.toolLabel)
               nextMessages[idx] = {
                 ...prev,
                 ...(resolvedName ? { toolName: resolvedName } : {}),
@@ -621,16 +623,16 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           const [hardware, models, cloudModels, status, runtimeConfig, skills] = await Promise.all([
             ipcClient.invoke(IPC.LOCAL_LLM_PROBE_HARDWARE) as Promise<HardwareProbeResult>,
             ipcClient.invoke(IPC.LOCAL_LLM_LIST_MODELS) as Promise<LocalModelListItem[]>,
-            ipcClient
-              .invoke(IPC.LOCAL_LLM_LIST_CLOUD_MODELS)
-              .catch(() => []) as Promise<ButlerCloudModelOption[]>,
+            ipcClient.invoke(IPC.LOCAL_LLM_LIST_CLOUD_MODELS).catch(() => []) as Promise<
+              ButlerCloudModelOption[]
+            >,
             ipcClient.invoke(IPC.LOCAL_LLM_STATUS) as Promise<LocalLlmStatusSnapshot>,
             ipcClient
               .invoke(IPC.LOCAL_LLM_GET_CONFIG)
               .catch(() => null) as Promise<LocalLlmRuntimeConfig | null>,
-            ipcClient
-              .invoke(IPC.LOCAL_LLM_LIST_SKILLS)
-              .catch(() => []) as Promise<ButlerSkillDefinition[]>
+            ipcClient.invoke(IPC.LOCAL_LLM_LIST_SKILLS).catch(() => []) as Promise<
+              ButlerSkillDefinition[]
+            >
           ])
           set({
             hardware,
@@ -685,10 +687,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       },
 
       selectButlerModel: async (target) => {
-        await get().updateRuntimeConfig(
-          { activeButlerModel: target },
-          { restartIfRunning: false }
-        )
+        await get().updateRuntimeConfig({ activeButlerModel: target }, { restartIfRunning: false })
         if (target.kind === 'local') {
           await get().switchModel(target.modelId, true)
         }
@@ -869,9 +868,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
       loadRuntimeConfig: async () => {
         try {
-          const config = (await ipcClient.invoke(
-            IPC.LOCAL_LLM_GET_CONFIG
-          )) as LocalLlmRuntimeConfig
+          const config = (await ipcClient.invoke(IPC.LOCAL_LLM_GET_CONFIG)) as LocalLlmRuntimeConfig
           set({ runtimeConfig: config, error: null })
           return config
         } catch (err) {
@@ -1005,7 +1002,8 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             break
           }
         }
-        const activeSegment = lastDividerIdx >= 0 ? priorMessages.slice(lastDividerIdx + 1) : priorMessages
+        const activeSegment =
+          lastDividerIdx >= 0 ? priorMessages.slice(lastDividerIdx + 1) : priorMessages
         const history: ButlerHistoryMessage[] = activeSegment
           .filter(
             (m) =>

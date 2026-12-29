@@ -6,11 +6,7 @@
  * `src/renderer/**`, or `src/preload/**`.
  */
 
-export type ButlerProviderProtocol =
-  | 'openai-chat'
-  | 'openai-responses'
-  | 'anthropic'
-  | 'gemini'
+export type ButlerProviderProtocol = 'openai-chat' | 'openai-responses' | 'anthropic' | 'gemini'
 
 export interface ButlerProviderPreset {
   id: string
@@ -66,7 +62,11 @@ export const BUTLER_PROVIDER_PRESETS: readonly ButlerProviderPreset[] = [
     protocol: 'anthropic',
     baseUrl: 'https://api.anthropic.com',
     defaultModelId: 'claude-3-7-sonnet-20250219',
-    recommendedModels: ['claude-3-7-sonnet-20250219', 'claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022'],
+    recommendedModels: [
+      'claude-3-7-sonnet-20250219',
+      'claude-3-5-sonnet-20241022',
+      'claude-3-5-haiku-20241022'
+    ],
     requiresApiKey: true,
     apiKeyPlaceholder: 'sk-ant-...',
     docsHint: 'console.anthropic.com'
@@ -102,7 +102,11 @@ export const BUTLER_PROVIDER_PRESETS: readonly ButlerProviderPreset[] = [
     protocol: 'openai-chat',
     baseUrl: 'https://api.siliconflow.cn/v1',
     defaultModelId: 'deepseek-ai/DeepSeek-V3',
-    recommendedModels: ['deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1', 'Qwen/Qwen2.5-72B-Instruct'],
+    recommendedModels: [
+      'deepseek-ai/DeepSeek-V3',
+      'deepseek-ai/DeepSeek-R1',
+      'Qwen/Qwen2.5-72B-Instruct'
+    ],
     requiresApiKey: true,
     apiKeyPlaceholder: 'sk-...',
     docsHint: 'cloud.siliconflow.cn'
@@ -150,7 +154,11 @@ export const BUTLER_PROVIDER_PRESETS: readonly ButlerProviderPreset[] = [
     protocol: 'openai-chat',
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModelId: 'openai/gpt-4o-mini',
-    recommendedModels: ['openai/gpt-4o-mini', 'anthropic/claude-3.5-sonnet', 'deepseek/deepseek-chat'],
+    recommendedModels: [
+      'openai/gpt-4o-mini',
+      'anthropic/claude-3.5-sonnet',
+      'deepseek/deepseek-chat'
+    ],
     requiresApiKey: true,
     apiKeyPlaceholder: 'sk-or-...',
     docsHint: 'openrouter.ai'

@@ -501,7 +501,7 @@ describe('butler-inference real local routing & cloud escalation', () => {
       recordMetrics
     }
 
-    const actedRes = await runLocalButlerInference(fakeService, 'check mcp status', {
+    const actedRes = await runLocalButlerInference(fakeService, 'run custom local route check', {
       fetchFn: vi.fn(async (_url, init) => {
         const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
         expect(auth).toBe('Bearer ephemeral-token')

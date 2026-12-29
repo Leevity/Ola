@@ -142,7 +142,8 @@ export class ButlerConfigDraftStore {
     for (const f of draft.fields) {
       if (f.type === 'secret') {
         if (f.configured) filled.push(`${f.label}: 已配置`)
-        else if (f.required) missing.push(`${f.label}（请引导用户在安全卡片中输入，禁止在对话中索要明文密钥）`)
+        else if (f.required)
+          missing.push(`${f.label}（请引导用户在安全卡片中输入，禁止在对话中索要明文密钥）`)
         continue
       }
       if (f.missing) {
@@ -155,7 +156,9 @@ export class ButlerConfigDraftStore {
     return [
       `当前进行中的配置草稿：${draft.title}（draftId: ${draft.draftId}, 类型: ${draft.kind}${draft.presetId ? `, 预设: ${draft.presetId}` : ''}）`,
       filled.length > 0 ? `- 已知字段：${filled.join('，')}` : '- 已知字段：无',
-      missing.length > 0 ? `- 待补全字段：${missing.join('，')}` : '- 待补全字段：无（可测试并保存）',
+      missing.length > 0
+        ? `- 待补全字段：${missing.join('，')}`
+        : '- 待补全字段：无（可测试并保存）',
       '如果用户要求修改模型/地址/名称等字段，请继续调用 provider_prepare_config 并传入上述 draftId 进行增量更新。'
     ].join('\n')
   }

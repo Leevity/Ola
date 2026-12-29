@@ -54,7 +54,7 @@ assert.match(
 )
 assert.match(
   media,
-  /fs\s*\.\s*readFile\(\s*filePath\s*\)[\s\S]*?getRegisteredWindowWorkspace\(\s*grant\s*\.\s*window\s*\)\s*!==\s*grant\s*\.\s*workspaceId[\s\S]*?return\s+new\s+Response\(\s*data/,
+  /(?:fs\s*\.\s*readFile\(\s*filePath\s*\)|fs\s*\.\s*open\(\s*filePath\s*,\s*'r'\s*\))[\s\S]*?getRegisteredWindowWorkspace\(\s*grant\s*\.\s*window\s*\)\s*!==\s*grant\s*\.\s*workspaceId[\s\S]*?return\s+new\s+Response\([\s\S]*?data/,
   'ola-media must re-check the grant workspace after reading the file'
 )
 // The import alone satisfies a bare token check. Assert all five call sites with their

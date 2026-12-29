@@ -20,10 +20,19 @@ interface OlaIpcBridge {
   on: (channel: string, listener: (...args: unknown[]) => void) => () => void
   removeAllListeners: (channel: string) => void
   onLocalLlmSettingsApplied: (
-    listener: (payload: { patch: Record<string, unknown>; source: 'butler'; appliedAt: number }) => void
+    listener: (payload: {
+      patch: Record<string, unknown>
+      source: 'butler'
+      appliedAt: number
+    }) => void
   ) => () => void
   onLocalLlmProvidersUpdated: (
-    listener: (payload: { providerId: string; activeProviderId?: string; activeModelId?: string; updatedAt: number }) => void
+    listener: (payload: {
+      providerId: string
+      activeProviderId?: string
+      activeModelId?: string
+      updatedAt: number
+    }) => void
   ) => () => void
 }
 

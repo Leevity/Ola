@@ -183,9 +183,10 @@ describe('WP-BL-3: local-llm debug panel, redacted logs, and dry-run inference',
     expect(result.tokensPerSec).toBe(58.6)
     expect(result.totalMs).toBeGreaterThanOrEqual(1)
     expect(requestedUrls).toEqual(['http://127.0.0.1:18302/v1/chat/completions'])
-    expect(receivedBody?.temperature).toBe(0.1)
-    expect(receivedBody?.top_p).toBe(0.85)
-    expect(receivedBody?.max_tokens).toBe(256)
+    const body = receivedBody as Record<string, unknown> | null
+    expect(body?.temperature).toBe(0.1)
+    expect(body?.top_p).toBe(0.85)
+    expect(body?.max_tokens).toBe(256)
 
     await service.stop()
   })

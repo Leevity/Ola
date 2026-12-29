@@ -16,7 +16,10 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
   const repoRoot = path.resolve(process.cwd())
 
   it('loads all 7 builtin skills with valid metadata, examples, and allowlisted tools', () => {
-    const registry = new ButlerSkillRegistry({ repoRoot, userSkillsDir: '/nonexistent-dir-for-test' })
+    const registry = new ButlerSkillRegistry({
+      repoRoot,
+      userSkillsDir: '/nonexistent-dir-for-test'
+    })
     const skills = registry.listSkills()
     expect(skills.length).toBe(7)
 
@@ -35,9 +38,13 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
       expect(skill.source).toBe('builtin')
       expect(skill.enabled).toBe(true)
       expect(skill.examples.length).toBeGreaterThanOrEqual(2)
-      expect(['system-config', 'provider-setup', 'diagnostics', 'automation', 'onboarding']).toContain(
-        skill.category
-      )
+      expect([
+        'system-config',
+        'provider-setup',
+        'diagnostics',
+        'automation',
+        'onboarding'
+      ]).toContain(skill.category)
       for (const tool of skill.allowedTools) {
         expect(BUTLER_HOST_ALLOWED_TOOLS.has(tool)).toBe(true)
       }
@@ -45,7 +52,10 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
   })
 
   it('filters disabled skills out of Stage 1 recall and restores them when re-enabled', () => {
-    const registry = new ButlerSkillRegistry({ repoRoot, userSkillsDir: '/nonexistent-dir-for-test' })
+    const registry = new ButlerSkillRegistry({
+      repoRoot,
+      userSkillsDir: '/nonexistent-dir-for-test'
+    })
 
     const before = registry.matchSkills('把软件语言改成英文')
     expect(before.some((m) => m.skill.id === 'app-settings-config')).toBe(true)
@@ -84,7 +94,10 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
       args: {}
     })
     expect(
-      tryParseRelaxedSkillToolCall('我将调用 {"name":"provider_prepare_config","arguments":{"providerQuery":"DeepSeek"}}', allowed)
+      tryParseRelaxedSkillToolCall(
+        '我将调用 {"name":"provider_prepare_config","arguments":{"providerQuery":"DeepSeek"}}',
+        allowed
+      )
     ).toEqual({
       name: 'provider_prepare_config',
       args: { providerQuery: 'DeepSeek' }
@@ -99,7 +112,10 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
     expect(tryParseRelaxedSkillToolCall('run_shell', allowed)).toBeNull()
     // Do not mis-trigger on normal natural-language replies mentioning a tool name
     expect(
-      tryParseRelaxedSkillToolCall('你可以在设置页查看模型，或者调用 provider_list 工具来列出配置。', allowed)
+      tryParseRelaxedSkillToolCall(
+        '你可以在设置页查看模型，或者调用 provider_list 工具来列出配置。',
+        allowed
+      )
     ).toBeNull()
   })
 
@@ -163,7 +179,10 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
     const sanitized = sanitizeHistoryMessages([
       { role: 'user', content: '我现在有哪些模型配置' },
       { role: 'assistant', content: 'provider_list' },
-      { role: 'assistant', content: '<tool_call>{"name":"provider_list","arguments":{}}</tool_call>' },
+      {
+        role: 'assistant',
+        content: '<tool_call>{"name":"provider_list","arguments":{}}</tool_call>'
+      },
       { role: 'user', content: '那 DeepSeek 呢' },
       { role: 'assistant', content: '已配置 DeepSeek 服务商，当前默认模型为 deepseek-chat。' }
     ])

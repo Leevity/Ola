@@ -80,47 +80,50 @@ export function registerLocalLlmHandlers(): void {
     return service.listModels()
   })
 
-  ipcMain.handle(IPC.LOCAL_LLM_LIST_CLOUD_MODELS, async (event): Promise<ButlerCloudModelOption[]> => {
-    assertTrustedSender(event)
-    const { getProviderMainMirrorSnapshot } = await import('../providers/provider-main-store')
-    const { getProviderSecretStore } = await import('../providers/provider-secret-store')
-    let snap = getProviderMainMirrorSnapshot()
-    if (snap.providers.length === 0) {
-      try {
-        const { readConfig } = await import('./secure-key-store')
-        await readConfig()
-        snap = getProviderMainMirrorSnapshot()
-      } catch {
-        // Ignore hydration errors
-      }
-    }
-    const secretStore = getProviderSecretStore()
-    const options: ButlerCloudModelOption[] = []
-    for (const provider of snap.providers) {
-      if (!provider.enabled) continue
-      let hasSecret = Boolean(provider.hasSecret)
-      if (!hasSecret) {
+  ipcMain.handle(
+    IPC.LOCAL_LLM_LIST_CLOUD_MODELS,
+    async (event): Promise<ButlerCloudModelOption[]> => {
+      assertTrustedSender(event)
+      const { getProviderMainMirrorSnapshot } = await import('../providers/provider-main-store')
+      const { getProviderSecretStore } = await import('../providers/provider-secret-store')
+      let snap = getProviderMainMirrorSnapshot()
+      if (snap.providers.length === 0) {
         try {
-          hasSecret = Boolean(await secretStore.get(provider.id))
+          const { readConfig } = await import('./secure-key-store')
+          await readConfig()
+          snap = getProviderMainMirrorSnapshot()
         } catch {
-          hasSecret = false
+          // Ignore hydration errors
         }
       }
-      for (const modelId of provider.modelIds) {
-        if (!modelId) continue
-        options.push({
-          providerId: provider.id,
-          providerName: provider.name,
-          modelId,
-          modelName: modelId,
-          protocol: provider.type,
-          hasSecret,
-          enabled: provider.enabled
-        })
+      const secretStore = getProviderSecretStore()
+      const options: ButlerCloudModelOption[] = []
+      for (const provider of snap.providers) {
+        if (!provider.enabled) continue
+        let hasSecret = Boolean(provider.hasSecret)
+        if (!hasSecret) {
+          try {
+            hasSecret = Boolean(await secretStore.get(provider.id))
+          } catch {
+            hasSecret = false
+          }
+        }
+        for (const modelId of provider.modelIds) {
+          if (!modelId) continue
+          options.push({
+            providerId: provider.id,
+            providerName: provider.name,
+            modelId,
+            modelName: modelId,
+            protocol: provider.type,
+            hasSecret,
+            enabled: provider.enabled
+          })
+        }
       }
+      return options
     }
-    return options
-  })
+  )
 
   ipcMain.handle(IPC.LOCAL_LLM_STATUS, async (event) => {
     assertTrustedSender(event)
@@ -507,7 +510,10 @@ export function registerLocalLlmHandlers(): void {
     if (enabled) currentDisabled.delete(id)
     else currentDisabled.add(id)
     const nextDisabled = [...currentDisabled]
-    await service.updateRuntimeConfig({ disabledSkillIds: nextDisabled }, { restartIfRunning: false })
+    await service.updateRuntimeConfig(
+      { disabledSkillIds: nextDisabled },
+      { restartIfRunning: false }
+    )
     const registry = getButlerSkillRegistry()
     registry.setDisabledSkillIds(nextDisabled)
     return registry.listSkills()

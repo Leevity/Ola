@@ -60,12 +60,9 @@ export class ArtifactCollector {
     return { ...meta }
   }
 
-  list(filter: {
-    workspaceId?: string
-    ticketId?: string
-    handoffId?: string
-    limit?: number
-  } = {}): StoredArtifact[] {
+  list(
+    filter: { workspaceId?: string; ticketId?: string; handoffId?: string; limit?: number } = {}
+  ): StoredArtifact[] {
     let out = Array.from(this.index.values())
     if (filter.workspaceId) out = out.filter((a) => a.workspaceId === filter.workspaceId)
     if (filter.ticketId) out = out.filter((a) => a.ticketId === filter.ticketId)

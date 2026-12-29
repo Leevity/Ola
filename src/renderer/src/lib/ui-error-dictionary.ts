@@ -60,9 +60,7 @@ export function classifyErrorCategory(rawError: string): UiErrorCategory {
   ) {
     return 'unconfigured'
   }
-  if (
-    /<!doctype\s+html|<html\b|text\/html|unexpected token\s*['"]?<|returned html/.test(lower)
-  ) {
+  if (/<!doctype\s+html|<html\b|text\/html|unexpected token\s*['"]?<|returned html/.test(lower)) {
     return 'html_response'
   }
   if (

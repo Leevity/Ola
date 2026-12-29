@@ -27,7 +27,8 @@ export const AccountSyncSettingsCard: React.FC<AccountSyncSettingsCardProps> = (
         <div className="space-y-1">
           <div className="text-sm font-medium text-foreground">账号同步（端到端加密）</div>
           <p className="text-xs text-muted-foreground">
-            在登录同一 Ola 账号的桌面与移动设备间以 E2EE 密文增量同步会话、任务、定时任务、简报与记忆。服务端仅保存密文，默认关闭。
+            在登录同一 Ola 账号的桌面与移动设备间以 E2EE
+            密文增量同步会话、任务、定时任务、简报与记忆。服务端仅保存密文，默认关闭。
           </p>
         </div>
         <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none">

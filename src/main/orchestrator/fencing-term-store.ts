@@ -49,7 +49,8 @@ export class FencingTermStore {
           if (entry && Number.isInteger(entry.maxSeenTerm) && entry.maxSeenTerm >= 1) {
             this.entries.set(jobId, {
               maxSeenTerm: entry.maxSeenTerm,
-              updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString()
+              updatedAt:
+                typeof entry.updatedAt === 'string' ? entry.updatedAt : new Date().toISOString()
             })
           }
         }

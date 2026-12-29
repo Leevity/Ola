@@ -27,7 +27,9 @@ const repoRoot = path.resolve(__dirname, '..')
 function parseArgs(argv) {
   const opts = {
     snapshotDir: path.join(repoRoot, 'contracts', 'protocol'),
-    upstreamDir: process.env.OLA_ADMIN_PROTOCOL_DIR || path.resolve(repoRoot, '..', 'Ola-admin', 'docs', 'protocol'),
+    upstreamDir:
+      process.env.OLA_ADMIN_PROTOCOL_DIR ||
+      path.resolve(repoRoot, '..', 'Ola-admin', 'docs', 'protocol'),
     skipUpstream: false,
     skipShared: false
   }
@@ -111,12 +113,12 @@ if (!fs.existsSync(manifestPath)) {
         const buf = fs.readFileSync(filePath)
         const actualHash = sha256Buffer(buf)
         if (actualHash !== meta.sha256) {
-          errors.push(
-            `SHA-256 drift in ${filename}: manifest=${meta.sha256}, actual=${actualHash}`
-          )
+          errors.push(`SHA-256 drift in ${filename}: manifest=${meta.sha256}, actual=${actualHash}`)
         }
         if (typeof meta.bytes === 'number' && buf.length !== meta.bytes) {
-          errors.push(`Byte size drift in ${filename}: manifest=${meta.bytes}, actual=${buf.length}`)
+          errors.push(
+            `Byte size drift in ${filename}: manifest=${meta.bytes}, actual=${buf.length}`
+          )
         }
       }
     }
@@ -140,12 +142,18 @@ if (manifest?.files) {
           errors.push(`${filename} must define "$schema" and "$defs"`)
         }
       } else if (filename === 'openapi.json') {
-        if (!String(data.openapi || '').startsWith('3.1') || !data.paths || typeof data.paths !== 'object') {
+        if (
+          !String(data.openapi || '').startsWith('3.1') ||
+          !data.paths ||
+          typeof data.paths !== 'object'
+        ) {
           errors.push('openapi.json must be OpenAPI 3.1.x with a "paths" object')
         }
       }
     } catch (err) {
-      errors.push(`Invalid JSON in ${filename}: ${err instanceof Error ? err.message : String(err)}`)
+      errors.push(
+        `Invalid JSON in ${filename}: ${err instanceof Error ? err.message : String(err)}`
+      )
     }
   }
 }
@@ -157,7 +165,10 @@ if (vectors) {
     // AAD v1
     const v1In = vectors.aadV1.input
     const aadV1Str = `${v1In.accountId}|${v1In.collection}|${v1In.recordId}|${v1In.baseVersion}`
-    if (aadV1Str !== vectors.aadV1.utf8 || Buffer.from(aadV1Str, 'utf8').toString('hex') !== vectors.aadV1.hex) {
+    if (
+      aadV1Str !== vectors.aadV1.utf8 ||
+      Buffer.from(aadV1Str, 'utf8').toString('hex') !== vectors.aadV1.hex
+    ) {
       errors.push('test-vectors.json aadV1 mismatch')
     }
 
@@ -172,7 +183,10 @@ if (vectors) {
       String(v2.input.keyVersion),
       v2.input.nonce
     ])
-    if (aadV2Buf.toString('hex') !== v2.aadV2Hex || aadV2Buf.toString('base64') !== v2.aadV2Base64) {
+    if (
+      aadV2Buf.toString('hex') !== v2.aadV2Hex ||
+      aadV2Buf.toString('base64') !== v2.aadV2Base64
+    ) {
       errors.push('test-vectors.json envelopeV2 AAD mismatch')
     }
     const key = Buffer.from(v2.keyHex, 'hex')
@@ -212,7 +226,11 @@ if (vectors) {
       const bc = vectors.blobChunkAadV1
       const aadStr = `ola-blob-chunk-v1|${bc.input.index}|${bc.input.totalBytes}`
       const aadBuf = Buffer.from(aadStr, 'utf8')
-      if (aadStr !== bc.utf8 || aadBuf.toString('hex') !== bc.hex || aadBuf.toString('base64') !== bc.base64) {
+      if (
+        aadStr !== bc.utf8 ||
+        aadBuf.toString('hex') !== bc.hex ||
+        aadBuf.toString('base64') !== bc.base64
+      ) {
         errors.push('test-vectors.json blobChunkAadV1 mismatch')
       }
     }
@@ -274,7 +292,9 @@ if (vectors) {
       }
     }
   } catch (err) {
-    errors.push(`test-vectors.json verification error: ${err instanceof Error ? err.message : String(err)}`)
+    errors.push(
+      `test-vectors.json verification error: ${err instanceof Error ? err.message : String(err)}`
+    )
   }
 }
 
@@ -318,13 +338,17 @@ if (!fs.existsSync(frozenTsPath)) {
   if (manifest?.protocolVersion) {
     const tsVer = extractTsStringConst(tsSource, 'FROZEN_PROTOCOL_VERSION')
     if (tsVer !== manifest.protocolVersion) {
-      errors.push(`FROZEN_PROTOCOL_VERSION drift: ts=${tsVer}, manifest=${manifest.protocolVersion}`)
+      errors.push(
+        `FROZEN_PROTOCOL_VERSION drift: ts=${tsVer}, manifest=${manifest.protocolVersion}`
+      )
     }
   }
   if (syncEnv?.['x-aad-v2-spec']?.prefix) {
     const tsPrefix = extractTsStringConst(tsSource, 'SYNC_AAD_V2_PREFIX')
     if (tsPrefix !== syncEnv['x-aad-v2-spec'].prefix) {
-      errors.push(`SYNC_AAD_V2_PREFIX drift: ts=${tsPrefix}, schema=${syncEnv['x-aad-v2-spec'].prefix}`)
+      errors.push(
+        `SYNC_AAD_V2_PREFIX drift: ts=${tsPrefix}, schema=${syncEnv['x-aad-v2-spec'].prefix}`
+      )
     }
   }
   if (leases?.['x-subtask-signature-spec']?.prefix) {
@@ -338,7 +362,9 @@ if (!fs.existsSync(frozenTsPath)) {
   if (blobs?.['x-blob-limits']?.maxChunkBytes) {
     const tsMax = extractTsNumberConst(tsSource, 'BLOB_MAX_CHUNK_BYTES')
     if (tsMax !== blobs['x-blob-limits'].maxChunkBytes) {
-      errors.push(`BLOB_MAX_CHUNK_BYTES drift: ts=${tsMax}, schema=${blobs['x-blob-limits'].maxChunkBytes}`)
+      errors.push(
+        `BLOB_MAX_CHUNK_BYTES drift: ts=${tsMax}, schema=${blobs['x-blob-limits'].maxChunkBytes}`
+      )
     }
   }
   if (leases?.$defs?.SubtaskCommandErrorCode?.enum) {

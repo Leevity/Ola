@@ -59,7 +59,10 @@ export class SessionScrollCache {
     this.maxEntries = Math.max(1, maxEntries)
   }
 
-  save(sessionId: string, snapshot: Omit<SessionScrollSnapshot, 'updatedAt'> & { updatedAt?: number }): void {
+  save(
+    sessionId: string,
+    snapshot: Omit<SessionScrollSnapshot, 'updatedAt'> & { updatedAt?: number }
+  ): void {
     const key = sessionId.trim()
     if (!key) return
     if (this.entries.has(key)) {

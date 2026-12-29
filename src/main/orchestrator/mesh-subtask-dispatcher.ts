@@ -1,7 +1,4 @@
-import {
-  nodeSatisfiesCapabilities,
-  type MeshCapabilityTags
-} from '../remote/mesh-capability-tags'
+import { nodeSatisfiesCapabilities, type MeshCapabilityTags } from '../remote/mesh-capability-tags'
 import type { HandoffTicket } from '../../shared/handoff/handoff-ticket'
 
 export interface MeshNodeDirectoryEntry {
@@ -61,9 +58,7 @@ export class MeshSubtaskDispatcher {
         n.nodeId === this.localNodeId && nodeSatisfiesCapabilities(n.capabilities, requirements)
     )
     if (local) return local
-    return (
-      online.find((n) => nodeSatisfiesCapabilities(n.capabilities, requirements)) ?? null
-    )
+    return online.find((n) => nodeSatisfiesCapabilities(n.capabilities, requirements)) ?? null
   }
 
   async dispatch(

@@ -1904,8 +1904,7 @@ export function parseRemoteAgentRpc(
         raw.sessionId === undefined ? undefined : asNonEmptyString(raw.sessionId, 256)
       const assistantId =
         raw.assistantId === undefined ? undefined : asNonEmptyString(raw.assistantId, 256)
-      const ticketId =
-        raw.ticketId === undefined ? undefined : asNonEmptyString(raw.ticketId, 256)
+      const ticketId = raw.ticketId === undefined ? undefined : asNonEmptyString(raw.ticketId, 256)
       if (
         !reqId ||
         !grantId ||
@@ -1998,8 +1997,7 @@ export function parseRemoteAgentRpc(
       const reqId = asNonEmptyString(raw.requestId, 256)
       const grantId = asNonEmptyString(raw.grantId, 256)
       const approvalId = asNonEmptyString(raw.approvalId, 256)
-      const decision =
-        raw.decision === 'approve' || raw.decision === 'reject' ? raw.decision : null
+      const decision = raw.decision === 'approve' || raw.decision === 'reject' ? raw.decision : null
       if (!reqId || !grantId || !approvalId || !decision) {
         return fail('INVALID_REQUEST', 'Invalid agent.orchestrator.confirm payload', requestId)
       }

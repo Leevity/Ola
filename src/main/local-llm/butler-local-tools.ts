@@ -25,10 +25,7 @@ import {
   ButlerActionConfirmStore,
   getButlerActionConfirmStore
 } from './butler-action-confirm-store'
-import {
-  ButlerConfigDraftStore,
-  getButlerConfigDraftStore
-} from './butler-config-draft-store'
+import { ButlerConfigDraftStore, getButlerConfigDraftStore } from './butler-config-draft-store'
 
 const KNOWN_TOOLS = new Set(ROUTER_TOOLS.map((tool) => tool.function.name))
 const MAX_LIST_ENTRIES = 200
@@ -121,23 +118,13 @@ export function normalizeButlerSettingValue(
 
   if (key === 'theme') {
     const lower = String(rawValue).trim().toLowerCase()
-    if (
-      lower === 'dark' ||
-      /(深色|暗黑|暗色|夜间|黑色|黑夜)/.test(lower)
-    ) {
+    if (lower === 'dark' || /(深色|暗黑|暗色|夜间|黑色|黑夜)/.test(lower)) {
       return { ok: true, value: 'dark' }
     }
-    if (
-      lower === 'light' ||
-      /(浅色|亮色|明亮|白天|白色|日间)/.test(lower)
-    ) {
+    if (lower === 'light' || /(浅色|亮色|明亮|白天|白色|日间)/.test(lower)) {
       return { ok: true, value: 'light' }
     }
-    if (
-      lower === 'system' ||
-      lower === 'auto' ||
-      /(跟随系统|系统|自动)/.test(lower)
-    ) {
+    if (lower === 'system' || lower === 'auto' || /(跟随系统|系统|自动)/.test(lower)) {
       return { ok: true, value: 'system' }
     }
     if (VALID_THEMES.has(lower)) return { ok: true, value: lower }
@@ -159,7 +146,8 @@ export function normalizeButlerSettingValue(
   }
 
   if (key === 'fontSize') {
-    const num = typeof rawValue === 'number' ? rawValue : Number(String(rawValue).replace(/px$/i, '').trim())
+    const num =
+      typeof rawValue === 'number' ? rawValue : Number(String(rawValue).replace(/px$/i, '').trim())
     if (!Number.isFinite(num) || num < MIN_FONT_SIZE || num > MAX_FONT_SIZE) {
       return {
         ok: false,
@@ -172,7 +160,12 @@ export function normalizeButlerSettingValue(
   if (key === 'projectDefaultDirectory') {
     const raw = String(rawValue).trim()
     if (!raw) return { ok: true, value: '' }
-    const expanded = raw === '~' ? os.homedir() : raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw
+    const expanded =
+      raw === '~'
+        ? os.homedir()
+        : raw.startsWith('~/')
+          ? path.join(os.homedir(), raw.slice(2))
+          : raw
     if (expanded.includes('\0')) {
       return { ok: false, error: '默认项目目录路径包含非法字符。' }
     }
@@ -211,10 +204,16 @@ export function normalizeButlerSettingValue(
   if (key === 'webSearchEnabled' || key === 'memoryAutomationEnabled') {
     if (typeof rawValue === 'boolean') return { ok: true, value: rawValue }
     const lower = String(rawValue).trim().toLowerCase()
-    if (['true', '1', 'on', 'yes', 'enable', 'enabled'].includes(lower) || /(开启|打开|启用|开)/.test(lower)) {
+    if (
+      ['true', '1', 'on', 'yes', 'enable', 'enabled'].includes(lower) ||
+      /(开启|打开|启用|开)/.test(lower)
+    ) {
       return { ok: true, value: true }
     }
-    if (['false', '0', 'off', 'no', 'disable', 'disabled'].includes(lower) || /(关闭|禁用|停用|关)/.test(lower)) {
+    if (
+      ['false', '0', 'off', 'no', 'disable', 'disabled'].includes(lower) ||
+      /(关闭|禁用|停用|关)/.test(lower)
+    ) {
       return { ok: true, value: false }
     }
     return { ok: false, error: `配置项「${key}」仅支持布尔值（true/false 或 开启/关闭）。` }
@@ -541,7 +540,13 @@ const SYSTEM_WRITE_INTENT_RE =
   /(修改|改成|改为|切换|设置成|设为|开启|打开|关闭|停用|启用|暂停|删除|移除|新增|添加|接入|换个|换成|绑定|导入|下载|取消|帮我配|配置一个|配置一下|配置\s*(?:deepseek|openai|anthropic|claude|qwen|通义|千问|moonshot|kimi|ollama|gemini|siliconflow|硅基|智谱|glm|火山|豆包|openrouter|minimax|自定义)|\b(?:set|change|switch|update|enable|disable|toggle|add|create|delete|remove|configure|setup)\b)/i
 
 export interface ButlerReadOnlySystemIntent {
-  toolName: 'provider_list' | 'provider_diagnose' | 'settings_get' | 'mcp_list' | 'sync_status' | 'cron_list'
+  toolName:
+    | 'provider_list'
+    | 'provider_diagnose'
+    | 'settings_get'
+    | 'mcp_list'
+    | 'sync_status'
+    | 'cron_list'
   args: Record<string, unknown>
   skillId: string
 }
@@ -559,8 +564,7 @@ export function detectButlerReadOnlySystemIntent(
   if (!text || text.length > 240) return null
   if (SYSTEM_WRITE_INTENT_RE.test(text)) return null
 
-  const isAllowed = (skillId: string): boolean =>
-    !enabledSkillIds || enabledSkillIds.has(skillId)
+  const isAllowed = (skillId: string): boolean => !enabledSkillIds || enabledSkillIds.has(skillId)
 
   // 1. Provider diagnostics
   if (
@@ -766,7 +770,13 @@ async function defaultToggleSync(enabled: boolean): Promise<void> {
 }
 
 async function defaultListCronJobs(): Promise<
-  Array<{ id: string; name: string; enabled: boolean; schedule?: string; nextRunAt?: number | null }>
+  Array<{
+    id: string
+    name: string
+    enabled: boolean
+    schedule?: string
+    nextRunAt?: number | null
+  }>
 > {
   const { listCronJobs } = await import('../db/cron-dao')
   const rows = await listCronJobs({ workspaceId: 'local-personal' })
@@ -947,11 +957,7 @@ export async function executeButlerLocalTool(
 
   if (toolName === 'settings_update') {
     const rawPatch: Record<string, unknown> = {}
-    if (
-      toolArgs?.patch &&
-      typeof toolArgs.patch === 'object' &&
-      !Array.isArray(toolArgs.patch)
-    ) {
+    if (toolArgs?.patch && typeof toolArgs.patch === 'object' && !Array.isArray(toolArgs.patch)) {
       Object.assign(rawPatch, toolArgs.patch as Record<string, unknown>)
     } else {
       const key = pickString(toolArgs, ['key', 'setting', 'name'])
@@ -972,9 +978,7 @@ export async function executeButlerLocalTool(
       }
     }
 
-    const blockedKeys = entries
-      .map(([k]) => k)
-      .filter((k) => !SETTINGS_WHITELIST.has(k))
+    const blockedKeys = entries.map(([k]) => k).filter((k) => !SETTINGS_WHITELIST.has(k))
     if (blockedKeys.length > 0) {
       return {
         handled: true,
@@ -1110,9 +1114,7 @@ export async function executeButlerLocalTool(
 
     const sortedProviders = [...targetProviders].sort((a, b) => {
       const score = (p: (typeof targetProviders)[number]): number =>
-        (p.id === snap.activeProviderId ? 8 : 0) +
-        (isEnabledOf(p) ? 4 : 0) +
-        (hasKeyOf(p) ? 2 : 0)
+        (p.id === snap.activeProviderId ? 8 : 0) + (isEnabledOf(p) ? 4 : 0) + (hasKeyOf(p) ? 2 : 0)
       return score(b) - score(a)
     })
 
@@ -1122,7 +1124,10 @@ export async function executeButlerLocalTool(
       const modelIds = Array.isArray(p.modelIds)
         ? p.modelIds.filter(Boolean)
         : Array.isArray(p.models)
-          ? p.models.filter((m) => m && m.enabled !== false).map((m) => m.id).filter(Boolean)
+          ? p.models
+              .filter((m) => m && m.enabled !== false)
+              .map((m) => m.id)
+              .filter(Boolean)
           : []
       const isDefault = p.id === snap.activeProviderId ? ' [默认]' : ''
       const host = sanitizeBaseUrlHost(p.baseUrl)
@@ -1287,7 +1292,9 @@ export async function executeButlerLocalTool(
   }
 
   if (toolName === 'mcp_list') {
-    const servers = deps.listMcpServers ? await deps.listMcpServers() : await defaultListMcpServers()
+    const servers = deps.listMcpServers
+      ? await deps.listMcpServers()
+      : await defaultListMcpServers()
     if (servers.length === 0) {
       return {
         handled: true,
@@ -1295,7 +1302,8 @@ export async function executeButlerLocalTool(
       }
     }
     const lines = servers.map(
-      (s) => `- ${s.name}（ID: ${s.id}，类型: ${s.transport ?? 'stdio'}，状态: ${s.enabled === false ? '已停用' : '已启用'}）`
+      (s) =>
+        `- ${s.name}（ID: ${s.id}，类型: ${s.transport ?? 'stdio'}，状态: ${s.enabled === false ? '已停用' : '已启用'}）`
     )
     return {
       handled: true,
@@ -1312,7 +1320,9 @@ export async function executeButlerLocalTool(
         text: '请明确指定要启停的 MCP 服务名称（serverName）以及目标状态（enabled: true/false）。'
       }
     }
-    const servers = deps.listMcpServers ? await deps.listMcpServers() : await defaultListMcpServers()
+    const servers = deps.listMcpServers
+      ? await deps.listMcpServers()
+      : await defaultListMcpServers()
     const target = servers.find(
       (s) =>
         s.id.toLowerCase() === serverName.toLowerCase() ||

@@ -11,7 +11,10 @@ export function formatOlaAiError(raw: string, t: TFunction<'layout'>): string {
 
   const healthPrefix = 'llama-server failed health check before timeout'
   if (cleaned.startsWith(healthPrefix)) {
-    const rest = cleaned.slice(healthPrefix.length).replace(/^[:.\s]+/, '').trim()
+    const rest = cleaned
+      .slice(healthPrefix.length)
+      .replace(/^[:.\s]+/, '')
+      .trim()
     const base = t('olaAi.errors.healthCheckFailed', {
       defaultValue: '本地推理引擎启动失败或健康检查超时'
     })

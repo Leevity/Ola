@@ -18,7 +18,9 @@ export class CursorCliRunner implements ExternalCliRunner {
   readonly descriptor: ExternalRunnerDescriptor
   private readonly executablePath: string
 
-  constructor(options: { executablePath?: string; available?: boolean; version?: string | null } = {}) {
+  constructor(
+    options: { executablePath?: string; available?: boolean; version?: string | null } = {}
+  ) {
     this.executablePath = options.executablePath ?? 'cursor-agent'
     this.descriptor = {
       id: 'cursor',

@@ -1,4 +1,5 @@
 ---
+
 id: provider-setup-wizard
 title: 模型服务商配置向导
 description: 多轮引导配置 DeepSeek、OpenAI、Anthropic、Qwen、Moonshot、SiliconFlow、Ollama 或自定义服务商，自动预填参数并通过安全微表单卡加密存储 API Key
@@ -9,7 +10,9 @@ examples: ["帮我配置 DeepSeek 模型服务商", "帮我配置本地 Ollama",
 allowedTools: ["provider_prepare_config", "provider_list", "provider_diagnose"]
 risk: low
 ---
+
 # 操作步骤
+
 1. 当用户表达要配置、添加、接入某个模型服务商（或在多轮对话中修改进行中草稿的模型/地址/名称/默认开关）时，立即调用 `provider_prepare_config`：
    - 传入 `providerQuery`（如 `"deepseek"`、`"openai"`、`"qwen"`、`"ollama"`、`"custom"`）
    - 若用户提到了模型名、地址、显示名称或是否设为默认，一并传入 `modelId`、`baseUrl`、`displayName`、`setAsDefault`

@@ -15,11 +15,19 @@ describe('WP-UI-D2 unified Chinese error dictionary', () => {
       ['HTTP 401 Unauthorized: invalid_api_key', 'auth', 'API Key'],
       ['HTTP 404 Not Found: endpoint does not exist', 'not_found', '404'],
       ['429 Too Many Requests: rate limit exceeded', 'rate_limit', '限流'],
-      ['Unexpected token < in JSON: <!DOCTYPE html><html>Bad Gateway</html>', 'html_response', '网页'],
+      [
+        'Unexpected token < in JSON: <!DOCTYPE html><html>Bad Gateway</html>',
+        'html_response',
+        '网页'
+      ],
       ['Request timed out after 120000ms (ETIMEDOUT)', 'timeout', '超时'],
       ['fetch failed: ECONNREFUSED 127.0.0.1:443', 'network', '网络'],
       ['Task was cancelled by user', 'cancelled', '已取消'],
-      ['The application stopped before the provider accepted this task. Retry it.', 'unknown', '视频生成失败']
+      [
+        'The application stopped before the provider accepted this task. Retry it.',
+        'unknown',
+        '视频生成失败'
+      ]
     ]
 
     for (const [raw, expectedCategory, expectedSnippet] of cases) {
@@ -48,8 +56,7 @@ describe('WP-UI-D2 render-only legacy <tool_call> sanitization', () => {
       '正在列出当前工作区：\n\n已完成查询，共有 2 个工作区。'
     )
 
-    const escaped =
-      '结果如下：&lt;tool_call&gt;{"name":"search"}&lt;/tool_call&gt;一切正常。'
+    const escaped = '结果如下：&lt;tool_call&gt;{"name":"search"}&lt;/tool_call&gt;一切正常。'
     expect(sanitizeLegacyToolCallText(escaped)).toBe('结果如下：一切正常。')
 
     const unclosed = '前文说明<tool_call>{"name":"broken"'

@@ -142,7 +142,9 @@ function decodeCrockfordBase32(input: string, expectedBytes: number): Buffer {
     throw new Error('Recovery code checksum/padding verification failed')
   }
   if (out.length !== expectedBytes) {
-    throw new Error(`Decoded recovery code length mismatch: expected ${expectedBytes} bytes, got ${out.length}`)
+    throw new Error(
+      `Decoded recovery code length mismatch: expected ${expectedBytes} bytes, got ${out.length}`
+    )
   }
   return Buffer.from(out)
 }
@@ -315,8 +317,7 @@ function importX25519PrivateKey(keyInput: string | Uint8Array) {
     return createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })
   }
   const buf = Buffer.from(keyInput, 'base64url')
-  const der =
-    buf.length === KEY_BYTES ? Buffer.concat([X25519_PKCS8_PREFIX, buf]) : buf
+  const der = buf.length === KEY_BYTES ? Buffer.concat([X25519_PKCS8_PREFIX, buf]) : buf
   return createPrivateKey({ key: der, format: 'der', type: 'pkcs8' })
 }
 

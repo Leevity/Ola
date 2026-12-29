@@ -373,8 +373,7 @@ export class LlamaLauncher extends EventEmitter {
       token
     ]
     if (params.useRouterTemplate === true) {
-      const supportsSkip =
-        this.skipChatParsingSupported ?? probeSupportsSkipChatParsing(binaryPath)
+      const supportsSkip = this.skipChatParsingSupported ?? probeSupportsSkipChatParsing(binaryPath)
       if (supportsSkip) {
         args.push('--skip-chat-parsing')
       }
@@ -390,7 +389,9 @@ export class LlamaLauncher extends EventEmitter {
       args.push('-ngl', String(Math.trunc(params.gpuLayers)))
     }
     this.activeIdleUnloadMs =
-      typeof params.idleUnloadMs === 'number' && Number.isFinite(params.idleUnloadMs) && params.idleUnloadMs >= 0
+      typeof params.idleUnloadMs === 'number' &&
+      Number.isFinite(params.idleUnloadMs) &&
+      params.idleUnloadMs >= 0
         ? Math.trunc(params.idleUnloadMs)
         : this.idleUnloadMs
 
@@ -453,7 +454,9 @@ export class LlamaLauncher extends EventEmitter {
     if (!healthy) {
       await this.killChild()
       const errDetail =
-        [...launchLogs].reverse().find((line) => /error|invalid|failed|cannot|unable/i.test(line)) ??
+        [...launchLogs]
+          .reverse()
+          .find((line) => /error|invalid|failed|cannot|unable/i.test(line)) ??
         launchLogs[launchLogs.length - 1]
       const msg = errDetail
         ? `llama-server failed health check before timeout: ${errDetail}`

@@ -63,7 +63,9 @@ export function buildSanitizedCapabilityTags(input: {
     )
   )
   const workspaceHashes = Array.from(
-    new Set((input.workspaceKeys ?? []).filter((k) => k.trim().length > 0).map(computeWorkspaceHash))
+    new Set(
+      (input.workspaceKeys ?? []).filter((k) => k.trim().length > 0).map(computeWorkspaceHash)
+    )
   )
 
   const canCoordinate = input.canCoordinate ?? input.nodeRole !== 'mobile'

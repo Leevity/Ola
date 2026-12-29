@@ -1,5 +1,8 @@
 import React from 'react'
-import type { TaskTicket, TaskTicketStatus } from '../../../../shared/domain/assistant-workspace-task'
+import type {
+  TaskTicket,
+  TaskTicketStatus
+} from '../../../../shared/domain/assistant-workspace-task'
 
 export interface ProjectAssistantSummary {
   assistantId: string

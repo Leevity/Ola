@@ -115,7 +115,10 @@ export class HardenedSecretVault {
   }
 
   private decryptRecordMap(payload: Buffer): Record<string, string> {
-    if (payload.length < FILE_MAGIC.length + 1 || !payload.subarray(0, FILE_MAGIC.length).equals(FILE_MAGIC)) {
+    if (
+      payload.length < FILE_MAGIC.length + 1 ||
+      !payload.subarray(0, FILE_MAGIC.length).equals(FILE_MAGIC)
+    ) {
       throw new Error('Corrupted secret vault header')
     }
     const modeByte = payload[FILE_MAGIC.length]
@@ -134,7 +137,9 @@ export class HardenedSecretVault {
       const nonce = body.subarray(0, NONCE_BYTES)
       const tag = body.subarray(NONCE_BYTES, NONCE_BYTES + TAG_BYTES)
       const ciphertext = body.subarray(NONCE_BYTES + TAG_BYTES)
-      const decipher = createDecipheriv('aes-256-gcm', masterKey, nonce, { authTagLength: TAG_BYTES })
+      const decipher = createDecipheriv('aes-256-gcm', masterKey, nonce, {
+        authTagLength: TAG_BYTES
+      })
       decipher.setAAD(Buffer.from('ola-vault-fallback-v2', 'utf8'))
       decipher.setAuthTag(tag)
       serialized = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
@@ -246,7 +251,9 @@ export function migratePlaintextSecretsToVault(params: {
   for (const item of toMigrate) {
     const readBack = vault.getSecret(item.field)
     if (readBack !== item.value) {
-      throw new Error(`Secret migration verification failed for field "${item.field}"; plaintext preserved.`)
+      throw new Error(
+        `Secret migration verification failed for field "${item.field}"; plaintext preserved.`
+      )
     }
   }
 

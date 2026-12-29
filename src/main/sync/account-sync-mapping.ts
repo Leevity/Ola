@@ -138,9 +138,7 @@ export function toPortableRecord(
   }
 }
 
-export function fromPortableRecordToDesktop(
-  portable: PortableRecordPayload
-): SyncRecord | null {
+export function fromPortableRecordToDesktop(portable: PortableRecordPayload): SyncRecord | null {
   const table = PORTABLE_COLLECTION_TO_TABLE[portable.collection]
   if (!table) return null
   const value: Record<string, unknown> = {}

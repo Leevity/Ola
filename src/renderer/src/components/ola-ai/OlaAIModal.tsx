@@ -96,7 +96,7 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
     Boolean(activeButlerModel.providerId) &&
     Boolean(activeButlerModel.modelId)
   const activeModelName = isCloudSelected
-    ? (activeButlerModel?.label || activeButlerModel?.modelId || '云端模型')
+    ? activeButlerModel?.label || activeButlerModel?.modelId || '云端模型'
     : status?.activeModelDisplayName ||
       installedModels.find((m) => m.active)?.displayName ||
       status?.activeModelId ||
@@ -288,7 +288,9 @@ export function OlaAIModal({ standalone = false }: OlaAIModalProps = {}): React.
                   >
                     <Settings2 className="size-3.5 shrink-0" />
                     <span>
-                      {t('olaAi.models.manageMore', { defaultValue: '前往模型管理配置本地 / 云端模型…' })}
+                      {t('olaAi.models.manageMore', {
+                        defaultValue: '前往模型管理配置本地 / 云端模型…'
+                      })}
                     </span>
                   </button>
                 </div>

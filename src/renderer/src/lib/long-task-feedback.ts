@@ -66,5 +66,4 @@ export function shouldShowLongWaitHint(
   return Number.isFinite(elapsedMs) && elapsedMs >= thresholdMs
 }
 
-export const LONG_WAIT_HINT_TEXT =
-  '仍在处理中，可能需要几分钟，切换会话或页面后会在后台继续执行'
+export const LONG_WAIT_HINT_TEXT = '仍在处理中，可能需要几分钟，切换会话或页面后会在后台继续执行'

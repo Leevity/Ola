@@ -682,7 +682,8 @@ export class SyncEngine {
     if (target.type === 'account') {
       try {
         const auth = await this.resolveAccountAuth()
-        if (!auth) return { success: false, error: 'Account sync requires an authenticated session' }
+        if (!auth)
+          return { success: false, error: 'Account sync requires an authenticated session' }
         const client = new AccountSyncProvider({ getAuth: async () => auth })
         await client.getSpace()
         return { success: true }

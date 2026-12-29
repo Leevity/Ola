@@ -3,10 +3,7 @@ import { motion } from 'framer-motion'
 import { ImageIcon, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { formatDurationMs } from '@renderer/lib/format-duration'
-import {
-  LONG_WAIT_HINT_TEXT,
-  shouldShowLongWaitHint
-} from '@renderer/lib/long-task-feedback'
+import { LONG_WAIT_HINT_TEXT, shouldShowLongWaitHint } from '@renderer/lib/long-task-feedback'
 import {
   buildImageDimensionCacheKey,
   cacheImageDimensions,

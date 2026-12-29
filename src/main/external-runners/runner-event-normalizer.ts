@@ -26,7 +26,10 @@ export function normalizeRunnerChunk(runnerId: string, rawChunk: string): Normal
           type: 'approval_required',
           runnerId,
           timestamp: now,
-          text: typeof parsed.message === 'string' ? redactRunnerText(parsed.message) : 'Approval required'
+          text:
+            typeof parsed.message === 'string'
+              ? redactRunnerText(parsed.message)
+              : 'Approval required'
         }
       }
       if (typeof parsed.text === 'string') {

@@ -95,7 +95,10 @@ describe('WP-SEC-2 subtask Ed25519 signing, anti-replay, policy engine & systemd
 
     // 4. Tampered payload -> INVALID_SIGNATURE
     const tampered = {
-      ...signSubtaskEnvelope({ ...baseUnsigned, nonce: generateSubtaskNonce() }, dev.signingPrivateKey),
+      ...signSubtaskEnvelope(
+        { ...baseUnsigned, nonce: generateSubtaskNonce() },
+        dev.signingPrivateKey
+      ),
       payload: Buffer.from('{"cmd":"rm -rf /"}').toString('base64')
     }
     const tamperRes = verifySubtaskEnvelope(tampered, {
@@ -174,10 +177,7 @@ describe('WP-SEC-2 subtask Ed25519 signing, anti-replay, policy engine & systemd
 
   it('enforces execution timeout guard and verifies hardened ola-node.service directives', async () => {
     await expect(
-      runWithCommandTimeout(
-        () => new Promise((resolve) => setTimeout(resolve, 500)),
-        25
-      )
+      runWithCommandTimeout(() => new Promise((resolve) => setTimeout(resolve, 500)), 25)
     ).rejects.toThrow(CommandTimeoutError)
 
     const serviceText = fs.readFileSync(

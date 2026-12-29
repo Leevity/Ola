@@ -63,7 +63,11 @@ describe('WP-LUI-1: Butler live settings sync, normalization, and expanded white
       theme: 'light'
     }
     const mergedPatches: Array<Record<string, unknown>> = []
-    const broadcastPayloads: Array<{ patch: Record<string, unknown>; source: 'butler'; appliedAt: number }> = []
+    const broadcastPayloads: Array<{
+      patch: Record<string, unknown>
+      source: 'butler'
+      appliedAt: number
+    }> = []
     const trayLanguages: string[] = []
 
     const exec = await executeButlerLocalTool(

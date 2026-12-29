@@ -289,7 +289,9 @@ export function OlaAIProviderDraftCard({
                 onChange={(e) => setApiKey(e.target.value)}
                 className={cn(
                   'h-8 pr-9 font-mono text-xs',
-                  requiresApiKey && !apiKey.trim() && 'border-amber-500/60 focus-visible:ring-amber-500/40'
+                  requiresApiKey &&
+                    !apiKey.trim() &&
+                    'border-amber-500/60 focus-visible:ring-amber-500/40'
                 )}
                 placeholder={apiKeyField?.placeholder || 'sk-...'}
               />

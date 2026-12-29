@@ -1,4 +1,5 @@
 ---
+
 id: app-settings-config
 title: 应用基础设置配置
 description: 查询或修改语言、外观主题、配色、字号、默认项目目录、系统代理、工作模式、联网搜索与自动记忆等设置，支持多轮逐步调参并确认后实时热生效
@@ -9,7 +10,9 @@ examples: ["查看当前应用配置", "把软件语言改成英文", "切换成
 allowedTools: ["settings_get", "settings_update"]
 risk: low
 ---
+
 # 操作步骤
+
 1. 当用户询问当前语言、主题、目录、代理、字号等设置时，先调用 `settings_get` 查询白名单配置并清晰汇总。
 2. 当用户要求修改单个或多个设置项时，调用 `settings_update`：
    - 单字段：`{"key": "字段名", "value": "值"}`

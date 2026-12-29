@@ -72,7 +72,13 @@
     },
     "SnapshotRecord": {
       "type": "object",
-      "required": ["collection", "snapshotRecordId", "coveredUpToSeq", "originDeviceId", "createdAt"],
+      "required": [
+        "collection",
+        "snapshotRecordId",
+        "coveredUpToSeq",
+        "originDeviceId",
+        "createdAt"
+      ],
       "properties": {
         "collection": { "$ref": "common.schema.json#/$defs/SyncCollection" },
         "snapshotRecordId": { "$ref": "common.schema.json#/$defs/SyncRecordId" },

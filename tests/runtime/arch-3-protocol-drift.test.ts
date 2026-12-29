@@ -57,7 +57,11 @@ describe('WP-ARCH-3 protocol snapshot & drift verification', () => {
     // Mutate a field in sync-envelope.schema.json to simulate silent schema drift
     const envelopeSchemaPath = path.join(tmpDir, 'sync-envelope.schema.json')
     const raw = fs.readFileSync(envelopeSchemaPath, 'utf8')
-    fs.writeFileSync(envelopeSchemaPath, raw.replace('"ola-sync-aad-v2"', '"ola-sync-aad-v99"'), 'utf8')
+    fs.writeFileSync(
+      envelopeSchemaPath,
+      raw.replace('"ola-sync-aad-v2"', '"ola-sync-aad-v99"'),
+      'utf8'
+    )
 
     let failed = false
     let stderrText = ''
@@ -79,15 +83,20 @@ describe('WP-ARCH-3 protocol snapshot & drift verification', () => {
   })
 
   it('verifies snapshot against Ola-admin check-protocol-contracts.mjs when sibling repo is present', () => {
-    const adminScript = path.resolve(repoRoot, '..', 'Ola-admin', 'scripts', 'check-protocol-contracts.mjs')
+    const adminScript = path.resolve(
+      repoRoot,
+      '..',
+      'Ola-admin',
+      'scripts',
+      'check-protocol-contracts.mjs'
+    )
     if (!fs.existsSync(adminScript)) {
       return
     }
-    const output = execFileSync(
-      process.execPath,
-      [adminScript, '--check-snapshot', snapshotDir],
-      { cwd: path.resolve(repoRoot, '..', 'Ola-admin'), encoding: 'utf8' }
-    )
+    const output = execFileSync(process.execPath, [adminScript, '--check-snapshot', snapshotDir], {
+      cwd: path.resolve(repoRoot, '..', 'Ola-admin'),
+      encoding: 'utf8'
+    })
     expect(output.toLowerCase()).toContain('ok')
   })
 })

@@ -290,13 +290,21 @@ export class AgentRpcGateway {
               provider: 'external-acp' as const,
               name: r.name,
               description: `External CLI runner (${r.protocol}, mode=${r.defaultPermissionMode})`,
-              capabilities: ['session.read', 'session.create', 'session.prompt', 'session.cancel'] as const
+              capabilities: [
+                'session.read',
+                'session.create',
+                'session.prompt',
+                'session.cancel'
+              ] as const
             }))
           this.send(connectionId, {
             version: OLA_REMOTE_RPC_VERSION,
             kind: 'agent.profile.list.ok',
             requestId: msg.requestId,
-            items: [...items, ...runnerProfiles.map((p) => ({ ...p, capabilities: [...p.capabilities] }))]
+            items: [
+              ...items,
+              ...runnerProfiles.map((p) => ({ ...p, capabilities: [...p.capabilities] }))
+            ]
           })
           return
         }

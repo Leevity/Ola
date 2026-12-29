@@ -269,7 +269,8 @@ export function OlaAIModelDrawer(): React.JSX.Element {
                 {t('olaAi.models.ram', { defaultValue: '内存' })}：{hardware.totalRamGB} GB
               </span>
               <span>
-                {t('olaAi.models.disk', { defaultValue: '可用磁盘' })}：{hardware.availableDiskGB} GB
+                {t('olaAi.models.disk', { defaultValue: '可用磁盘' })}：{hardware.availableDiskGB}{' '}
+                GB
               </span>
               <span className="col-span-2 text-foreground/80">
                 {t('olaAi.models.recommended', { defaultValue: '推荐规格' })}：
@@ -287,7 +288,8 @@ export function OlaAIModelDrawer(): React.JSX.Element {
             <div className="mt-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] leading-relaxed text-foreground/90">
               <p className="font-medium">未检测到本地推理内核 llama-server，本地模型暂无法启动。</p>
               <p className="mt-0.5 text-muted-foreground">
-                可将 llama-server 放置于 <code>~/.ola/bin/</code> 后重启，或直接在下方勾选云端模型使用小欧助理。
+                可将 llama-server 放置于 <code>~/.ola/bin/</code>{' '}
+                后重启，或直接在下方勾选云端模型使用小欧助理。
               </p>
             </div>
           ) : null}
@@ -336,7 +338,10 @@ export function OlaAIModelDrawer(): React.JSX.Element {
       </section>
 
       {/* Module 2: Cloud Models (Multi-select from configured providers) */}
-      <section className="space-y-3 border-t border-border/60 pt-4" data-testid="ola-ai-cloud-models-section">
+      <section
+        className="space-y-3 border-t border-border/60 pt-4"
+        data-testid="ola-ai-cloud-models-section"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Cloud className="size-4 text-sky-500" />
@@ -380,7 +385,12 @@ export function OlaAIModelDrawer(): React.JSX.Element {
             <p className="text-[11px] text-muted-foreground">
               尚未检测到已启用的云端模型服务商，请先前往「设置 → 模型服务商」添加并启用。
             </p>
-            <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={openProviderSettings}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-[11px]"
+              onClick={openProviderSettings}
+            >
               前往模型服务商设置
             </Button>
           </div>

@@ -64,10 +64,7 @@ describe('WP-BL-2: dual-profile model catalog & template isolation', () => {
     const olaNative = models.filter((m) => resolveLocalModelCategory(m) === 'ola-native')
     const generalEdge = models.filter((m) => resolveLocalModelCategory(m) === 'general-edge')
 
-    expect(olaNative.map((m) => m.id)).toEqual([
-      'ola-butler-0.5b-q4_k_m',
-      'ola-butler-0.5b-q8_0'
-    ])
+    expect(olaNative.map((m) => m.id)).toEqual(['ola-butler-0.5b-q4_k_m', 'ola-butler-0.5b-q8_0'])
     expect(generalEdge.map((m) => m.id)).toEqual([
       'qwen2.5-1.5b-instruct-q4_k_m',
       'qwen2.5-3b-instruct-q4_k_m',

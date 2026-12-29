@@ -87,12 +87,14 @@ export class HandoffStore {
     return found ? { ...found } : null
   }
 
-  list(filter: {
-    parentTicketId?: string
-    workspaceId?: string
-    status?: HandoffStatus
-    limit?: number
-  } = {}): HandoffTicket[] {
+  list(
+    filter: {
+      parentTicketId?: string
+      workspaceId?: string
+      status?: HandoffStatus
+      limit?: number
+    } = {}
+  ): HandoffTicket[] {
     this.ensureLoaded()
     let out = Array.from(this.items.values())
     if (filter.parentTicketId) {

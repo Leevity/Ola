@@ -1625,7 +1625,9 @@ function MessageListInner(props: MessageListProps): React.JSX.Element {
         <button
           type="button"
           onClick={scrollToBottom}
-          aria-label={hasUnseenNewContent ? '有新内容，点击回到底部' : t('messageList.scrollToBottom')}
+          aria-label={
+            hasUnseenNewContent ? '有新内容，点击回到底部' : t('messageList.scrollToBottom')
+          }
           title={hasUnseenNewContent ? '有新内容，点击回到底部' : t('messageList.scrollToBottom')}
           data-has-unseen-content={hasUnseenNewContent ? 'true' : 'false'}
           className={

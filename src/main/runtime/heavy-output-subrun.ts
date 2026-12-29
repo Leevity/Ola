@@ -52,8 +52,7 @@ export async function processHeavyToolOutput(
     }
   }
 
-  const storageDir =
-    options.storageDir ?? path.join(os.tmpdir(), 'ola-heavy-tool-outputs')
+  const storageDir = options.storageDir ?? path.join(os.tmpdir(), 'ola-heavy-tool-outputs')
   fs.mkdirSync(storageDir, { recursive: true })
   const artifactId = `heavy-${randomUUID().slice(0, 12)}`
   const artifactPath = path.join(storageDir, `${artifactId}.txt`)

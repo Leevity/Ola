@@ -5,7 +5,11 @@
  * - Credentials / API keys / tokens are NEVER logged, synced, or included in handoff payloads.
  */
 
-export type ExternalRunnerPermissionMode = 'standard' | 'approve-edits' | 'read-only' | 'full-access'
+export type ExternalRunnerPermissionMode =
+  | 'standard'
+  | 'approve-edits'
+  | 'read-only'
+  | 'full-access'
 
 export interface ExternalRunnerDescriptor {
   id: string

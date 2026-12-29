@@ -25,10 +25,7 @@ import { AcpRunnerAdapter } from '../../src/main/external-runners/acp-runner-ada
 import { CursorCliRunner } from '../../src/main/external-runners/cursor-cli-runner'
 import { ArtifactCollector } from '../../src/main/external-runners/artifact-collector'
 import { HeadlessNodeCoordinator } from '../../src/node/node-coordinator'
-import {
-  OLA_REMOTE_RPC_VERSION,
-  parseRemoteAgentRpc
-} from '../../src/shared/remote-agent-protocol'
+import { OLA_REMOTE_RPC_VERSION, parseRemoteAgentRpc } from '../../src/shared/remote-agent-protocol'
 
 describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
   it('WP-4.1: TaskTicketStore and WorkspaceBindingStore isolate workspaces and hash paths', () => {
@@ -74,9 +71,30 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
     })
 
     const retriever = new ScopedMemoryRetriever([
-      { id: 'm1', layer: 'L1_account', accountId: 'acc-1', content: 'Prefers concise Chinese', confidence: 0.9, updatedAt: 10 },
-      { id: 'm2', layer: 'L3_workspace', workspaceId: 'ws-1', content: 'Uses Vitest', confidence: 0.9, updatedAt: 20 },
-      { id: 'm3', layer: 'L3_workspace', workspaceId: 'ws-other', content: 'Should not leak', confidence: 1.0, updatedAt: 30 }
+      {
+        id: 'm1',
+        layer: 'L1_account',
+        accountId: 'acc-1',
+        content: 'Prefers concise Chinese',
+        confidence: 0.9,
+        updatedAt: 10
+      },
+      {
+        id: 'm2',
+        layer: 'L3_workspace',
+        workspaceId: 'ws-1',
+        content: 'Uses Vitest',
+        confidence: 0.9,
+        updatedAt: 20
+      },
+      {
+        id: 'm3',
+        layer: 'L3_workspace',
+        workspaceId: 'ws-other',
+        content: 'Should not leak',
+        confidence: 1.0,
+        updatedAt: 30
+      }
     ])
     const res = retriever.retrieve({
       filter: { accountId: 'acc-1', workspaceId: 'ws-1' }
@@ -143,7 +161,13 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
         { stepId: 's2', title: 'Test', goal: 'Run tests', dependsOn: [] },
         { stepId: 's3', title: 'Typecheck', goal: 'Run tsc', dependsOn: [] },
         { stepId: 's4', title: 'Extra', goal: 'Run extra', dependsOn: [] },
-        { stepId: 's5', title: 'Deploy', goal: 'Deploy prod', dependsOn: ['s1'], hasSideEffects: true }
+        {
+          stepId: 's5',
+          title: 'Deploy',
+          goal: 'Deploy prod',
+          dependsOn: ['s1'],
+          hasSideEffects: true
+        }
       ]
     }
     expect(validateDagPlan(plan).valid).toBe(true)
@@ -187,7 +211,9 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
     expect(resolveEffectivePermissionMode('full-access', true)).toBe('full-access')
 
     const cursor = new CursorCliRunner()
-    expect(cursor.buildArgs({ runnerId: 'cursor', cwd: '/tmp', prompt: 'fix bug' })).not.toContain('--force')
+    expect(cursor.buildArgs({ runnerId: 'cursor', cwd: '/tmp', prompt: 'fix bug' })).not.toContain(
+      '--force'
+    )
     expect(
       cursor.buildArgs({
         runnerId: 'cursor',
@@ -283,7 +309,9 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
     const runtime = new OlaNodeRuntime({
       ...opts,
       fetchImpl: async (url, init) => {
-        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
+        const body = init?.body
+          ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+          : undefined
         requests.push({ url, method: init?.method, body })
         if (url.includes('/signaling-token')) {
           return new Response(JSON.stringify({ token: 'dev-jwt-1' }), { status: 200 })
@@ -357,7 +385,12 @@ describe('Phase 4 Unification (WP-4.1 / WP-4.2 / WP-4.3 / WP-4.4)', () => {
       acpAdapter: {
         listAgents: async () => [],
         listSessions: async () => [],
-        createSession: async () => ({ sessionId: 's1', agentId: 'a1', cwd: tmpDir, status: 'idle' }),
+        createSession: async () => ({
+          sessionId: 's1',
+          agentId: 'a1',
+          cwd: tmpDir,
+          status: 'idle'
+        }),
         prompt: async () => undefined,
         cancel: async () => undefined,
         onEvent: () => () => undefined

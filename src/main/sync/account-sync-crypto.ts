@@ -216,7 +216,9 @@ export function decryptAccountSyncEnvelope<T = unknown>(
     (envelope.v !== ACCOUNT_SYNC_ENVELOPE_VERSION && envelope.v !== ACCOUNT_SYNC_ENVELOPE_V2) ||
     envelope.alg !== ACCOUNT_SYNC_ALG
   ) {
-    throw new Error(`Unsupported sync envelope version/algorithm: v=${envelope.v} alg=${envelope.alg}`)
+    throw new Error(
+      `Unsupported sync envelope version/algorithm: v=${envelope.v} alg=${envelope.alg}`
+    )
   }
   const nonce = Buffer.from(envelope.nonce, 'base64')
   if (nonce.length !== AES_GCM_NONCE_LENGTH) {

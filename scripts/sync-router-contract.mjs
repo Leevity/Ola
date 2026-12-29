@@ -93,12 +93,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
 
   if (checkOnly) {
-    const existing = fs.existsSync(desktopTargetPath) ? fs.readFileSync(desktopTargetPath, 'utf8') : ''
+    const existing = fs.existsSync(desktopTargetPath)
+      ? fs.readFileSync(desktopTargetPath, 'utf8')
+      : ''
     if (existing !== tsContent) {
-      console.error('[sync-router-contract] Drift detected in src/shared/local-llm/router-contract.ts')
+      console.error(
+        '[sync-router-contract] Drift detected in src/shared/local-llm/router-contract.ts'
+      )
       process.exit(1)
     }
-    console.log('[sync-router-contract] Desktop router-contract.ts is in sync with contracts/router-contract.v5.json')
+    console.log(
+      '[sync-router-contract] Desktop router-contract.ts is in sync with contracts/router-contract.v5.json'
+    )
     process.exit(0)
   }
 

@@ -144,7 +144,9 @@ describe('Ola-AI System Butler: context compression & cloud-selected Skill pipel
 
     expect(result.engine).toBe('cloud')
     expect(result.toolName).toBe('provider_list')
-    expect(result.text).toBe('当前后台已启用 1 个服务商（Tokens），可用模型为 deepseek-v4.1-flash。')
+    expect(result.text).toBe(
+      '当前后台已启用 1 个服务商（Tokens），可用模型为 deepseek-v4.1-flash。'
+    )
     expect(seenRequestBody).toContain('provider_list')
     expect(events.some((e) => e.phase === 'tool' && e.toolStatus === 'done')).toBe(true)
     expect(events.some((e) => e.phase === 'token')).toBe(true)

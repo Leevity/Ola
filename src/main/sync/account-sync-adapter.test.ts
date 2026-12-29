@@ -19,7 +19,14 @@ describe('AccountSyncAdapter', () => {
     let serverSeq = 0
     const serverStore = new Map<
       string,
-      { collection: string; recordId: string; version: number; seq: number; deleted: boolean; envelope: string }
+      {
+        collection: string
+        recordId: string
+        version: number
+        seq: number
+        deleted: boolean
+        envelope: string
+      }
     >()
     const pushedBatches: AccountSyncPushRequest[] = []
 
@@ -148,8 +155,18 @@ describe('AccountSyncAdapter', () => {
       envelope: encodeEnvelopeToBase64(
         encryptAccountSyncEnvelope(
           ask,
-          { domain: 'db:sessions', recordId: 's1', hash: 'h-srv', value: { id: 's1', title: 'Server Edit' } },
-          { accountId, collection: 'db:sessions', recordId: 's1', baseVersion: existingServer.version },
+          {
+            domain: 'db:sessions',
+            recordId: 's1',
+            hash: 'h-srv',
+            value: { id: 's1', title: 'Server Edit' }
+          },
+          {
+            accountId,
+            collection: 'db:sessions',
+            recordId: 's1',
+            baseVersion: existingServer.version
+          },
           1
         )
       )
@@ -187,7 +204,12 @@ describe('AccountSyncAdapter', () => {
       envelope: encodeEnvelopeToBase64(
         encryptAccountSyncEnvelope(
           ask,
-          { domain: 'db:sessions', recordId: 's2', hash: 'h-s2', value: { id: 's2', title: 'Remote S2' } },
+          {
+            domain: 'db:sessions',
+            recordId: 's2',
+            hash: 'h-s2',
+            value: { id: 's2', title: 'Remote S2' }
+          },
           { accountId, collection: 'db:sessions', recordId: 's2', baseVersion: 0 },
           1
         )

@@ -11,10 +11,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import {
-  buildDesktopRouterContractTs,
-  loadRouterContractV5
-} from './sync-router-contract.mjs'
+import { buildDesktopRouterContractTs, loadRouterContractV5 } from './sync-router-contract.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '..')
@@ -26,7 +23,9 @@ const errors = []
 try {
   const { sha256, parsed } = loadRouterContractV5()
   if (parsed.toolContractVersion !== 'v5') {
-    errors.push(`Expected toolContractVersion "v5", got ${JSON.stringify(parsed.toolContractVersion)}`)
+    errors.push(
+      `Expected toolContractVersion "v5", got ${JSON.stringify(parsed.toolContractVersion)}`
+    )
   }
   for (const v of ['v5', 'v4', 'v3']) {
     if (!Array.isArray(parsed.compatibleVersions) || !parsed.compatibleVersions.includes(v)) {
@@ -76,7 +75,9 @@ if (!fs.existsSync(ziweiCorePath)) {
       }
     }
   } catch (err) {
-    errors.push(`Failed loading ziwei-core.cjs: ${err instanceof Error ? err.message : String(err)}`)
+    errors.push(
+      `Failed loading ziwei-core.cjs: ${err instanceof Error ? err.message : String(err)}`
+    )
   }
 }
 
@@ -92,4 +93,6 @@ if (errors.length > 0) {
   process.exit(1)
 }
 
-console.log('[check-shared-contracts] OK — router-contract v5, Ziwei core, and brief schema verified.')
+console.log(
+  '[check-shared-contracts] OK — router-contract v5, Ziwei core, and brief schema verified.'
+)

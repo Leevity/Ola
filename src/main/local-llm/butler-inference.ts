@@ -45,10 +45,7 @@ import {
   parseButlerToolCalls,
   stripToolCallMarkup
 } from './butler-local-tools'
-import {
-  ButlerConfigDraftStore,
-  getButlerConfigDraftStore
-} from './butler-config-draft-store'
+import { ButlerConfigDraftStore, getButlerConfigDraftStore } from './butler-config-draft-store'
 import { ButlerSkillRegistry, getButlerSkillRegistry } from './butler-skill-registry'
 import fs from 'node:fs'
 import { homedir } from 'node:os'
@@ -150,7 +147,8 @@ export function sanitizeHistoryMessages(history?: ButlerHistoryMessage[]): Butle
     if (!redacted) continue
     cleaned.push({
       role: item.role,
-      content: redacted.length > MAX_HISTORY_CHARS ? `${redacted.slice(0, MAX_HISTORY_CHARS)}…` : redacted
+      content:
+        redacted.length > MAX_HISTORY_CHARS ? `${redacted.slice(0, MAX_HISTORY_CHARS)}…` : redacted
     })
   }
   return cleaned
@@ -440,7 +438,9 @@ async function runCloudTargetCompletion(
   const effectiveProvider: SharedProviderRecord = auth.copilotApiUrl
     ? { ...provider, baseUrl: auth.copilotApiUrl }
     : provider
-  const wantsStream = Boolean(deps.allowStream && deps.onStreamEvent && deps.requestId && protocol === 'openai-chat')
+  const wantsStream = Boolean(
+    deps.allowStream && deps.onStreamEvent && deps.requestId && protocol === 'openai-chat'
+  )
 
   const req = buildCloudRequest(
     effectiveProvider,
@@ -786,9 +786,7 @@ export function tryParseRelaxedSkillToolCall(
   }
 
   // 2. Bare tool name or function-style call: `provider_list`, `provider_list()`, `settings_update({...})`
-  const unwrapped = strippedFence
-    .replace(/^[`"'\s]+|[`"'\s.;。；:：]+$/g, '')
-    .trim()
+  const unwrapped = strippedFence.replace(/^[`"'\s]+|[`"'\s.;。；:：]+$/g, '').trim()
   if (!unwrapped) return null
 
   const bareLower = unwrapped.toLowerCase()
@@ -1106,7 +1104,12 @@ export async function runLocalButlerInference(
           latencyMs: toolLatency
         })
         let finalText = execution.text
-        if (!execution.pendingAction && !execution.configDraft && execution.handled && execution.text) {
+        if (
+          !execution.pendingAction &&
+          !execution.configDraft &&
+          execution.handled &&
+          execution.text
+        ) {
           const summarized = await summarizeToolResultWithCloud(
             cloudTarget,
             prompt,
@@ -1256,13 +1259,10 @@ export async function runLocalButlerInference(
       ? `${baseSystemPrompt}\n\n${draftContextSummary}`
       : baseSystemPrompt
     const allowedSet = new Set(allowedTools)
-    const rawOutput = await runLocalSkillCompletion(
-      endpoint,
-      systemPrompt,
-      prompt,
-      runtimeConfig,
-      { ...deps, history: sanitizedHistory }
-    )
+    const rawOutput = await runLocalSkillCompletion(endpoint, systemPrompt, prompt, runtimeConfig, {
+      ...deps,
+      history: sanitizedHistory
+    })
     const latencyMs = Date.now() - startedAt
     service.recordMetrics({ ttftMs: latencyMs })
 
@@ -1680,7 +1680,11 @@ export async function runLocalButlerChat(
         top_p: cfg.topP,
         max_tokens: cfg.maxTokens,
         ...(wantsStream ? { stream: true } : {}),
-        messages: [{ role: 'system', content: systemContent }, ...history, { role: 'user', content: prompt }]
+        messages: [
+          { role: 'system', content: systemContent },
+          ...history,
+          { role: 'user', content: prompt }
+        ]
       }),
       signal: controller.signal
     })

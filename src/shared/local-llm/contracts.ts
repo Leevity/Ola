@@ -64,7 +64,13 @@ export const DEFAULT_LOCAL_LLM_RUNTIME_CONFIG: Readonly<LocalLlmRuntimeConfig> =
   activeButlerModel: null
 })
 
-function clampNumber(value: unknown, fallback: number, min: number, max: number, integer = false): number {
+function clampNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  integer = false
+): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   const clamped = Math.min(max, Math.max(min, value))
   return integer ? Math.trunc(clamped) : clamped
@@ -131,7 +137,13 @@ export function normalizeLocalLlmRuntimeConfig(
       24 * 60 * 60 * 1000,
       true
     ),
-    ctxSize: clampNumber(input.ctxSize, DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.ctxSize, 1024, 32768, true),
+    ctxSize: clampNumber(
+      input.ctxSize,
+      DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.ctxSize,
+      1024,
+      32768,
+      true
+    ),
     threads: clampNumber(input.threads, DEFAULT_LOCAL_LLM_RUNTIME_CONFIG.threads, 0, 128, true),
     gpuLayers: clampNumber(
       input.gpuLayers,

@@ -134,10 +134,41 @@ describe('WP-LUI-2/3: Butler multi-turn provider wizard and zero-leak secret han
       protocol: 'openai-chat',
       requiresApiKey: true,
       fields: [
-        { key: 'displayName', label: '显示名称', type: 'text', value: 'DeepSeek', required: true, autoFilled: true, missing: false },
-        { key: 'baseUrl', label: '接口地址', type: 'url', value: 'https://api.deepseek.com/v1', required: true, autoFilled: true, missing: false },
-        { key: 'modelId', label: '模型 ID', type: 'text', value: 'deepseek-chat', required: true, autoFilled: true, missing: false },
-        { key: 'apiKey', label: 'API Key', type: 'secret', required: true, autoFilled: false, missing: true }
+        {
+          key: 'displayName',
+          label: '显示名称',
+          type: 'text',
+          value: 'DeepSeek',
+          required: true,
+          autoFilled: true,
+          missing: false
+        },
+        {
+          key: 'baseUrl',
+          label: '接口地址',
+          type: 'url',
+          value: 'https://api.deepseek.com/v1',
+          required: true,
+          autoFilled: true,
+          missing: false
+        },
+        {
+          key: 'modelId',
+          label: '模型 ID',
+          type: 'text',
+          value: 'deepseek-chat',
+          required: true,
+          autoFilled: true,
+          missing: false
+        },
+        {
+          key: 'apiKey',
+          label: 'API Key',
+          type: 'secret',
+          required: true,
+          autoFilled: false,
+          missing: true
+        }
       ]
     })
 

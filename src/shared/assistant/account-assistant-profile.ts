@@ -64,7 +64,8 @@ export function normalizeAccountAssistantProfile(
         ? raw.defaultModelPreference.trim()
         : null,
     safetyMode,
-    updatedAt: typeof raw?.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
+    updatedAt:
+      typeof raw?.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : 0,
     updatedByDeviceId:
       typeof raw?.updatedByDeviceId === 'string' && raw.updatedByDeviceId.trim()
         ? raw.updatedByDeviceId.trim()
@@ -76,17 +77,15 @@ export function normalizeAccountAssistantProfile(
 const MERGEABLE_FIELDS: ReadonlyArray<
   keyof Pick<
     AccountAssistantProfile,
-    'name' | 'avatar' | 'personaPrompt' | 'tone' | 'language' | 'defaultModelPreference' | 'safetyMode'
+    | 'name'
+    | 'avatar'
+    | 'personaPrompt'
+    | 'tone'
+    | 'language'
+    | 'defaultModelPreference'
+    | 'safetyMode'
   >
-> = [
-  'name',
-  'avatar',
-  'personaPrompt',
-  'tone',
-  'language',
-  'defaultModelPreference',
-  'safetyMode'
-]
+> = ['name', 'avatar', 'personaPrompt', 'tone', 'language', 'defaultModelPreference', 'safetyMode']
 
 /** Field-level Last-Write-Wins merge for cross-device AccountAssistantProfile sync. */
 export function mergeAccountAssistantProfiles(
