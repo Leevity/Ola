@@ -187,6 +187,8 @@ interface OlaAIButlerState {
   confirmButlerToolAction: (messageId: string, actionId: string) => Promise<void>
   rejectButlerToolAction: (messageId: string, actionId: string) => Promise<void>
   undoButlerSettingsPatch: (messageId: string, undoPatch: Record<string, unknown>) => Promise<void>
+  updateMessageConfigDraft: (messageId: string, nextDraft: ButlerConfigDraft) => void
+  clearActiveDraftId: (draftId?: string) => void
   popOutDetachedWindow: () => void
 }
 
@@ -1297,6 +1299,20 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err) })
         }
+      },
+
+      updateMessageConfigDraft: (messageId, nextDraft) => {
+        set((state) => ({
+          messages: state.messages.map((msg) =>
+            msg.id === messageId ? { ...msg, configDraft: nextDraft } : msg
+          )
+        }))
+      },
+
+      clearActiveDraftId: (draftId) => {
+        set((state) =>
+          !draftId || state.activeDraftId === draftId ? { activeDraftId: null } : state
+        )
       },
 
       popOutDetachedWindow: () => {

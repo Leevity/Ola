@@ -616,7 +616,8 @@ export async function runLocalButlerInference(
         const execution = await executeButlerLocalTool(
           chosenCall.name,
           chosenCall.args,
-          resolveButlerWorkspace()
+          resolveButlerWorkspace(),
+          { draftStore }
         )
         return {
           engine: 'local',
@@ -633,6 +634,7 @@ export async function runLocalButlerInference(
           toolExecuted: execution.handled,
           toolName: chosenCall.name,
           ...(execution.pendingAction ? { pendingAction: execution.pendingAction } : {}),
+          ...(execution.configDraft ? { configDraft: execution.configDraft } : {}),
           matchedSkillIds,
           modelId: endpoint.modelId,
           latencyMs

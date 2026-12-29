@@ -22,6 +22,9 @@ interface OlaIpcBridge {
   onLocalLlmSettingsApplied: (
     listener: (payload: { patch: Record<string, unknown>; source: 'butler'; appliedAt: number }) => void
   ) => () => void
+  onLocalLlmProvidersUpdated: (
+    listener: (payload: { providerId: string; activeProviderId?: string; activeModelId?: string; updatedAt: number }) => void
+  ) => () => void
 }
 
 interface OlaAPI {

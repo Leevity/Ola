@@ -12,16 +12,23 @@ import os from 'node:os'
 import path from 'node:path'
 import { IPC } from '../../shared/ipc/contract'
 import type {
+  ButlerConfigDraft,
+  ButlerDraftField,
   ButlerSettingsAppliedPayload,
   ButlerSkillRisk,
   PendingButlerAction
 } from '../../shared/local-llm/butler-skill-contracts'
 import { redactBriefingSecrets } from '../../shared/local-llm/contracts'
+import { matchProviderPreset } from '../../shared/local-llm/provider-presets-catalog'
 import { ROUTER_TOOLS } from '../../shared/local-llm/router-contract'
 import {
   ButlerActionConfirmStore,
   getButlerActionConfirmStore
 } from './butler-action-confirm-store'
+import {
+  ButlerConfigDraftStore,
+  getButlerConfigDraftStore
+} from './butler-config-draft-store'
 
 const KNOWN_TOOLS = new Set(ROUTER_TOOLS.map((tool) => tool.function.name))
 const MAX_LIST_ENTRIES = 200
@@ -238,10 +245,12 @@ export interface ButlerToolExecution {
   handled: boolean
   text: string
   pendingAction?: PendingButlerAction
+  configDraft?: ButlerConfigDraft
 }
 
 export interface ButlerConfigToolDeps {
   confirmStore?: ButlerActionConfirmStore
+  draftStore?: ButlerConfigDraftStore
   readSettings?: () => Record<string, unknown>
   mergeSettings?: (patch: Record<string, unknown>) => Promise<void>
   applyProxy?: (proxyUrl: string, bypassRules?: string) => Promise<void>
@@ -302,6 +311,7 @@ const TOOL_LABELS: Record<string, string> = {
   settings_update: '修改应用配置',
   provider_list: '查看模型服务商',
   provider_diagnose: '诊断模型服务商',
+  provider_prepare_config: '准备模型服务商配置卡',
   mcp_list: '查看 MCP 服务',
   mcp_toggle: '启停 MCP 服务',
   sync_status: '查看同步与 Mesh 状态',
@@ -977,6 +987,125 @@ export async function executeButlerLocalTool(
     return {
       handled: true,
       text: `${header}\n${lines.join('\n')}`
+    }
+  }
+
+  if (toolName === 'provider_prepare_config') {
+    const draftStore = deps.draftStore ?? getButlerConfigDraftStore()
+    const draftId = pickString(toolArgs, ['draftId', 'draft_id'])
+    const existingDraft = draftId ? draftStore.getDraft(draftId) : null
+    const providerQuery =
+      pickString(toolArgs, ['providerQuery', 'provider', 'providerName', 'name', 'presetId']) ??
+      existingDraft?.presetId ??
+      ''
+    const preset = matchProviderPreset(providerQuery)
+
+    const snap = deps.getProvidersSnapshot
+      ? deps.getProvidersSnapshot()
+      : await defaultGetProvidersSnapshot()
+    const existingProvider = snap.providers.find(
+      (p) =>
+        (preset.id !== 'custom' && p.id.toLowerCase() === preset.id.toLowerCase()) ||
+        (preset.id !== 'custom' && p.name.toLowerCase().includes(preset.id.toLowerCase())) ||
+        (providerQuery && p.name.toLowerCase() === providerQuery.toLowerCase())
+    )
+
+    const prevFieldValue = (key: string): string | undefined => {
+      const f = existingDraft?.fields.find((item) => item.key === key)
+      return typeof f?.value === 'string' && f.value.trim() ? f.value.trim() : undefined
+    }
+
+    const argDisplayName = pickString(toolArgs, ['displayName', 'display_name'])
+    const argBaseUrl = pickString(toolArgs, ['baseUrl', 'base_url', 'endpoint', 'url'])
+    const argModelId = pickString(toolArgs, ['modelId', 'model_id', 'model'])
+    const argSetAsDefault = pickBoolean(toolArgs, ['setAsDefault', 'set_as_default', 'default'])
+
+    const displayName =
+      argDisplayName ??
+      prevFieldValue('displayName') ??
+      existingProvider?.name ??
+      (preset.id === 'custom' ? providerQuery || '自定义服务商' : preset.displayName)
+    const baseUrl =
+      argBaseUrl ?? prevFieldValue('baseUrl') ?? existingProvider?.baseUrl ?? preset.baseUrl
+    const modelId =
+      argModelId ??
+      prevFieldValue('modelId') ??
+      existingProvider?.modelIds?.[0] ??
+      preset.defaultModelId
+    const hasExistingSecret = Boolean(existingProvider?.hasSecret)
+    const setAsDefault = argSetAsDefault ?? existingDraft?.setAsDefault ?? true
+
+    const fields: ButlerDraftField[] = [
+      {
+        key: 'displayName',
+        label: '显示名称',
+        type: 'text',
+        value: displayName,
+        required: true,
+        autoFilled: !argDisplayName && !prevFieldValue('displayName') && Boolean(displayName),
+        missing: !displayName,
+        placeholder: preset.displayName
+      },
+      {
+        key: 'baseUrl',
+        label: '接口地址 (Base URL)',
+        type: 'url',
+        value: baseUrl,
+        required: true,
+        autoFilled: !argBaseUrl && !prevFieldValue('baseUrl') && Boolean(baseUrl),
+        missing: !baseUrl,
+        placeholder: preset.baseUrl || 'https://api.example.com/v1'
+      },
+      {
+        key: 'modelId',
+        label: '默认模型 ID',
+        type: 'text',
+        value: modelId,
+        required: true,
+        autoFilled: !argModelId && !prevFieldValue('modelId') && Boolean(modelId),
+        missing: !modelId,
+        placeholder: preset.defaultModelId || 'model-name',
+        ...(preset.recommendedModels.length > 0 ? { options: preset.recommendedModels } : {})
+      },
+      {
+        key: 'apiKey',
+        label: 'API Key',
+        type: 'secret',
+        required: preset.requiresApiKey && !hasExistingSecret,
+        autoFilled: false,
+        missing: preset.requiresApiKey && !hasExistingSecret,
+        configured: hasExistingSecret,
+        placeholder: hasExistingSecret
+          ? '已配置（留空保持不变）'
+          : (preset.apiKeyPlaceholder ?? 'sk-...')
+      }
+    ]
+
+    const configDraft = draftStore.createOrUpdateDraft({
+      ...(existingDraft ? { draftId: existingDraft.draftId } : {}),
+      kind: 'provider',
+      title: existingProvider ? `更新 ${displayName} 配置` : `配置 ${displayName}`,
+      presetId: preset.id,
+      protocol: preset.protocol,
+      ...(existingProvider ? { existingProviderId: existingProvider.id } : {}),
+      setAsDefault,
+      requiresApiKey: preset.requiresApiKey,
+      fields
+    })
+
+    const autoFilledCount = fields.filter((f) => f.autoFilled).length
+    const missingLabels = fields.filter((f) => f.required && f.missing).map((f) => f.label)
+    const text =
+      missingLabels.length > 0
+        ? `已为你准备好「${displayName}」配置卡（自动预填 ${autoFilledCount} 项），只需在下方安全卡片中补填：${missingLabels.join('、')}，然后点击「测试连接」并「保存并启用」。API Key 仅直写主进程加密凭据库，不会进入对话记录。`
+        : preset.requiresApiKey
+          ? `已为你更新「${displayName}」配置卡（模型：${modelId || '未设置'}），可直接点击下方「测试连接」并「保存并启用」。`
+          : `已为你准备好本地服务商「${displayName}」（无需 API Key，默认模型：${modelId}），可直接点击下方「测试连接」并「保存并启用」。`
+
+    return {
+      handled: true,
+      configDraft,
+      text
     }
   }
 

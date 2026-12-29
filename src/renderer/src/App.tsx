@@ -999,8 +999,12 @@ function App(): React.JSX.Element {
         void i18n.changeLanguage(patch.language)
       }
     })
+    const unsubscribeProviders = bridge.onLocalLlmProvidersUpdated?.(() => {
+      void useProviderStore.persist.rehydrate()
+    })
     return () => {
       unsubscribe?.()
+      unsubscribeProviders?.()
     }
   }, [])
 

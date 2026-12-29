@@ -12,6 +12,11 @@ import type {
 import { createLogger } from '../../shared/logger'
 import { runCloudButlerEscalation, runLocalButlerInference } from '../local-llm/butler-inference'
 import { getButlerActionConfirmStore } from '../local-llm/butler-action-confirm-store'
+import {
+  saveProviderDraft,
+  testProviderDraft,
+  type ProviderDraftPayload
+} from '../local-llm/butler-provider-draft'
 import { getButlerSkillRegistry } from '../local-llm/butler-skill-registry'
 import { getLocalLlmService, shutdownLocalLlmOnQuit } from '../local-llm/service'
 import { isTrustedRendererIpcEvent } from '../renderer-security'
@@ -401,6 +406,52 @@ export function registerLocalLlmHandlers(): void {
   ipcMain.handle(IPC.LOCAL_LLM_LIST_SKILLS, async (event) => {
     assertTrustedSender(event)
     return getButlerSkillRegistry().listSkills()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_TEST_PROVIDER_DRAFT, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('test-provider-draft payload must be an object.')
+    }
+    const raw = payload as Record<string, unknown>
+    const draftPayload: ProviderDraftPayload = {
+      ...(typeof raw.draftId === 'string' ? { draftId: raw.draftId } : {}),
+      ...(typeof raw.presetId === 'string' ? { presetId: raw.presetId } : {}),
+      ...(typeof raw.providerId === 'string' ? { providerId: raw.providerId } : {}),
+      ...(typeof raw.protocol === 'string' ? { protocol: raw.protocol } : {}),
+      displayName: typeof raw.displayName === 'string' ? raw.displayName : '',
+      baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
+      modelId: typeof raw.modelId === 'string' ? raw.modelId : '',
+      ...(typeof raw.apiKey === 'string' ? { apiKey: raw.apiKey } : {}),
+      ...(typeof raw.setAsDefault === 'boolean' ? { setAsDefault: raw.setAsDefault } : {}),
+      ...(typeof raw.requiresApiKey === 'boolean' ? { requiresApiKey: raw.requiresApiKey } : {})
+    }
+    return await testProviderDraft(draftPayload)
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_SAVE_PROVIDER_DRAFT, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('save-provider-draft payload must be an object.')
+    }
+    const raw = payload as Record<string, unknown>
+    const draftPayload: ProviderDraftPayload = {
+      ...(typeof raw.draftId === 'string' ? { draftId: raw.draftId } : {}),
+      ...(typeof raw.presetId === 'string' ? { presetId: raw.presetId } : {}),
+      ...(typeof raw.providerId === 'string' ? { providerId: raw.providerId } : {}),
+      ...(typeof raw.protocol === 'string' ? { protocol: raw.protocol } : {}),
+      displayName: typeof raw.displayName === 'string' ? raw.displayName : '',
+      baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
+      modelId: typeof raw.modelId === 'string' ? raw.modelId : '',
+      ...(typeof raw.apiKey === 'string' ? { apiKey: raw.apiKey } : {}),
+      ...(typeof raw.setAsDefault === 'boolean' ? { setAsDefault: raw.setAsDefault } : {}),
+      ...(typeof raw.requiresApiKey === 'boolean' ? { requiresApiKey: raw.requiresApiKey } : {})
+    }
+    return await saveProviderDraft(draftPayload, {
+      onProvidersUpdated: (eventPayload) => {
+        broadcast(IPC.LOCAL_LLM_PROVIDERS_UPDATED, eventPayload)
+      }
+    })
   })
 
   log.info('Local LLM IPC handlers registered')

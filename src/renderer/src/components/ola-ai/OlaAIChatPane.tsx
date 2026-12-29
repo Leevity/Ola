@@ -10,6 +10,7 @@ import {
   type OlaAIButlerMessage
 } from '@renderer/stores/ola-ai-butler-store'
 import { useUIStore } from '@renderer/stores/ui-store'
+import { OlaAIProviderDraftCard } from './OlaAIProviderDraftCard'
 import { OlaAIQuickActions, useOlaAIQuickActions } from './OlaAIQuickActions'
 
 function getSourceBadgeLabel(
@@ -46,6 +47,8 @@ export function OlaAIChatPane(): React.JSX.Element {
   const confirmButlerToolAction = useOlaAIButlerStore((s) => s.confirmButlerToolAction)
   const rejectButlerToolAction = useOlaAIButlerStore((s) => s.rejectButlerToolAction)
   const undoButlerSettingsPatch = useOlaAIButlerStore((s) => s.undoButlerSettingsPatch)
+  const updateMessageConfigDraft = useOlaAIButlerStore((s) => s.updateMessageConfigDraft)
+  const clearActiveDraftId = useOlaAIButlerStore((s) => s.clearActiveDraftId)
   const setActiveTab = useOlaAIButlerStore((s) => s.setActiveTab)
   const setOpen = useOlaAIButlerStore((s) => s.setOpen)
 
@@ -268,6 +271,14 @@ export function OlaAIChatPane(): React.JSX.Element {
                         </div>
                       ) : null}
                     </div>
+                  ) : null}
+
+                  {msg.configDraft ? (
+                    <OlaAIProviderDraftCard
+                      draft={msg.configDraft}
+                      onDraftUpdated={(nextDraft) => updateMessageConfigDraft(msg.id, nextDraft)}
+                      onDraftClosed={(draftId) => clearActiveDraftId(draftId)}
+                    />
                   ) : null}
 
                   {msg.strictLocalBlocked ? (

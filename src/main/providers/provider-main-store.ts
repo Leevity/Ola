@@ -6,7 +6,10 @@ import {
   type ProviderMirrorSnapshot,
   type SharedProviderRecord
 } from '../../shared/provider-contract'
-import { decodePersistedStoreState } from '../ipc/settings-handlers'
+import {
+  decodePersistedStoreState,
+  mergePersistedSettingsState
+} from '../ipc/settings-handlers'
 import { getProviderSecretStore } from './provider-secret-store'
 import { resolveVideoRequestType } from '../../shared/seedance-video-endpoint'
 
@@ -52,6 +55,106 @@ export function updateProviderMainMirror(key: string, raw: unknown): void {
 
 export function hydrateProviderMainMirror(config: Record<string, unknown>): void {
   updateProviderMainMirror(PROVIDER_STORE_KEY, config[PROVIDER_STORE_KEY])
+}
+
+export interface UpsertMainProviderInput {
+  providerId?: string
+  presetId?: string
+  displayName: string
+  protocol: string
+  baseUrl: string
+  modelId: string
+  apiKey?: string
+  setAsDefault?: boolean
+  requiresApiKey?: boolean
+}
+
+/**
+ * Safely creates or updates a provider record from System Butler:
+ * - Writes any provided `apiKey` EXCLUSIVELY into the encrypted `ProviderSecretStore`.
+ * - Persists the non-secret `SharedProviderRecord` (`apiKey: ''`) into `PROVIDER_STORE_KEY`.
+ * - Refreshes the in-memory mirror immediately so the new provider is usable without restart.
+ */
+export async function upsertMainProviderRecord(input: UpsertMainProviderInput): Promise<{
+  provider: SharedProviderRecord
+  activeProviderId?: string | null
+  activeModelId?: string
+}> {
+  const providerId =
+    input.providerId?.trim() ||
+    (input.presetId && input.presetId !== 'custom'
+      ? input.presetId.trim().toLowerCase()
+      : `custom-${Date.now()}`)
+  const modelId = input.modelId.trim()
+  const baseUrl = input.baseUrl.trim().replace(/\/+$/, '')
+  const displayName = input.displayName.trim()
+  const apiKey = input.apiKey?.trim() ?? ''
+
+  if (apiKey) {
+    await getProviderSecretStore().set(providerId, apiKey)
+  }
+
+  const existingIndex = mirroredState.providers.findIndex((p) => p.id === providerId)
+  const existing = existingIndex >= 0 ? mirroredState.providers[existingIndex] : null
+  const existingModels = Array.isArray(existing?.models) ? existing!.models : []
+  const hasModel = existingModels.some((m) => m && m.id === modelId)
+  const nextModels = hasModel
+    ? existingModels.map((m) => (m && m.id === modelId ? { ...m, enabled: true } : m))
+    : [
+        ...existingModels,
+        {
+          id: modelId,
+          name: modelId,
+          enabled: true
+        }
+      ]
+
+  const nextProvider: SharedProviderRecord = {
+    ...(existing ?? {}),
+    id: providerId,
+    name: displayName,
+    type: input.protocol || existing?.type || 'openai-chat',
+    baseUrl,
+    enabled: true,
+    apiKey: '',
+    models: nextModels,
+    ...(input.presetId && input.presetId !== 'custom' ? { builtinId: input.presetId } : {}),
+    ...(input.requiresApiKey === false ? { requiresApiKey: false } : {}),
+    authMode: 'apiKey'
+  }
+
+  const nextProviders =
+    existingIndex >= 0
+      ? mirroredState.providers.map((p, idx) => (idx === existingIndex ? nextProvider : p))
+      : [...mirroredState.providers, nextProvider]
+
+  const nextActiveProviderId = input.setAsDefault
+    ? providerId
+    : (mirroredState.activeProviderId ?? providerId)
+  const nextActiveModelId = input.setAsDefault
+    ? modelId
+    : (mirroredState.activeModelId ?? modelId)
+
+  const nextState: PersistedProviderState = {
+    ...mirroredState,
+    providers: nextProviders,
+    activeProviderId: nextActiveProviderId,
+    activeModelId: nextActiveModelId
+  }
+
+  const encoded = JSON.stringify({ state: nextState, version: 0 })
+  await mergePersistedSettingsState({
+    set: { [PROVIDER_STORE_KEY]: encoded },
+    remove: []
+  })
+  mirroredState = nextState
+  revision = revisionOf(mirroredState)
+
+  return {
+    provider: nextProvider,
+    activeProviderId: nextActiveProviderId,
+    activeModelId: nextActiveModelId
+  }
 }
 
 export function getProviderMainMirrorSnapshot(): ProviderMirrorSnapshot {

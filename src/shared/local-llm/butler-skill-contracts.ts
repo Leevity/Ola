@@ -124,6 +124,7 @@ export const BUTLER_HOST_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   'settings_update',
   'provider_list',
   'provider_diagnose',
+  'provider_prepare_config',
   'mcp_list',
   'mcp_toggle',
   'sync_status',
@@ -191,6 +192,17 @@ export const BUTLER_TOOL_SCHEMAS: Readonly<Record<string, ButlerToolSchema>> = {
     description: '检查已配置服务商的启用状态、端点完整性与默认模型健康情况（严格脱敏）',
     argsHint: '{"providerName"?: "服务商名称"}',
     example: '<tool_call>{"name":"provider_diagnose","arguments":{}}</tool_call>'
+  },
+  provider_prepare_config: {
+    name: 'provider_prepare_config',
+    label: '准备模型服务商配置卡',
+    readOnly: true,
+    description:
+      '匹配预设并生成或更新安全的模型服务商配置微表单卡（预填 Base URL 与推荐模型，禁止在对话中索要或传递明文 API Key）',
+    argsHint:
+      '{"providerQuery": "deepseek|openai|anthropic|qwen|ollama|...", "modelId"?: "...", "baseUrl"?: "...", "displayName"?: "...", "setAsDefault"?: true, "draftId"?: "..."}',
+    example:
+      '<tool_call>{"name":"provider_prepare_config","arguments":{"providerQuery":"deepseek"}}</tool_call>'
   },
   mcp_list: {
     name: 'mcp_list',

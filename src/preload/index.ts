@@ -67,6 +67,18 @@ const olaIpc = {
     ): void => listener(payload)
     ipcRenderer.on(channel, handler)
     return () => ipcRenderer.removeListener(channel, handler)
+  },
+  onLocalLlmProvidersUpdated: (
+    listener: (payload: { providerId: string; activeProviderId?: string; activeModelId?: string; updatedAt: number }) => void
+  ) => {
+    const channel = 'local-llm:providers-updated'
+    validateIpcChannel(channel)
+    const handler = (
+      _event: unknown,
+      payload: { providerId: string; activeProviderId?: string; activeModelId?: string; updatedAt: number }
+    ): void => listener(payload)
+    ipcRenderer.on(channel, handler)
+    return () => ipcRenderer.removeListener(channel, handler)
   }
 }
 
