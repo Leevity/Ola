@@ -198,7 +198,7 @@ assertIncludes(
 )
 assertIncludes(
   messageList,
-  '<ArrowDown className="size-4" aria-hidden="true" />',
+  '<ArrowDown className="size-3.5 shrink-0" aria-hidden="true" />',
   'the scroll-to-bottom control must stay icon-only'
 )
 

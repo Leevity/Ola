@@ -159,7 +159,12 @@
     "ziweiDailyHint": "已打开紫微运势，可直接查看今日运势或编辑个人生辰档案。",
     "ziweiEditProfile": "编辑生辰档案",
     "ziweiToday": "查今日运势",
-    "unread": "未读"
+    "unread": "未读",
+    "tiers": {
+      "globalAssistant": "全局助理",
+      "projectWorkspace": "项目工作区",
+      "toolLibrary": "工具库"
+    }
   },
   "layout": {
     "newModeSession": "新建 {{mode}} 会话",
@@ -2484,7 +2489,8 @@
       "empty": "与主对话完全隔离。可随时进行环境体检、排查报错、MCP 诊断或生成每日简报。",
       "escalateCloud": "转交云端深度分析",
       "commands": "指令",
-      "placeholder": "向小欧助理提问，或点击左侧选择诊断指令…"
+      "placeholder": "向小欧助理提问，或点击左侧选择诊断指令…",
+      "thinking": "思考中…"
     },
     "confirm": {
       "deny": "拒绝",
@@ -2544,7 +2550,15 @@
       "connectRemoteBtn": "连接",
       "manifestFormTitle": "一键绑定 Hub 清单（本地 GGUF 或远端）",
       "autoStartEngine": "自动启动本地引擎",
-      "bindManifestBtn": "绑定"
+      "bindManifestBtn": "绑定",
+      "localGroup": "本地模型",
+      "noneInstalled": "尚未安装本地模型",
+      "cloudGroup": "云端模型",
+      "noneCloudChecked": "尚未勾选云端模型",
+      "manageMore": "管理模型…",
+      "sourceImported": "本地导入",
+      "localSectionTitle": "本地模型",
+      "cloudSectionTitle": "云端模型"
     },
     "debug": {
       "title": "高级配置与推理调试",
@@ -2641,6 +2655,10 @@
         "cron_list": "定时任务列表",
         "cron_toggle": "启停定时任务"
       }
+    },
+    "strictLocal": {
+      "goModels": "前往模型管理",
+      "useCloudOnce": "本次显式使用云端"
     }
   },
   "ziwei": {

@@ -158,7 +158,12 @@
     "ziweiDailyHint": "Opened Ziwei Fortune — ask for today’s fortune or edit your birth profile.",
     "ziweiEditProfile": "Edit birth profile",
     "ziweiToday": "Today’s fortune",
-    "unread": "Unread"
+    "unread": "Unread",
+    "tiers": {
+      "globalAssistant": "Global Assistant",
+      "projectWorkspace": "Project Workspace",
+      "toolLibrary": "Tool Library"
+    }
   },
   "layout": {
     "newModeSession": "New {{mode}} session",
@@ -2301,7 +2306,8 @@
       "empty": "Runs isolated from your main chats for environment checks, error diagnostics, MCP status, and daily briefings.",
       "escalateCloud": "Escalate to cloud",
       "commands": "Commands",
-      "placeholder": "Ask Ola Core…"
+      "placeholder": "Ask Ola Core…",
+      "thinking": "Thinking…"
     },
     "confirm": {
       "deny": "Deny",
@@ -2361,7 +2367,15 @@
       "connectRemoteBtn": "Connect",
       "manifestFormTitle": "One-Click Bind Hub Manifest (Local GGUF or Remote)",
       "autoStartEngine": "Auto-start local engine",
-      "bindManifestBtn": "Bind"
+      "bindManifestBtn": "Bind",
+      "localGroup": "Local Models",
+      "noneInstalled": "No local model installed",
+      "cloudGroup": "Cloud Models",
+      "noneCloudChecked": "No cloud models selected",
+      "manageMore": "Manage models…",
+      "sourceImported": "Imported",
+      "localSectionTitle": "Local Models",
+      "cloudSectionTitle": "Cloud Models"
     },
     "debug": {
       "title": "Advanced Config & Inference Debug",
@@ -2458,6 +2472,10 @@
         "cron_list": "List Cron Jobs",
         "cron_toggle": "Toggle Cron Job"
       }
+    },
+    "strictLocal": {
+      "goModels": "Go to Models",
+      "useCloudOnce": "Use cloud once"
     }
   },
   "ziwei": {

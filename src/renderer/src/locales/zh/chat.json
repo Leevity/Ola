@@ -305,7 +305,8 @@
     },
     "compressNow": "立即压缩",
     "compressNowDesc": "将较早的对话折叠为摘要以释放上下文空间",
-    "compressBlockedStreaming": "生成中无法压缩，请先停止当前输出"
+    "compressBlockedStreaming": "生成中无法压缩，请先停止当前输出",
+    "imageOpenFolderFailed": "打开图片所在文件夹失败"
   },
   "planReview": {
     "awaitingReview": "待审阅",
@@ -1317,7 +1318,8 @@
     "speechNotSupported": "当前环境不支持语音朗读",
     "collapsedMessage": "已收起消息",
     "imagesCollapsed": "{{count}} 张图片",
-    "copyFailed": "复制失败"
+    "copyFailed": "复制失败",
+    "toolbarLabel": "消息操作"
   },
   "executionRun": {
     "title": "过程记录",
@@ -1744,5 +1746,13 @@
     "openMicSettings": "打开系统麦克风设置",
     "transcribeFailed": "语音转写失败",
     "steerPrefix": "[语音指挥] "
+  },
+  "imagePreview": {
+    "loadFailed": "图片加载失败",
+    "openFolder": "打开文件夹",
+    "copyPath": "复制路径",
+    "copyImage": "复制图片",
+    "saveAs": "另存为",
+    "closeHint": "按 Esc 关闭"
   }
 }

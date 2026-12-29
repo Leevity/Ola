@@ -305,7 +305,8 @@
     },
     "compressNow": "Compress now",
     "compressNowDesc": "Summarize earlier turns to free up context space",
-    "compressBlockedStreaming": "Cannot compress while generating; stop output first"
+    "compressBlockedStreaming": "Cannot compress while generating; stop output first",
+    "imageOpenFolderFailed": "Failed to open image folder"
   },
   "planReview": {
     "awaitingReview": "Awaiting Review",
@@ -1317,7 +1318,8 @@
     "speechNotSupported": "Speech synthesis is not supported in this environment",
     "collapsedMessage": "Message collapsed",
     "imagesCollapsed": "{{count}} images",
-    "copyFailed": "Failed to copy"
+    "copyFailed": "Failed to copy",
+    "toolbarLabel": "Message actions"
   },
   "executionRun": {
     "title": "Process log",
@@ -1744,5 +1746,13 @@
     "openMicSettings": "Open Microphone Settings",
     "transcribeFailed": "Voice transcription failed",
     "steerPrefix": "[Voice steer] "
+  },
+  "imagePreview": {
+    "loadFailed": "Failed to load image",
+    "openFolder": "Open folder",
+    "copyPath": "Copy path",
+    "copyImage": "Copy image",
+    "saveAs": "Save as",
+    "closeHint": "Press Esc to close"
   }
 }
