@@ -78,6 +78,9 @@ function getCardHeaderMeta(card: OlaAIButlerCard): {
   if (card.kind === 'mcp-diagnostics') {
     return { icon: Plug, accent: 'bg-sky-500/10 text-sky-600 dark:text-sky-400' }
   }
+  if (card.kind === 'daily-briefing') {
+    return { icon: Sparkles, accent: 'bg-primary/10 text-primary' }
+  }
   if (card.kind === 'cloud-unconfigured') {
     return { icon: AlertTriangle, accent: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' }
   }
@@ -251,19 +254,14 @@ export function OlaAIChatPane(): React.JSX.Element {
               }
 
               if (msg.role === 'user') {
-                const isSlashCommand = msg.text.startsWith('/')
+                const displayText =
+                  msg.playbookId && msg.text.startsWith('/') ? msg.text.slice(1) : msg.text
                 return (
                   <div
                     key={msg.id}
-                    className={cn(
-                      'ml-auto max-w-[80%] rounded-2xl px-4 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap',
-                      isSlashCommand
-                        ? 'inline-flex items-center gap-1.5 border border-primary/30 bg-primary/10 font-medium text-primary'
-                        : 'bg-primary text-primary-foreground'
-                    )}
+                    className="ml-auto max-w-[80%] rounded-2xl bg-primary px-4 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap text-primary-foreground"
                   >
-                    {isSlashCommand ? <Slash className="size-3.5 shrink-0 opacity-80" /> : null}
-                    <span>{isSlashCommand ? msg.text.slice(1) : msg.text}</span>
+                    {displayText}
                   </div>
                 )
               }
@@ -547,19 +545,6 @@ export function OlaAIChatPane(): React.JSX.Element {
                     <span className="inline-flex items-center rounded-md bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {getSourceBadgeLabel(msg, t)}
                     </span>
-                    {msg.engine !== 'cloud' &&
-                    !msg.escalated &&
-                    msg.card?.kind !== 'cloud-unconfigured' ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void escalateMessageToCloud(msg.id)}
-                        className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-                      >
-                        <ArrowUpRight className="size-3" />
-                        {t('olaAi.chat.escalateCloud', { defaultValue: '转交云端深度分析' })}
-                      </button>
-                    ) : null}
                   </div>
                 </div>
               )

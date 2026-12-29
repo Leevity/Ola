@@ -43,6 +43,29 @@ describe('WP-BL-5: System Butler config tools, secret redaction, and write-confi
     expect(diagRes.text).not.toContain('should_not_appear')
   })
 
+  it('provider_list prioritizes enabled/configured providers and folds disabled unconfigured presets', async () => {
+    const deps = {
+      getProvidersSnapshot: () => ({
+        providers: [
+          { id: 'p1', name: 'OpenAI', type: 'openai-chat', baseUrl: 'https://api.openai.com/v1', enabled: false, models: [{ id: 'gpt-5', name: 'gpt-5', enabled: true }] },
+          { id: 'p2', name: 'Anthropic', type: 'anthropic', baseUrl: 'https://api.anthropic.com', enabled: false, models: [{ id: 'claude-5', name: 'claude-5', enabled: true }] },
+          { id: 'p3', name: 'Gemini', type: 'openai-chat', baseUrl: 'https://generativelanguage.googleapis.com', enabled: false, models: [{ id: 'gemini-3', name: 'gemini-3', enabled: true }] },
+          { id: 'p4', name: 'DeepSeek', type: 'openai-chat', baseUrl: 'https://api.deepseek.com/v1', enabled: false, models: [{ id: 'deepseek-v4', name: 'deepseek-v4', enabled: true }] },
+          { id: 'tokens', name: 'tokens', type: 'openai-chat', baseUrl: 'https://gz3.example.test/v1', enabled: true, apiKey: 'sk-test-token', models: [{ id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', enabled: true }] }
+        ],
+        activeProviderId: 'tokens',
+        activeModelId: 'deepseek-v4.1-flash'
+      })
+    }
+
+    const listRes = await executeButlerLocalTool('provider_list', {}, '/tmp', deps)
+    expect(listRes.handled).toBe(true)
+    expect(listRes.text).toContain('tokens')
+    expect(listRes.text).toContain('deepseek-v4.1-flash')
+    expect(listRes.text).toContain('其余 4 个预置服务商当前均为停用且未配置凭据')
+    expect(listRes.text).not.toContain('OpenAI')
+  })
+
   it('settings_update blocks non-whitelisted keys, stages pendingAction without writing, applies on confirmAction, and rejects replay', async () => {
     const confirmStore = new ButlerActionConfirmStore()
     const settingsState: Record<string, unknown> = {
@@ -65,7 +88,7 @@ describe('WP-BL-5: System Butler config tools, secret redaction, and write-confi
       '/tmp',
       deps
     )
-    expect(getRes.text).toContain('theme: light')
+    expect(getRes.text).toContain('(theme): light')
     expect(getRes.text).not.toContain('top-secret-123')
 
     // 2. settings_update blocks sensitive key

@@ -59,7 +59,7 @@ export interface OlaAIButlerStatusItem {
 }
 
 export interface OlaAIButlerCard {
-  kind: 'env-check' | 'mcp-diagnostics' | 'cloud-unconfigured'
+  kind: 'env-check' | 'mcp-diagnostics' | 'cloud-unconfigured' | 'daily-briefing'
   title: string
   summary?: string
   items: OlaAIButlerStatusItem[]
@@ -1357,9 +1357,9 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
 
       runPlaybook: async (playbookId) => {
         const commandLabels: Record<SystemButlerPlaybookId, string> = {
-          'onboarding-check': '/系统环境体检',
-          'mcp-diagnostics': '/MCP 连接诊断',
-          'daily-briefing': '/生成今日简报'
+          'onboarding-check': '系统环境体检',
+          'mcp-diagnostics': 'MCP 连接诊断',
+          'daily-briefing': '生成今日简报'
         }
         set((state) => ({
           isBusy: true,
@@ -1368,7 +1368,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             state.messages,
             makeMessage({
               role: 'user',
-              text: commandLabels[playbookId] ?? `/${playbookId}`,
+              text: commandLabels[playbookId] ?? playbookId,
               engine: 'system',
               playbookId
             })
@@ -1413,31 +1413,91 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           }
 
           if (playbookId === 'daily-briefing') {
+            await get().refreshAll()
             const servers = await get().refreshMcpStatus()
             const st = get().status
+            const channels = (await ipcClient.invoke(IPC.PLUGIN_LIST).catch(() => [])) as Array<{
+              id?: string
+              name?: string
+              enabled?: boolean
+            }>
+            const enabledChannels = Array.isArray(channels)
+              ? channels.filter((c) => c.enabled && c.id)
+              : []
+            const connectedMcp = servers.filter((s) => s.status === 'connected').length
+            const dateStr = new Date().toISOString().slice(0, 10)
             const rawDraft = [
-              `今日系统简报（${new Date().toISOString().slice(0, 10)}）`,
-              `- 已连接 MCP 服务：${servers.filter((s) => s.status === 'connected').length}/${servers.length}`,
+              `今日系统简报（${dateStr}）`,
+              `- MCP 扩展连接：${servers.length === 0 ? '未配置' : `已连接 ${connectedMcp}/${servers.length}`}`,
               `- 本地推理引擎：${st?.engineState === 'running' ? '运行中' : '未启动'}${st?.activeModelId ? `（${st.activeModelId}）` : ''}`,
+              `- 外部推送渠道：${enabledChannels.length > 0 ? `已启用 ${enabledChannels.length} 个渠道` : '暂未连接外部渠道，简报已保存在当前对话'}`,
               '- 关注事项：检查待办任务、运行诊断与定时自动化任务状态。'
             ].join('\n')
             const safeDraft = redactBriefingSecrets(rawDraft)
+            const briefingCard: OlaAIButlerCard = {
+              kind: 'daily-briefing',
+              title: `今日系统简报（${dateStr}）`,
+              summary:
+                enabledChannels.length > 0
+                  ? '已完成脱敏汇总，可在下方确认后推送到外部消息渠道'
+                  : '已完成脱敏汇总并保存在当前对话中',
+              items: [
+                {
+                  id: 'briefing-mcp',
+                  label: 'MCP 扩展连接',
+                  detail:
+                    servers.length === 0
+                      ? '尚未配置 MCP 扩展服务'
+                      : `已连接 ${connectedMcp}/${servers.length} 个服务`,
+                  status: servers.length > 0 && connectedMcp === servers.length ? 'ok' : 'warn',
+                  ...(servers.length === 0 || connectedMcp < servers.length
+                    ? { action: { label: '配置 MCP', kind: 'open-mcp-settings' as const } }
+                    : {})
+                },
+                {
+                  id: 'briefing-engine',
+                  label: '本地推理引擎',
+                  detail:
+                    st?.engineState === 'running'
+                      ? `运行中 · ${st.activeModelId ?? '默认模型'}`
+                      : `未启动${st?.activeModelId ? `（${st.activeModelId}）` : ''}`,
+                  status: st?.engineState === 'running' ? 'ok' : 'warn',
+                  ...(st?.engineState !== 'running'
+                    ? { action: { label: '模型管理', kind: 'open-models' as const } }
+                    : {})
+                },
+                {
+                  id: 'briefing-channel',
+                  label: '外部推送渠道',
+                  detail:
+                    enabledChannels.length > 0
+                      ? `已启用 ${enabledChannels.map((c) => c.name || c.id).join('、')}`
+                      : '当前未启用外部消息渠道，无需外发推送',
+                  status: enabledChannels.length > 0 ? 'ok' : 'warn'
+                }
+              ]
+            }
             set((state) => ({
-              pendingConfirmation: {
-                id: `briefing-${Date.now()}`,
-                kind: 'briefing_send',
-                title: '确认发送今日简报',
-                summary: '敏感信息已自动脱敏。确认后将通过已启用的消息渠道推送。',
-                payloadText: safeDraft,
-                createdAt: Date.now()
-              },
+              pendingConfirmation:
+                enabledChannels.length > 0
+                  ? {
+                      id: `briefing-${Date.now()}`,
+                      kind: 'briefing_send',
+                      title: '确认推送今日简报',
+                      summary: `敏感信息已自动脱敏。确认后将推送至已启用的外部渠道（${enabledChannels[0].name || enabledChannels[0].id}）。`,
+                      payloadText: safeDraft,
+                      channelId: enabledChannels[0].id,
+                      createdAt: Date.now()
+                    }
+                  : null,
               messages: appendMessage(
                 state.messages,
                 makeMessage({
                   role: 'assistant',
                   text: safeDraft,
-                  engine: st?.engineState === 'running' ? 'local' : 'system',
-                  playbookId
+                  engine: 'system',
+                  playbookId,
+                  card: briefingCard
                 })
               )
             }))
@@ -1462,7 +1522,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               state.messages,
               makeMessage({
                 role: 'assistant',
-                text: `Scheduled daily briefing task (${cronExpr}). Delivery will always require manual confirmation.`,
+                text: `已创建每日简报定时任务（${cronExpr}），外发推送前仍需人工确认。`,
                 engine: 'system',
                 playbookId: 'daily-briefing'
               })
@@ -1486,7 +1546,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
               state.messages,
               makeMessage({
                 role: 'assistant',
-                text: `Cancelled: ${pending.title}`,
+                text: `已取消：${pending.title}`,
                 engine: 'system'
               })
             )
@@ -1498,6 +1558,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           try {
             const channels = (await ipcClient.invoke(IPC.PLUGIN_LIST).catch(() => [])) as Array<{
               id?: string
+              name?: string
               enabled?: boolean
             }>
             const target = Array.isArray(channels)
@@ -1516,15 +1577,26 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 makeMessage({
                   role: 'assistant',
                   text: target?.id
-                    ? `Approved and dispatched daily briefing to channel ${target.id}.`
-                    : 'Approved. No active external channel is connected yet; briefing remains saved in this dialog.',
+                    ? `已确认并将今日简报推送至渠道「${target.name || target.id}」。`
+                    : '当前未连接已启用的外部消息渠道，今日简报已保存在当前对话中。',
                   engine: 'system',
                   playbookId: 'daily-briefing'
                 })
               )
             }))
           } catch (err) {
-            set({ error: err instanceof Error ? err.message : String(err) })
+            const errMsg = err instanceof Error ? err.message : String(err)
+            set((state) => ({
+              messages: appendMessage(
+                state.messages,
+                makeMessage({
+                  role: 'assistant',
+                  text: `推送今日简报失败（${errMsg}），简报内容已保留在当前对话中。`,
+                  engine: 'system',
+                  playbookId: 'daily-briefing'
+                })
+              )
+            }))
           }
           return
         }
@@ -1534,7 +1606,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             state.messages,
             makeMessage({
               role: 'assistant',
-              text: `User confirmed action: "${pending.payloadText}". Ready to execute via host-authorized tools.`,
+              text: `已确认操作：「${pending.payloadText}」。`,
               engine: 'system'
             })
           )

@@ -807,6 +807,48 @@ export function tryParseRelaxedSkillToolCall(
   return null
 }
 
+async function summarizeToolResultWithCloud(
+  cloudTarget: { providerId: string; modelId: string },
+  userPrompt: string,
+  toolName: string,
+  toolOutput: string,
+  deps: Pick<
+    ButlerInferenceDeps,
+    | 'fetchFn'
+    | 'timeoutMs'
+    | 'history'
+    | 'requestId'
+    | 'onStreamEvent'
+    | 'resolveSpecificCloudModel'
+    | 'resolveCloudAuth'
+    | 'resolveCloudHeaders'
+  >
+): Promise<string | null> {
+  const synthSystemPrompt = [
+    SYSTEM_BUTLER_PROMPT,
+    '你是 Ola 的内置助理「小欧」。你刚刚调用了系统只读查询工具并获得了原始返回结果。',
+    '请严格基于工具返回的真实数据，用自然、简洁、有条理的简体中文直接回答用户的问题：',
+    '- 突出用户真正关心的重点（例如当前已启用/可用的服务商与模型、默认模型、异常项或关键配置）；',
+    '- 不要把工具原始输出原封不动全量粘贴出来，也不要逐条罗列未启用/未配置的预置项（用一句话概括数量即可）；',
+    '- 严禁编造工具结果中不存在的模型、服务商、路径或数值；不要输出任何 <tool_call> 或 XML 标签。'
+  ].join('\n')
+  const synthUserPrompt = [
+    `用户问题：${userPrompt}`,
+    `已调用工具：${getButlerToolLabel(toolName)} (${toolName})`,
+    '工具返回数据：',
+    toolOutput,
+    '',
+    '请基于以上数据直接给出简洁清晰的总结回答。'
+  ].join('\n')
+  const resp = await runCloudTargetCompletion(cloudTarget, synthSystemPrompt, synthUserPrompt, {
+    ...deps,
+    allowStream: true
+  })
+  if (!resp.ok || !resp.text) return null
+  const cleaned = stripToolCallMarkup(resp.text)
+  return cleaned || null
+}
+
 function buildStrictLocalUnavailableText(
   service: Partial<Pick<LocalLlmService, 'getStatus'>>
 ): string {
@@ -931,15 +973,29 @@ export async function runLocalButlerInference(
       resolveButlerWorkspace(),
       { draftStore }
     )
-    const latencyMs = Date.now() - startedAt
+    const toolLatencyMs = Date.now() - startedAt
     emitStream({
       phase: 'tool',
       skillIds: [readOnlySystemIntent.skillId],
       toolName: readOnlySystemIntent.toolName,
       toolLabel: getButlerToolLabel(readOnlySystemIntent.toolName),
       toolStatus: execution.handled ? 'done' : 'error',
-      latencyMs
+      latencyMs: toolLatencyMs
     })
+    let finalText = execution.text
+    if (deps.cloudTarget && execution.handled && execution.text) {
+      const summarized = await summarizeToolResultWithCloud(
+        deps.cloudTarget,
+        prompt,
+        readOnlySystemIntent.toolName,
+        execution.text,
+        { ...deps, history: sanitizedHistory }
+      )
+      if (summarized) {
+        finalText = summarized
+      }
+    }
+    const latencyMs = Date.now() - startedAt
     emitStream({ phase: 'done', latencyMs })
     return {
       engine: selectedEngine,
@@ -951,7 +1007,7 @@ export async function runLocalButlerInference(
         reason: `skill:${readOnlySystemIntent.skillId}`,
         latencyMs
       },
-      text: execution.text,
+      text: finalText,
       toolExecuted: execution.handled,
       toolName: readOnlySystemIntent.toolName,
       matchedSkillIds: [readOnlySystemIntent.skillId],
@@ -1040,15 +1096,29 @@ export async function runLocalButlerInference(
           resolveButlerWorkspace(),
           { draftStore }
         )
-        const doneLatency = Date.now() - startedAt
+        const toolLatency = Date.now() - startedAt
         emitStream({
           phase: 'tool',
           skillIds: matchedSkillIds,
           toolName: chosenCall.name,
           toolLabel: getButlerToolLabel(chosenCall.name),
           toolStatus: execution.handled ? 'done' : 'error',
-          latencyMs: doneLatency
+          latencyMs: toolLatency
         })
+        let finalText = execution.text
+        if (!execution.pendingAction && !execution.configDraft && execution.handled && execution.text) {
+          const summarized = await summarizeToolResultWithCloud(
+            cloudTarget,
+            prompt,
+            chosenCall.name,
+            execution.text,
+            { ...deps, history: sanitizedHistory }
+          )
+          if (summarized) {
+            finalText = summarized
+          }
+        }
+        const doneLatency = Date.now() - startedAt
         emitStream({ phase: 'done', latencyMs: doneLatency })
         return {
           engine: 'cloud',
@@ -1061,7 +1131,7 @@ export async function runLocalButlerInference(
             rawOutput,
             latencyMs: doneLatency
           },
-          text: execution.text,
+          text: finalText,
           toolExecuted: execution.handled,
           toolName: chosenCall.name,
           ...(execution.pendingAction ? { pendingAction: execution.pendingAction } : {}),

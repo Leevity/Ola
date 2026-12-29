@@ -91,6 +91,66 @@ describe('Ola-AI System Butler: context compression & cloud-selected Skill pipel
     expect(events.some((e) => e.phase === 'done')).toBe(true)
   })
 
+  it('synthesizes read-only tool results with cloudTarget instead of dumping raw output', async () => {
+    const events: ButlerInferStreamEvent[] = []
+    const stubService = {
+      getActiveEndpointInfo: () => null,
+      recordMetrics: () => undefined
+    }
+    const fakeProvider = {
+      id: 'test-cloud-provider',
+      name: 'Tokens',
+      type: 'openai-chat',
+      baseUrl: ['https:', '//', 'api.example.test/v1'].join(''),
+      enabled: true,
+      apiKey: 'sk-test-fake',
+      models: [{ id: 'deepseek-v4.1-flash', name: 'deepseek-v4.1-flash', enabled: true }]
+    }
+
+    let seenRequestBody = ''
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      seenRequestBody = typeof init?.body === 'string' ? init.body : ''
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: '当前后台已启用 1 个服务商（Tokens），可用模型为 deepseek-v4.1-flash。'
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+
+    const result = await runLocalButlerInference(
+      stubService,
+      '帮我看一下我后台配置了哪些可以用的模型',
+      {
+        cloudTarget: { providerId: 'test-cloud-provider', modelId: 'deepseek-v4.1-flash' },
+        resolveSpecificCloudModel: (providerId, modelId) =>
+          providerId === 'test-cloud-provider' && modelId === 'deepseek-v4.1-flash'
+            ? { provider: fakeProvider, model: fakeProvider.models[0] }
+            : null,
+        resolveCloudAuth: async () => ({ apiKey: 'sk-test-fake' }),
+        resolveCloudHeaders: () => undefined,
+        fetchFn: fakeFetch,
+        skillRegistry: new ButlerSkillRegistry(),
+        requestId: 'req-cloud-synth-1',
+        onStreamEvent: (ev) => events.push(ev)
+      }
+    )
+
+    expect(result.engine).toBe('cloud')
+    expect(result.toolName).toBe('provider_list')
+    expect(result.text).toBe('当前后台已启用 1 个服务商（Tokens），可用模型为 deepseek-v4.1-flash。')
+    expect(seenRequestBody).toContain('provider_list')
+    expect(events.some((e) => e.phase === 'tool' && e.toolStatus === 'done')).toBe(true)
+    expect(events.some((e) => e.phase === 'token')).toBe(true)
+    expect(events.some((e) => e.phase === 'done')).toBe(true)
+  })
+
   it('normalizes enabledCloudModels and activeButlerModel in LocalLlmRuntimeConfig', () => {
     const normalized = normalizeLocalLlmRuntimeConfig({
       enabledCloudModels: [

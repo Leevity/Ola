@@ -1104,9 +1104,21 @@ export async function executeButlerLocalTool(
         )
       : snap.providers
 
-    const lines = targetProviders.map((p) => {
-      const enabledText = p.enabled === false ? '已停用' : '已启用'
-      const hasKey = Boolean(p.hasSecret || (p.apiKey && p.apiKey.trim()))
+    const hasKeyOf = (p: (typeof targetProviders)[number]): boolean =>
+      Boolean(p.hasSecret || (p.apiKey && p.apiKey.trim()))
+    const isEnabledOf = (p: (typeof targetProviders)[number]): boolean => p.enabled !== false
+
+    const sortedProviders = [...targetProviders].sort((a, b) => {
+      const score = (p: (typeof targetProviders)[number]): number =>
+        (p.id === snap.activeProviderId ? 8 : 0) +
+        (isEnabledOf(p) ? 4 : 0) +
+        (hasKeyOf(p) ? 2 : 0)
+      return score(b) - score(a)
+    })
+
+    const formatLine = (p: (typeof targetProviders)[number]): string => {
+      const enabledText = isEnabledOf(p) ? '已启用' : '已停用'
+      const hasKey = hasKeyOf(p)
       const modelIds = Array.isArray(p.modelIds)
         ? p.modelIds.filter(Boolean)
         : Array.isArray(p.models)
@@ -1123,9 +1135,23 @@ export async function executeButlerLocalTool(
           ? ` · 凭据:${hasKey ? '已配置(已脱敏)' : '未配置'} · 端点:${host}`
           : ` · 凭据:${hasKey ? '已配置' : '未配置'}`
       return `- ${p.name}${isDefault}（${p.type ?? 'openai-chat'}，${enabledText}${diag}${modelsPreview}）`
-    })
+    }
 
-    const enabledCount = targetProviders.filter((p) => p.enabled !== false).length
+    const activeOrConfigured = sortedProviders.filter((p) => isEnabledOf(p) || hasKeyOf(p))
+    const inactiveUnconfiguredCount = sortedProviders.length - activeOrConfigured.length
+    const shouldCompactInactive =
+      !filterName && toolName === 'provider_list' && inactiveUnconfiguredCount > 3
+
+    const lines = shouldCompactInactive
+      ? [
+          ...(activeOrConfigured.length > 0
+            ? activeOrConfigured.map(formatLine)
+            : ['- 暂无已启用或已配置凭据的服务商']),
+          `- 其余 ${inactiveUnconfiguredCount} 个预置服务商当前均为停用且未配置凭据`
+        ]
+      : sortedProviders.map(formatLine)
+
+    const enabledCount = targetProviders.filter(isEnabledOf).length
     const header =
       toolName === 'provider_diagnose'
         ? `模型服务商健康诊断（共 ${targetProviders.length} 个，已启用 ${enabledCount} 个，敏感凭据已脱敏）：`
