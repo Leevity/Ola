@@ -440,6 +440,116 @@ function tryParseRouterJsonTool(
   }
 }
 
+function extractFirstBalancedJsonObject(text: string): string | null {
+  const start = text.indexOf('{')
+  if (start < 0) return null
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth += 1
+    } else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, i + 1)
+    }
+  }
+  return null
+}
+
+function parseSimpleCallArgs(rawArgs: string): Record<string, unknown> {
+  const trimmed = rawArgs.trim()
+  if (!trimmed) return {}
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>
+      }
+    } catch {
+      // fall through to key=value parsing
+    }
+  }
+  const args: Record<string, unknown> = {}
+  const kvRe = /([A-Za-z_][\w-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s)]+))/g
+  let match: RegExpExecArray | null
+  while ((match = kvRe.exec(trimmed))) {
+    const key = match[1]
+    const val = match[2] ?? match[3] ?? match[4] ?? ''
+    if (val === 'true') args[key] = true
+    else if (val === 'false') args[key] = false
+    else if (/^-?\d+(?:\.\d+)?$/.test(val) && match[2] === undefined && match[3] === undefined) {
+      args[key] = Number(val)
+    } else {
+      args[key] = val
+    }
+  }
+  return args
+}
+
+/**
+ * Relaxed fallback parser for lightweight local models (e.g. 0.5B) that identify the right tool
+ * from a matched Skill but omit `<tool_call>` tags — e.g. bare `provider_list`, `provider_list()`,
+ * backtick/fenced JSON, or inline JSON objects. Strictly constrained to `allowedSet` so normal
+ * conversational text is never mis-routed and unauthorized tools are never invoked.
+ */
+export function tryParseRelaxedSkillToolCall(
+  raw: string,
+  allowedSet: ReadonlySet<string>
+): { name: string; args: Record<string, unknown> } | null {
+  if (!raw || allowedSet.size === 0) return null
+  const strippedFence = raw
+    .trim()
+    .replace(/^```(?:json|xml|text|tool_call)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim()
+
+  // 1. Fenced or inline JSON object containing an allowlisted tool name
+  const jsonCandidate = strippedFence.startsWith('{')
+    ? strippedFence
+    : extractFirstBalancedJsonObject(strippedFence)
+  if (jsonCandidate) {
+    const parsed = tryParseRouterJsonTool(jsonCandidate)
+    if (parsed && allowedSet.has(parsed.name)) {
+      return { name: parsed.name, args: parsed.args }
+    }
+  }
+
+  // 2. Bare tool name or function-style call: `provider_list`, `provider_list()`, `settings_update({...})`
+  const unwrapped = strippedFence
+    .replace(/^[`"'\s]+|[`"'\s.;。；:：]+$/g, '')
+    .trim()
+  if (!unwrapped) return null
+
+  const bareLower = unwrapped.toLowerCase()
+  if (allowedSet.has(bareLower)) {
+    return { name: bareLower, args: {} }
+  }
+
+  const fnCallMatch = /^([A-Za-z_][\w-]*)\s*\(([\s\S]*)\)$/.exec(unwrapped)
+  if (fnCallMatch) {
+    const fnName = fnCallMatch[1].toLowerCase()
+    if (allowedSet.has(fnName)) {
+      return { name: fnName, args: parseSimpleCallArgs(fnCallMatch[2]) }
+    }
+  }
+
+  return null
+}
+
 function buildStrictLocalUnavailableText(
   service: Partial<Pick<LocalLlmService, 'getStatus'>>
 ): string {
@@ -563,7 +673,11 @@ export async function runLocalButlerInference(
     if (rawOutput) {
       const parsedCalls = parseButlerToolCalls(rawOutput)
       const routerCall = parsedCalls.length === 0 ? tryParseRouterJsonTool(rawOutput) : null
-      const chosenCall = parsedCalls[0] ?? routerCall
+      const relaxedCall =
+        parsedCalls.length === 0 && !routerCall
+          ? tryParseRelaxedSkillToolCall(rawOutput, allowedSet)
+          : null
+      const chosenCall = parsedCalls[0] ?? routerCall ?? relaxedCall
 
       if (chosenCall) {
         if (!isButlerHostAllowedTool(chosenCall.name) || !allowedSet.has(chosenCall.name)) {

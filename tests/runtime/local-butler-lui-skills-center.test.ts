@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { tryParseRelaxedSkillToolCall } from '../../src/main/local-llm/butler-inference'
 import { ButlerSkillRegistry } from '../../src/main/local-llm/butler-skill-registry'
 import { BUTLER_HOST_ALLOWED_TOOLS } from '../../src/shared/local-llm/butler-skill-contracts'
 
@@ -51,5 +52,46 @@ describe('WP-LUI-4/5: Butler skill matrix completeness and disable filtering', (
     registry.setDisabledSkillIds([])
     const afterReenable = registry.matchSkills('把软件语言改成英文')
     expect(afterReenable.some((m) => m.skill.id === 'app-settings-config')).toBe(true)
+  })
+
+  it('parses relaxed 0.5B skill tool outputs strictly within the matched allowlist', () => {
+    const allowed = new Set(['provider_list', 'provider_prepare_config', 'settings_update'])
+
+    expect(tryParseRelaxedSkillToolCall('provider_list', allowed)).toEqual({
+      name: 'provider_list',
+      args: {}
+    })
+    expect(tryParseRelaxedSkillToolCall('`provider_list`', allowed)).toEqual({
+      name: 'provider_list',
+      args: {}
+    })
+    expect(tryParseRelaxedSkillToolCall('provider_list()', allowed)).toEqual({
+      name: 'provider_list',
+      args: {}
+    })
+    expect(
+      tryParseRelaxedSkillToolCall('```json\n{"name":"provider_list","arguments":{}}\n```', allowed)
+    ).toEqual({
+      name: 'provider_list',
+      args: {}
+    })
+    expect(
+      tryParseRelaxedSkillToolCall('我将调用 {"name":"provider_prepare_config","arguments":{"providerQuery":"DeepSeek"}}', allowed)
+    ).toEqual({
+      name: 'provider_prepare_config',
+      args: { providerQuery: 'DeepSeek' }
+    })
+    expect(
+      tryParseRelaxedSkillToolCall('settings_update(key="language", value="zh")', allowed)
+    ).toEqual({
+      name: 'settings_update',
+      args: { key: 'language', value: 'zh' }
+    })
+    // Reject tools outside the matched Skill allowlist
+    expect(tryParseRelaxedSkillToolCall('run_shell', allowed)).toBeNull()
+    // Do not mis-trigger on normal natural-language replies mentioning a tool name
+    expect(
+      tryParseRelaxedSkillToolCall('你可以在设置页查看模型，或者调用 provider_list 工具来列出配置。', allowed)
+    ).toBeNull()
   })
 })
