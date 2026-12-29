@@ -16,7 +16,12 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { cn } from '@renderer/lib/utils'
 import { useOlaAIButlerStore } from '@renderer/stores/ola-ai-butler-store'
-import type { LocalLlmHubBindManifest } from '../../../../shared/local-llm/contracts'
+import {
+  resolveLocalModelCategory,
+  resolveLocalModelProfile,
+  type LocalLlmHubBindManifest,
+  type LocalModelListItem
+} from '../../../../shared/local-llm/contracts'
 
 const REMOTE_PLACEHOLDER = ['http:', '//', '192.168.1.50:8089/v1'].join('')
 
@@ -64,6 +69,136 @@ export function OlaAIModelDrawer(): React.JSX.Element {
 
   const isRemoteActive = status?.endpointSource === 'remote' && Boolean(status.remoteEndpoint)
   const visibleError = localError || error
+
+  const olaNativeModels = models.filter((m) => resolveLocalModelCategory(m) === 'ola-native')
+  const generalEdgeModels = models.filter((m) => resolveLocalModelCategory(m) === 'general-edge')
+
+  const renderModelCard = (model: LocalModelListItem): React.JSX.Element => {
+    const isRec = hardware?.recommendedModelId === model.id
+    const hasUpdate = Boolean(model.installed && model.updateAvailable)
+    const isIncompatible = model.compatible === false
+    const profile = resolveLocalModelProfile(model)
+    return (
+      <div
+        key={model.id}
+        data-testid={`local-model-card-${model.id}`}
+        className={cn(
+          'rounded-lg border p-2.5',
+          model.active && !isRemoteActive
+            ? 'border-primary/60 bg-primary/5'
+            : 'border-border/70 bg-background'
+        )}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+              <span className="truncate">{model.displayName}</span>
+              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {profile === 'ola-router'
+                  ? t('olaAi.models.profileRouter', { defaultValue: 'Ola Router' })
+                  : t('olaAi.models.profileGeneral', { defaultValue: 'General' })}
+              </span>
+              {model.toolContractVersion ? (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {model.toolContractVersion}
+                </span>
+              ) : null}
+              {isRec ? (
+                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                  {t('olaAi.models.recommendedBadge', { defaultValue: 'Recommended' })}
+                </span>
+              ) : null}
+              {hasUpdate ? (
+                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                  {t('olaAi.models.updateBadge', { defaultValue: 'Update available' })}
+                </span>
+              ) : null}
+              {isIncompatible ? (
+                <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+                  {t('olaAi.models.incompatibleBadge', { defaultValue: 'Incompatible' })}
+                </span>
+              ) : null}
+            </div>
+            <div className="mt-0.5 text-[10px] text-muted-foreground">
+              {model.quant} · {formatBytes(model.installedSizeBytes ?? model.sizeBytes)} ·{' '}
+              {t('olaAi.models.minRam', { defaultValue: 'Min RAM' })} {model.minRamGB} GB · ctx{' '}
+              {model.contextLength}
+            </div>
+            {model.description ? (
+              <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+                {model.description}
+              </p>
+            ) : null}
+            {model.capabilities && model.capabilities.length > 0 ? (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {model.capabilities.map((cap) => (
+                  <span
+                    key={cap}
+                    className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[9px] text-muted-foreground"
+                  >
+                    {cap}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {model.installed ? (
+              <>
+                {hasUpdate ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={isBusy || isDownloading}
+                    className="h-6 border-amber-500/40 px-2 text-[11px] text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                    onClick={() => void downloadModel(model.id)}
+                    title={t('olaAi.models.updateTitle', {
+                      defaultValue: 'Download latest verified weights and replace atomically'
+                    })}
+                  >
+                    <RefreshCw className="mr-1 size-3" />
+                    {t('olaAi.models.update', { defaultValue: 'Update' })}
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant={model.active && !isRemoteActive ? 'secondary' : 'default'}
+                  disabled={isBusy || isIncompatible}
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => void switchModel(model.id, true)}
+                >
+                  <Play className="mr-1 size-3" />
+                  {model.active && !isRemoteActive
+                    ? t('olaAi.models.active', { defaultValue: 'Active' })
+                    : t('olaAi.models.use', { defaultValue: 'Use' })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
+                  onClick={() => void deleteModel(model.id)}
+                  title={t('olaAi.models.delete', { defaultValue: 'Uninstall model' })}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isDownloading}
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void downloadModel(model.id)}
+              >
+                <Download className="mr-1 size-3" />
+                {t('olaAi.models.download', { defaultValue: 'Install' })}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   const handleBindRemote = async (): Promise<void> => {
     setLocalError(null)
@@ -440,108 +575,42 @@ export function OlaAIModelDrawer(): React.JSX.Element {
         </div>
       ) : null}
 
-      <div className="mt-2 space-y-2">
-        {models.map((model) => {
-          const isRec = hardware?.recommendedModelId === model.id
-          const hasUpdate = Boolean(model.installed && model.updateAvailable)
-          const isIncompatible = model.compatible === false
-          return (
-            <div
-              key={model.id}
-              className={cn(
-                'rounded-lg border p-2.5',
-                model.active && !isRemoteActive
-                  ? 'border-primary/60 bg-primary/5'
-                  : 'border-border/70 bg-background'
-              )}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-                    <span className="truncate">{model.displayName}</span>
-                    {model.toolContractVersion ? (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                        {model.toolContractVersion}
-                      </span>
-                    ) : null}
-                    {isRec ? (
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                        {t('olaAi.models.recommendedBadge', { defaultValue: 'Recommended' })}
-                      </span>
-                    ) : null}
-                    {hasUpdate ? (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                        {t('olaAi.models.updateBadge', { defaultValue: 'Update available' })}
-                      </span>
-                    ) : null}
-                    {isIncompatible ? (
-                      <span className="rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-                        {t('olaAi.models.incompatibleBadge', { defaultValue: 'Incompatible' })}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="mt-0.5 text-[10px] text-muted-foreground">
-                    {model.quant} · {formatBytes(model.installedSizeBytes ?? model.sizeBytes)} ·{' '}
-                    {t('olaAi.models.minRam', { defaultValue: 'Min RAM' })} {model.minRamGB} GB
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {model.installed ? (
-                    <>
-                      {hasUpdate ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isBusy || isDownloading}
-                          className="h-6 border-amber-500/40 px-2 text-[11px] text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
-                          onClick={() => void downloadModel(model.id)}
-                          title={t('olaAi.models.updateTitle', {
-                            defaultValue: 'Download latest verified weights and replace atomically'
-                          })}
-                        >
-                          <RefreshCw className="mr-1 size-3" />
-                          {t('olaAi.models.update', { defaultValue: 'Update' })}
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant={model.active && !isRemoteActive ? 'secondary' : 'default'}
-                        disabled={isBusy || isIncompatible}
-                        className="h-6 px-2 text-[11px]"
-                        onClick={() => void switchModel(model.id, true)}
-                      >
-                        <Play className="mr-1 size-3" />
-                        {model.active && !isRemoteActive
-                          ? t('olaAi.models.active', { defaultValue: 'Active' })
-                          : t('olaAi.models.use', { defaultValue: 'Use' })}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 w-6 p-0 text-muted-foreground hover:text-destructive"
-                        onClick={() => void deleteModel(model.id)}
-                        title={t('olaAi.models.delete', { defaultValue: 'Uninstall model' })}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={isDownloading}
-                      className="h-6 px-2 text-[11px]"
-                      onClick={() => void downloadModel(model.id)}
-                    >
-                      <Download className="mr-1 size-3" />
-                      {t('olaAi.models.download', { defaultValue: 'Install' })}
-                    </Button>
-                  )}
-                </div>
-              </div>
+      <div className="mt-2.5 space-y-3" data-testid="local-models-dual-catalog">
+        {olaNativeModels.length > 0 ? (
+          <section data-testid="local-models-section-ola-native" className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-foreground">
+                {t('olaAi.models.sectionOlaNative', {
+                  defaultValue: 'Ola Native Models (Fast Routing)'
+                })}
+              </span>
+              <span className="text-[10px] text-muted-foreground">
+                {t('olaAi.models.sectionOlaNativeHint', {
+                  defaultValue: 'Fine-tuned 0.5B · low RAM'
+                })}
+              </span>
             </div>
-          )
-        })}
+            <div className="space-y-2">{olaNativeModels.map(renderModelCard)}</div>
+          </section>
+        ) : null}
+
+        {generalEdgeModels.length > 0 ? (
+          <section data-testid="local-models-section-general-edge" className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-foreground">
+                {t('olaAi.models.sectionGeneralEdge', {
+                  defaultValue: 'General Edge Models (Skill Reasoning & Q&A)'
+                })}
+              </span>
+              <span className="text-[10px] text-muted-foreground">
+                {t('olaAi.models.sectionGeneralEdgeHint', {
+                  defaultValue: 'Built-in GGUF chat template'
+                })}
+              </span>
+            </div>
+            <div className="space-y-2">{generalEdgeModels.map(renderModelCard)}</div>
+          </section>
+        ) : null}
       </div>
     </div>
   )

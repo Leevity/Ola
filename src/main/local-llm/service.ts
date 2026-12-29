@@ -10,6 +10,8 @@ import path from 'node:path'
 import {
   DEFAULT_LOCAL_LLM_RUNTIME_CONFIG,
   normalizeLocalLlmRuntimeConfig,
+  resolveLocalModelProfile,
+  shouldUseRouterTemplate,
   type HardwareProbeResult,
   type InstalledLocalModel,
   type LocalLlmEndpointInfo,
@@ -177,7 +179,8 @@ export class LocalLlmService extends EventEmitter {
       contextLength,
       threads: cfg.threads,
       gpuLayers: cfg.gpuLayers,
-      idleUnloadMs: cfg.idleUnloadMs
+      idleUnloadMs: cfg.idleUnloadMs,
+      useRouterTemplate: shouldUseRouterTemplate(installed)
     }
   }
 
@@ -239,6 +242,7 @@ export class LocalLlmService extends EventEmitter {
       activeModelId: activeModel?.id ?? null,
       activeModelDisplayName: activeModel?.displayName ?? null,
       activeModelTier: activeModel?.tier ?? null,
+      activeModelProfile: activeModel ? resolveLocalModelProfile(activeModel) : null,
       endpoint: endpoint?.baseUrl ?? null,
       endpointSource: endpoint ? 'local' : null,
       remoteEndpoint: null,

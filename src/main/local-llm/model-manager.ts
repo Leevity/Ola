@@ -23,13 +23,17 @@ import {
   LOCAL_LLM_SUPPORTED_TOOL_CONTRACTS,
   LOCAL_LLM_TOOL_CONTRACT_VERSION,
   recommendLocalModelTier,
+  resolveLocalModelCategory,
+  resolveLocalModelProfile,
+  shouldUseRouterTemplate,
   validateLocalModelManifest,
   type HardwareProbeResult,
   type InstalledLocalModel,
   type LocalModelDownloadProgress,
   type LocalModelListItem,
   type LocalModelManifest,
-  type LocalModelManifestEntry
+  type LocalModelManifestEntry,
+  type LocalModelProfile
 } from '../../shared/local-llm/contracts'
 import bundledManifest from '../../shared/local-llm/models-manifest.json'
 import { createLogger } from '../../shared/logger'
@@ -422,6 +426,9 @@ export class LocalModelManager extends EventEmitter {
         : true
       items.push({
         ...entry,
+        modelProfile: resolveLocalModelProfile(installed ?? entry),
+        category: resolveLocalModelCategory(installed ?? entry),
+        useRouterTemplate: shouldUseRouterTemplate(installed ?? entry),
         installed: exists,
         active: exists && activeId === entry.id,
         source: installed?.source ?? 'catalog',
@@ -447,6 +454,11 @@ export class LocalModelManager extends EventEmitter {
         ...(installed.toolContractVersion
           ? { toolContractVersion: installed.toolContractVersion }
           : {}),
+        modelProfile: resolveLocalModelProfile(installed),
+        category: resolveLocalModelCategory(installed),
+        useRouterTemplate: shouldUseRouterTemplate(installed),
+        ...(installed.description ? { description: installed.description } : {}),
+        ...(installed.capabilities ? { capabilities: installed.capabilities } : {}),
         sizeBytes: installed.sizeBytes,
         sha256: installed.sha256 ?? '',
         minRamGB: 0,
@@ -554,6 +566,9 @@ export class LocalModelManager extends EventEmitter {
                 `SHA-256 mismatch for ${entry.id}: expected ${entry.sha256.slice(0, 12)}..., got ${digest.slice(0, 12)}...`
               )
             }
+          } else {
+            // Manifest carries a placeholder digest (e.g. external general-edge mirror); compute and record actual SHA-256.
+            digest = await computeFileSha256(partPath)
           }
 
           this.emitDownload({
@@ -577,6 +592,11 @@ export class LocalModelManager extends EventEmitter {
             tier: entry.tier,
             quant: entry.quant,
             toolContractVersion: entry.toolContractVersion ?? this.manifest.toolContractVersion,
+            modelProfile: resolveLocalModelProfile(entry),
+            category: resolveLocalModelCategory(entry),
+            useRouterTemplate: shouldUseRouterTemplate(entry),
+            ...(entry.description ? { description: entry.description } : {}),
+            ...(entry.capabilities ? { capabilities: entry.capabilities } : {}),
             sizeBytes: stats.size,
             filePath: finalPath,
             sha256: digest || undefined,
@@ -761,6 +781,9 @@ export class LocalModelManager extends EventEmitter {
       displayName: displayName?.trim() || modelId,
       tier: 'custom',
       quant: 'custom',
+      modelProfile: 'general-instruct',
+      category: 'general-edge',
+      useRouterTemplate: false,
       sizeBytes: fs.statSync(destPath).size,
       filePath: destPath,
       sha256,
@@ -776,6 +799,22 @@ export class LocalModelManager extends EventEmitter {
     }
     this.saveRegistry(registry)
     return installed
+  }
+
+  setModelProfile(modelId: string, profile: LocalModelProfile): InstalledLocalModel {
+    const installed = this.getInstalledModel(modelId)
+    if (!installed) {
+      throw new Error(`Model is not installed: ${modelId}`)
+    }
+    const registry = this.loadRegistry()
+    const updated: InstalledLocalModel = {
+      ...installed,
+      modelProfile: profile,
+      useRouterTemplate: profile === 'ola-router'
+    }
+    registry.models[modelId] = updated
+    this.saveRegistry(registry)
+    return updated
   }
 
   deleteModel(modelId: string): boolean {

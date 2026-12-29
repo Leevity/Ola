@@ -8,6 +8,11 @@
       "tier": "lite",
       "quant": "Q4_K_M",
       "toolContractVersion": "v5",
+      "modelProfile": "ola-router",
+      "category": "ola-native",
+      "useRouterTemplate": true,
+      "description": "Ola 专属微调 0.5B 轻量路由模型，极低内存占用，适合快速本地工具与 Skill 调度。",
+      "capabilities": ["快速路由", "低内存", "Skill 调度"],
       "sizeBytes": 397813184,
       "sha256": "74a82cf17a68c8cfda6b0b0104ce1d09b63461197df8f3d891d6c546c4944de0",
       "minRamGB": 6,
@@ -29,6 +34,11 @@
       "tier": "standard",
       "quant": "Q8_0",
       "toolContractVersion": "v5",
+      "modelProfile": "ola-router",
+      "category": "ola-native",
+      "useRouterTemplate": true,
+      "description": "Ola 专属微调 0.5B 标准精度路由模型，本地工具调用与意图识别更精准。",
+      "capabilities": ["快速路由", "高精度", "Skill 调度"],
       "sizeBytes": 531073472,
       "sha256": "fb98a6c40582a6a5ae71673158cb660fcd06eec2d25a6595decceca65f9b4171",
       "minRamGB": 8,
@@ -41,6 +51,72 @@
       "recommended": {
         "desktop": true
       }
+    },
+    {
+      "id": "qwen2.5-1.5b-instruct-q4_k_m",
+      "displayName": "Qwen2.5 1.5B Instruct (轻量通用)",
+      "tier": "lite",
+      "quant": "Q4_K_M",
+      "toolContractVersion": "v5",
+      "modelProfile": "general-instruct",
+      "category": "general-edge",
+      "useRouterTemplate": false,
+      "description": "轻量通用端侧模型，8GB 内存即可流畅运行，兼顾纯本地问答与 Skill 指导执行。",
+      "capabilities": ["通用问答", "Skill 执行", "8GB+ 内存"],
+      "sizeBytes": 1117320768,
+      "sha256": "<verified-sha256-on-download>",
+      "minRamGB": 8,
+      "minVramGB": 0,
+      "supportedPlatforms": ["desktop"],
+      "urls": [
+        "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+      ],
+      "contextLength": 4096
+    },
+    {
+      "id": "qwen2.5-3b-instruct-q4_k_m",
+      "displayName": "Qwen2.5 3B Instruct (均衡通用)",
+      "tier": "standard",
+      "quant": "Q4_K_M",
+      "toolContractVersion": "v5",
+      "modelProfile": "general-instruct",
+      "category": "general-edge",
+      "useRouterTemplate": false,
+      "description": "均衡通用端侧模型，支持 8K 上下文，中文理解与多步骤 Skill 遵循能力更强。",
+      "capabilities": ["通用问答", "Skill 执行", "8K 上下文", "12GB+ 内存"],
+      "sizeBytes": 2104932736,
+      "sha256": "<verified-sha256-on-download>",
+      "minRamGB": 12,
+      "minVramGB": 2,
+      "supportedPlatforms": ["desktop"],
+      "urls": [
+        "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+        "https://modelscope.cn/models/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/master/qwen2.5-3b-instruct-q4_k_m.gguf"
+      ],
+      "contextLength": 8192
+    },
+    {
+      "id": "qwen2.5-7b-instruct-q4_k_m",
+      "displayName": "Qwen2.5 7B Instruct (进阶通用)",
+      "tier": "pro",
+      "quant": "Q4_K_M",
+      "toolContractVersion": "v5",
+      "modelProfile": "general-instruct",
+      "category": "general-edge",
+      "useRouterTemplate": false,
+      "description": "进阶通用端侧模型，适合 16GB+ 内存或独显/Apple Silicon 设备，复杂诊断与总结效果更佳。",
+      "capabilities": ["通用问答", "复杂诊断", "Skill 执行", "16GB+ 内存"],
+      "sizeBytes": 4683075264,
+      "sha256": "<verified-sha256-on-download>",
+      "minRamGB": 16,
+      "minVramGB": 4,
+      "supportedPlatforms": ["desktop"],
+      "urls": [
+        "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/main/qwen2.5-7b-instruct-q4_k_m.gguf",
+        "https://modelscope.cn/models/Qwen/Qwen2.5-7B-Instruct-GGUF/resolve/master/qwen2.5-7b-instruct-q4_k_m.gguf"
+      ],
+      "contextLength": 8192
     }
   ]
 }

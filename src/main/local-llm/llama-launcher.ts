@@ -51,6 +51,7 @@ export interface LlamaStartParams {
   threads?: number
   gpuLayers?: number
   idleUnloadMs?: number
+  useRouterTemplate?: boolean
 }
 
 export function generateLlamaApiToken(): string {
@@ -316,12 +317,14 @@ export class LlamaLauncher extends EventEmitter {
       '--ctx-size',
       String(contextLength),
       '--api-key',
-      token,
-      '--skip-chat-parsing'
+      token
     ]
-    const routerTemplatePath = this.getRouterTemplatePath()
-    if (routerTemplatePath) {
-      args.push('--jinja', '--chat-template-file', routerTemplatePath)
+    if (params.useRouterTemplate === true) {
+      args.push('--skip-chat-parsing')
+      const routerTemplatePath = this.getRouterTemplatePath()
+      if (routerTemplatePath) {
+        args.push('--jinja', '--chat-template-file', routerTemplatePath)
+      }
     }
     if (params.threads && params.threads > 0) {
       args.push('--threads', String(Math.floor(params.threads)))

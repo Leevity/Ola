@@ -91,6 +91,42 @@ export function normalizeLocalLlmRuntimeConfig(
 
 export type LocalModelTier = 'lite' | 'standard' | 'pro' | 'custom'
 export type LocalModelPlatform = 'desktop' | 'ios' | 'android'
+export type LocalModelProfile = 'ola-router' | 'general-instruct'
+export type LocalModelCategory = 'ola-native' | 'general-edge'
+
+export function resolveLocalModelProfile(model: {
+  id: string
+  modelProfile?: LocalModelProfile
+  source?: LocalModelSource
+}): LocalModelProfile {
+  if (model.modelProfile === 'ola-router' || model.modelProfile === 'general-instruct') {
+    return model.modelProfile
+  }
+  if (model.source === 'imported') return 'general-instruct'
+  return model.id.startsWith('ola-butler-') ? 'ola-router' : 'general-instruct'
+}
+
+export function resolveLocalModelCategory(model: {
+  id: string
+  category?: LocalModelCategory
+  modelProfile?: LocalModelProfile
+  source?: LocalModelSource
+}): LocalModelCategory {
+  if (model.category === 'ola-native' || model.category === 'general-edge') {
+    return model.category
+  }
+  return resolveLocalModelProfile(model) === 'ola-router' ? 'ola-native' : 'general-edge'
+}
+
+export function shouldUseRouterTemplate(model: {
+  id: string
+  modelProfile?: LocalModelProfile
+  useRouterTemplate?: boolean
+  source?: LocalModelSource
+}): boolean {
+  if (typeof model.useRouterTemplate === 'boolean') return model.useRouterTemplate
+  return resolveLocalModelProfile(model) === 'ola-router'
+}
 
 export interface LocalModelRecommendations {
   ios?: boolean
@@ -106,6 +142,11 @@ export interface LocalModelManifestEntry {
   tier: LocalModelTier
   quant: string
   toolContractVersion?: string
+  modelProfile?: LocalModelProfile
+  category?: LocalModelCategory
+  useRouterTemplate?: boolean
+  description?: string
+  capabilities?: string[]
   sizeBytes: number
   sha256: string
   minRamGB: number
@@ -130,6 +171,11 @@ export interface InstalledLocalModel {
   tier: LocalModelTier
   quant: string
   toolContractVersion?: string
+  modelProfile?: LocalModelProfile
+  category?: LocalModelCategory
+  useRouterTemplate?: boolean
+  description?: string
+  capabilities?: string[]
   sizeBytes: number
   filePath: string
   sha256?: string
@@ -229,6 +275,7 @@ export interface LocalLlmStatusSnapshot {
   activeModelId: string | null
   activeModelDisplayName: string | null
   activeModelTier: LocalModelTier | null
+  activeModelProfile?: LocalModelProfile | null
   endpoint: string | null
   endpointSource?: 'local' | 'remote' | null
   remoteEndpoint?: RemoteLocalLlmEndpointPublicInfo | null
@@ -342,7 +389,13 @@ export function validateLocalModelManifest(
 
     const sha256 = typeof entry.sha256 === 'string' ? entry.sha256.trim() : ''
     const isPlaceholder = sha256.startsWith('<') && sha256.endsWith('>')
-    if (!SHA256_PATTERN.test(sha256) && !(options.allowPlaceholderSha && isPlaceholder)) {
+    const isGeneralEdgeDeferredSha =
+      entry.category === 'general-edge' && sha256 === '<verified-sha256-on-download>'
+    if (
+      !SHA256_PATTERN.test(sha256) &&
+      !isGeneralEdgeDeferredSha &&
+      !(options.allowPlaceholderSha && isPlaceholder)
+    ) {
       errors.push(`${prefix}.sha256 must be a 64-character hex string.`)
     }
 
@@ -389,6 +442,24 @@ export function validateLocalModelManifest(
           ? toolContractVersion.trim()
           : undefined
 
+    const modelProfile =
+      entry.modelProfile === 'ola-router' || entry.modelProfile === 'general-instruct'
+        ? entry.modelProfile
+        : undefined
+    const category =
+      entry.category === 'ola-native' || entry.category === 'general-edge'
+        ? entry.category
+        : undefined
+    const useRouterTemplate =
+      typeof entry.useRouterTemplate === 'boolean' ? entry.useRouterTemplate : undefined
+    const description =
+      typeof entry.description === 'string' && entry.description.trim()
+        ? entry.description.trim()
+        : undefined
+    const capabilities = Array.isArray(entry.capabilities)
+      ? entry.capabilities.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : undefined
+
     if (errors.length === 0 || !isRecord(entry.recommended)) {
       models.push({
         id,
@@ -396,6 +467,11 @@ export function validateLocalModelManifest(
         tier,
         quant,
         ...(entryContractVersion ? { toolContractVersion: entryContractVersion } : {}),
+        ...(modelProfile ? { modelProfile } : {}),
+        ...(category ? { category } : {}),
+        ...(useRouterTemplate !== undefined ? { useRouterTemplate } : {}),
+        ...(description ? { description } : {}),
+        ...(capabilities && capabilities.length > 0 ? { capabilities } : {}),
         sizeBytes: sizeBytes as number,
         sha256,
         minRamGB: minRamGB as number,
