@@ -28,6 +28,7 @@ export interface ButlerSkillRegistryOptions {
   userSkillsDir?: string
   resourcesPath?: string
   repoRoot?: string
+  getDisabledSkillIds?: () => string[]
 }
 
 export function resolveBuiltinButlerSkillsDir(
@@ -111,21 +112,45 @@ function tokenize(text: string): string[] {
 export class ButlerSkillRegistry {
   private readonly options: ButlerSkillRegistryOptions
   private cachedSkills: ButlerSkillDefinition[] | null = null
+  private disabledSkillIdsOverride: Set<string> | null = null
 
   constructor(options: ButlerSkillRegistryOptions = {}) {
     this.options = options
   }
 
-  reload(): ButlerSkillDefinition[] {
-    const builtinDir = resolveBuiltinButlerSkillsDir(this.options)
-    let userDir: string | null = this.options.userSkillsDir ?? null
-    if (!userDir) {
+  getUserSkillsDir(): string | null {
+    if (this.options.userSkillsDir) return this.options.userSkillsDir
+    try {
+      return path.join(olaDataRoot(), 'butler-skills')
+    } catch {
+      return null
+    }
+  }
+
+  setDisabledSkillIds(ids: string[]): void {
+    this.disabledSkillIdsOverride = new Set(ids.map((id) => id.trim()).filter(Boolean))
+  }
+
+  private getDisabledSet(): Set<string> {
+    if (this.disabledSkillIdsOverride) return this.disabledSkillIdsOverride
+    if (typeof this.options.getDisabledSkillIds === 'function') {
       try {
-        userDir = path.join(olaDataRoot(), 'butler-skills')
+        return new Set(
+          this.options
+            .getDisabledSkillIds()
+            .map((id) => id.trim())
+            .filter(Boolean)
+        )
       } catch {
-        userDir = null
+        return new Set()
       }
     }
+    return new Set()
+  }
+
+  reload(): ButlerSkillDefinition[] {
+    const builtinDir = resolveBuiltinButlerSkillsDir(this.options)
+    const userDir = this.getUserSkillsDir()
 
     const byId = new Map<string, ButlerSkillDefinition>()
     for (const skill of loadSkillsFromDir(builtinDir, 'builtin')) {
@@ -136,11 +161,18 @@ export class ButlerSkillRegistry {
     }
 
     this.cachedSkills = [...byId.values()]
-    return this.cachedSkills
+    return this.listSkills()
   }
 
   listSkills(): ButlerSkillDefinition[] {
-    return this.cachedSkills ? [...this.cachedSkills] : this.reload()
+    if (!this.cachedSkills) {
+      this.reload()
+    }
+    const disabled = this.getDisabledSet()
+    return (this.cachedSkills ?? []).map((skill) => ({
+      ...skill,
+      enabled: !disabled.has(skill.id)
+    }))
   }
 
   getSkill(id: string): ButlerSkillDefinition | null {
@@ -149,6 +181,7 @@ export class ButlerSkillRegistry {
 
   /**
    * Stage 1: Recall top-K skills using trigger hits + title/description token overlap.
+   * Disabled skills are strictly excluded.
    */
   matchSkills(
     prompt: string,
@@ -163,6 +196,7 @@ export class ButlerSkillRegistry {
     const matches: ButlerSkillMatch[] = []
 
     for (const skill of this.listSkills()) {
+      if (!skill.enabled) continue
       let score = 0
       const matchedTriggers: string[] = []
 

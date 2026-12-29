@@ -3,7 +3,8 @@
  * All handlers validate trusted renderer sender frames before accessing local services.
  */
 
-import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import fs from 'node:fs'
+import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { IPC } from '../../shared/ipc/contract'
 import type {
   LocalLlmStatusSnapshot,
@@ -405,7 +406,48 @@ export function registerLocalLlmHandlers(): void {
 
   ipcMain.handle(IPC.LOCAL_LLM_LIST_SKILLS, async (event) => {
     assertTrustedSender(event)
-    return getButlerSkillRegistry().listSkills()
+    const registry = getButlerSkillRegistry()
+    registry.setDisabledSkillIds(service.getRuntimeConfig().disabledSkillIds ?? [])
+    return registry.listSkills()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_TOGGLE_SKILL, async (event, payload: unknown) => {
+    assertTrustedSender(event)
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('toggle-skill payload must be an object.')
+    }
+    const { skillId, enabled } = payload as { skillId?: unknown; enabled?: unknown }
+    if (typeof skillId !== 'string' || !skillId.trim()) {
+      throw new Error('skillId must be a non-empty string.')
+    }
+    if (typeof enabled !== 'boolean') {
+      throw new Error('enabled must be a boolean.')
+    }
+    const id = skillId.trim()
+    const currentDisabled = new Set(service.getRuntimeConfig().disabledSkillIds ?? [])
+    if (enabled) currentDisabled.delete(id)
+    else currentDisabled.add(id)
+    const nextDisabled = [...currentDisabled]
+    await service.updateRuntimeConfig({ disabledSkillIds: nextDisabled }, { restartIfRunning: false })
+    const registry = getButlerSkillRegistry()
+    registry.setDisabledSkillIds(nextDisabled)
+    return registry.listSkills()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_RELOAD_SKILLS, async (event) => {
+    assertTrustedSender(event)
+    const registry = getButlerSkillRegistry()
+    registry.setDisabledSkillIds(service.getRuntimeConfig().disabledSkillIds ?? [])
+    return registry.reload()
+  })
+
+  ipcMain.handle(IPC.LOCAL_LLM_OPEN_SKILLS_DIR, async (event) => {
+    assertTrustedSender(event)
+    const dir = getButlerSkillRegistry().getUserSkillsDir()
+    if (!dir) return { ok: false, error: 'skills_dir_unavailable' }
+    await fs.promises.mkdir(dir, { recursive: true })
+    const err = await shell.openPath(dir)
+    return err ? { ok: false, path: dir, error: err } : { ok: true, path: dir }
   })
 
   ipcMain.handle(IPC.LOCAL_LLM_TEST_PROVIDER_DRAFT, async (event, payload: unknown) => {

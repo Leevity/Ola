@@ -7,14 +7,24 @@
 
 export type ButlerSkillRisk = 'low' | 'medium' | 'high'
 export type ButlerSkillSource = 'builtin' | 'user'
+export type ButlerSkillCategory =
+  | 'system-config'
+  | 'provider-setup'
+  | 'diagnostics'
+  | 'automation'
+  | 'onboarding'
 
 export interface ButlerSkillDefinition {
   id: string
   title: string
   description: string
+  category: ButlerSkillCategory
   triggers: string[]
+  examples: string[]
   allowedTools: string[]
   risk: ButlerSkillRisk
+  enabled: boolean
+  multiTurn?: boolean
   steps: string
   source: ButlerSkillSource
 }
@@ -312,9 +322,20 @@ export function parseButlerSkillMarkdown(
   let id = fallbackId?.trim() ?? ''
   let title = ''
   let description = ''
+  let category: ButlerSkillCategory = 'diagnostics'
   let triggers: string[] = []
+  let examples: string[] = []
   let allowedTools: string[] = []
   let risk: ButlerSkillRisk = 'low'
+  let multiTurn: boolean | undefined
+
+  const VALID_CATEGORIES = new Set<ButlerSkillCategory>([
+    'system-config',
+    'provider-setup',
+    'diagnostics',
+    'automation',
+    'onboarding'
+  ])
 
   for (const line of frontmatter.split('\n')) {
     const colonIdx = line.indexOf(':')
@@ -324,11 +345,19 @@ export function parseButlerSkillMarkdown(
     if (key === 'id') id = stripQuotes(value)
     else if (key === 'title') title = stripQuotes(value)
     else if (key === 'description') description = stripQuotes(value)
-    else if (key === 'triggers') triggers = parseYamlStringArray(value)
+    else if (key === 'category') {
+      const c = stripQuotes(value).toLowerCase() as ButlerSkillCategory
+      if (VALID_CATEGORIES.has(c)) category = c
+    } else if (key === 'triggers') triggers = parseYamlStringArray(value)
+    else if (key === 'examples') examples = parseYamlStringArray(value)
     else if (key === 'allowedTools') allowedTools = parseYamlStringArray(value)
     else if (key === 'risk') {
       const r = stripQuotes(value).toLowerCase()
       if (r === 'low' || r === 'medium' || r === 'high') risk = r
+    } else if (key === 'multiTurn') {
+      const b = stripQuotes(value).toLowerCase()
+      if (b === 'true') multiTurn = true
+      else if (b === 'false') multiTurn = false
     }
   }
 
@@ -342,9 +371,13 @@ export function parseButlerSkillMarkdown(
     id,
     title,
     description: description || title,
+    category,
     triggers,
+    examples,
     allowedTools: sanitizedTools,
     risk,
+    enabled: true,
+    ...(multiTurn !== undefined ? { multiTurn } : {}),
     steps: body,
     source
   }

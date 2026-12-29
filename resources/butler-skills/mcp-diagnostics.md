@@ -1,8 +1,10 @@
 ---
 id: mcp-diagnostics
 title: MCP 服务状态查询与启停
-description: 查看已配置的 MCP 服务器状态、排查连接失败或启用/停用指定服务
+description: 查看已配置的 MCP 服务器状态、排查连接失败或经确认后启用/停用指定服务
+category: diagnostics
 triggers: ["mcp", "插件", "工具服务", "mcp状态", "连不上", "启用mcp", "停用mcp", "关闭mcp"]
+examples: ["查看当前 MCP 服务状态", "排查 MCP 连接失败原因"]
 allowedTools: ["mcp_list", "mcp_toggle"]
 risk: medium
 ---

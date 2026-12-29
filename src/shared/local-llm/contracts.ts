@@ -22,6 +22,7 @@ export interface LocalLlmRuntimeConfig {
   temperature: number
   topP: number
   maxTokens: number
+  disabledSkillIds?: string[]
 }
 
 export const DEFAULT_LOCAL_LLM_RUNTIME_CONFIG: Readonly<LocalLlmRuntimeConfig> = Object.freeze({
@@ -33,7 +34,8 @@ export const DEFAULT_LOCAL_LLM_RUNTIME_CONFIG: Readonly<LocalLlmRuntimeConfig> =
   gpuLayers: -1,
   temperature: 0.3,
   topP: 0.9,
-  maxTokens: 512
+  maxTokens: 512,
+  disabledSkillIds: []
 })
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number, integer = false): number {
@@ -85,7 +87,13 @@ export function normalizeLocalLlmRuntimeConfig(
       64,
       4096,
       true
-    )
+    ),
+    disabledSkillIds: Array.isArray(input.disabledSkillIds)
+      ? input.disabledSkillIds
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => id.trim())
+          .filter((id, idx, arr) => arr.indexOf(id) === idx)
+      : []
   }
 }
 

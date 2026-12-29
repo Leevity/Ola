@@ -2,7 +2,9 @@
 id: sync-and-mesh-status
 title: 账号同步与 Mesh 节点状态
 description: 查看 E2EE 账号同步与 Mesh 在线节点摘要，或经用户确认后开启/关闭同步
+category: automation
 triggers: ["同步", "sync", "mesh", "在线节点", "云同步", "多端同步", "开启同步", "关闭同步"]
+examples: ["查看账号同步状态", "开启多端 E2EE 同步"]
 allowedTools: ["sync_status", "sync_toggle"]
 risk: medium
 ---
