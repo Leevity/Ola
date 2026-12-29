@@ -45,6 +45,7 @@ export function OlaAIChatPane(): React.JSX.Element {
   const confirmPendingAction = useOlaAIButlerStore((s) => s.confirmPendingAction)
   const confirmButlerToolAction = useOlaAIButlerStore((s) => s.confirmButlerToolAction)
   const rejectButlerToolAction = useOlaAIButlerStore((s) => s.rejectButlerToolAction)
+  const undoButlerSettingsPatch = useOlaAIButlerStore((s) => s.undoButlerSettingsPatch)
   const setActiveTab = useOlaAIButlerStore((s) => s.setActiveTab)
   const setOpen = useOlaAIButlerStore((s) => s.setOpen)
 
@@ -199,9 +200,11 @@ export function OlaAIChatPane(): React.JSX.Element {
                         <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {msg.pendingActionStatus === 'confirmed'
                             ? t('olaAi.confirm.confirmed', { defaultValue: '已执行' })
-                            : msg.pendingActionStatus === 'rejected'
-                              ? t('olaAi.confirm.cancelled', { defaultValue: '已取消' })
-                              : t('olaAi.confirm.awaiting', { defaultValue: '待确认' })}
+                            : msg.pendingActionStatus === 'undone'
+                              ? t('olaAi.confirm.undone', { defaultValue: '已撤销' })
+                              : msg.pendingActionStatus === 'rejected'
+                                ? t('olaAi.confirm.cancelled', { defaultValue: '已取消' })
+                                : t('olaAi.confirm.awaiting', { defaultValue: '待确认' })}
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-foreground/85">
@@ -209,10 +212,10 @@ export function OlaAIChatPane(): React.JSX.Element {
                       </p>
                       <div className="mt-2 grid grid-cols-1 gap-1 rounded-md border border-border/60 bg-background/80 p-2 font-mono text-[10px] sm:grid-cols-2">
                         <div className="text-muted-foreground">
-                          变更前：{msg.pendingAction.beforeSummary}
+                          {t('olaAi.confirm.before', { defaultValue: '变更前' })}：{msg.pendingAction.beforeSummary}
                         </div>
                         <div className="text-foreground">
-                          变更后：{msg.pendingAction.afterSummary}
+                          {t('olaAi.confirm.after', { defaultValue: '变更后' })}：{msg.pendingAction.afterSummary}
                         </div>
                       </div>
                       {msg.pendingActionResultText ? (
@@ -243,7 +246,24 @@ export function OlaAIChatPane(): React.JSX.Element {
                               void confirmButlerToolAction(msg.id, msg.pendingAction!.actionId)
                             }
                           >
-                            {t('olaAi.confirm.execute', { defaultValue: '确认执行' })}
+                            {msg.pendingAction.riskLevel === 'low'
+                              ? t('olaAi.confirm.applyNow', { defaultValue: '立即应用' })
+                              : t('olaAi.confirm.execute', { defaultValue: '确认执行' })}
+                          </Button>
+                        </div>
+                      ) : msg.pendingActionStatus === 'confirmed' && msg.pendingActionUndoPatch ? (
+                        <div className="mt-2.5 flex items-center justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy}
+                            data-testid="butler-pending-action-undo"
+                            className="h-7 text-[11px]"
+                            onClick={() =>
+                              void undoButlerSettingsPatch(msg.id, msg.pendingActionUndoPatch!)
+                            }
+                          >
+                            {t('olaAi.confirm.undo', { defaultValue: '撤销' })}
                           </Button>
                         </div>
                       ) : null}

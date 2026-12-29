@@ -8,8 +8,14 @@
  */
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import type { PendingButlerAction } from '../../shared/local-llm/butler-skill-contracts'
+import { IPC } from '../../shared/ipc/contract'
+import type {
+  ButlerSettingsAppliedPayload,
+  ButlerSkillRisk,
+  PendingButlerAction
+} from '../../shared/local-llm/butler-skill-contracts'
 import { redactBriefingSecrets } from '../../shared/local-llm/contracts'
 import { ROUTER_TOOLS } from '../../shared/local-llm/router-contract'
 import {
@@ -21,15 +27,212 @@ const KNOWN_TOOLS = new Set(ROUTER_TOOLS.map((tool) => tool.function.name))
 const MAX_LIST_ENTRIES = 200
 const MAX_READ_BYTES = 16 * 1024
 
-const SETTINGS_WHITELIST = new Set([
-  'theme',
+export const SETTINGS_WHITELIST: ReadonlySet<string> = new Set([
   'language',
+  'theme',
+  'themePreset',
+  'fontSize',
   'projectDefaultDirectory',
-  'systemProxy',
-  'proxyBypassRules'
+  'systemProxyUrl',
+  'systemProxyBypassRules',
+  'defaultTaskProfile',
+  'webSearchEnabled',
+  'memoryAutomationEnabled'
+])
+
+const LOW_RISK_SETTINGS = new Set([
+  'language',
+  'theme',
+  'themePreset',
+  'fontSize',
+  'defaultTaskProfile',
+  'webSearchEnabled',
+  'memoryAutomationEnabled'
 ])
 
 const VALID_THEMES = new Set(['light', 'dark', 'system'])
+const VALID_LANGUAGES = new Set(['zh', 'en'])
+const VALID_THEME_PRESETS = new Set([
+  'connected',
+  'mulberry',
+  'studio',
+  'graphite',
+  'ocean',
+  'forest',
+  'dawn'
+])
+const VALID_TASK_PROFILES = new Set(['work', 'code'])
+const MIN_FONT_SIZE = 12
+const MAX_FONT_SIZE = 24
+
+const SETTING_LABELS: Record<string, string> = {
+  language: '界面语言',
+  theme: '外观主题',
+  themePreset: '主题配色',
+  fontSize: '字体大小',
+  projectDefaultDirectory: '默认项目目录',
+  systemProxyUrl: '系统代理地址',
+  systemProxyBypassRules: '代理绕过规则',
+  defaultTaskProfile: '默认工作模式',
+  webSearchEnabled: '联网搜索',
+  memoryAutomationEnabled: '自动记忆'
+}
+
+export function normalizeButlerSettingValue(
+  key: string,
+  rawValue: unknown
+): { ok: true; value: string | number | boolean } | { ok: false; error: string } {
+  if (rawValue === undefined || rawValue === null) {
+    return { ok: false, error: `请提供配置项「${key}」的目标值。` }
+  }
+
+  if (key === 'language') {
+    const lower = String(rawValue).trim().toLowerCase()
+    if (
+      lower === 'zh' ||
+      lower === 'zh-cn' ||
+      lower === 'zh_cn' ||
+      lower === 'zh-hans' ||
+      lower === 'chinese' ||
+      lower === 'cn' ||
+      /(中文|简体|简体中文|汉语)/.test(lower)
+    ) {
+      return { ok: true, value: 'zh' }
+    }
+    if (
+      lower === 'en' ||
+      lower === 'en-us' ||
+      lower === 'en_us' ||
+      lower === 'english' ||
+      /(英文|英语)/.test(lower)
+    ) {
+      return { ok: true, value: 'en' }
+    }
+    if (VALID_LANGUAGES.has(lower)) return { ok: true, value: lower }
+    return { ok: false, error: `界面语言仅支持 zh（中文）或 en（英文），收到无效值：${rawValue}。` }
+  }
+
+  if (key === 'theme') {
+    const lower = String(rawValue).trim().toLowerCase()
+    if (
+      lower === 'dark' ||
+      /(深色|暗黑|暗色|夜间|黑色|黑夜)/.test(lower)
+    ) {
+      return { ok: true, value: 'dark' }
+    }
+    if (
+      lower === 'light' ||
+      /(浅色|亮色|明亮|白天|白色|日间)/.test(lower)
+    ) {
+      return { ok: true, value: 'light' }
+    }
+    if (
+      lower === 'system' ||
+      lower === 'auto' ||
+      /(跟随系统|系统|自动)/.test(lower)
+    ) {
+      return { ok: true, value: 'system' }
+    }
+    if (VALID_THEMES.has(lower)) return { ok: true, value: lower }
+    return {
+      ok: false,
+      error: `主题仅支持 light、dark 或 system，收到无效值：${String(rawValue)}。`
+    }
+  }
+
+  if (key === 'themePreset') {
+    const lower = String(rawValue).trim().toLowerCase()
+    if (VALID_THEME_PRESETS.has(lower)) {
+      return { ok: true, value: lower }
+    }
+    return {
+      ok: false,
+      error: `主题配色仅支持 ${[...VALID_THEME_PRESETS].join(' / ')}，收到无效值：${String(rawValue)}。`
+    }
+  }
+
+  if (key === 'fontSize') {
+    const num = typeof rawValue === 'number' ? rawValue : Number(String(rawValue).replace(/px$/i, '').trim())
+    if (!Number.isFinite(num) || num < MIN_FONT_SIZE || num > MAX_FONT_SIZE) {
+      return {
+        ok: false,
+        error: `字号需为 ${MIN_FONT_SIZE}–${MAX_FONT_SIZE} 之间的数字，收到无效值：${String(rawValue)}。`
+      }
+    }
+    return { ok: true, value: Math.round(num) }
+  }
+
+  if (key === 'projectDefaultDirectory') {
+    const raw = String(rawValue).trim()
+    if (!raw) return { ok: true, value: '' }
+    const expanded = raw === '~' ? os.homedir() : raw.startsWith('~/') ? path.join(os.homedir(), raw.slice(2)) : raw
+    if (expanded.includes('\0')) {
+      return { ok: false, error: '默认项目目录路径包含非法字符。' }
+    }
+    return { ok: true, value: expanded }
+  }
+
+  if (key === 'systemProxyUrl') {
+    const raw = String(rawValue).trim()
+    if (!raw || /^(none|off|direct|关闭|清空|无)$/i.test(raw)) {
+      return { ok: true, value: '' }
+    }
+    if (!/^(https?|socks5?):\/\/\S+$/i.test(raw)) {
+      return {
+        ok: false,
+        error: `代理地址需以 http://、https:// 或 socks5:// 开头（或留空清空），收到无效值：${raw}。`
+      }
+    }
+    return { ok: true, value: raw }
+  }
+
+  if (key === 'systemProxyBypassRules') {
+    return { ok: true, value: String(rawValue).trim() }
+  }
+
+  if (key === 'defaultTaskProfile') {
+    const lower = String(rawValue).trim().toLowerCase()
+    if (lower === 'work' || /(办公|工作)/.test(lower)) return { ok: true, value: 'work' }
+    if (lower === 'code' || /(研发|代码|编程|开发)/.test(lower)) return { ok: true, value: 'code' }
+    if (VALID_TASK_PROFILES.has(lower)) return { ok: true, value: lower }
+    return {
+      ok: false,
+      error: `默认工作模式仅支持 work（办公）或 code（研发），收到无效值：${String(rawValue)}。`
+    }
+  }
+
+  if (key === 'webSearchEnabled' || key === 'memoryAutomationEnabled') {
+    if (typeof rawValue === 'boolean') return { ok: true, value: rawValue }
+    const lower = String(rawValue).trim().toLowerCase()
+    if (['true', '1', 'on', 'yes', 'enable', 'enabled'].includes(lower) || /(开启|打开|启用|开)/.test(lower)) {
+      return { ok: true, value: true }
+    }
+    if (['false', '0', 'off', 'no', 'disable', 'disabled'].includes(lower) || /(关闭|禁用|停用|关)/.test(lower)) {
+      return { ok: true, value: false }
+    }
+    return { ok: false, error: `配置项「${key}」仅支持布尔值（true/false 或 开启/关闭）。` }
+  }
+
+  return { ok: true, value: String(rawValue).trim() }
+}
+
+function defaultSettingValueForUndo(key: string): unknown {
+  if (key === 'language') return 'zh'
+  if (key === 'theme') return 'system'
+  if (key === 'themePreset') return 'connected'
+  if (key === 'fontSize') return 16
+  if (key === 'defaultTaskProfile') return 'work'
+  if (key === 'webSearchEnabled') return false
+  if (key === 'memoryAutomationEnabled') return true
+  if (key === 'systemProxyBypassRules') return 'localhost,127.0.0.1,<local>'
+  return ''
+}
+
+function formatSettingDisplay(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '默认/空'
+  if (typeof value === 'boolean') return value ? '开启' : '关闭'
+  return String(value)
+}
 
 export interface ButlerToolExecution {
   handled: boolean
@@ -42,6 +245,7 @@ export interface ButlerConfigToolDeps {
   readSettings?: () => Record<string, unknown>
   mergeSettings?: (patch: Record<string, unknown>) => Promise<void>
   applyProxy?: (proxyUrl: string, bypassRules?: string) => Promise<void>
+  broadcastSettingsApplied?: (payload: ButlerSettingsAppliedPayload) => void
   getProvidersSnapshot?: () => {
     providers: Array<{
       id: string
@@ -332,6 +536,25 @@ async function defaultApplyProxy(proxyUrl: string, bypassRules?: string): Promis
   await mod.applySystemProxy(proxyUrl, bypassRules)
 }
 
+async function defaultBroadcastSettingsApplied(
+  payload: ButlerSettingsAppliedPayload
+): Promise<void> {
+  try {
+    const { BrowserWindow } = await import('electron')
+    if (typeof BrowserWindow?.getAllWindows !== 'function') return
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      try {
+        win.webContents.send(IPC.LOCAL_LLM_SETTINGS_APPLIED, payload)
+      } catch {
+        // Window may be closing
+      }
+    }
+  } catch {
+    // Non-Electron test environment
+  }
+}
+
 async function defaultGetProvidersSnapshot(): Promise<
   ReturnType<NonNullable<ButlerConfigToolDeps['getProvidersSnapshot']>>
 > {
@@ -579,49 +802,127 @@ export async function executeButlerLocalTool(
   }
 
   if (toolName === 'settings_update') {
-    const key = pickString(toolArgs, ['key', 'setting', 'name'])
-    if (!key || !SETTINGS_WHITELIST.has(key)) {
+    const rawPatch: Record<string, unknown> = {}
+    if (
+      toolArgs?.patch &&
+      typeof toolArgs.patch === 'object' &&
+      !Array.isArray(toolArgs.patch)
+    ) {
+      Object.assign(rawPatch, toolArgs.patch as Record<string, unknown>)
+    } else {
+      const key = pickString(toolArgs, ['key', 'setting', 'name'])
+      if (!key) {
+        return {
+          handled: true,
+          text: `安全拦截：未指定要修改的配置项。仅支持白名单配置：${[...SETTINGS_WHITELIST].join('、')}。`
+        }
+      }
+      rawPatch[key] = toolArgs?.value
+    }
+
+    const entries = Object.entries(rawPatch)
+    if (entries.length === 0) {
       return {
         handled: true,
-        text: `安全拦截：不允许通过小欧助理修改配置项「${key ?? '未指定'}」。仅支持白名单配置：${[...SETTINGS_WHITELIST].join('、')}。`
+        text: `未提供任何可修改的配置项。支持白名单配置：${[...SETTINGS_WHITELIST].join('、')}。`
       }
     }
-    const rawValue = toolArgs?.value
-    if (rawValue === undefined || rawValue === null) {
-      return { handled: true, text: `请提供配置项「${key}」的目标值。` }
-    }
-    const nextValue = String(rawValue).trim()
-    if (key === 'theme' && !VALID_THEMES.has(nextValue)) {
+
+    const blockedKeys = entries
+      .map(([k]) => k)
+      .filter((k) => !SETTINGS_WHITELIST.has(k))
+    if (blockedKeys.length > 0) {
       return {
         handled: true,
-        text: `主题仅支持 light、dark 或 system，收到无效值：${nextValue}。`
+        text: `安全拦截：不允许通过小欧助理修改配置项「${blockedKeys.join('、')}」。仅支持白名单配置：${[...SETTINGS_WHITELIST].join('、')}。`
       }
     }
+
+    const normalizedPatch: Record<string, unknown> = {}
+    for (const [k, v] of entries) {
+      const normalized = normalizeButlerSettingValue(k, v)
+      if (!normalized.ok) {
+        return { handled: true, text: normalized.error }
+      }
+      normalizedPatch[k] = normalized.value
+    }
+
     const current = deps.readSettings ? deps.readSettings() : await defaultReadSettings()
-    const beforeVal =
-      current[key] === undefined || current[key] === null || current[key] === ''
-        ? '默认'
-        : String(current[key])
+    const changedKeys = Object.keys(normalizedPatch)
+    const undoPatch: Record<string, unknown> = {}
+    const beforeParts: string[] = []
+    const afterParts: string[] = []
+    let riskLevel: ButlerSkillRisk = 'low'
+
+    for (const k of changedKeys) {
+      if (!LOW_RISK_SETTINGS.has(k)) riskLevel = 'medium'
+      const prevRaw = current[k]
+      undoPatch[k] =
+        prevRaw === undefined || prevRaw === null ? defaultSettingValueForUndo(k) : prevRaw
+      const label = SETTING_LABELS[k] ?? k
+      beforeParts.push(`${label} = ${formatSettingDisplay(prevRaw)}`)
+      afterParts.push(`${label} = ${formatSettingDisplay(normalizedPatch[k])}`)
+    }
+
+    const title =
+      changedKeys.length === 1
+        ? `修改${SETTING_LABELS[changedKeys[0]] ?? changedKeys[0]}`
+        : `批量修改 ${changedKeys.length} 项应用配置`
+    const summary =
+      changedKeys.length === 1
+        ? `将「${SETTING_LABELS[changedKeys[0]] ?? changedKeys[0]}」从「${formatSettingDisplay(current[changedKeys[0]])}」修改为「${formatSettingDisplay(normalizedPatch[changedKeys[0]])}」`
+        : `将同时更新：${changedKeys.map((k) => SETTING_LABELS[k] ?? k).join('、')}`
 
     const pendingAction = confirmStore.createPendingAction(
       {
         toolName: 'settings_update',
-        title: `修改应用配置：${key}`,
-        summary: `将配置项 ${key} 从「${beforeVal}」修改为「${nextValue}」`,
-        beforeSummary: `${key} = ${beforeVal}`,
-        afterSummary: `${key} = ${nextValue}`,
-        args: { key, value: nextValue }
+        title,
+        summary,
+        beforeSummary: beforeParts.join('；'),
+        afterSummary: afterParts.join('；'),
+        args: { patch: normalizedPatch },
+        riskLevel,
+        undoPatch
       },
       async () => {
         const mergeFn = deps.mergeSettings ?? defaultMergeSettings
-        await mergeFn({ [key]: nextValue })
-        if (key === 'systemProxy') {
+        await mergeFn(normalizedPatch)
+        if (
+          Object.prototype.hasOwnProperty.call(normalizedPatch, 'systemProxyUrl') ||
+          Object.prototype.hasOwnProperty.call(normalizedPatch, 'systemProxyBypassRules')
+        ) {
           const applyFn = deps.applyProxy ?? defaultApplyProxy
-          await applyFn(nextValue, typeof current.proxyBypassRules === 'string' ? current.proxyBypassRules : undefined)
+          const nextProxy = Object.prototype.hasOwnProperty.call(normalizedPatch, 'systemProxyUrl')
+            ? String(normalizedPatch.systemProxyUrl ?? '')
+            : typeof current.systemProxyUrl === 'string'
+              ? current.systemProxyUrl
+              : ''
+          const nextBypass = Object.prototype.hasOwnProperty.call(
+            normalizedPatch,
+            'systemProxyBypassRules'
+          )
+            ? String(normalizedPatch.systemProxyBypassRules ?? '')
+            : typeof current.systemProxyBypassRules === 'string'
+              ? current.systemProxyBypassRules
+              : undefined
+          await applyFn(nextProxy, nextBypass)
+        }
+        const appliedPayload: ButlerSettingsAppliedPayload = {
+          patch: normalizedPatch,
+          source: 'butler',
+          appliedAt: Date.now()
+        }
+        if (deps.broadcastSettingsApplied) {
+          deps.broadcastSettingsApplied(appliedPayload)
+        } else {
+          await defaultBroadcastSettingsApplied(appliedPayload)
         }
         return {
           ok: true,
-          text: `已将应用配置 ${key} 更新为「${nextValue}」。`
+          text:
+            changedKeys.length === 1
+              ? `已将${SETTING_LABELS[changedKeys[0]] ?? changedKeys[0]}更新为「${formatSettingDisplay(normalizedPatch[changedKeys[0]])}」并实时生效。`
+              : `已更新 ${changedKeys.length} 项应用配置并实时生效：${afterParts.join('；')}。`
         }
       }
     )
@@ -629,7 +930,7 @@ export async function executeButlerLocalTool(
     return {
       handled: true,
       pendingAction,
-      text: `已生成配置变更预览：将 ${key} 从「${beforeVal}」改为「${nextValue}」。请点击下方确认卡片中的「确认执行」后生效。`
+      text: `已生成配置变更预览：${summary}。点击下方确认按钮后将立即生效。`
     }
   }
 

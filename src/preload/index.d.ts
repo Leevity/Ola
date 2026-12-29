@@ -19,6 +19,9 @@ interface OlaIpcBridge {
   send: (channel: string, ...args: unknown[]) => void
   on: (channel: string, listener: (...args: unknown[]) => void) => () => void
   removeAllListeners: (channel: string) => void
+  onLocalLlmSettingsApplied: (
+    listener: (payload: { patch: Record<string, unknown>; source: 'butler'; appliedAt: number }) => void
+  ) => () => void
 }
 
 interface OlaAPI {

@@ -33,6 +33,8 @@ export interface PendingButlerAction {
   beforeSummary: string
   afterSummary: string
   args: Record<string, unknown>
+  riskLevel?: ButlerSkillRisk
+  undoPatch?: Record<string, unknown>
   createdAt: number
   expiresAt: number
 }
@@ -43,6 +45,13 @@ export interface ButlerActionConfirmResult {
   toolName?: string
   text: string
   error?: string
+  undoPatch?: Record<string, unknown>
+}
+
+export interface ButlerSettingsAppliedPayload {
+  patch: Record<string, unknown>
+  source: 'butler'
+  appliedAt: number
 }
 
 export interface ButlerToolSchema {
@@ -110,9 +119,12 @@ export const BUTLER_TOOL_SCHEMAS: Readonly<Record<string, ButlerToolSchema>> = {
     name: 'settings_update',
     label: '修改应用配置',
     readOnly: false,
-    description: '修改白名单应用配置项（需用户确认后生效，禁止修改敏感凭据）',
-    argsHint: '{"key": "theme" | "language" | "projectDefaultDirectory" | "systemProxy", "value": ...}',
-    example: '<tool_call>{"name":"settings_update","arguments":{"key":"theme","value":"dark"}}</tool_call>'
+    description:
+      '修改白名单应用配置项（支持单字段 {key, value} 或批量 {patch}，需用户确认后实时生效，禁止修改敏感凭据）',
+    argsHint:
+      '{"key": "language" | "theme" | "themePreset" | "fontSize" | "projectDefaultDirectory" | "systemProxyUrl" | "systemProxyBypassRules" | "defaultTaskProfile" | "webSearchEnabled" | "memoryAutomationEnabled", "value": ...} 或 {"patch": {...}}',
+    example:
+      '<tool_call>{"name":"settings_update","arguments":{"key":"theme","value":"dark"}}</tool_call>'
   },
   provider_list: {
     name: 'provider_list',

@@ -55,6 +55,18 @@ const olaIpc = {
   removeAllListeners: (channel: string) => {
     validateIpcChannel(channel)
     return ipcRenderer.removeAllListeners(channel)
+  },
+  onLocalLlmSettingsApplied: (
+    listener: (payload: { patch: Record<string, unknown>; source: 'butler'; appliedAt: number }) => void
+  ) => {
+    const channel = 'local-llm:settings-applied'
+    validateIpcChannel(channel)
+    const handler = (
+      _event: unknown,
+      payload: { patch: Record<string, unknown>; source: 'butler'; appliedAt: number }
+    ): void => listener(payload)
+    ipcRenderer.on(channel, handler)
+    return () => ipcRenderer.removeListener(channel, handler)
   }
 }
 

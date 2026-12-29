@@ -11,8 +11,10 @@
 
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import i18n from '@renderer/locales'
 import { IPC } from '@renderer/lib/ipc/channels'
 import { ipcClient } from '@renderer/lib/ipc/ipc-client'
+import { useSettingsStore } from './settings-store'
 import {
   redactBriefingSecrets,
   SYSTEM_BUTLER_SESSION_KIND,
@@ -69,8 +71,9 @@ export interface OlaAIButlerMessage {
   routingReason?: string
   card?: OlaAIButlerCard
   pendingAction?: PendingButlerAction
-  pendingActionStatus?: 'pending' | 'confirmed' | 'rejected'
+  pendingActionStatus?: 'pending' | 'confirmed' | 'rejected' | 'undone'
   pendingActionResultText?: string
+  pendingActionUndoPatch?: Record<string, unknown>
   strictLocalBlocked?: boolean
 }
 
@@ -178,6 +181,7 @@ interface OlaAIButlerState {
   confirmPendingAction: (approved: boolean) => Promise<void>
   confirmButlerToolAction: (messageId: string, actionId: string) => Promise<void>
   rejectButlerToolAction: (messageId: string, actionId: string) => Promise<void>
+  undoButlerSettingsPatch: (messageId: string, undoPatch: Record<string, unknown>) => Promise<void>
   popOutDetachedWindow: () => void
 }
 
@@ -1207,7 +1211,10 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                 ? {
                     ...msg,
                     pendingActionStatus: result.ok ? 'confirmed' : 'rejected',
-                    pendingActionResultText: result.text
+                    pendingActionResultText: result.text,
+                    ...(result.ok && result.undoPatch
+                      ? { pendingActionUndoPatch: result.undoPatch }
+                      : {})
                   }
                 : msg
             )
@@ -1237,6 +1244,29 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           }))
         } catch (err) {
           set({ error: err instanceof Error ? err.message : String(err), isBusy: false })
+        }
+      },
+
+      undoButlerSettingsPatch: async (messageId, undoPatch) => {
+        try {
+          useSettingsStore.getState().updateSettings(undoPatch as never)
+          if (typeof undoPatch.language === 'string' && i18n.language !== undoPatch.language) {
+            await i18n.changeLanguage(undoPatch.language)
+          }
+          set((state) => ({
+            messages: state.messages.map((msg) =>
+              msg.id === messageId
+                ? {
+                    ...msg,
+                    pendingActionStatus: 'undone',
+                    pendingActionUndoPatch: undefined,
+                    pendingActionResultText: '已撤销，配置已恢复至变更前状态。'
+                  }
+                : msg
+            )
+          }))
+        } catch (err) {
+          set({ error: err instanceof Error ? err.message : String(err) })
         }
       },
 

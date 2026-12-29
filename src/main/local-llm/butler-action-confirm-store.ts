@@ -101,6 +101,7 @@ export class ButlerActionConfirmStore {
         actionId: trimmed,
         toolName: entry.action.toolName,
         text: result.text,
+        ...(result.ok && entry.action.undoPatch ? { undoPatch: entry.action.undoPatch } : {}),
         ...(result.ok ? {} : { error: 'execution_failed' })
       }
     } catch (err) {

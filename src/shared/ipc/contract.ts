@@ -701,6 +701,7 @@ export const IPC = {
   LOCAL_LLM_CONFIRM_ACTION: 'local-llm:confirm-action',
   LOCAL_LLM_REJECT_ACTION: 'local-llm:reject-action',
   LOCAL_LLM_LIST_SKILLS: 'local-llm:list-skills',
+  LOCAL_LLM_SETTINGS_APPLIED: 'local-llm:settings-applied',
   LOCAL_LLM_STATUS_CHANGED: 'local-llm:status-changed',
   LOCAL_LLM_DOWNLOAD_PROGRESS: 'local-llm:download-progress'
 } as const

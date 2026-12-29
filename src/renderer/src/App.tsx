@@ -987,6 +987,23 @@ function App(): React.JSX.Element {
     }
   }, [language])
 
+  // Hot-apply settings changes confirmed through System Butler (Ola-AI)
+  useEffect(() => {
+    const bridge = window.ola?.ipc
+    if (!bridge?.onLocalLlmSettingsApplied) return
+    const unsubscribe = bridge.onLocalLlmSettingsApplied((payload) => {
+      if (!payload || typeof payload !== 'object' || !payload.patch) return
+      const patch = payload.patch as Record<string, unknown>
+      useSettingsStore.getState().updateSettings(patch as never)
+      if (typeof patch.language === 'string' && i18n.language !== patch.language) {
+        void i18n.changeLanguage(patch.language)
+      }
+    })
+    return () => {
+      unsubscribe?.()
+    }
+  }, [])
+
   // Update web search tool registration based on settings
   const webSearchEnabled = useSettingsStore((s) => s.webSearchEnabled)
   useEffect(() => {
