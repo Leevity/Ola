@@ -529,8 +529,99 @@ function resolveTarget(workspace: string, requested: string | null): string | nu
   return isInside(root, target) ? target : null
 }
 
-function describeTool(toolName: string): string {
+export function getButlerToolLabel(toolName: string): string {
   return TOOL_LABELS[toolName] ?? toolName
+}
+
+function describeTool(toolName: string): string {
+  return getButlerToolLabel(toolName)
+}
+
+const SYSTEM_WRITE_INTENT_RE =
+  /(修改|改成|改为|切换|设置成|设为|开启|打开|关闭|停用|启用|暂停|删除|移除|新增|添加|接入|换个|换成|绑定|导入|下载|取消|帮我配|配置一个|配置一下|配置\s*(?:deepseek|openai|anthropic|claude|qwen|通义|千问|moonshot|kimi|ollama|gemini|siliconflow|硅基|智谱|glm|火山|豆包|openrouter|minimax|自定义)|\b(?:set|change|switch|update|enable|disable|toggle|add|create|delete|remove|configure|setup)\b)/i
+
+export interface ButlerReadOnlySystemIntent {
+  toolName: 'provider_list' | 'provider_diagnose' | 'settings_get' | 'mcp_list' | 'sync_status' | 'cron_list'
+  args: Record<string, unknown>
+  skillId: string
+}
+
+/**
+ * Deterministic fast-path for high-frequency read-only system status & configuration queries.
+ * Guarantees accurate live reads even with lightweight 0.5B models, while respecting
+ * user-disabled skills and never intercepting write/setup intents.
+ */
+export function detectButlerReadOnlySystemIntent(
+  prompt: string,
+  enabledSkillIds?: ReadonlySet<string>
+): ButlerReadOnlySystemIntent | null {
+  const text = prompt.trim()
+  if (!text || text.length > 240) return null
+  if (SYSTEM_WRITE_INTENT_RE.test(text)) return null
+
+  const isAllowed = (skillId: string): boolean =>
+    !enabledSkillIds || enabledSkillIds.has(skillId)
+
+  // 1. Provider diagnostics
+  if (
+    isAllowed('provider-diagnostics') &&
+    /(诊断|排查|检查|为什么|连不上|不可用|报错|异常).{0,20}(服务商|模型商|模型|provider|api)|(服务商|模型商|模型|provider).{0,12}(诊断|排查|连不上|不可用|健康)/i.test(
+      text
+    )
+  ) {
+    return { toolName: 'provider_diagnose', args: {}, skillId: 'provider-diagnostics' }
+  }
+
+  // 2. Provider & available models list
+  if (
+    isAllowed('provider-diagnostics') &&
+    /(有哪些|有什么|什么|可以用哪些|可用|列出|查看|看看|看一下|当前|已配置|现有|目前).{0,20}(模型配置|模型服务商|服务商|模型商|模型|默认模型|provider)|(模型配置|模型服务商|服务商|模型列表|可用模型|默认模型).{0,12}(有哪些|有什么|是什么|列表|状态|情况)|\b(?:list|show|what)\b.{0,24}\b(?:models?|providers?)\b/i.test(
+      text
+    )
+  ) {
+    return { toolName: 'provider_list', args: {}, skillId: 'provider-diagnostics' }
+  }
+
+  // 3. MCP list / status
+  if (
+    isAllowed('mcp-diagnostics') &&
+    /\bmcp\b/i.test(text) &&
+    /(有哪些|有什么|列出|查看|看看|看一下|状态|列表|连不上|排查|检查|诊断|情况|list|status|check)/i.test(
+      text
+    )
+  ) {
+    return { toolName: 'mcp_list', args: {}, skillId: 'mcp-diagnostics' }
+  }
+
+  // 4. Cron jobs list
+  if (
+    isAllowed('cron-task-manage') &&
+    /(定时任务|计划任务|后台任务|\bcron\b)/i.test(text) &&
+    /(有哪些|有什么|列出|查看|看看|看一下|列表|状态|运行|情况|list|status)/i.test(text)
+  ) {
+    return { toolName: 'cron_list', args: {}, skillId: 'cron-task-manage' }
+  }
+
+  // 5. Sync / Mesh status
+  if (
+    isAllowed('sync-and-mesh-status') &&
+    /(账号同步|云同步|多端同步|同步状态|\bsync\b|\bmesh\b|在线节点)/i.test(text) &&
+    /(状态|查看|看看|看一下|是否|有没有|在线|情况|节点|status|check)/i.test(text)
+  ) {
+    return { toolName: 'sync_status', args: {}, skillId: 'sync-and-mesh-status' }
+  }
+
+  // 6. Basic app settings read
+  if (
+    isAllowed('app-settings-config') &&
+    /(当前|现在|查看|看看|看一下|我的|目前).{0,16}(应用配置|系统配置|软件设置|应用设置|基础配置|设置|语言|主题|配色|字号|字体大小|代理|默认目录|项目目录|工作模式|联网搜索|自动记忆)|(语言|主题|代理|默认目录|项目目录|字号|工作模式).{0,10}(是什么|怎么样|多少|配置)/i.test(
+      text
+    )
+  ) {
+    return { toolName: 'settings_get', args: {}, skillId: 'app-settings-config' }
+  }
+
+  return null
 }
 
 async function defaultReadSettings(): Promise<Record<string, unknown>> {
@@ -834,16 +925,23 @@ export async function executeButlerLocalTool(
     const allowed = requestedKeys.filter((k) => SETTINGS_WHITELIST.has(k))
     const lines = allowed.map((key) => {
       const val = settings[key]
+      const label = SETTING_LABELS[key] ? `${SETTING_LABELS[key]} (${key})` : key
       const display =
-        val === undefined || val === null || val === '' ? '（未设置 / 默认）' : String(val)
-      return `- ${key}: ${redactBriefingSecrets(display)}`
+        val === undefined || val === null || val === ''
+          ? '（未设置 / 默认）'
+          : typeof val === 'boolean'
+            ? val
+              ? '已开启'
+              : '已关闭'
+            : String(val)
+      return `- ${label}: ${redactBriefingSecrets(display)}`
     })
     if (blocked.length > 0) {
       lines.push(`（已自动忽略非白名单敏感字段：${blocked.join(', ')}）`)
     }
     return {
       handled: true,
-      text: `当前应用基础配置：\n${lines.join('\n')}`
+      text: `当前应用基础配置：\n${lines.join('\n')}\n\n如需修改任意一项（例如「切换成深色模式」「把语言改成英文」），直接告诉我即可。`
     }
   }
 
@@ -994,7 +1092,7 @@ export async function executeButlerLocalTool(
     if (!snap.providers || snap.providers.length === 0) {
       return {
         handled: true,
-        text: '当前尚未配置任何云端模型服务商（已脱敏检查）。如需使用云端模型，请前往「设置 → AI 服务商」添加。'
+        text: '当前尚未配置任何云端模型服务商（已脱敏检查）。你可以直接说「帮我配置 DeepSeek」或「帮我配置 Ollama」，我来一步步带你完成配置。'
       }
     }
 
@@ -1009,27 +1107,36 @@ export async function executeButlerLocalTool(
     const lines = targetProviders.map((p) => {
       const enabledText = p.enabled === false ? '已停用' : '已启用'
       const hasKey = Boolean(p.hasSecret || (p.apiKey && p.apiKey.trim()))
-      const modelCount = Array.isArray(p.modelIds)
-        ? p.modelIds.length
+      const modelIds = Array.isArray(p.modelIds)
+        ? p.modelIds.filter(Boolean)
         : Array.isArray(p.models)
-          ? p.models.length
-          : 0
+          ? p.models.filter((m) => m && m.enabled !== false).map((m) => m.id).filter(Boolean)
+          : []
       const isDefault = p.id === snap.activeProviderId ? ' [默认]' : ''
       const host = sanitizeBaseUrlHost(p.baseUrl)
+      const modelsPreview =
+        modelIds.length > 0
+          ? ` · 模型: ${modelIds.slice(0, 6).join(', ')}${modelIds.length > 6 ? ` 等共 ${modelIds.length} 个` : ''}`
+          : ' · 暂无启用模型'
       const diag =
         toolName === 'provider_diagnose'
           ? ` · 凭据:${hasKey ? '已配置(已脱敏)' : '未配置'} · 端点:${host}`
-          : ''
-      return `- ${p.name}${isDefault}（${p.type ?? 'openai-chat'}，${enabledText}，${modelCount} 个模型${diag}）`
+          : ` · 凭据:${hasKey ? '已配置' : '未配置'}`
+      return `- ${p.name}${isDefault}（${p.type ?? 'openai-chat'}，${enabledText}${diag}${modelsPreview}）`
     })
 
+    const enabledCount = targetProviders.filter((p) => p.enabled !== false).length
     const header =
       toolName === 'provider_diagnose'
-        ? `模型服务商健康诊断（共 ${targetProviders.length} 个，敏感凭据已脱敏）：`
-        : `已配置模型服务商（共 ${targetProviders.length} 个，默认模型：${snap.activeModelId ?? '未设置'}）：`
+        ? `模型服务商健康诊断（共 ${targetProviders.length} 个，已启用 ${enabledCount} 个，敏感凭据已脱敏）：`
+        : `当前模型服务商与可用模型（共 ${targetProviders.length} 个服务商，已启用 ${enabledCount} 个，默认模型：${snap.activeModelId ?? '未设置'}）：`
+    const footer =
+      toolName === 'provider_diagnose'
+        ? '\n\n如需修复或补充某个服务商配置，直接告诉我服务商名称即可。'
+        : '\n\n如需新增服务商、补填 API Key 或切换默认模型，直接告诉我即可（支持多轮对话引导）。'
     return {
       handled: true,
-      text: `${header}\n${lines.join('\n')}`
+      text: `${header}\n${lines.join('\n')}${footer}`
     }
   }
 

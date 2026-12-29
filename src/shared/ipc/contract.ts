@@ -708,6 +708,7 @@ export const IPC = {
   LOCAL_LLM_SAVE_PROVIDER_DRAFT: 'local-llm:save-provider-draft',
   LOCAL_LLM_SETTINGS_APPLIED: 'local-llm:settings-applied',
   LOCAL_LLM_PROVIDERS_UPDATED: 'local-llm:providers-updated',
+  LOCAL_LLM_INFER_STREAM: 'local-llm:infer-stream',
   LOCAL_LLM_STATUS_CHANGED: 'local-llm:status-changed',
   LOCAL_LLM_DOWNLOAD_PROGRESS: 'local-llm:download-progress'
 } as const

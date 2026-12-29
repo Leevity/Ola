@@ -114,6 +114,17 @@ export interface ButlerHistoryMessage {
   content: string
 }
 
+export interface ButlerInferStreamEvent {
+  requestId: string
+  phase: 'skill' | 'tool' | 'token' | 'done'
+  skillIds?: string[]
+  toolName?: string
+  toolLabel?: string
+  toolStatus?: 'running' | 'done' | 'error'
+  textDelta?: string
+  latencyMs?: number
+}
+
 export interface ButlerToolSchema {
   name: string
   label: string

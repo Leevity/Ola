@@ -255,6 +255,7 @@ export function registerLocalLlmHandlers(): void {
             prompt?: unknown
             history?: unknown
             activeDraftId?: unknown
+            requestId?: unknown
           })
         : {}
     const prompt = typeof raw.prompt === 'string' ? raw.prompt.trim() : ''
@@ -275,10 +276,26 @@ export function registerLocalLlmHandlers(): void {
       typeof raw.activeDraftId === 'string' && raw.activeDraftId.trim()
         ? raw.activeDraftId.trim()
         : undefined
+    const requestId =
+      typeof raw.requestId === 'string' && raw.requestId.trim() ? raw.requestId.trim() : undefined
     getButlerSkillRegistry().setDisabledSkillIds(service.getRuntimeConfig().disabledSkillIds ?? [])
     return await runLocalButlerInference(service, prompt, {
       ...(history ? { history } : {}),
-      ...(activeDraftId ? { activeDraftId } : {})
+      ...(activeDraftId ? { activeDraftId } : {}),
+      ...(requestId
+        ? {
+            requestId,
+            onStreamEvent: (streamEvent) => {
+              if (!event.sender.isDestroyed()) {
+                try {
+                  event.sender.send(IPC.LOCAL_LLM_INFER_STREAM, streamEvent)
+                } catch {
+                  // Ignore if renderer closed mid-stream
+                }
+              }
+            }
+          }
+        : {})
     })
   })
 

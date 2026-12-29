@@ -16,9 +16,11 @@ import {
   type LocalRoutingDecision
 } from '../../shared/local-llm/contracts'
 import {
+  BUTLER_HOST_ALLOWED_TOOLS,
   isButlerHostAllowedTool,
   type ButlerConfigDraft,
   type ButlerHistoryMessage,
+  type ButlerInferStreamEvent,
   type PendingButlerAction
 } from '../../shared/local-llm/butler-skill-contracts'
 import { SYSTEM_BUTLER_PROMPT } from '../../shared/local-llm/system-butler'
@@ -35,8 +37,10 @@ import type { LocalLlmService } from './service'
 import { readPersistedSettingsState } from '../ipc/settings-handlers'
 import {
   containsToolCallMarkup,
+  detectButlerReadOnlySystemIntent,
   detectButlerWorkspaceIntent,
   executeButlerLocalTool,
+  getButlerToolLabel,
   parseButlerToolCalls,
   stripToolCallMarkup
 } from './butler-local-tools'
@@ -117,18 +121,25 @@ export interface ButlerInferenceDeps {
   history?: ButlerHistoryMessage[]
   activeDraftId?: string
   strictLocalOnly?: boolean
+  requestId?: string
+  onStreamEvent?: (event: ButlerInferStreamEvent) => void
 }
 
 const MAX_HISTORY_MESSAGES = 12
 const MAX_HISTORY_CHARS = 400
 
-function sanitizeHistoryMessages(history?: ButlerHistoryMessage[]): ButlerHistoryMessage[] {
+export function sanitizeHistoryMessages(history?: ButlerHistoryMessage[]): ButlerHistoryMessage[] {
   if (!Array.isArray(history) || history.length === 0) return []
   const cleaned: ButlerHistoryMessage[] = []
   for (const item of history.slice(-MAX_HISTORY_MESSAGES)) {
     if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue
     if (typeof item.content !== 'string') continue
-    const redacted = redactBriefingSecrets(item.content.trim())
+    const stripped = stripToolCallMarkup(item.content.trim())
+    if (!stripped) continue
+    // Drop stale assistant messages that were raw tool names (e.g. "provider_list") so 0.5B never echoes them.
+    const bareToken = stripped.replace(/^[`"'\s]+|[`"'\s().;。；]+$/g, '').toLowerCase()
+    if (item.role === 'assistant' && BUTLER_HOST_ALLOWED_TOOLS.has(bareToken)) continue
+    const redacted = redactBriefingSecrets(stripped)
     if (!redacted) continue
     cleaned.push({
       role: item.role,
@@ -569,10 +580,27 @@ export async function runLocalButlerInference(
   prompt: string,
   deps: Pick<
     ButlerInferenceDeps,
-    'fetchFn' | 'timeoutMs' | 'skillRegistry' | 'draftStore' | 'history' | 'activeDraftId' | 'strictLocalOnly'
+    | 'fetchFn'
+    | 'timeoutMs'
+    | 'skillRegistry'
+    | 'draftStore'
+    | 'history'
+    | 'activeDraftId'
+    | 'strictLocalOnly'
+    | 'requestId'
+    | 'onStreamEvent'
   > = {}
 ): Promise<ButlerLocalInferResult> {
   const startedAt = Date.now()
+  const requestId = deps.requestId ?? ''
+  const emitStream = (event: Omit<ButlerInferStreamEvent, 'requestId'>): void => {
+    if (!deps.onStreamEvent || !requestId) return
+    try {
+      deps.onStreamEvent({ requestId, ...event })
+    } catch {
+      // Ignore stream callback errors
+    }
+  }
   const draftStore = deps.draftStore ?? getButlerConfigDraftStore()
   const draftContextSummary = draftStore.buildDraftContextSummary(deps.activeDraftId)
   const sanitizedHistory = sanitizeHistoryMessages(deps.history)
@@ -586,12 +614,36 @@ export async function runLocalButlerInference(
       : hasRuntimeConfig
         ? runtimeConfig.strictLocalOnly
         : false
+  const skillRegistry = deps.skillRegistry ?? getButlerSkillRegistry()
+  const enabledSkillIds = new Set(
+    skillRegistry
+      .listSkills()
+      .filter((s) => s.enabled)
+      .map((s) => s.id)
+  )
 
   // Deterministic read-only workspace requests (list directory / read file) are executed by the
   // host directly, independent of engine state and of whichever tool-call format a model emits.
   const intent = detectButlerWorkspaceIntent(prompt)
+  if (intent) {
+    emitStream({
+      phase: 'tool',
+      toolName: intent.name,
+      toolLabel: getButlerToolLabel(intent.name),
+      toolStatus: 'running'
+    })
+  }
   const intentResult = await executeParsedButlerTool(intent)
   if (intentResult) {
+    const latencyMs = Date.now() - startedAt
+    emitStream({
+      phase: 'tool',
+      toolName: intentResult.toolName,
+      toolLabel: getButlerToolLabel(intentResult.toolName),
+      toolStatus: intentResult.handled ? 'done' : 'error',
+      latencyMs
+    })
+    emitStream({ phase: 'done', latencyMs })
     return {
       engine: 'local',
       decision: {
@@ -600,12 +652,58 @@ export async function runLocalButlerInference(
         toolName: intentResult.toolName,
         toolArgs: intent?.args ?? {},
         reason: 'host_workspace_intent',
-        latencyMs: Date.now() - startedAt
+        latencyMs
       } as LocalRoutingDecision,
       text: intentResult.text,
       toolExecuted: intentResult.handled,
       toolName: intentResult.toolName,
-      latencyMs: Date.now() - startedAt
+      latencyMs
+    }
+  }
+
+  // Deterministic fast-path for high-frequency read-only system status & configuration queries
+  // (models/providers, settings, MCP, sync, cron). Respects disabled skills in Skills Center.
+  const readOnlySystemIntent = detectButlerReadOnlySystemIntent(prompt, enabledSkillIds)
+  if (readOnlySystemIntent) {
+    emitStream({ phase: 'skill', skillIds: [readOnlySystemIntent.skillId] })
+    emitStream({
+      phase: 'tool',
+      skillIds: [readOnlySystemIntent.skillId],
+      toolName: readOnlySystemIntent.toolName,
+      toolLabel: getButlerToolLabel(readOnlySystemIntent.toolName),
+      toolStatus: 'running'
+    })
+    const execution = await executeButlerLocalTool(
+      readOnlySystemIntent.toolName,
+      readOnlySystemIntent.args,
+      resolveButlerWorkspace(),
+      { draftStore }
+    )
+    const latencyMs = Date.now() - startedAt
+    emitStream({
+      phase: 'tool',
+      skillIds: [readOnlySystemIntent.skillId],
+      toolName: readOnlySystemIntent.toolName,
+      toolLabel: getButlerToolLabel(readOnlySystemIntent.toolName),
+      toolStatus: execution.handled ? 'done' : 'error',
+      latencyMs
+    })
+    emitStream({ phase: 'done', latencyMs })
+    return {
+      engine: 'local',
+      decision: {
+        outcome: 'acted',
+        engine: 'local',
+        toolName: readOnlySystemIntent.toolName,
+        toolArgs: readOnlySystemIntent.args,
+        reason: `skill:${readOnlySystemIntent.skillId}`,
+        latencyMs
+      },
+      text: execution.text,
+      toolExecuted: execution.handled,
+      toolName: readOnlySystemIntent.toolName,
+      matchedSkillIds: [readOnlySystemIntent.skillId],
+      latencyMs
     }
   }
 
@@ -619,6 +717,7 @@ export async function runLocalButlerInference(
     endpoint = service.getActiveEndpointInfo()
   }
   if (!endpoint) {
+    emitStream({ phase: 'done', latencyMs: Date.now() - startedAt })
     if (strictLocalOnly) {
       return {
         engine: 'local',
@@ -650,10 +749,10 @@ export async function runLocalButlerInference(
     statusSnapshot?.activeModelProfile ?? resolveLocalModelProfile({ id: endpoint.modelId })
 
   // Stage 1: Progressive Skill recall (shared by both ola-router and general-instruct models)
-  const skillRegistry = deps.skillRegistry ?? getButlerSkillRegistry()
   const matchedSkills = skillRegistry.matchSkills(prompt, { topK: 2 })
   if (matchedSkills.length > 0) {
     const matchedSkillIds = matchedSkills.map((m) => m.skill.id)
+    emitStream({ phase: 'skill', skillIds: matchedSkillIds })
     const { systemPrompt: baseSystemPrompt, allowedTools } =
       skillRegistry.buildSkillExecutionPrompt(matchedSkills)
     const systemPrompt = draftContextSummary
@@ -683,11 +782,28 @@ export async function runLocalButlerInference(
         if (!isButlerHostAllowedTool(chosenCall.name) || !allowedSet.has(chosenCall.name)) {
           // Allow legacy router-only names if not in strict skill whitelist when strictLocalOnly is off
           if (routerCall && !strictLocalOnly && !isButlerHostAllowedTool(chosenCall.name)) {
+            emitStream({
+              phase: 'tool',
+              skillIds: matchedSkillIds,
+              toolName: chosenCall.name,
+              toolLabel: getButlerToolLabel(chosenCall.name),
+              toolStatus: 'running'
+            })
             const execution = await executeButlerLocalTool(
               chosenCall.name,
               chosenCall.args,
               resolveButlerWorkspace()
             )
+            const doneLatency = Date.now() - startedAt
+            emitStream({
+              phase: 'tool',
+              skillIds: matchedSkillIds,
+              toolName: chosenCall.name,
+              toolLabel: getButlerToolLabel(chosenCall.name),
+              toolStatus: execution.handled ? 'done' : 'error',
+              latencyMs: doneLatency
+            })
+            emitStream({ phase: 'done', latencyMs: doneLatency })
             return {
               engine: 'local',
               decision: {
@@ -697,16 +813,17 @@ export async function runLocalButlerInference(
                 toolArgs: chosenCall.args,
                 reason: 'skill_matched_router_tool',
                 rawOutput,
-                latencyMs
+                latencyMs: doneLatency
               },
               text: execution.text,
               toolExecuted: execution.handled,
               toolName: chosenCall.name,
               matchedSkillIds,
               modelId: endpoint.modelId,
-              latencyMs
+              latencyMs: doneLatency
             }
           }
+          emitStream({ phase: 'done', latencyMs })
           return {
             engine: 'local',
             decision: {
@@ -727,12 +844,29 @@ export async function runLocalButlerInference(
           }
         }
 
+        emitStream({
+          phase: 'tool',
+          skillIds: matchedSkillIds,
+          toolName: chosenCall.name,
+          toolLabel: getButlerToolLabel(chosenCall.name),
+          toolStatus: 'running'
+        })
         const execution = await executeButlerLocalTool(
           chosenCall.name,
           chosenCall.args,
           resolveButlerWorkspace(),
           { draftStore }
         )
+        const doneLatency = Date.now() - startedAt
+        emitStream({
+          phase: 'tool',
+          skillIds: matchedSkillIds,
+          toolName: chosenCall.name,
+          toolLabel: getButlerToolLabel(chosenCall.name),
+          toolStatus: execution.handled ? 'done' : 'error',
+          latencyMs: doneLatency
+        })
+        emitStream({ phase: 'done', latencyMs: doneLatency })
         return {
           engine: 'local',
           decision: {
@@ -742,7 +876,7 @@ export async function runLocalButlerInference(
             toolArgs: chosenCall.args,
             reason: `skill:${matchedSkillIds[0]}`,
             rawOutput,
-            latencyMs
+            latencyMs: doneLatency
           },
           text: execution.text,
           toolExecuted: execution.handled,
@@ -751,12 +885,13 @@ export async function runLocalButlerInference(
           ...(execution.configDraft ? { configDraft: execution.configDraft } : {}),
           matchedSkillIds,
           modelId: endpoint.modelId,
-          latencyMs
+          latencyMs: doneLatency
         }
       }
 
       const cleaned = stripToolCallMarkup(rawOutput)
       if (cleaned) {
+        emitStream({ phase: 'done', latencyMs })
         return {
           engine: 'local',
           decision: {
@@ -861,6 +996,7 @@ export async function runLocalButlerInference(
     if (localAnswer && containsToolCallMarkup(localAnswer)) {
       const resolved = await resolveToolCallText(localAnswer)
       if (resolved.handled) {
+        emitStream({ phase: 'done', latencyMs: Date.now() - startedAt })
         return {
           engine: 'local',
           decision: { ...decision, outcome: 'acted', engine: 'local' },
@@ -873,6 +1009,50 @@ export async function runLocalButlerInference(
       }
       localAnswer = resolved.text || null
     }
+    if (localAnswer) {
+      const relaxedFallback = tryParseRelaxedSkillToolCall(localAnswer, BUTLER_HOST_ALLOWED_TOOLS)
+      if (relaxedFallback) {
+        emitStream({
+          phase: 'tool',
+          toolName: relaxedFallback.name,
+          toolLabel: getButlerToolLabel(relaxedFallback.name),
+          toolStatus: 'running'
+        })
+        const execution = await executeButlerLocalTool(
+          relaxedFallback.name,
+          relaxedFallback.args,
+          resolveButlerWorkspace(),
+          { draftStore }
+        )
+        const doneLatency = Date.now() - startedAt
+        emitStream({
+          phase: 'tool',
+          toolName: relaxedFallback.name,
+          toolLabel: getButlerToolLabel(relaxedFallback.name),
+          toolStatus: execution.handled ? 'done' : 'error',
+          latencyMs: doneLatency
+        })
+        emitStream({ phase: 'done', latencyMs: doneLatency })
+        return {
+          engine: 'local',
+          decision: {
+            ...decision,
+            outcome: 'acted',
+            engine: 'local',
+            toolName: relaxedFallback.name,
+            toolArgs: relaxedFallback.args
+          },
+          text: execution.text,
+          toolExecuted: execution.handled,
+          toolName: relaxedFallback.name,
+          ...(execution.pendingAction ? { pendingAction: execution.pendingAction } : {}),
+          ...(execution.configDraft ? { configDraft: execution.configDraft } : {}),
+          modelId: endpoint.modelId,
+          latencyMs: doneLatency
+        }
+      }
+    }
+    emitStream({ phase: 'done', latencyMs: Date.now() - startedAt })
     if (strictLocalOnly) {
       return {
         engine: 'local',
@@ -972,7 +1152,7 @@ export function resolveButlerWorkspace(): string {
 export async function runLocalButlerChat(
   endpoint: { baseUrl: string; token: string; modelId: string },
   prompt: string,
-  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'history'> & {
+  deps: Pick<ButlerInferenceDeps, 'fetchFn' | 'history' | 'requestId' | 'onStreamEvent'> & {
     runtimeConfig?: LocalLlmRuntimeConfig
     draftContextSummary?: string | null
   } = {}
@@ -981,6 +1161,7 @@ export async function runLocalButlerChat(
   const cfg = deps.runtimeConfig ?? DEFAULT_LOCAL_LLM_RUNTIME_CONFIG
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), LOCAL_CHAT_TIMEOUT_MS)
+  const wantsStream = Boolean(deps.onStreamEvent && deps.requestId)
   try {
     const base = endpoint.baseUrl.replace(/\/+$/, '')
     const url = base.endsWith('/v1') ? base + '/chat/completions' : base + '/v1/chat/completions'
@@ -1001,16 +1182,69 @@ export async function runLocalButlerChat(
         temperature: cfg.temperature,
         top_p: cfg.topP,
         max_tokens: cfg.maxTokens,
+        ...(wantsStream ? { stream: true } : {}),
         messages: [{ role: 'system', content: systemContent }, ...history, { role: 'user', content: prompt }]
       }),
       signal: controller.signal
     })
     if (!response.ok) return null
+
+    const contentType = response.headers?.get?.('content-type') ?? ''
+    if (wantsStream && contentType.includes('text/event-stream') && response.body) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let fullText = ''
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split(/\r?\n/)
+          buffer = lines.pop() ?? ''
+          for (const rawLine of lines) {
+            const line = rawLine.trim()
+            if (!line.startsWith('data:')) continue
+            const data = line.slice(5).trim()
+            if (!data || data === '[DONE]') continue
+            try {
+              const parsed = JSON.parse(data) as {
+                choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>
+              }
+              const delta =
+                parsed.choices?.[0]?.delta?.content ?? parsed.choices?.[0]?.message?.content ?? ''
+              if (delta) {
+                fullText += delta
+                deps.onStreamEvent?.({
+                  requestId: deps.requestId!,
+                  phase: 'token',
+                  textDelta: delta
+                })
+              }
+            } catch {
+              // Ignore partial or malformed SSE JSON frame
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      const text = fullText.trim()
+      return text || null
+    }
+
     const payload = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>
     }
     const text = payload.choices?.[0]?.message?.content?.trim() ?? ''
     if (!text) return null
+    if (wantsStream && !containsToolCallMarkup(text) && !TOOL_CALL_MARKUP_RE.test(text)) {
+      deps.onStreamEvent?.({
+        requestId: deps.requestId!,
+        phase: 'token',
+        textDelta: text
+      })
+    }
     if (containsToolCallMarkup(text) || TOOL_CALL_MARKUP_RE.test(text)) {
       // Keep tool-call markup so runLocalButlerInference can execute supported calls.
       return text

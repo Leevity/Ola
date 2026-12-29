@@ -29,12 +29,14 @@ import {
   type LocalRoutingDecision,
   type SystemButlerPlaybookId
 } from '../../../shared/local-llm/contracts'
-import type {
-  ButlerActionConfirmResult,
-  ButlerConfigDraft,
-  ButlerHistoryMessage,
-  ButlerSkillDefinition,
-  PendingButlerAction
+import {
+  BUTLER_TOOL_SCHEMAS,
+  type ButlerActionConfirmResult,
+  type ButlerConfigDraft,
+  type ButlerHistoryMessage,
+  type ButlerInferStreamEvent,
+  type ButlerSkillDefinition,
+  type PendingButlerAction
 } from '../../../shared/local-llm/butler-skill-contracts'
 import { detectHighRiskButlerIntent } from '../../../shared/local-llm/system-butler'
 
@@ -79,6 +81,14 @@ export interface OlaAIButlerMessage {
   pendingActionUndoPatch?: Record<string, unknown>
   configDraft?: ButlerConfigDraft
   strictLocalBlocked?: boolean
+  matchedSkillIds?: string[]
+  toolName?: string
+  toolLabel?: string
+  toolExecuted?: boolean
+  latencyMs?: number
+  streamRequestId?: string
+  streaming?: boolean
+  activeToolStatus?: 'running' | 'done' | 'error'
 }
 
 export interface OlaAIMcpSummary {
@@ -531,6 +541,49 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
             set({ downloadProgress: payload as LocalModelDownloadProgress })
           }
         })
+        ipcClient.on(IPC.LOCAL_LLM_INFER_STREAM, (payload) => {
+          if (!payload || typeof payload !== 'object') return
+          const ev = payload as ButlerInferStreamEvent
+          if (!ev.requestId) return
+          set((state) => {
+            const idx = state.messages.findIndex((m) => m.streamRequestId === ev.requestId)
+            if (idx === -1) return state
+            const nextMessages = [...state.messages]
+            const prev = nextMessages[idx]
+            if (ev.phase === 'skill') {
+              nextMessages[idx] = {
+                ...prev,
+                ...(ev.skillIds?.length ? { matchedSkillIds: ev.skillIds } : {})
+              }
+            } else if (ev.phase === 'tool') {
+              const resolvedName = ev.toolName ?? prev.toolName
+              const resolvedLabel =
+                ev.toolLabel ??
+                (resolvedName ? (BUTLER_TOOL_SCHEMAS[resolvedName]?.label ?? resolvedName) : prev.toolLabel)
+              nextMessages[idx] = {
+                ...prev,
+                ...(resolvedName ? { toolName: resolvedName } : {}),
+                ...(resolvedLabel ? { toolLabel: resolvedLabel } : {}),
+                ...(ev.toolStatus ? { activeToolStatus: ev.toolStatus } : {}),
+                ...(ev.toolStatus === 'done' ? { toolExecuted: true } : {}),
+                ...(ev.latencyMs !== undefined ? { latencyMs: ev.latencyMs } : {})
+              }
+            } else if (ev.phase === 'token' && ev.textDelta) {
+              nextMessages[idx] = {
+                ...prev,
+                text: prev.text + ev.textDelta,
+                streaming: true
+              }
+            } else if (ev.phase === 'done') {
+              nextMessages[idx] = {
+                ...prev,
+                streaming: false,
+                ...(ev.latencyMs !== undefined ? { latencyMs: ev.latencyMs } : {})
+              }
+            }
+            return { messages: nextMessages }
+          })
+        })
       },
 
       refreshAll: async () => {
@@ -861,79 +914,165 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
         }
 
         set({ isBusy: true })
-        try {
-          // Build redacted multi-turn history (last 6 turns = 12 messages, excluding the message just appended).
-          const history: ButlerHistoryMessage[] = get()
-            .messages.slice(0, -1)
-            .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text.trim().length > 0)
-            .slice(-12)
-            .map((m) => ({
-              role: m.role as 'user' | 'assistant',
-              content: redactBriefingSecrets(m.text.slice(0, 400))
-            }))
-          const activeDraftId = get().activeDraftId ?? undefined
+        const requestId = `butler-req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+        // Build redacted multi-turn history BEFORE appending the streaming placeholder.
+        const history: ButlerHistoryMessage[] = get()
+          .messages.slice(0, -1)
+          .filter(
+            (m) =>
+              !m.streaming &&
+              (m.role === 'user' || m.role === 'assistant') &&
+              m.text.trim().length > 0
+          )
+          .slice(-12)
+          .map((m) => ({
+            role: m.role as 'user' | 'assistant',
+            content: redactBriefingSecrets(m.text.slice(0, 400))
+          }))
+        const activeDraftId = get().activeDraftId ?? undefined
 
+        const placeholderMsg = makeMessage({
+          role: 'assistant',
+          text: '',
+          engine: 'local',
+          streamRequestId: requestId,
+          streaming: true
+        })
+        set((state) => ({
+          messages: appendMessage(state.messages, placeholderMsg)
+        }))
+
+        const finalizePlaceholder = (
+          patch: Partial<OlaAIButlerMessage>,
+          extraState?: Partial<OlaAIButlerState>
+        ): void => {
+          set((state) => {
+            const exists = state.messages.some((m) => m.id === placeholderMsg.id)
+            const nextMessages = exists
+              ? state.messages.map((m) =>
+                  m.id === placeholderMsg.id
+                    ? {
+                        ...m,
+                        ...patch,
+                        streaming: false,
+                        streamRequestId: undefined
+                      }
+                    : m
+                )
+              : appendMessage(
+                  state.messages,
+                  makeMessage({
+                    role: 'assistant',
+                    text: patch.text ?? '',
+                    engine: patch.engine ?? 'local',
+                    ...patch,
+                    streaming: false,
+                    streamRequestId: undefined
+                  })
+                )
+            return {
+              ...extraState,
+              messages: nextMessages
+            }
+          })
+        }
+
+        const removePlaceholder = (): void => {
+          set((state) => ({
+            messages: state.messages.filter((m) => m.id !== placeholderMsg.id)
+          }))
+        }
+
+        try {
           // Always ask Main first: it executes read-only workspace requests itself and starts the
           // selected local model on demand (the engine is not auto-started and unloads when idle).
           // Main reports 'unavailable' when no local engine can run, which falls through to cloud.
           const localResult = (await ipcClient.invoke(IPC.LOCAL_LLM_INFER, {
             prompt: text,
+            requestId,
             ...(history.length > 0 ? { history } : {}),
             ...(activeDraftId ? { activeDraftId } : {})
           })) as LocalInferIpcResult
+
+          const resolvedToolName = localResult.toolName ?? localResult.decision.toolName
+          const traceFields: Partial<OlaAIButlerMessage> = {
+            ...(localResult.matchedSkillIds?.length
+              ? { matchedSkillIds: localResult.matchedSkillIds }
+              : {}),
+            ...(resolvedToolName
+              ? {
+                  toolName: resolvedToolName,
+                  toolLabel: BUTLER_TOOL_SCHEMAS[resolvedToolName]?.label ?? resolvedToolName
+                }
+              : {}),
+            ...(localResult.toolExecuted !== undefined
+              ? { toolExecuted: localResult.toolExecuted }
+              : {}),
+            ...(localResult.toolExecuted ? { activeToolStatus: 'done' as const } : {}),
+            latencyMs: localResult.latencyMs
+          }
 
           if (localResult.decision.outcome === 'ask_user') {
             const reason =
               typeof localResult.decision.toolArgs?.reason === 'string'
                 ? localResult.decision.toolArgs.reason
                 : 'local_safety_gate'
-            set((state) => ({
-              pendingConfirmation: {
-                id: `confirm-local-${Date.now()}`,
-                kind: 'high_risk_action',
-                title: `Safety Gate: ${reason}`,
-                summary: 'Local model requested explicit human confirmation before executing.',
-                payloadText: text,
-                createdAt: Date.now()
+            finalizePlaceholder(
+              {
+                ...traceFields,
+                text:
+                  localResult.text ||
+                  `Local model requested confirmation (${reason}). Please approve or deny below.`,
+                engine: 'local',
+                riskReason: reason,
+                routingReason: localResult.decision.reason
               },
-              messages: appendMessage(
-                state.messages,
-                makeMessage({
-                  role: 'assistant',
-                  text:
-                    localResult.text ||
-                    `Local model requested confirmation (${reason}). Please approve or deny below.`,
-                  engine: 'local',
-                  riskReason: reason,
-                  routingReason: localResult.decision.reason
-                })
-              )
-            }))
+              {
+                pendingConfirmation: {
+                  id: `confirm-local-${Date.now()}`,
+                  kind: 'high_risk_action',
+                  title: `Safety Gate: ${reason}`,
+                  summary: 'Local model requested explicit human confirmation before executing.',
+                  payloadText: text,
+                  createdAt: Date.now()
+                }
+              }
+            )
             return
           }
 
           if (localResult.strictLocalBlocked) {
-            set((state) => ({
-              messages: appendMessage(
-                state.messages,
-                makeMessage({
-                  role: 'assistant',
-                  text: sanitizeButlerDisplayText(
-                    localResult.text ||
-                      '严格本地模式已开启，未向云端发送任何数据。请前往「模型管理」启动本地模型，或手动点击「本次使用云端」。'
-                  ),
-                  engine: 'local',
-                  routingReason: localResult.decision.reason,
-                  strictLocalBlocked: true
-                })
-              )
-            }))
+            finalizePlaceholder({
+              ...traceFields,
+              text: sanitizeButlerDisplayText(
+                localResult.text ||
+                  '严格本地模式已开启，未向云端发送任何数据。请前往「模型管理」启动本地模型，或手动点击「本次使用云端」。'
+              ),
+              engine: 'local',
+              routingReason: localResult.decision.reason,
+              strictLocalBlocked: true
+            })
             return
           }
 
           if (localResult.engine === 'local' && localResult.decision.outcome === 'acted') {
-            set((state) => ({
-              ...(localResult.configDraft
+            finalizePlaceholder(
+              {
+                ...traceFields,
+                text: sanitizeButlerDisplayText(
+                  localResult.text || `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
+                ),
+                engine: 'local',
+                routingReason: localResult.decision.reason,
+                ...(localResult.pendingAction
+                  ? {
+                      pendingAction: localResult.pendingAction,
+                      pendingActionStatus: 'pending' as const
+                    }
+                  : {}),
+                ...(localResult.configDraft ? { configDraft: localResult.configDraft } : {})
+              },
+              localResult.configDraft
                 ? {
                     activeDraftId:
                       localResult.configDraft.status === 'saved' ||
@@ -941,46 +1080,25 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                         ? null
                         : localResult.configDraft.draftId
                   }
-                : {}),
-              messages: appendMessage(
-                state.messages,
-                makeMessage({
-                  role: 'assistant',
-                  text: sanitizeButlerDisplayText(
-                    localResult.text ||
-                      `已匹配本地工具：${localResult.decision.toolName ?? 'direct'}`
-                  ),
-                  engine: 'local',
-                  routingReason: localResult.decision.reason,
-                  ...(localResult.pendingAction
-                    ? {
-                        pendingAction: localResult.pendingAction,
-                        pendingActionStatus: 'pending' as const
-                      }
-                    : {}),
-                  ...(localResult.configDraft ? { configDraft: localResult.configDraft } : {})
-                })
-              )
-            }))
+                : undefined
+            )
             return
           }
 
           // Router escalated (`unknown` for ordinary Q&A, low confidence, invalid JSON, timeout).
           // Prefer the direct local answer computed by Main while the local engine is running.
           if (localResult.localAnswer?.trim()) {
-            set((state) => ({
-              messages: appendMessage(
-                state.messages,
-                makeMessage({
-                  role: 'assistant',
-                  text: sanitizeButlerDisplayText(localResult.localAnswer ?? ''),
-                  engine: 'local',
-                  routingReason: localResult.decision.reason
-                })
-              )
-            }))
+            finalizePlaceholder({
+              ...traceFields,
+              text: sanitizeButlerDisplayText(localResult.localAnswer ?? ''),
+              engine: 'local',
+              routingReason: localResult.decision.reason
+            })
             return
           }
+
+          // Falling back to cloud: remove the local streaming placeholder first.
+          removePlaceholder()
 
           // No local answer -> real cloud call. If the local engine could not run at all, refresh
           // its status so the reply can explain a missing llama-server binary or a stopped engine.
@@ -1023,7 +1141,8 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
                   text: sanitizeButlerDisplayText(cloudResult.text ?? ''),
                   engine: 'cloud',
                   escalated: true,
-                  routingReason: localResult.decision.reason
+                  routingReason: localResult.decision.reason,
+                  latencyMs: cloudResult.latencyMs
                 })
               )
             }))
@@ -1062,6 +1181,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
           }
           return
         } catch (err) {
+          removePlaceholder()
           const message = err instanceof Error ? err.message : String(err)
           set({ error: message })
         } finally {
@@ -1390,7 +1510,7 @@ export const useOlaAIButlerStore = create<OlaAIButlerState>()(
       name: OLA_AI_BUTLER_STORAGE_KEY,
       partialize: (state) => ({
         sessionKind: state.sessionKind,
-        messages: state.messages.slice(-MAX_PERSISTED_MESSAGES)
+        messages: state.messages.filter((m) => !m.streaming).slice(-MAX_PERSISTED_MESSAGES)
       })
     }
   )

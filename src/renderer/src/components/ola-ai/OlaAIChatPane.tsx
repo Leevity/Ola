@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Send, ShieldAlert, ShieldCheck, Slash } from 'lucide-react'
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Loader2,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  Slash,
+  Sparkles,
+  Wrench,
+  XCircle
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@renderer/components/ui/button'
 import { Input } from '@renderer/components/ui/input'
@@ -37,6 +48,7 @@ export function OlaAIChatPane(): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const [commandMenuOpen, setCommandMenuOpen] = useState(false)
   const commandMenuRef = useRef<HTMLDivElement>(null)
+  const scrollAnchorRef = useRef<HTMLDivElement>(null)
   const messages = useOlaAIButlerStore((s) => s.messages)
   const skills = useOlaAIButlerStore((s) => s.skills)
   const pendingConfirmation = useOlaAIButlerStore((s) => s.pendingConfirmation)
@@ -74,6 +86,10 @@ export function OlaAIChatPane(): React.JSX.Element {
     document.addEventListener('mousedown', handleOutside)
     return () => document.removeEventListener('mousedown', handleOutside)
   }, [commandMenuOpen])
+
+  useEffect(() => {
+    scrollAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages])
 
   const handleCardAction = (kind: OlaAIButlerCardAction): void => {
     if (kind === 'open-models') {
@@ -173,8 +189,64 @@ export function OlaAIChatPane(): React.JSX.Element {
                 )
               }
 
+              const skillTitleById = (id: string): string =>
+                skills.find((s) => s.id === id)?.title ?? id
+              const hasTrace =
+                Boolean(msg.matchedSkillIds?.length) ||
+                Boolean(msg.toolName) ||
+                Boolean(msg.streaming)
+
               return (
                 <div key={msg.id} className="w-full space-y-2">
+                  {hasTrace ? (
+                    <div
+                      data-testid="butler-tool-trace"
+                      className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                    >
+                      {msg.matchedSkillIds?.map((skillId) => (
+                        <span
+                          key={skillId}
+                          className="inline-flex items-center gap-1 rounded-md border border-primary/20 bg-primary/5 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                        >
+                          <Sparkles className="size-2.5 shrink-0" />
+                          <span>{skillTitleById(skillId)}</span>
+                        </span>
+                      ))}
+                      {msg.toolName ? (
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
+                            msg.activeToolStatus === 'error'
+                              ? 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                              : msg.activeToolStatus === 'running'
+                                ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          )}
+                        >
+                          {msg.activeToolStatus === 'running' ? (
+                            <Loader2 className="size-2.5 shrink-0 animate-spin" />
+                          ) : msg.activeToolStatus === 'error' ? (
+                            <XCircle className="size-2.5 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="size-2.5 shrink-0" />
+                          )}
+                          <Wrench className="size-2.5 shrink-0 opacity-75" />
+                          <span>{msg.toolLabel ?? msg.toolName}</span>
+                          <span className="font-mono text-[9px] opacity-70">({msg.toolName})</span>
+                          {msg.latencyMs !== undefined && msg.activeToolStatus !== 'running' ? (
+                            <span className="opacity-70">{msg.latencyMs}ms</span>
+                          ) : null}
+                        </span>
+                      ) : msg.streaming ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          <Loader2 className="size-2.5 shrink-0 animate-spin" />
+                          <span>
+                            {t('olaAi.chat.thinking', { defaultValue: '小欧正在分析与生成…' })}
+                          </span>
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {msg.card ? (
                     <div className="rounded-xl border border-border/80 bg-muted/20 p-4">
                       <div className="flex items-baseline justify-between gap-2">
@@ -223,7 +295,13 @@ export function OlaAIChatPane(): React.JSX.Element {
                     </div>
                   ) : (
                     <div className="text-[13px] leading-relaxed text-foreground whitespace-pre-wrap">
-                      {msg.text}
+                      {msg.text || (msg.streaming ? '' : null)}
+                      {msg.streaming ? (
+                        <span
+                          aria-hidden="true"
+                          className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-primary/70 align-middle"
+                        />
+                      ) : null}
                     </div>
                   )}
 
@@ -392,6 +470,7 @@ export function OlaAIChatPane(): React.JSX.Element {
                 </div>
               </div>
             ) : null}
+            <div ref={scrollAnchorRef} />
           </div>
         )}
       </div>
