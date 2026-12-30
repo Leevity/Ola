@@ -86,6 +86,15 @@ describe('runtime main dependency collection', () => {
     })
   })
 
+  it('ignores a reused minified name that is not the createRequire alias', () => {
+    const bundle = [
+      "const s=mN.createRequire(import.meta.url);s.resolve('ironrdp-wasm/pkg/rdp_client_bg.wasm')",
+      "function loadDefaultSession(){const s=(name)=>({sessionId:name});const d=s('default');return d}"
+    ].join('\n')
+
+    expect([...collectRuntimeDependencySpecifiers(bundle)].sort()).toEqual(['ironrdp-wasm'])
+  })
+
   it('fails when a collected dependency is not installed', async () => {
     const root = await fixture("require('missing-package')", {})
 
