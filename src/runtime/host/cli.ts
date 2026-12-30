@@ -55,7 +55,7 @@ import { readDesktopRuntimeConnection } from './desktop-connection'
 import { RuntimeClient } from './runtime-client'
 import { startStandaloneRuntime } from './standalone'
 
-const CLI_VERSION = '1.0.9'
+const CLI_VERSION = '1.1.3'
 const args = process.argv.slice(2)
 
 function option(name: string): string | undefined {

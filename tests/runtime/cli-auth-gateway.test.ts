@@ -137,7 +137,7 @@ it('authenticates via device link, selects team workspace/model, and runs --prin
 
   try {
     const versionRes = await exec(process.execPath, [cli, '--version'])
-    expect(versionRes.stdout.trim()).toBe('1.0.9')
+    expect(versionRes.stdout.trim()).toBe('1.1.3')
 
     const loginRes = await exec(process.execPath, [
       cli,

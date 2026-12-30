@@ -19,7 +19,7 @@ it('reports environment and auth readiness in doctor command', async () => {
       loggedIn: boolean
       dataDirectory: string
     }
-    expect(report.version).toBe('1.0.9')
+    expect(report.version).toBe('1.1.3')
     expect(report.loggedIn).toBe(false)
     expect(report.dataDirectory).toBe(resolve(dataDir))
   } finally {
@@ -68,7 +68,7 @@ it('runs interactive chat session with slash commands and multi-turn streaming',
       child.once('exit', (code) => resolveExit(code))
     })
     expect(exitCode).toBe(0)
-    expect(stdout).toContain('Ola CLI v1.0.9')
+    expect(stdout).toContain('Ola CLI v1.1.3')
     expect(stdout).toContain('interactive reply')
     expect(stdout).toContain('Conversation history cleared.')
   } finally {
